@@ -1,0 +1,60 @@
+schema = 1
+slug = "blastit"
+name = "Blastit"
+tagline = "Zero-trust sandbox for 12-factor web apps."
+description = "Blastit runs each route of a web application in its own uid and filesystem sandbox, keeps real database credentials behind protocol-aware capability proxies, and re-encodes every inbound byte. `blastit check` proves in CI that nothing the app needs was left out of the manifest."
+category = "Developer tools"
+status = "incubating"
+order = 10
+license = "Apache-2.0"
+
+[links]
+repository = "https://github.com/OffworldNexus/blastit"
+documentation = "https://offworldnexus.github.io/blastit/install/"
+changelog = "https://offworldnexus.github.io/blastit/changelog/"
+
+[brand]
+logo = "docs/brand/logo.svg"
+primary = "#223846"
+accent = "#9b4723"
+background = "#f1ece0"
+
+[[packages]]
+name = "blastit"
+summary = "The server and CLI: isolates each route in its own sandbox, keeps credentials out of app memory, and verifies completeness in CI. Ships `blastit-lsp`, the Python CLI and the shared runtime tree."
+formats = ["deb", "rpm", "pypi"]
+
+[[packages]]
+name = "blastit-python-3.13"
+summary = "Python 3.13 shim that lets `blastit` run WSGI views on that minor; Python 3.13 is recommended, not required, and the package stays inert until a matching interpreter exists."
+formats = ["deb", "rpm"]
+
+[[packages]]
+name = "blastit-python-3.14"
+summary = "Python 3.14 shim that lets `blastit` run WSGI views on that minor; Python 3.14 is recommended, not required, and the package stays inert until a matching interpreter exists."
+formats = ["deb", "rpm"]
+
+[[packages]]
+name = "blastit-python-3.15"
+summary = "Python 3.15 shim that lets `blastit` run WSGI views on that minor; Python 3.15 is recommended, not required, and the package stays inert until a matching interpreter exists."
+formats = ["deb", "rpm"]
+
+[[packages]]
+name = "blastit-php-8.3"
+summary = "PHP 8.3 shim that lets `blastit` serve embedded NTS PHP views on that minor; PHP 8.3 is recommended, not required, and the package stays inert until a matching PHP exists."
+formats = ["deb", "rpm"]
+
+[[packages]]
+name = "blastit-php-8.4"
+summary = "PHP 8.4 shim that lets `blastit` serve embedded NTS PHP views on that minor; PHP 8.4 is recommended, not required, and the package stays inert until a matching PHP exists."
+formats = ["deb", "rpm"]
+
+[[packages]]
+name = "blastit-php-8.5"
+summary = "PHP 8.5 shim that lets `blastit` serve embedded NTS PHP views on that minor; PHP 8.5 is recommended, not required, and the package stays inert until a matching PHP exists."
+formats = ["deb", "rpm"]
+
+[[packages]]
+name = "blastit-php-8.6"
+summary = "PHP 8.6 shim that lets `blastit` serve embedded NTS PHP views on that minor; PHP 8.6 is recommended, not required, and the package stays inert until a matching PHP exists."
+formats = ["deb", "rpm"]
