@@ -99,7 +99,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # escape either. The `.deb` payloads are immutable and hash-verifiable, so this
 # installs seven pinned payloads per architecture and lets `sha256sum -c` fail
 # the leg closed: the pins were verified against the signature-checked index of
-# 2026-11-21T14:17:55Z, and are bumped when PHP 8.6 moves. Nothing is installed
+# 2026-11-21T14:17:55Z (`php-common` re-pinned against the 2026-12-03 index after
+# sury replaced 102 with 108~exp1), and are bumped when PHP 8.6 moves. sury
+# deletes superseded builds from its pool, so a 404 on a pin means "re-pin from
+# the current index", and the download says so. Nothing is installed
 # `--allow-unauthenticated`.
 #
 # `clang`/`libclang-dev` are on the glibc branch, and Alpine's `clang`/
@@ -149,7 +152,7 @@ RUN set -eux; \
             case "$(dpkg --print-architecture)" in \
                 amd64) set -- \
                     4017e18448b109f640161eacfbd9e2c14f5ccd43fee0711f4f752b1faa39a6b9 pool/main/p/php8.6/libphp8.6-embed_8.6.0-3+debsuryorg12.1+1_amd64.deb \
-                    6e729a360ac400a3be48e084389cc66c9e04af7cec30d9b1a7a69336ab029383 pool/main/p/php-defaults/php-common_102+debsuryorg12.1+3_all.deb \
+                    14e247f0ee90a3bcf02b2f8d023e991237ae5f6f0aa92617889e097efd98fc62 pool/main/p/php-defaults/php-common_108~exp1+debsuryorg12.1+1_all.deb \
                     6bbe1c4d2af3a29fb818d38989d866a5805a987511b5f6da857c0fe6a141b1d6 pool/main/p/php8.6/php8.6-cli_8.6.0-3+debsuryorg12.1+1_amd64.deb \
                     c1deb64ad9f064b5f06b1ebc8eefd9cb7c4b93407f35709b620b2b770059d941 pool/main/p/php8.6/php8.6-common_8.6.0-3+debsuryorg12.1+1_amd64.deb \
                     ff98afc81bcbbf4395ccfec15d1990ac52e9a4dcbddc4fa0315440840d8d4843 pool/main/p/php8.6/php8.6-curl_8.6.0-3+debsuryorg12.1+1_amd64.deb \
@@ -157,7 +160,7 @@ RUN set -eux; \
                     076bd388dc546c64b44fa47da7e75c79855b4377dea42af02563ebca0e570ce9 pool/main/p/php8.6/php8.6-readline_8.6.0-3+debsuryorg12.1+1_amd64.deb ;; \
                 arm64) set -- \
                     05c7df15aee65495629856b6a357bddc241cc858df20fe0fd1ad6b0a8e901150 pool/main/p/php8.6/libphp8.6-embed_8.6.0-3+debsuryorg12.1+1_arm64.deb \
-                    6e729a360ac400a3be48e084389cc66c9e04af7cec30d9b1a7a69336ab029383 pool/main/p/php-defaults/php-common_102+debsuryorg12.1+3_all.deb \
+                    14e247f0ee90a3bcf02b2f8d023e991237ae5f6f0aa92617889e097efd98fc62 pool/main/p/php-defaults/php-common_108~exp1+debsuryorg12.1+1_all.deb \
                     114b0a361209e8cc2649fa096580e3ff645f8500dff373117b6d9cb0d99984af pool/main/p/php8.6/php8.6-cli_8.6.0-3+debsuryorg12.1+1_arm64.deb \
                     ab4d4939ec7609ade3d653f5cb2a79fb0876e9b5f927c91f551ee09b4d10e141 pool/main/p/php8.6/php8.6-common_8.6.0-3+debsuryorg12.1+1_arm64.deb \
                     5e65f362112e9a17c1413df38fa0b871f07c77b911aeb4bcb04cd74f9ba76330 pool/main/p/php8.6/php8.6-curl_8.6.0-3+debsuryorg12.1+1_arm64.deb \
@@ -169,7 +172,10 @@ RUN set -eux; \
             while [ "$#" -gt 0 ]; do \
                 sha=$1; path=$2; shift 2; \
                 file=$(basename "$path"); \
-                curl -fsSL ${CURL_OPTS} "https://packages.sury.org/php/$path" -o "/tmp/sury-debs/$file"; \
+                curl -fsSL ${CURL_OPTS} "https://packages.sury.org/php/$path" -o "/tmp/sury-debs/$file" || { \
+                    echo "pinned sury payload $path could not be downloaded: sury deletes superseded builds from its pool, so re-pin its sha256 and path from https://packages.sury.org/php/dists/bookworm/main/binary-$(dpkg --print-architecture)/Packages" >&2; \
+                    exit 1; \
+                }; \
                 printf '%s  /tmp/sury-debs/%s\n' "$sha" "$file" >> /tmp/sury-SUMS; \
             done; \
             sha256sum -c /tmp/sury-SUMS; \
