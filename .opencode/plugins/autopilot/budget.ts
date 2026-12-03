@@ -2,7 +2,7 @@
  * Expensive-tier budget guard.
  *
  * - Sums the cost of every session in this project executed by an expensive-tier agent
- *   (strategist, architect, expert) or expensive model (Gemini 4 Carbon / Argon / Opus).
+ *   (strategist, architect, expert) or expensive model (Claude Opus).
  * - Writes plan/BUDGET.md (generated) from the cap in plan/BUDGET.json (owner-edited).
  * - Denies launching expensive subagents once spend >= cap, telling the agent to open a
  *   HUMAN.md request instead and continue with cheap work.
@@ -11,7 +11,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export const EXPENSIVE_AGENTS = new Set(["strategist", "architect", "expert"]);
-const EXPENSIVE_MODEL_RE = /opus|gemini-4-carbon|gemini-4-argon/i;
+const EXPENSIVE_MODEL_RE = /opus/i;
 const STORAGE_PREFIX = "expensive-cost/";
 
 interface BudgetConfig {

@@ -1,7 +1,7 @@
 ---
 description: Repo-aware architecture, IoC, deduplication, security & lab-test reviewer.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017#high
+model: claude-agent/haiku#high
 color: "#0284c7"
 steps: 60
 permissions:

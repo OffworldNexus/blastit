@@ -1,7 +1,7 @@
 ---
 description: Decomposes Blastit epics into 3-4 coarse vertical slices via tools/plan.py.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017#high
+model: claude-agent/haiku#high
 color: "#0891b2"
 steps: 60
 permissions:

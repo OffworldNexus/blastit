@@ -12,7 +12,7 @@ description: How the Blastit Markdown plan tree works. Covers milestones (MA..ME
 3. **DX-First coarse vertical slices.** Feature epics decompose into **3–4 coarse vertical slices** (NEVER 15–25 micro-tasks!): Slice 1 user DX docs (`writer`), Slice 2 core crate + `Blastfile` + critical tests (`implementer`), Slice 3 CLI/supervisor `--learn` & `check` + real lab E2E (`implementer`).
 4. **1 Sequential Cargo Writer & Gate Split.** At most 1 Rust/wheel/Docker writer runs at a time per worktree. Leaf slices verify with `make fast-check` (or `make docs-check`); full `make check` runs **once** at epic/milestone gates.
 5. **Parallel specialist review with noise filtering.** `review-arch` and `review-ux` run in parallel on `<base sha>`; `lead` filters out `RESULT.md` line-number nits, `scripts/check_*.py` regex-guard demands, and `MINOR` style churn.
-6. **Cheap first, explicit escalation.** DeepSeek Flash handles almost everything; Gemini 4 Carbon (`strategist`, `architect`, `expert`) is called via the escalation ladder and recorded with `plan.py escalate`.
+6. **Cheap first, explicit escalation.** Claude Haiku handles almost everything; Claude Opus (`strategist`, `architect`, `expert`) is called via the escalation ladder and recorded with `plan.py escalate`.
 
 ## Node anatomy
 

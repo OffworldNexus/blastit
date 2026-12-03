@@ -1,7 +1,7 @@
 ---
-description: EXPENSIVE TIER (Gemini 4 Carbon). Designs major Blastit developer-experience surfaces (Blastfile syntax, CLI workflows, multi-backend UX, WASM ingress UX, proxy UX) and core security/runtime architectures, with parallel review-ux and review-arch rounds. Always recorded via plan.py escalate.
+description: EXPENSIVE TIER (Claude Opus). Designs major Blastit developer-experience surfaces (Blastfile syntax, CLI workflows, multi-backend UX, WASM ingress UX, proxy UX) and core security/runtime architectures, with parallel review-ux and review-arch rounds. Always recorded via plan.py escalate.
 mode: subagent
-model: openrouter/google/gemini-4-carbon#medium
+model: claude-agent/opus#high
 color: "#b45309"
 steps: 120
 permissions:

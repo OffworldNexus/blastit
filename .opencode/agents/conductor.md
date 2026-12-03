@@ -1,7 +1,7 @@
 ---
 description: Top-level Blastit orchestrator. Drives plan/ROADMAP.md autonomously on release/<version> branches, delegates subtrees to leads, escalates gates/replans to the strategist, and opens a GitHub PR into develop whenever a release is ready for human merge. Never writes code or docs itself.
 mode: primary
-model: openrouter/deepseek/deepseek-v4.1-flash-1017#high
+model: claude-agent/haiku#high
 color: "#7c3aed"
 permissions:
   - action: question

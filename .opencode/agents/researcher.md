@@ -1,7 +1,7 @@
 ---
 description: Investigates unknowns for Blastit (wire protocols, modern framework idioms, WASM codecs & licenses, CVE mechanics), splits broad topics across sub-researchers, and writes cited notes under docs/research/. Never writes production code.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017#high
+model: claude-agent/haiku#high
 color: "#15803d"
 steps: 150
 permissions:

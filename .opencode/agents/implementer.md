@@ -1,7 +1,7 @@
 ---
 description: Implements Rust/Python features, refactors, and lab-first tests cleanly and fast.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017#high
+model: claude-agent/haiku#high
 color: "#dc2626"
 steps: 120
 permissions:

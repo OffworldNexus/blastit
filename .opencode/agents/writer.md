@@ -1,7 +1,7 @@
 ---
 description: Writes lean, visual, runnable Blastit user docs and DX specs.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017#high
+model: claude-agent/haiku#high
 color: "#16a34a"
 steps: 60
 permissions:

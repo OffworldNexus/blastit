@@ -1,7 +1,7 @@
 ---
 description: Specialist reviewer for CLI terminal craft, visual Mermaid docs & Blastfile DX purity.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017#high
+model: claude-agent/haiku#high
 color: "#db2777"
 steps: 60
 permissions:

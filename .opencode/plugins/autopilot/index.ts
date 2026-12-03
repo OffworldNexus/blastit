@@ -2,7 +2,7 @@
  * Blastit harness plugin: composition root.
  *
  *  - Autopilot: keeps the top-level conductor running while plan/AUTOPILOT is "on".
- *  - ExpensiveBudget: tracks expensive-tier spend (Gemini 4 Carbon / Opus), writes plan/BUDGET.md,
+ *  - ExpensiveBudget: tracks expensive-tier spend (Claude Opus), writes plan/BUDGET.md,
  *    and blocks expensive subagents past the cap configured in plan/BUDGET.json.
  */
 import { Plugin } from "@opencode/plugin";

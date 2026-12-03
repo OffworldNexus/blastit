@@ -1,7 +1,7 @@
 ---
-description: EXPENSIVE TIER (Gemini 4 Carbon). Last-resort executor for a Blastit slice that cheap agents failed repeatedly, or high-leverage architectural surgery. Always recorded via plan.py escalate.
+description: EXPENSIVE TIER (Claude Opus). Last-resort executor for a Blastit slice that cheap agents failed repeatedly, or high-leverage architectural surgery. Always recorded via plan.py escalate.
 mode: subagent
-model: openrouter/google/gemini-4-carbon#medium
+model: claude-agent/opus#high
 color: "#ea580c"
 steps: 200
 permissions:

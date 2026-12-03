@@ -18,9 +18,9 @@ description: How Blastit orchestrators spawn subagents. Covers the GEPA G4 routi
 | `review-ux` | cheap (flash) | Specialist reviewer for CLI terminal craft, visual Mermaid docs & `Blastfile` DX purity (`git diff <base>`). Read-only. | — |
 | `researcher` | cheap (flash) | Investigates protocols, frameworks, WASM codecs & licenses, CVEs -> `docs/research/`. | `researcher`, `explore` |
 | `visual-checker` | multimodal flash | Opens built Zensical site in Chrome (`chrome-devtools`), inspects Mermaid diagrams & light/dark/mobile screenshots. Read-only. | — |
-| `architect` | **expensive** (Gemini 4 Carbon) | Core DX blueprints, `Blastfile`/CLI UX surfaces & security/runtime architectures. | `review-arch`, `review-ux`, `researcher`, `explore` |
-| `strategist` | **expensive** (Gemini 4 Carbon) | Owns `plan/ROADMAP.md`; runs milestone gates, accepts core designs, replans stuck subtrees. | `planner`, `researcher`, `review-arch`, `review-ux`, `writer`, `implementer`, `visual-checker`, `explore` |
-| `expert` | **expensive** (Gemini 4 Carbon) | Last-resort solver when cheap attempts fail on hard technical bugs or cross-cutting surgery. | `explore`, `researcher` |
+| `architect` | **expensive** (Claude Opus) | Core DX blueprints, `Blastfile`/CLI UX surfaces & security/runtime architectures. | `review-arch`, `review-ux`, `researcher`, `explore` |
+| `strategist` | **expensive** (Claude Opus) | Owns `plan/ROADMAP.md`; runs milestone gates, accepts core designs, replans stuck subtrees. | `planner`, `researcher`, `review-arch`, `review-ux`, `writer`, `implementer`, `visual-checker`, `explore` |
+| `expert` | **expensive** (Claude Opus) | Last-resort solver when cheap attempts fail on hard technical bugs or cross-cutting surgery. | `explore`, `researcher` |
 
 ## Brief template (parent -> child)
 

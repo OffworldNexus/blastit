@@ -1,7 +1,7 @@
 ---
-description: EXPENSIVE TIER (Gemini 4 Carbon). Owns plan/ROADMAP.md and docs/VISION.md. Runs milestone gates, accepts core DX/architecture designs, replans stuck subtrees, and certifies releases for conductor PR creation. Always recorded via plan.py escalate.
+description: EXPENSIVE TIER (Claude Opus). Owns plan/ROADMAP.md and docs/VISION.md. Runs milestone gates, accepts core DX/architecture designs, replans stuck subtrees, and certifies releases for conductor PR creation. Always recorded via plan.py escalate.
 mode: subagent
-model: openrouter/google/gemini-4-carbon#medium
+model: claude-agent/opus#high
 color: "#991b1b"
 steps: 120
 permissions:

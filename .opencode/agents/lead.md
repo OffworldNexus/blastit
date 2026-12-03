@@ -1,7 +1,7 @@
 ---
 description: Orchestrates one Blastit plan subtree (milestone or epic). Runs 1 sequential Cargo writer, parallel review-arch + review-ux, noise filtering, fast-check commits per slice, and full make check once at epic gates. Give it ROOT=<node id>.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017#high
+model: claude-agent/haiku#high
 color: "#2563eb"
 steps: 200
 permissions:
