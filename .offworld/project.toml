@@ -1,0 +1,65 @@
+schema = 1
+slug = "blastit"
+name = "Blastit"
+tagline = "Small bird. Small blast radius."
+description = "A Linux application server that sits behind your cloud ingress and splits what it forwards into one sandbox per route: each view gets its own process, its own Unix user and its own SQL allowlist, so a bug in the least important page is worth that page, not the app."
+category = "Flagship"
+status = "incubating"
+order = 10
+license = "Apache-2.0"
+
+[links]
+repository = "https://github.com/OffworldNexus/blastit"
+documentation = "https://offworldnexus.github.io/blastit/install/"
+changelog = "https://offworldnexus.github.io/blastit/changelog/"
+
+[brand]
+logo = "docs/brand/favicon.svg"
+primary = "#223846"
+accent = "#9b4723"
+background = "#f1ece0"
+
+[[packages]]
+name = "blastit"
+summary = "The Blastit application server and `blastit-lsp`: one process, one Unix user and one SQL allowlist per route."
+formats = ["deb", "rpm", "pypi"]
+
+[[packages]]
+name = "blastit-php-8.3"
+summary = "PHP 8.3 embed SAPI shim, so Blastit can serve PHP 8.3 routes."
+formats = ["deb", "rpm"]
+
+[[packages]]
+name = "blastit-php-8.4"
+summary = "PHP 8.4 embed SAPI shim, so Blastit can serve PHP 8.4 routes."
+formats = ["deb", "rpm"]
+
+[[packages]]
+name = "blastit-php-8.5"
+summary = "PHP 8.5 embed SAPI shim, so Blastit can serve PHP 8.5 routes."
+formats = ["deb", "rpm"]
+
+[[packages]]
+name = "blastit-php-8.6"
+summary = "PHP 8.6 embed SAPI shim, so Blastit can serve PHP 8.6 routes."
+formats = ["deb", "rpm"]
+
+[[packages]]
+name = "blastit-python-3.13"
+summary = "CPython 3.13 shim for WSGI routes on Python 3.13."
+formats = ["deb", "rpm"]
+
+[[packages]]
+name = "blastit-python-3.14"
+summary = "CPython 3.14 shim for WSGI routes on Python 3.14."
+formats = ["deb", "rpm"]
+
+[[packages]]
+name = "blastit-python-3.15"
+summary = "CPython 3.15 shim for WSGI routes on Python 3.15."
+formats = ["deb", "rpm"]
+
+[[packages]]
+name = "blastit-python-3.16"
+summary = "CPython 3.16 shim for WSGI routes on Python 3.16 (nightly channel only until 3.16 is released)."
+formats = ["deb", "rpm"]
