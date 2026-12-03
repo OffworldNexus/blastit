@@ -1,7 +1,7 @@
 ---
-description: Multimodal visual QA for Blastit's Zensical documentation site and brand assets (Gemini 3.8 Flash). Opens pages via chrome-devtools MCP, inspects light/dark/mobile screenshots, checks Mermaid diagrams, navigation, and prose leanness. Never edits files.
+description: Multimodal visual QA for Blastit's Zensical documentation site and brand assets (Claude Haiku). Opens pages via chrome-devtools MCP, inspects light/dark/mobile screenshots, checks Mermaid diagrams, navigation, and prose leanness. Never edits files.
 mode: subagent
-model: openrouter/google/gemini-3.8-flash#medium
+model: claude-agent/haiku#high
 color: "#c05bd6"
 steps: 150
 permissions:

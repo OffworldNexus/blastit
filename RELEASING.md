@@ -1,8 +1,9 @@
 # Releasing blastit
 
-Releases are **pull-request driven**: autonomous work happens on a `release/<version>`
-branch, the conductor opens a pull request into `develop` when a release gate
-passes, and **a human merging that PR into `develop` validates everything on
+Releases are **pull-request driven**: features land on `develop` through ordinary
+pull requests that never touch the version, and a release is one small
+`release/<version>` pull request that only bumps the version and dates the
+changelog. **A human merging that PR into `develop` validates everything on
 `develop` and triggers the entire release pipeline automatically** — PyPI upload,
 annotated `v<version>` git tag, GitHub Release, GitHub Pages docs deployment, and
 the signed `apt`/`rpm` packages.
@@ -74,7 +75,8 @@ release corresponds to git tag `v<version>` (for example, `0.2.0` → `v0.2.0`).
 
 1. **Prepared automatically on `release/<version>`**:
    * `Cargo.toml` (`[workspace.package] version`) is set to `<version>`.
-   * [`CHANGELOG.md`](CHANGELOG.md) has a dated `## <version> (YYYY-MM-DD)`
+   * [`CHANGELOG.md`](CHANGELOG.md)'s `## Unreleased` section (where every feature
+     PR adds its lines) is renamed to a dated `## <version> (YYYY-MM-DD)`
      heading — the release notes are that entry verbatim, and `scripts/release-notes.sh --require-dated`
      refuses `(unreleased)` or empty entries.
    * The autonomous conductor pushes `release/<version>` and opens a pull request

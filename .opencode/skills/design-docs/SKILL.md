@@ -29,7 +29,7 @@ Findings are graded `[BLOCKER]` or `[MAJOR]` (actionable defects with exact `fil
 ---
 status: Draft            # Draft | In review | Accepted | Superseded by <slug>
 owner: architect
-node: <plan node id>
+issue: "#<n>"
 ---
 # <Title>
 
@@ -49,5 +49,5 @@ node: <plan node id>
 ## 3. Resolution & Acceptance
 
 1. Resolve every genuine `[BLOCKER]` and `[MAJOR]` finding and record concise dispositions under `## Review Resolution`.
-2. Core DX shifts and `architect`-owned docs are accepted by `strategist` (`plan.py escalate`).
+2. Core DX shifts and `architect`-owned docs are accepted by `strategist` (announced by an `Escalated to strategist` issue comment).
 3. Record lasting architectural or UX choices as 1-page ADRs in `docs/decisions/ADR-NNNN-<slug>.md` (`Proposed` -> `Accepted`).

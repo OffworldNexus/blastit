@@ -1,7 +1,7 @@
-# Blastit root Makefile: unified quality gates for Rust crates, Python tooling, docs, and the plan tree.
+# Blastit root Makefile: unified quality gates for Rust crates, Python tooling, and docs.
 #
 #   make help             # list targets
-#   make fast-check       # fast per-slice check: guard + rs-fmt + rs-lint + rs-doc + rs-test + py-lint + plan-validate + install-test
+#   make fast-check       # fast per-slice check: guard + rs-fmt + rs-lint + rs-doc + rs-test + py-lint + install-test
 #   make check            # full unprivileged epic/release gate (fast-check + docs + wheel + standalone ELF + E2E)
 #   make clean            # format Rust and Python harness tools, then run lints
 #   make docs-check       # build Zensical documentation site with --strict (zero broken links/anchors)
@@ -102,7 +102,7 @@ endif
 CRITICAL_STAGE ?= $(CURDIR)/target/python-critical
 CRITICAL_SKIP_PATTERN := \#\[[[:space:]]*ignore|\bneeds_root[[:space:]]*\(|pytest\.mark\.skip|pytest\.skip[[:space:]]*\(|importorskip[[:space:]]*\(|unittest\.skip
 
-.PHONY: help fast-check check clean guard workflow-syntax critical-skip-check plan-validate \
+.PHONY: help fast-check check clean guard workflow-syntax critical-skip-check \
         rs-format rs-fmt rs-lint rs-doc rs-test rs-test-critical rs-no-python rs-no-default coverage \
         universal-smoke py-format py-lint test-critical docs-check docs-blocks-check docs-unit e2e e2e-prod e2e-packaging \
         e2e-universal \
@@ -127,9 +127,6 @@ guard: ## Refuse >5 MiB files, .env secrets, or stray binary artefacts
 # image and no network.
 workflow-syntax: ## Parse every `sh`/`bash -c '…'` word in .github/workflows and scripts/*.sh as bash
 	$(UV) run --no-project scripts/workflow_script_syntax.py
-
-plan-validate: ## Validate plan/nodes consistency
-	$(UV) run --no-project tools/plan.py validate
 
 # The extension is compiled and unit-tested here; those tests are the grammar
 # guard: `editors/zed/src/lib.rs` parses both committed `highlights.scm` files
@@ -855,9 +852,9 @@ rs-test-php-image: ## Docker: run the image-built e2e_dev PHP legs (root + unpri
 		echo "rs-test-php-image: $$label run served, crashed and recovered, no leg skipped"; \
 	done
 
-fast-check: guard workflow-syntax rs-fmt rs-lint rs-doc rs-test py-lint plan-validate universal-smoke ## Fast per-slice Rust + Python + plan check
+fast-check: guard workflow-syntax rs-fmt rs-lint rs-doc rs-test py-lint universal-smoke ## Fast per-slice Rust + Python check
 
-check: guard workflow-syntax rs-fmt rs-lint rs-doc rs-test test-critical py-lint docs-unit docs-check rs-no-python rs-no-default e2e-universal zed-check plan-validate ## Full unprivileged epic/release gate
+check: guard workflow-syntax rs-fmt rs-lint rs-doc rs-test test-critical py-lint docs-unit docs-check rs-no-python rs-no-default e2e-universal zed-check ## Full unprivileged epic/release gate
 
 # `make install` stages the §6.1 bundle: one universal `blastit` (the default
 # `python,php,static` features), its `blastit-lsp`, every shim this host built,

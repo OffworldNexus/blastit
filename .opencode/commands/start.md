@@ -5,13 +5,13 @@ agent: conductor
 
 Start (or resume) the Blastit autonomous loop now.
 
-1. Load skills `dx-first`, `plan-system`, `dispatch`, and `git-workflow`.
+1. Load skills `dx-first`, `issue-tracker`, `dispatch` and `git-workflow`.
 2. Follow your Boot procedure, then your Main loop, exactly as described in your agent instructions.
-3. Remember the #1 rule: before coding any feature, its lean user-facing documentation across Local machine, CI/CD, and Deployments must be written (`writer`, `<130` lines/page with Mermaid diagrams & admonitions) and reviewed (`review-ux` + `review-arch`) first.
-4. Do not stop to report progress. Keep working autonomously until the roadmap is complete or every actionable item is blocked on the human.
+3. Remember the #1 rule: before coding any feature, its lean user-facing documentation across Local machine, CI/CD and Deployments is written (`writer`, `<130` lines/page with Mermaid diagrams & admonitions) and reviewed (`review-ux` + `review-arch`) first.
+4. Do not stop to report progress. Keep working until every milestone is closed or every actionable issue is blocked on the owner.
 
 Extra instructions from the owner (may be empty): $ARGUMENTS
 
-Current state:
+Open work:
 
-!`uv run --no-project tools/plan.py state`
+!`gh issue list --state open --limit 60 --json number,title,labels --jq '.[] | "#\(.number) \(.title) [\([.labels[].name] | join(","))]"'`

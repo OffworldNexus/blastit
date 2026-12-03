@@ -1,39 +1,72 @@
 ---
 name: Git workflow
-description: Blastit autonomous git conventions. Covers working on `release/<version>` branches, staging explicit node paths, leaf `make fast-check` vs epic-gate `make check`, commit message format, and Release PRs into `develop`.
+description: Blastit git conventions. One branch, one worktree and one reviewable PR per epic (or standalone task/bug), named after its issue; the owner's checkout stays untouched on develop; only release/<version> PRs change the version; commit format; what agents may never do.
 ---
 
 # Git workflow
 
-- **Working branch (`release/<version>`):** Autonomous development happens on `release/<version>` branches (e.g. `release/0.2.0`) branched from `origin/develop` — **never** forced onto `develop`. If a session begins on `develop` with local commits ahead of `origin/develop`, `conductor` switches onto `release/<version>` (`git switch -c release/<version>`) without rewriting history.
-- **Release PRs (`conductor` only) & human-only merge:**
-  - Pushing directly to `develop`, creating git tags (`git tag`), force-pushing, and merging PRs (`gh pr merge`) are **strictly forbidden** for every agent.
-  - Subagents (`lead`, `implementer`, `writer`, `strategist`, `architect`, `expert`, etc.) never run `git push` or `gh pr` at all.
-  - Whenever a milestone or sub-release gate passes (`RELEASE_READY: <version>`), **only `conductor`** runs full `make check`, pushes `release/<version>` to `origin`, opens/updates a GitHub Pull Request into `develop`, records a `plan/HUMAN.md` merge item, and pauses `autopilot`.
-  - **Merging that PR on GitHub is done by a human**, triggering `CI`, `Docs`, `Live (DigitalOcean)`, and automated PyPI + GitHub Releases (`.github/workflows/publish-pypi.yml`).
-- **Never rewrite history:** Never run `git reset --hard`, `git rebase`, `git commit --amend`, `git checkout --`, or `git clean`.
-- **Who commits:** Only `lead` and `conductor`, once per reviewed & verified slice. Leaf workers (`implementer`, `writer`, `researcher`, `architect`, `expert`) **never** run `git add` or `git commit`.
-- **What to stage:**
-  - Explicit paths matching the completed node's `paths`;
-  - `docs/knowledge/LESSONS.md` or `docs/research/INDEX.md` if updated;
-  - Its plan folder (`plan/nodes/.../<ID>/`), `plan/JOURNAL.md`, `plan/STATE.md` (and `plan/ESCALATIONS.md` / `plan/HUMAN.md` if touched).
-  - Always check `git status --short` first and run `git add -- <explicit paths>` — **never** blind `git add -A`.
-- **Pre-commit gates (`lead`):**
-  - **Per leaf slice:**
-    1. `make fast-check` (plus `make docs-check` when `docs/` or `README.md` changed)
-    2. `uv run --no-project tools/guard.py`
-    3. `uv run --no-project tools/plan.py validate`
-  - **At epic/release gates (`gate <epic>` & Release PRs):**
-    Run full `make check` **once** (covering `rs-doc`, Python critical staging, `rs-no-python` / `rs-no-default`, `e2e-universal`, `zed-check`, and `zensical build --strict`).
-- **Commit message format:**
+```mermaid
+flowchart LR
+  E["epic #103 (status:ready)"] -->|lead| W["git worktree .worktrees/103-split-large-files<br/>branch 103-split-large-files from origin/develop"]
+  W -->|one commit per task| P["draft PR: Closes #103"]
+  P -->|epic gate: make check| R["PR ready for review<br/>#103 status:review"]
+  R -->|owner merges| D[develop]
+  D -->|milestone / sub-release done| V["release/0.2.2 PR: version + dated CHANGELOG"]
+  V -->|owner merges| PUB["publish-pypi.yml: tag, PyPI, GitHub Release, packages"]
+```
+
+## Places
+
+- **The owner's checkout** (`/home/remy/offworld-nexus/blastit`) stays on `develop` and belongs to
+  the owner. Agents never commit, switch branches or leave files there.
+- **One worktree per branch**, at `.worktrees/<branch>` inside the owner's checkout (gitignored).
+  `lead` creates it when an epic starts and removes it after the PR is merged:
+
+  ```bash
+  git fetch origin --prune
+  git worktree add -b 103-split-large-files .worktrees/103-split-large-files origin/develop
+  # ... after the owner merged the PR:
+  git worktree remove .worktrees/103-split-large-files && git branch -D 103-split-large-files
+  ```
+
+## Branches and PRs
+
+- **Branch name:** `<issue number>-<short slug>` of the epic (or of a standalone task/bug), e.g.
+  `103-split-large-files`, `109-php86-sury-pins`. Never `release/...` for feature work.
+- **One PR per epic**, base `develop`, title = the epic's title, body starts with `Closes #<epic>`
+  and lists the task issues it delivers. Open it as a **draft** after the first task's commit is
+  pushed, so the owner can follow along; mark it ready (`gh pr ready`) only after the epic gate.
+  A PR should be reviewable in one sitting: if an epic grows past ~1 500 changed lines of
+  non-generated code, the planner splits it into two epics.
+- **Feature PRs never change** `[workspace.package] version` in `Cargo.toml` and never date a
+  `CHANGELOG.md` heading. They add their user-visible lines under `## Unreleased` at the top of
+  `CHANGELOG.md`.
+- **Release PRs** are the only PRs on `release/<version>` branches (the publish workflow requires
+  that name). They contain only the version bump (`Cargo.toml`, `Cargo.lock`) and the dated
+  `CHANGELOG.md` heading that renames `## Unreleased`. Merging one publishes the release.
+- Agents **never** push to `develop`, force-push, delete remote branches, push tags, run `git tag`,
+  or run `gh pr merge`. The owner merges.
+- **Never rewrite history:** no `git reset --hard`, `git rebase`, `git commit --amend`,
+  `git checkout --`, `git clean`, `git stash`. If `develop` moved, `git merge origin/develop` into
+  the branch.
+
+## Commits
+
+- **Who commits and pushes:** only `lead` (on its epic branch) and `conductor` (release PRs).
+  Workers never run `git add`, `git commit`, `git push` or `gh pr`.
+- **What to stage:** explicit paths from the task's `## Paths` (plus `docs/knowledge/LESSONS.md` or
+  `docs/research/INDEX.md` if updated). Check `git status --short` first; never `git add -A`.
+- **Gates:** per task `make fast-check` (plus `make docs-check` when `docs/` or `README.md`
+  changed) and `uv run --no-project tools/guard.py`; per epic **one** full `make check`.
+- **Message format:**
 
   ```text
-  [MB.40.2] Fix store-less check crash, $? grant check & --learn reload bugs
+  blastit-events: split the json codec from the event model (#104)
 
-  <2-4 lines explaining what changed and how it improves DX / security>
+  <2-4 lines: what changed and why it matters for DX / security>
 
-  Plan-Node: MB.40.2
   Reviewed-by: review-arch, review-ux
   ```
 
-- **Index lock:** If `.git/index.lock` exists because another process is mid-operation, wait 5 seconds and retry (up to 5 times). Never delete `.git/index.lock` while a `git` process is running.
+- **Index lock:** if `.git/index.lock` exists because another process is mid-operation, wait 5
+  seconds and retry (up to 5 times). Never delete it while a `git` process runs.

@@ -1,21 +1,21 @@
 ---
-description: Show Blastit plan status (state, tree, stuck items, open human requests) without changing anything
+description: Show Blastit project status (milestones, epics in flight, PRs, blocked work, owner inbox) without changing anything
 agent: conductor
 ---
 
 Summarize the project status for the owner in <= 20 lines using only the output below:
 
-- where we are (current milestone and active DX/design/code phase);
+- where we are (current milestone, epics in flight and their PRs);
 - what is actionable next;
-- what is blocked or stuck and why;
-- what the owner should do (if anything, e.g. answer HUMAN.md or review/merge an open Release PR into `develop`).
+- what is blocked and why;
+- what the owner should do (answer a `kind:human` issue, review or merge a PR).
 
-Do NOT start the loop, spawn subagents, or modify any file. End your turn right after the summary.
+Do NOT start the loop, spawn subagents, or modify anything. End your turn right after the summary.
 
-!`uv run --no-project tools/plan.py state`
+!`gh api repos/OffworldNexus/blastit/milestones --jq '.[] | "\(.title): \(.open_issues) open, \(.closed_issues) closed"'`
 
-!`uv run --no-project tools/plan.py tree --depth 2`
+!`gh issue list --state open --limit 60 --json number,title,labels --jq '.[] | "#\(.number) \(.title) [\([.labels[].name] | join(","))]"'`
 
-!`uv run --no-project tools/plan.py stuck`
+!`gh pr list --state open --json number,title,headRefName,isDraft,reviewDecision --jq '.[] | "PR #\(.number) \(.headRefName) draft=\(.isDraft) review=\(.reviewDecision) \(.title)"'`
 
-!`uv run --no-project tools/plan.py human open`
+!`git worktree list`
