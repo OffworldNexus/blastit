@@ -37,3 +37,6 @@ __pycache__/
 # Coverage runtime profiles (`BLASTIT_COVERAGE=1` / `-C instrument-coverage`)
 *.profraw
 *.profdata
+
+# Local agent state (autopilot flag and log), never committed.
+/.opencode/state/

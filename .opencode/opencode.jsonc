@@ -44,7 +44,7 @@
     // Autonomy: subagents never ask the human directly; only the conductor may (overridden in conductor.md).
     { "action": "question", "resource": "*", "effect": "deny" },
 
-    // Git safety: agents work on `release/<version>` branches (never pushing to `develop`).
+    // Git safety: agents work on `<issue>-<slug>` branches in .worktrees/ and never push to `develop`.
     // Subagents cannot push, tag, or manage PRs at all; `conductor.md` overrides ONLY
     // `git push [-u|--set-upstream] origin release/*` and `gh pr create/view/list/checks/status/edit`.
     // Merging the release PR into `develop` (`gh pr merge *`) is strictly reserved for a human,

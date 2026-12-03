@@ -8,7 +8,7 @@ description: How Blastit researchers investigate protocols, modern framework idi
 ## Procedure
 
 1. **Check existing repo knowledge first:** `docs/research/INDEX.md`, `docs/knowledge/LESSONS.md`, and `ARCHITECTURE.md`. Never duplicate completed research.
-2. **Parallelize broad questions:** If a research node has >= 3 independent sub-topics (e.g., MySQL/Redis wire framing vs Node/Spring Boot 12-factor idioms vs `node2shell`/polyglot CVEs), spawn parallel background `researcher` subagents, each writing `docs/research/<date>-<slug>-<part>.md`, then synthesize the master note.
+2. **Parallelize broad questions:** If a research issue has >= 3 independent sub-topics (e.g., MySQL/Redis wire framing vs Node/Spring Boot 12-factor idioms vs `node2shell`/polyglot CVEs), spawn parallel background `researcher` subagents, each writing `docs/research/<date>-<slug>-<part>.md`, then synthesize the master note.
 3. **Primary sources & local verification:**
    - Wire & ABI specs (PostgreSQL, MySQL client/server protocol, MongoDB `OP_MSG`, Redis RESP2/RESP3, embedded SAPI / N-API ABIs, RFC 9110/9112 HTTP/1.1).
    - Official framework docs & source code (Django, Flask/SQLAlchemy, Symfony, Laravel, Vite, SvelteKit/Remix/Hono, Tomcat/Spring Boot).

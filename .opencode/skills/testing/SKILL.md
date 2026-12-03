@@ -25,7 +25,7 @@ Tests exist to prove two things: **(1) the developer experience works exactly as
 ## 2. Protected critical tests
 
 - Adding new files under `crates/*/tests/critical_*.rs` or `python/tests/critical/` is **always allowed**.
-- Modifying, deleting or weakening an existing critical test is **forbidden** unless the plan node's `paths` explicitly cover that file **and** `# Goal` explains why. The protection is the review rule and the file convention, not a diff scanner: invariants are enforced by Rust/Python types, crate boundaries and real E2E tests.
+- Modifying, deleting or weakening an existing critical test is **forbidden** unless the issue's `## Paths` explicitly cover that file **and** its `## Goal` explains why. The protection is the review rule and the file convention, not a diff scanner: invariants are enforced by Rust/Python types, crate boundaries and real E2E tests.
 - Never add `#[ignore]`, `pytest.mark.skip`, `xfail`, `unittest.skip`, or weaken an assertion (`make critical-skip-check` enforces zero skips).
 
 ## 3. Lab-First Rules & Anti-Fluff / Anti-Guard-Bloat (`review-arch` enforces)
