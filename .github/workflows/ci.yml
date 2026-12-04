@@ -129,11 +129,14 @@ jobs:
           sudo --non-interactive apt-get update
           sudo --non-interactive apt-get install -y php8.3-dev libphp8.3-embed
           make php-sapi
-      # The fixtures delete themselves on `Drop`, which runs on a panic too, so a red
-      # run keeps no scratch: the log is the evidence (the failing assertion and the
-      # stderr cargo printed for it). Do not set `TMPDIR` here: the dev-root tests
-      # look for the root in the test's own temp dir, while the child they spawn
-      # runs with `env_clear` (temp dir `/tmp`), so the two must not diverge.
+      # The fixtures keep their scratch when a case panics and remove it when the case
+      # passes (`tests/common/scratch.rs`). A red run's evidence is the log plus the tree
+      # the failing case left under `/dev/shm/e2e-<pid>` (or `/tmp/blastit-e2e-<pid>`).
+      # The `test` job's upload below collects those trees; the `root-only` job uploads
+      # its own (the uid-0 fixtures under /opt, /usr/local and /srv). In every kept tree,
+      # sockets and files over 16 MiB are removed first. Do not set `TMPDIR` here:
+      # the dev-root tests look for the root in the test's own temp dir, while the child
+      # they spawn runs with `env_clear` (temp dir `/tmp`), so the two must not diverge.
       - name: Run the workspace tests (log kept for flake evidence)
         run: |
           set -o pipefail
@@ -143,8 +146,14 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v6
         with:
+          # The archive keeps absolute paths: the trees land as `dev/shm/...` and
+          # `tmp/...`. The `[0-9]*` pins each root to its pid, so `ports.rs`'s
+          # `/tmp/blastit-e2e-ports-<uid>` (not evidence) is never collected.
           name: test-evidence
-          path: ${{ runner.temp }}/test.log
+          path: |
+            ${{ runner.temp }}/test.log
+            /dev/shm/e2e-[0-9]*
+            /tmp/blastit-e2e-[0-9]*
           if-no-files-found: ignore
           retention-days: 14
 
@@ -355,9 +364,22 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: root-only-logs
+          # The kept trees of a red uid-0 leg: the per-run shm/tmp roots (the `test`
+          # job's `test-evidence` has the same globs) and the deployment fixtures a
+          # root boot keeps beside the binary it staged, under the first of /opt,
+          # /usr/local, /srv that the host's provenance probe accepts. The archive keeps
+          # absolute paths, so these land as `opt/...`, `usr/local/...`, `srv/...`.
           path: |
             ${{ runner.temp }}/root-only.log
             ${{ runner.temp }}/e2e-root.log
+            /dev/shm/e2e-[0-9]*
+            /tmp/blastit-e2e-[0-9]*
+            /opt/blastit-deploy-[0-9]*
+            /opt/blastit-bin-[0-9]*
+            /usr/local/blastit-deploy-[0-9]*
+            /usr/local/blastit-bin-[0-9]*
+            /srv/blastit-deploy-[0-9]*
+            /srv/blastit-bin-[0-9]*
           if-no-files-found: ignore
           retention-days: 14
 
