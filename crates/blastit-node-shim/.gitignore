@@ -1,0 +1,2 @@
+# The spike crate builds outside the root workspace: its own target directory.
+/target/

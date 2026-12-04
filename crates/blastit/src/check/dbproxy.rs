@@ -25,7 +25,9 @@ use blastit_manifest::Manifest;
 use crate::host::Host;
 use crate::logs::{Emitter, Pipe};
 
-use super::session::{clear_cloexec, socket_name, stdio_stderr};
+use crate::sockpath::socket_name;
+
+use super::session::{clear_cloexec, stdio_stderr};
 
 /// How long dbproxy may take to report that its listeners are ready.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);

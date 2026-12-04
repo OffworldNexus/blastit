@@ -104,7 +104,7 @@ CRITICAL_STAGE ?= $(CURDIR)/target/python-critical
 CRITICAL_SKIP_PATTERN := \#\[[[:space:]]*ignore|\bneeds_root[[:space:]]*\(|pytest\.mark\.skip|pytest\.skip[[:space:]]*\(|importorskip[[:space:]]*\(|unittest\.skip
 
 .PHONY: help fast-check check clean guard workflow-syntax critical-skip-check \
-        rs-format rs-fmt rs-lint rs-doc rs-test rs-test-critical rs-no-python rs-no-default coverage \
+        rs-format rs-fmt rs-lint rs-doc rs-test rs-test-critical rs-no-python rs-no-default rs-feature-sets coverage \
         universal-smoke py-format py-lint test-critical docs-check docs-blocks-check docs-unit e2e e2e-prod e2e-root e2e-packaging \
         e2e-universal \
         docs-serve docs-serve-stage docs-serve-check install uninstall php-sapi php-sapi-e2e py-sapi \
@@ -258,6 +258,19 @@ rs-no-default: ## Build feature-less binary and prove static mount refusal when 
 		echo "no-default build: 0 $$crate dependencies"; \
 	done
 	$(CARGO) test -p blastit-scheduler --locked --no-default-features --test static_feature_off
+
+# The feature sets an archive can ship. A `cfg` that orphans an item shows up only
+# in the leaner sets, so each one must build and lint clean on its own. Clippy
+# builds every target and runs no test (six sequential builds, minutes not tens of
+# minutes); a single set is
+# `make rs-feature-sets FEATURE_SETS=php` (for example, one CI job per set).
+FEATURE_SETS ?= php python static python,php python,static php,static
+
+rs-feature-sets: ## Clippy blastit per shipped feature set (FEATURE_SETS="php python,static" picks some; default all six)
+	@set -e; for f in $(FEATURE_SETS); do \
+		echo "clippy blastit --no-default-features --features $$f"; \
+		$(STANDALONE_ENV) $(CARGO) clippy -p blastit --locked --no-default-features --features $$f --all-targets -- -D warnings; \
+	done
 
 # The facts `MB.42.2.4` adds to the per-slice gate that `rs-test` and
 # `rs-no-python` do **not** already carry: the debug `blastit` is still the
@@ -900,7 +913,7 @@ rs-test-php-image: ## Docker: run the image-built e2e_dev PHP legs (root + unpri
 
 fast-check: guard workflow-syntax rs-fmt rs-lint rs-doc rs-test py-lint universal-smoke ## Fast per-slice Rust + Python check
 
-check: guard workflow-syntax rs-fmt rs-lint rs-doc rs-test test-critical py-lint docs-unit docs-check rs-no-python rs-no-default e2e-universal zed-check ## Full unprivileged epic/release gate
+check: guard workflow-syntax rs-fmt rs-lint rs-doc rs-test test-critical py-lint docs-unit docs-check rs-no-python rs-no-default rs-feature-sets e2e-universal zed-check ## Full unprivileged epic/release gate
 
 # `make install` stages the §6.1 bundle: one universal `blastit` (the default
 # `python,php,static` features), its `blastit-lsp`, every shim this host built,

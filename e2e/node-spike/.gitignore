@@ -1,0 +1,11 @@
+# SPIKE (ADR-0018 S0): run outputs, installed dependencies and built fixtures.
+/out/
+/fixtures/*/node_modules/
+/fixtures/*/build/
+/fixtures/*/.svelte-kit/
+# Written by run.py on every run: a per-run marker the dev scenario must not serve.
+/fixtures/sveltekit/.env
+# The official React Router scaffold, created by run.py with `create-react-router`.
+/fixtures/react-router/
+/fixtures/.scaffold-log/
+/client/node_modules/

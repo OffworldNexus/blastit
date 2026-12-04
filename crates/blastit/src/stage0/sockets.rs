@@ -76,7 +76,7 @@ pub(super) fn bind_view_sockets(
                     ),
                 );
             };
-            let path = dir.join(format!(".s.PGSQL.{port}"));
+            let path = dir.join(crate::sockpath::socket_name(port));
             let listener = match bind_unix_listener(&path, uid, 0o600) {
                 Ok(listener) => listener,
                 Err(err) => fail(emitter, &format!("{}: {err}", path.display())),

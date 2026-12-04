@@ -1,0 +1,9 @@
+{
+  "name": "blastit-node-spike-propagation",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "dependencies": {
+    "pg": "^8"
+  }
+}

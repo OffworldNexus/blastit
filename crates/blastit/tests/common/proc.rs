@@ -1,9 +1,11 @@
 //! The `/proc` probes the shutdown leg reads: command line, `--dev-root`,
 //! descendants and start times, kept out of the suite body.
 
+#[cfg(feature = "static")]
 use std::path::PathBuf;
 
 /// The command line of `pid`, or a panic naming the process.
+#[cfg(feature = "static")]
 pub fn cmdline(pid: u32) -> String {
     let bytes = std::fs::read(format!("/proc/{pid}/cmdline"))
         .unwrap_or_else(|err| panic!("reading the cmdline of {pid}: {err}"));
@@ -15,6 +17,7 @@ pub fn cmdline(pid: u32) -> String {
 }
 
 /// The `--dev-root` stage 1 was given.
+#[cfg(feature = "static")]
 pub fn dev_root(pid: u32) -> PathBuf {
     let cmdline = cmdline(pid);
     let root = cmdline
@@ -25,6 +28,7 @@ pub fn dev_root(pid: u32) -> PathBuf {
 }
 
 /// Every process `pid` forked, recursively, with its `starttime`.
+#[cfg(feature = "static")]
 pub fn descendants(pid: u32) -> Vec<(i32, u64)> {
     let mut found = Vec::new();
     let mut frontier = vec![pid as i32];
@@ -40,6 +44,7 @@ pub fn descendants(pid: u32) -> Vec<(i32, u64)> {
 }
 
 /// The pids of `pid`'s children, from the kernel's own list.
+#[cfg(feature = "static")]
 pub fn children_of(pid: i32) -> Vec<i32> {
     let mut children = Vec::new();
     let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
@@ -58,6 +63,7 @@ pub fn children_of(pid: i32) -> Vec<i32> {
 
 /// `/proc/<pid>/stat` after its parenthesised `comm` (fields 3..), or `None`
 /// when the entry is gone.
+#[cfg(any(feature = "php", feature = "static"))]
 fn stat_fields(pid: i32) -> Option<String> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // `comm` is parenthesised and may contain spaces, so fields resume after the
@@ -72,6 +78,7 @@ fn stat_fields(pid: i32) -> Option<String> {
 /// binary, not an init — may never collect. A descendant that survived is a
 /// *live* process, so field 3 is read before field 22; the start time of a live
 /// process is still field 22, unchanged.
+#[cfg(feature = "static")]
 pub fn starttime(pid: i32) -> Option<u64> {
     let rest = stat_fields(pid)?;
     let mut fields = rest.split_whitespace();
@@ -82,6 +89,7 @@ pub fn starttime(pid: i32) -> Option<u64> {
 }
 
 /// Whether `pid` is a live process: a `/proc` entry in any state but `Z`.
+#[cfg(feature = "php")]
 pub fn in_proc(pid: u32) -> bool {
     i32::try_from(pid)
         .ok()
