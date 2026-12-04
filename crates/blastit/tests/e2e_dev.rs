@@ -52,6 +52,11 @@ mod project;
 #[path = "common/proc.rs"]
 mod proc;
 
+/// Writing the fixture interpreters this suite's refusals read.
+#[path = "common/exec.rs"]
+#[allow(dead_code)]
+mod exec;
+
 /// The two-view live-reload project and its app.
 #[cfg(feature = "python")]
 #[path = "common/reload.rs"]
@@ -1248,11 +1253,8 @@ fn python_for(minor: &str) -> PathBuf {
 /// executes the interpreter it refuses.
 #[cfg(feature = "python")]
 fn executable(project: &Project, relative: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
-    let path = project.write(relative, b"");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-        .expect("an executable fixture");
+    let path = project.path(relative);
+    exec::write_executable(&path, b"");
     path
 }
 
