@@ -7,7 +7,7 @@
 //! any path out.
 //!
 //! The postgres sockets are `AF_UNIX` paths, which the kernel limits to
-//! [`SUN_PATH_MAX`] bytes. When `<root>/pg` would be too deep for the longest
+//! [`sockpath::SUN_PATH_MAX`] bytes. When `<root>/pg` would be too deep for the longest
 //! socket name, only the socket directory moves: it is made under `/tmp` as a
 //! short private `0700` directory and removed with the root. The root itself,
 //! and everything else in it, stays under `$TMPDIR`.
@@ -18,20 +18,9 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use crate::sockpath::{self, SHORT_BASE};
+
 use super::error::ObsError;
-
-/// The longest `AF_UNIX` path the kernel accepts, its trailing NUL excluded
-/// (`sun_path` is 108 bytes).
-const SUN_PATH_MAX: usize = 107;
-
-/// Where the socket directory goes when `<root>/pg` is too deep for a socket.
-const SHORT_BASE: &str = "/tmp";
-
-/// The socket file name for `port`, the one name libpq looks for. Every postgres
-/// socket `check` binds is named here, so the longest one can be measured once.
-pub(super) fn socket_name(port: u16) -> String {
-    format!(".s.PGSQL.{port}")
-}
 
 /// This run's private `0700` runtime root, removed when it is dropped, and the
 /// short socket directory beside it when `$TMPDIR` was too deep for one.
@@ -86,7 +75,7 @@ impl CheckRoot {
     pub fn postgres_dir(&mut self) -> Result<PathBuf, String> {
         let uid = rustix::process::geteuid().as_raw();
         let dir = self.path.join("pg");
-        if socket_fits(&dir) {
+        if sockpath::fits(&dir) {
             rustix::fs::mkdir(&dir, rustix::fs::Mode::from_bits_truncate(0o700))
                 .map_err(|error| format!("{}: {error}", dir.display()))?;
             verify_private(&dir, uid)?;
@@ -106,12 +95,6 @@ impl Drop for CheckRoot {
             remove_owned_dir(socket_dir);
         }
     }
-}
-
-/// Whether a socket named for the highest port fits below `dir` in an `AF_UNIX`
-/// path.
-fn socket_fits(dir: &Path) -> bool {
-    dir.join(socket_name(u16::MAX)).as_os_str().len() <= SUN_PATH_MAX
 }
 
 /// Makes a fresh directory `/tmp/blastit-pg-<uid>-<pid>-<nanos>-<attempt>`,

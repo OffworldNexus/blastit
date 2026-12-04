@@ -5,6 +5,8 @@ use std::io::{self, Read};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use crate::sockpath;
+
 use super::exposure::euid;
 
 /// The random source the runtime root's name is drawn from in production
@@ -19,10 +21,14 @@ const NONCE_BYTES: usize = 8;
 
 /// The ephemeral `0700` runtime root of one `blastit dev` run (`R20`).
 ///
-/// It is `$XDG_RUNTIME_DIR/blastit-dev-<pid>-<nonce>` when that directory is a
-/// real directory owned by the caller, and `/tmp/blastit-dev-<uid>-<pid>-<nonce>`
-/// otherwise. The leaf is created with [`rustix::fs::mkdir`] and then reopened
-/// with `O_NOFOLLOW | O_DIRECTORY`: a symlink planted at the name, or a
+/// It is `$XDG_RUNTIME_DIR/blastit-dev-<uid>-<pid>-<nonce>` when that directory is
+/// a real directory owned by the caller, and `<temp_dir>/blastit-dev-<uid>-<pid>-<nonce>`
+/// otherwise. Either base is replaced by `/tmp` with the same leaf name
+/// (`sockpath::SHORT_BASE`) when a postgres socket below it would exceed the
+/// `AF_UNIX` path limit. A `/tmp` leaf is as safe as any other: its name carries
+/// the nonce, and `mkdir` fails `EEXIST` on anything already at the name, a
+/// symlink included. The leaf is created with [`rustix::fs::mkdir`] and then
+/// reopened with `O_NOFOLLOW | O_DIRECTORY`: a symlink planted at the name, or a
 /// directory another uid owns, is a failed boot rather than a root something
 /// else can write.
 #[derive(Debug)]
@@ -35,21 +41,38 @@ impl DevRoot {
     /// passes [`RANDOM_SOURCE`] unless `--random-source` names another node; the
     /// nonce is read from it before anything is created.
     ///
+    /// `view_slots` is how many view directories the run will make; it decides
+    /// whether the longest postgres socket below the root fits an `AF_UNIX` path.
+    ///
     /// # Errors
     ///
     /// [`std::io::Error`] when the nonce cannot be read from `random_source`,
     /// the base cannot be used, or the leaf is not a `0700` directory owned by
     /// the caller.
-    pub fn create(random_source: &Path) -> io::Result<Self> {
+    pub fn create(random_source: &Path, view_slots: usize) -> io::Result<Self> {
         let uid = euid();
         let nonce = nonce(random_source)?;
         let name = format!("blastit-dev-{uid}-{}-{nonce}", std::process::id());
-        let base = runtime_base(uid);
-        let path = base.join(&name);
-        // `mkdir` is masked by the umask; the mode is set again on the open
-        // descriptor below, which is the only check that matters.
+        let path = runtime_base(uid).join(&name);
+        // A view reaches its dbproxy socket through its working directory
+        // (`<root>/views/<index>`), so the whole root moves when that socket
+        // would not fit an `AF_UNIX` path: the same fallback `check` makes for
+        // its socket directory, under the same `/tmp` base.
+        let path = if sockpath::fits(&widest_socket_dir(&path, view_slots)) {
+            path
+        } else {
+            Path::new(sockpath::SHORT_BASE).join(&name)
+        };
+        // `mkdir` applies the umask, which can only narrow the mode. Nothing
+        // chmods the leaf: `verify_private_dir` requires exactly `0700` on the
+        // open descriptor, and that check is the one that matters.
         rustix::fs::mkdir(&path, rustix::fs::Mode::from_bits_truncate(0o700))?;
-        verify_private_dir(&path, uid)?;
+        if let Err(err) = verify_private_dir(&path, uid) {
+            // `remove_dir`, not `remove_dir_all`: a leaf that is not empty is
+            // left alone. Best effort, so the refusal is the error reported.
+            let _ = std::fs::remove_dir(&path);
+            return Err(err);
+        }
         Ok(Self { path })
     }
 
@@ -161,6 +184,13 @@ fn runtime_base(uid: u32) -> PathBuf {
         return dir;
     }
     std::env::temp_dir()
+}
+
+/// The directory of the last view below `root`, which holds the longest socket
+/// path.
+fn widest_socket_dir(root: &Path, view_slots: usize) -> PathBuf {
+    root.join("views")
+        .join(view_slots.saturating_sub(1).to_string())
 }
 
 /// Opens `path` with `O_NOFOLLOW | O_DIRECTORY` and checks it is a `0700`

@@ -56,7 +56,7 @@ pub(super) fn dev_view_sockets(
                     proxy_name.as_str()
                 ));
             };
-            let path = root.view_dir(0).join(format!(".s.PGSQL.{port}"));
+            let path = root.view_dir(0).join(crate::sockpath::socket_name(port));
             let listener = bind_unix_listener(&path, uid, 0o600)
                 .map_err(|err| format!("{}: {err}", path.display()))?;
             listeners.push((
@@ -95,7 +95,7 @@ pub(super) fn dev_view_sockets(
                     proxy_name.as_str()
                 ));
             };
-            let path = root.view_dir(slot).join(format!(".s.PGSQL.{port}"));
+            let path = root.view_dir(slot).join(crate::sockpath::socket_name(port));
             // `SO_PASSCRED` and `0600`, owned by the one uid that may connect:
             // in `dev` that is the caller, the only identity a view has.
             let listener = bind_unix_listener(&path, uid, 0o600)

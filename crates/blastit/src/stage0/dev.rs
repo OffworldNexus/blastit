@@ -223,14 +223,14 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
         .ok()
         .map(|dir| dir.into_os_string().into_vec());
 
-    let root = match DevRoot::create(&options.random_source) {
-        Ok(root) => root,
-        Err(err) => dev_fail(&format!("runtime root: {err}")),
-    };
     // Under `--learn`, slot `0` (`views/0`) is the dedicated unrouted-request
     // fallback view (`LEARN_FALLBACK_ROUTE`), and declared routes sit at
     // `1..=N` so no declared route ever shares a socket with the fallback view.
     let view_slots = manifest.routes().len() + usize::from(options.learn);
+    let root = match DevRoot::create(&options.random_source, view_slots) {
+        Ok(root) => root,
+        Err(err) => dev_fail(&format!("runtime root: {err}")),
+    };
     if let Err(err) = root.create_view_dirs(view_slots) {
         fail_dev_root(&root, &format!("runtime root: {err}"));
     }
