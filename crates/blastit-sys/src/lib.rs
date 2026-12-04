@@ -81,7 +81,7 @@
 //! close_fds_except(&[keep])       // fd hygiene: every other fd is gone
 //! set_rlimits(Rlimits { .. })     // NPROC, NOFILE, CORE=0
 //! set_umask(0o077)
-//! chdir(&scratch)                 // a view: /run/blastit/views/<uid>
+//! fchdir(scratch)                 // a view: /run/blastit/views/<uid>, O_NOFOLLOW
 //! drop_privileges(uid)            // caps off, setgroups, setresgid, setresuid (+ checks)
 //! harden_child(Signal::KILL)      // ORDER: setresgid/setresuid clear PDEATHSIG
 //! set_dumpable(false)

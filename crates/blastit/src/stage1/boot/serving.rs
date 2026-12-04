@@ -82,6 +82,9 @@ pub(in crate::stage1) struct Serving {
     /// The instant the cycle that started this image began, for the one-shot
     /// post-boot `Policy::reconcile` (§4.6 step 7).
     pub(in crate::stage1) reload_since: Option<std::time::SystemTime>,
+    /// The debug-only reload fault seam stage 0 carried across the `execve`
+    /// (`BLASTIT_TEST_RELOAD_FAULT`, compiled out of release builds).
+    pub(in crate::stage1) reload_fault: Option<String>,
     /// The `(route, proxy)` pairs this image's manifest declares, which are the
     /// pairs dbproxy's listeners were bound for (§4.8).
     pub(in crate::stage1) boot_pairs: std::collections::BTreeSet<(String, String)>,

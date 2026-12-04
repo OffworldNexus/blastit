@@ -135,7 +135,7 @@ if [ ! -x "$binary" ]; then
     echo "  travel at blastit/_bin/blastit with mode 0755" >&2
     exit 1
 fi
-for seam in BLASTIT_TEST_SWAP_POINT; do
+for seam in BLASTIT_TEST_SWAP_POINT BLASTIT_TEST_RELOAD_FAULT; do
     if grep -a -q -F -- "$seam" "$binary"; then
         echo "error: $binary carries the test-only boot seam $seam: a wheel that ships" >&2
         echo "  a boot an environment variable can hold open before it binds is a" >&2

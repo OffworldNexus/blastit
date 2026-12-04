@@ -92,7 +92,7 @@ impl<'a> Supervisor<'a> {
 /// retry and no second watcher (§4.7). Production, `check` and a dev boot with
 /// reload off never call it.
 #[must_use]
-pub fn boot_reload(cfg: &Config, emitter: &Emitter) -> Option<Reload> {
+pub fn boot_reload(cfg: &Config, emitter: &Emitter, fault: Option<&str>) -> Option<Reload> {
     use std::os::unix::ffi::OsStringExt;
 
     // The union is absolute-only (§4.4): the app root comes from the `dev` boot
@@ -106,6 +106,22 @@ pub fn boot_reload(cfg: &Config, emitter: &Emitter) -> Option<Reload> {
     let filesystem = blastit_sys::fanotify::filesystem_type(&root)
         .unwrap_or("unknown")
         .to_string();
+    // The debug-only fault seam: `BLASTIT_TEST_RELOAD_FAULT=open`
+    // makes the boot take the ladder's `EPERM` row, so a critical test can
+    // witness "one `dev.reload.unavailable`, then serve" against real
+    // processes. Stage 0 read the variable before the environment was stripped
+    // and carried it in the configuration document; a release build has
+    // neither the name nor the member.
+    if fault == Some(FAULT_OPEN) {
+        reload_unavailable(
+            emitter,
+            &dev_reload::Unavailable {
+                errno: libc::EPERM,
+                filesystem,
+            },
+        );
+        return None;
+    }
     let (watcher, poll) = match dev_reload::open() {
         Ok(pair) => pair,
         Err(err) => {
@@ -158,6 +174,14 @@ pub fn open_preload_report(
     write.set_nonblocking(true)?;
     Ok(write)
 }
+
+/// The one fault the debug-only reload seam injects (§4.6 step 5, `T31`).
+#[cfg(debug_assertions)]
+pub const FAULT_OPEN: &str = "open";
+
+/// The fault seam in a release build can never match: it has no name.
+#[cfg(not(debug_assertions))]
+pub const FAULT_OPEN: &str = "\u{0}release-has-no-seam";
 
 /// The live-reload boot line, as an event (§4.7 `reload`).
 ///
