@@ -1,9 +1,16 @@
 //! This run's private runtime root, and the descriptor helpers it shares.
 //!
 //! Everything `check` writes lives under one `0700` directory under `$TMPDIR`:
-//! the observation file the gate appends to, the `pg` socket directory
-//! `swapped_env` renders, and the one-shot Django handshake. It is removed when
-//! [`CheckRoot`] is dropped, so a run leaves nothing behind on any path out.
+//! the observation file the gate appends to, the one-shot Django handshake
+//! (real proxy inputs), and the `pg` socket directory `swapped_env` renders. It
+//! is removed when [`CheckRoot`] is dropped, so a run leaves nothing behind on
+//! any path out.
+//!
+//! The postgres sockets are `AF_UNIX` paths, which the kernel limits to
+//! [`SUN_PATH_MAX`] bytes. When `<root>/pg` would be too deep for the longest
+//! socket name, only the socket directory moves: it is made under `/tmp` as a
+//! short private `0700` directory and removed with the root. The root itself,
+//! and everything else in it, stays under `$TMPDIR`.
 
 use std::os::fd::{OwnedFd, RawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -13,9 +20,24 @@ use std::process::Stdio;
 
 use super::error::ObsError;
 
-/// This run's private `0700` runtime root, removed when it is dropped.
+/// The longest `AF_UNIX` path the kernel accepts, its trailing NUL excluded
+/// (`sun_path` is 108 bytes).
+const SUN_PATH_MAX: usize = 107;
+
+/// Where the socket directory goes when `<root>/pg` is too deep for a socket.
+const SHORT_BASE: &str = "/tmp";
+
+/// The socket file name for `port`, the one name libpq looks for. Every postgres
+/// socket `check` binds is named here, so the longest one can be measured once.
+pub(super) fn socket_name(port: u16) -> String {
+    format!(".s.PGSQL.{port}")
+}
+
+/// This run's private `0700` runtime root, removed when it is dropped, and the
+/// short socket directory beside it when `$TMPDIR` was too deep for one.
 pub struct CheckRoot {
     path: PathBuf,
+    socket_dir: Option<PathBuf>,
 }
 
 impl CheckRoot {
@@ -38,7 +60,10 @@ impl CheckRoot {
             match rustix::fs::mkdir(&path, rustix::fs::Mode::from_bits_truncate(0o700)) {
                 Ok(()) => {
                     verify_private(&path, uid)?;
-                    return Ok(Self { path });
+                    return Ok(Self {
+                        path,
+                        socket_dir: None,
+                    });
                 }
                 Err(error) => last = Some(error),
             }
@@ -55,26 +80,75 @@ impl CheckRoot {
     }
 
     /// Creates and returns `<root>/pg`, the socket directory `swapped_env`
-    /// renders.
-    pub fn postgres_dir(&self) -> Result<PathBuf, String> {
+    /// renders. When a socket below it would be too long for `AF_UNIX`, a short
+    /// private directory under `/tmp` is returned instead, and the root removes
+    /// it on drop.
+    pub fn postgres_dir(&mut self) -> Result<PathBuf, String> {
+        let uid = rustix::process::geteuid().as_raw();
         let dir = self.path.join("pg");
-        rustix::fs::mkdir(&dir, rustix::fs::Mode::from_bits_truncate(0o700))
-            .map_err(|error| format!("{}: {error}", dir.display()))?;
-        verify_private(&dir, rustix::process::geteuid().as_raw())?;
-        Ok(dir)
+        if socket_fits(&dir) {
+            rustix::fs::mkdir(&dir, rustix::fs::Mode::from_bits_truncate(0o700))
+                .map_err(|error| format!("{}: {error}", dir.display()))?;
+            verify_private(&dir, uid)?;
+            return Ok(dir);
+        }
+        let short = make_socket_dir(uid)?;
+        self.socket_dir = Some(short.clone());
+        verify_private(&short, uid)?;
+        Ok(short)
     }
 }
 
 impl Drop for CheckRoot {
     fn drop(&mut self) {
-        let Ok(metadata) = std::fs::symlink_metadata(&self.path) else {
-            return;
-        };
-        if !metadata.file_type().is_dir() || metadata.uid() != rustix::process::geteuid().as_raw() {
-            return;
+        remove_owned_dir(&self.path);
+        if let Some(socket_dir) = &self.socket_dir {
+            remove_owned_dir(socket_dir);
         }
-        let _ = std::fs::remove_dir_all(&self.path);
     }
+}
+
+/// Whether a socket named for the highest port fits below `dir` in an `AF_UNIX`
+/// path.
+fn socket_fits(dir: &Path) -> bool {
+    dir.join(socket_name(u16::MAX)).as_os_str().len() <= SUN_PATH_MAX
+}
+
+/// Makes a fresh directory `/tmp/blastit-pg-<uid>-<pid>-<nanos>-<attempt>`,
+/// `0700`, and returns its path. The caller verifies it and owns its removal.
+fn make_socket_dir(uid: u32) -> Result<PathBuf, String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.subsec_nanos())
+        .unwrap_or(0);
+    let base = Path::new(SHORT_BASE);
+    let mut last = None;
+    for attempt in 0..16u32 {
+        let path = base.join(format!(
+            "blastit-pg-{uid}-{}-{nanos}-{attempt}",
+            std::process::id()
+        ));
+        match rustix::fs::mkdir(&path, rustix::fs::Mode::from_bits_truncate(0o700)) {
+            Ok(()) => return Ok(path),
+            Err(error) => last = Some(error),
+        }
+    }
+    Err(format!(
+        "{SHORT_BASE}: could not create a private socket directory: {}",
+        last.map(|error| error.to_string()).unwrap_or_default()
+    ))
+}
+
+/// Removes `path` when it is still a directory owned by this uid, so a path
+/// swapped for a symlink or for someone else's directory is never followed.
+fn remove_owned_dir(path: &Path) {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return;
+    };
+    if !metadata.file_type().is_dir() || metadata.uid() != rustix::process::geteuid().as_raw() {
+        return;
+    }
+    let _ = std::fs::remove_dir_all(path);
 }
 
 /// Checks that `path` is a `0700` directory owned by `uid`.

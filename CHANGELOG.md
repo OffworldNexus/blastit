@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- `blastit check` no longer stops with `path must be shorter than SUN_LEN` when `TMPDIR` is deep: only its postgres socket directory moves to a short private `0700` directory under `/tmp`, removed on exit; everything else stays under `TMPDIR`.
 - The safe handoff to a project's own `blastit` waits out a shim that is briefly busy (`Text file busy`, up to about 250 ms) instead of warning and running the global binary. A shim still busy after that keeps today's warning and fallback.
 - Fair queuing charges each flow the CPU its view spent, not wall time. A view streams that CPU as `COST` frames (`0x0D`) before each send, the scheduler debits it on arrival, and a request that waits on I/O costs its flow nothing (ADR-0018).
 - A contained bailout now pays only the CPU its `COST` frames streamed, not its wall time.
