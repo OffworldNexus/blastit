@@ -1,0 +1,108 @@
+name: Rerun unstarted
+
+run-name: "Rerun unstarted: ${{ github.event.workflow_run.name }} #${{ github.event.workflow_run.run_number }} (attempt ${{ github.event.workflow_run.run_attempt }})"
+
+# Bug #195: a hosted runner is sometimes never acquired. The job is `cancelled`
+# with no runner id, no runner name and no steps after 15-19 minutes, inside a
+# run concluded `failure` (run 47375067320, attempt 1: its other 13 jobs passed).
+# The pipeline goes red for infrastructure that never ran the code. GitHub offers no
+# job-level retry for runner acquisition, so this workflow asks for the only
+# retry it has, once per attempt, and only for that shape:
+#
+# - `scripts/rerun_unstarted.py` reads the attempt's jobs and says `rerun=true`
+#   only when a job never started and no other job blocks a rerun. `gh run rerun
+#   --failed` reruns every failed job and every cancelled one, so one job that ran
+#   steps and failed (a real failure) keeps the whole run red.
+# - The loop guard is the attempt cap. A rerun completes as a new attempt, which
+#   fires `workflow_run` again, so the job runs only while `run_attempt < 3`:
+#   at most two reruns per run, then the last attempt's verdict stands. The
+#   script enforces the same cap as a second layer.
+# - The job runs only for a run concluded `failure`. A run cancelled as a whole,
+#   or one that succeeded, is never touched.
+# - The rerun is skipped when a newer attempt already exists. That check and the
+#   rerun call are two requests, so a newer attempt that starts in between is
+#   still possible; the attempt cap bounds the damage, and the window is one API
+#   call wide.
+# - Publish is not watched: its jobs sit behind approval-gated environments with
+#   OIDC, and a rejected approval has the same no-runner, no-steps shape. Asking
+#   for a publish again is not this workflow's call.
+# - A `workflow_run` workflow executes only from the default branch, so this file
+#   takes effect on the first run after it is merged to `develop`, not on the
+#   pull request that adds it.
+
+on:
+  workflow_run:
+    workflows: [CI, Docs]
+    types: [completed]
+
+# No token scope by default; the one job below asks for exactly what it uses.
+permissions: {}
+
+concurrency:
+  group: rerun-unstarted-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Rerun the failed jobs only if none of them ran
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      # The script comes from the default branch, never from the failed run's
+      # head: a pull request must not be able to change its own rerun decision.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.2
+      - name: Read the failed attempt's jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --paginate \
+            > "$RUNNER_TEMP/jobs.json"
+      # The script's stdout is exactly `rerun=true` or `rerun=false` and goes to
+      # GITHUB_OUTPUT. Its log is shown in this job's log and in the run summary.
+      # The script's exit status is kept: exit 2 (bad input) fails the step on
+      # purpose, and a summary is written either way.
+      - name: 'Decide: rerun only if every failed job never started'
+        id: decide
+        env:
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          set +e
+          uv run --no-project scripts/rerun_unstarted.py "$RUNNER_TEMP/jobs.json" \
+            --attempt "$ATTEMPT" >> "$GITHUB_OUTPUT" 2> "$RUNNER_TEMP/decide.log"
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/decide.log"
+          {
+            printf '```text\n'
+            cat "$RUNNER_TEMP/decide.log"
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Rerun the failed jobs (only if this is still the latest attempt)
+        if: steps.decide.outputs.rerun == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          latest=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .run_attempt)
+          if [ "$latest" != "$ATTEMPT" ]; then
+            echo "a newer attempt exists; not rerunning (attempt $latest is the latest, this decision is for attempt $ATTEMPT)"
+            exit 0
+          fi
+          gh run rerun "$RUN_ID" --failed --repo "$REPO"

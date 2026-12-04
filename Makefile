@@ -375,7 +375,7 @@ docs-blocks-check: ## Assert the generated language blocks match packaging/langu
 
 docs-unit: ## Run the package's offline Python suites (no wheel build)
 	UV_OFFLINE=1 PYTHONPATH="$(CURDIR)/python" $(UV) run --no-project python -m unittest \
-		python/tests/test_check_pytest_gate.py python/tests/test_launcher.py
+		python/tests/test_check_pytest_gate.py python/tests/test_launcher.py python/tests/test_rerun_unstarted.py
 
 # Stage Zensical `site/` + minimal static `Blastfile` and verify portable standalone `blastit`.
 docs-serve-stage:
