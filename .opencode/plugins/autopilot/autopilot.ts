@@ -2,19 +2,22 @@
  * Keep-alive for the top-level `conductor` session (see index.ts for wiring).
  *
  * Re-prompts the conductor when it goes idle while `.opencode/state/AUTOPILOT` is "on" (the file is
- * gitignored local state). Never after a user interrupt (Esc). Progress = a new commit on any local
- * branch (leads commit in worktrees, which share refs) or newer GitHub issue/PR activity; after
- * MAX_IDLE_WITHOUT_PROGRESS nudges without progress it turns itself off. Backs off after failures.
+ * gitignored local state). Never after a user interrupt (Esc). Only the owner turns it off (/pause).
+ *
+ * Progress = a new commit on any local branch (leads commit in worktrees, which share refs) or newer
+ * GitHub issue/PR activity. Without progress the nudges back off (IDLE_BACKOFF_MS) instead of
+ * stopping: a lead grinding through `make check` makes no commits for a while, and an owner answer
+ * left on a `kind:human` issue must still be picked up hours later. Failures back off separately.
  */
 import { execFile } from "node:child_process";
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const AGENT = "conductor";
-const MAX_IDLE_WITHOUT_PROGRESS = 3;
-const NUDGE_DELAY_MS = 5_000;
+/** Delay before the next nudge, indexed by consecutive idle nudges without progress (last repeats). */
+const IDLE_BACKOFF_MS = [5_000, 2 * 60_000, 10 * 60_000, 30 * 60_000];
 const FAILURE_BACKOFF_MS = 60_000;
 
 interface Tracker {
@@ -94,20 +97,20 @@ export class Autopilot {
     t.failures = info.outcome === "failed" ? t.failures + 1 : 0;
     this.trackers.set(sessionID, t);
 
-    if (t.idleWithoutProgress >= MAX_IDLE_WITHOUT_PROGRESS) {
-      await writeFile(join(this.stateDir, "AUTOPILOT"), "off\n", "utf8");
-      await this.log(`AUTOPILOT off: ${MAX_IDLE_WITHOUT_PROGRESS} idle nudges without commits or GitHub activity`);
-      return;
+    const idleDelay = IDLE_BACKOFF_MS[Math.min(t.idleWithoutProgress, IDLE_BACKOFF_MS.length - 1)];
+    const delay = t.failures > 0 ? FAILURE_BACKOFF_MS * Math.min(t.failures, 10) : idleDelay;
+    if (t.idleWithoutProgress > 0) {
+      await this.log(`no progress for ${t.idleWithoutProgress} nudge(s); next nudge in ${Math.round(delay / 1000)}s`);
     }
-
-    const delay = t.failures > 0 ? FAILURE_BACKOFF_MS * Math.min(t.failures, 10) : NUDGE_DELAY_MS;
     const text = [
-      `AUTOPILOT nudge (idle-without-progress ${t.idleWithoutProgress}/${MAX_IDLE_WITHOUT_PROGRESS}` +
+      `AUTOPILOT nudge (nudges without progress: ${t.idleWithoutProgress}` +
         (t.failures ? `, after ${t.failures} failed execution(s)` : "") +
         ").",
-      ".opencode/state/AUTOPILOT is on, so do not stop. Reload skills dx-first, issue-tracker, dispatch and git-workflow if they are not in context,",
-      "then resume the conductor loop at Boot step 3 (merged worktrees, owner answers, triage) and continue the Main loop.",
-      "If every actionable issue is blocked on the owner (kind:human issues, PRs awaiting review), run `echo off > .opencode/state/AUTOPILOT` and ask once.",
+      "Autopilot is on: keep the loop going. Reload skills dx-first, issue-tracker, dispatch and git-workflow if they are not in context.",
+      "If subagents you launched are still running, do not re-dispatch their issues: end your turn, their reports wake you.",
+      "Otherwise resume at Boot step 3 (merged worktrees, merge green PRs, owner answers, triage) and continue the Main loop.",
+      "If everything left waits on the owner, make sure each question is an open kind:human issue, then end your turn quietly:",
+      "this nudge comes back later. Never turn autopilot off yourself and never use the question tool.",
     ].join("\n");
     const timer = setTimeout(() => {
       this.timers.delete(timer);

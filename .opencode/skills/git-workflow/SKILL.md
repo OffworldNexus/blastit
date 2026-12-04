@@ -45,15 +45,23 @@ flowchart LR
   that name). They contain only the version bump (`Cargo.toml`, `Cargo.lock`) and the dated
   `CHANGELOG.md` heading that renames `## Unreleased`. Merging one publishes the release.
 - Agents **never** push to `develop`, force-push, delete remote branches, push tags, run `git tag`,
-  or run `gh pr merge`. The owner merges.
+  or run `gh pr merge` directly (all denied in `.opencode/opencode.jsonc`).
+- **Merging:** the `conductor` merges feature PRs with `.opencode/bin/merge-pr <n>` as soon as CI is
+  green; the script refuses drafts, red or pending checks, conflicts, a "changes requested" review
+  and `release/*` heads. Release PRs publish to PyPI and the package repositories: the owner merges
+  them. PRs never wait for a human review to merge; the owner reviews `develop` and can revert.
 - **Never rewrite history:** no `git reset --hard`, `git rebase`, `git commit --amend`,
   `git checkout --`, `git clean`, `git stash`. If `develop` moved, `git merge origin/develop` into
   the branch.
 
 ## Commits
 
-- **Who commits and pushes:** only `lead` (on its epic branch) and `conductor` (release PRs).
-  Workers never run `git add`, `git commit`, `git push` or `gh pr`.
+- **Who commits and pushes:** `lead` (its epic branch), `architect`/`strategist` (their design
+  branch), `conductor` (release PRs, or a push a lead was denied). Workers never run `git add`,
+  `git commit`, `git push` or PR mutations (denied in their agent files).
+- **How:** message written to a file, `git -C <worktree> commit -F <file>`; push as its own call
+  (`git -C <worktree> push -u origin <branch>`, never a bare `git push`, which is denied because it
+  targets whatever branch is checked out).
 - **What to stage:** explicit paths from the task's `## Paths` (plus `docs/knowledge/LESSONS.md` or
   `docs/research/INDEX.md` if updated). Check `git status --short` first; never `git add -A`.
 - **Gates:** per task `make fast-check` (plus `make docs-check` when `docs/` or `README.md`
