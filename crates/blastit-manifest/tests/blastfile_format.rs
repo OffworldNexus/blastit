@@ -55,7 +55,7 @@ fn formatting_is_a_comment_preserving_fixed_point() {
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         let (after, after_warnings) = Manifest::parse_blastfile(&once, BASE)
             .unwrap_or_else(|error| panic!("{name} formatted: {error}"));
-        assert!(after.equivalent(&before), "{name} changed meaning");
+        assert!(after == before, "{name} changed meaning");
         assert_eq!(after_warnings, before_warnings, "{name} changed warnings");
     }
 
