@@ -92,6 +92,7 @@ mod config;
 mod error;
 mod hooks;
 mod learn;
+mod random;
 pub mod role;
 mod server;
 mod state;

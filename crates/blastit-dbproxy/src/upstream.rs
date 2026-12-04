@@ -156,7 +156,7 @@ fn create_private_directory() -> Result<PathBuf, DbproxyError> {
         let path = base.join(format!(
             "blastit-dbproxy-{}-{}",
             std::process::id(),
-            nonce()
+            nonce()?
         ));
         match std::fs::DirBuilder::new().mode(0o700).create(&path) {
             Ok(()) => return Ok(path),
@@ -169,24 +169,21 @@ fn create_private_directory() -> Result<PathBuf, DbproxyError> {
     ))
 }
 
-/// A short, unpredictable name component.
-fn nonce() -> String {
-    let mut bytes = [0u8; 8];
-    let random = std::fs::File::open("/dev/urandom")
-        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut bytes))
-        .is_ok();
-    if random {
-        let mut hex = String::with_capacity(16);
-        for byte in bytes {
-            hex.push_str(&format!("{byte:02x}"));
-        }
-        return hex;
+/// A short, unpredictable name component: eight bytes from the random source,
+/// as lowercase hex.
+///
+/// # Errors
+///
+/// [`DbproxyError::RandomSource`] when the random source cannot be read. The
+/// name is never guessed from the clock and the pid: another local process could
+/// pre-create a predictable directory.
+fn nonce() -> Result<String, DbproxyError> {
+    let bytes = crate::random::random_bytes::<8>().map_err(DbproxyError::RandomSource)?;
+    let mut hex = String::with_capacity(16);
+    for byte in bytes {
+        hex.push_str(&format!("{byte:02x}"));
     }
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    format!("{nanos:x}")
+    Ok(hex)
 }
 
 /// Writes `contents` to a **new** `path` with mode `0600`.
