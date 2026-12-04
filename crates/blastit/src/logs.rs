@@ -21,7 +21,9 @@ mod refuse;
 
 pub use emit::{Colour, Emitter, Pipe};
 pub use lines::{LineBuffer, lossy, output_event, write_bytes, write_line};
-pub use refuse::{fail, fail_sentence, phase, refuse_text, text_refusals};
+#[cfg(feature = "python")]
+pub use refuse::fail_sentence;
+pub use refuse::{fail, phase, refuse_text, text_refusals};
 
 /// Largest partial line init will hold before flushing it as it is (§8.1).
 ///

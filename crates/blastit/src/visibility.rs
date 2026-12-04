@@ -67,5 +67,7 @@ mod policy;
 mod types;
 mod wire;
 
-pub use checks::{unexecutable, unreadable, writable};
+#[cfg(feature = "python")]
+pub use checks::writable;
+pub use checks::{unexecutable, unreadable};
 pub use types::DroppedTo;
