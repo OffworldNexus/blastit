@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use blastit_frame::{DoneOutcome, Frame};
-use common::{Options, Script, World, head_from, resp_head};
+use common::{Options, Script, World, get, resp_head, settle};
 use tokio::sync::Semaphore;
 
 /// A spinner on `/spin/…` and a sleeper on `/sleep/…`, each its own view, with
@@ -53,21 +53,6 @@ fn sleeper(gate: &Arc<Semaphore>) -> Script {
     }
 }
 
-/// Lets the scheduler read everything the client sent.
-async fn settle() {
-    for _ in 0..512 {
-        tokio::task::yield_now().await;
-    }
-}
-
-/// Sends one `GET` from `peer` as stream `stream`.
-async fn send(world: &mut World, stream: u32, peer: &str, path: &str) {
-    world
-        .http
-        .send_request(stream, head_from("GET", path, peer, None), b"")
-        .await;
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_spinner_falls_behind_a_sleeper_that_waits_on_io() {
     let spin_gate = Arc::new(Semaphore::new(0));
@@ -79,13 +64,13 @@ async fn a_spinner_falls_behind_a_sleeper_that_waits_on_io() {
 
     // Warm the sleeper's view up first: a route whose view is not ready cannot
     // take a request, and the queue would serve the spinner meanwhile.
-    send(&mut world, 9, OTHER, "/sleep/0").await;
+    get(&mut world, 9, OTHER, "/sleep/0").await;
     world.until(|w| !w.dispatched_targets().is_empty()).await;
     sleep_gate.add_permits(1);
     world.until(|w| w.event_by_path("/sleep/0").is_some()).await;
 
     // The spinner holds the slot for 30 ms, which is 30 ms of CPU it spent.
-    send(&mut world, 1, SPINNER, "/spin/1").await;
+    get(&mut world, 1, SPINNER, "/spin/1").await;
     settle().await;
     world.until(|w| w.dispatched_targets().len() >= 2).await;
     world.advance(Duration::from_millis(30)).await;
@@ -94,11 +79,11 @@ async fn a_spinner_falls_behind_a_sleeper_that_waits_on_io() {
     assert_eq!(world.cost_of("/spin/1"), 30_000_000);
 
     // A blocker takes the slot, and the spinner and the sleeper queue behind it.
-    send(&mut world, 2, OTHER, "/spin/0").await;
+    get(&mut world, 2, OTHER, "/spin/0").await;
     settle().await;
     world.until(|w| w.dispatched_targets().len() >= 3).await;
-    send(&mut world, 3, SPINNER, "/spin/2").await;
-    send(&mut world, 4, SLEEPER, "/sleep/1").await;
+    get(&mut world, 3, SPINNER, "/spin/2").await;
+    get(&mut world, 4, SLEEPER, "/sleep/1").await;
     settle().await;
     spin_gate.add_permits(1);
     world.until(|w| w.dispatched_targets().len() >= 4).await;
@@ -132,7 +117,7 @@ async fn a_request_slow_in_wall_time_with_no_cost_charges_nothing() {
         spinner(&spin_gate, Duration::ZERO),
         sleeper(&sleep_gate),
     ));
-    send(&mut world, 1, SLEEPER, "/sleep/1").await;
+    get(&mut world, 1, SLEEPER, "/sleep/1").await;
     settle().await;
     world.until(|w| !w.dispatched_targets().is_empty()).await;
     world.advance(Duration::from_secs(2)).await;
@@ -150,7 +135,7 @@ async fn a_cost_over_the_wall_time_of_its_stream_is_clamped() {
         spinner(&spin_gate, Duration::from_secs(3600)),
         sleeper(&sleep_gate),
     ));
-    send(&mut world, 1, SPINNER, "/spin/1").await;
+    get(&mut world, 1, SPINNER, "/spin/1").await;
     settle().await;
     world.until(|w| !w.dispatched_targets().is_empty()).await;
     world.advance(Duration::from_millis(30)).await;
@@ -171,7 +156,7 @@ async fn a_cost_frame_is_never_forwarded_to_the_client() {
         spinner(&spin_gate, Duration::from_millis(5)),
         sleeper(&sleep_gate),
     ));
-    send(&mut world, 1, SPINNER, "/spin/1").await;
+    get(&mut world, 1, SPINNER, "/spin/1").await;
     let frames = world.http.response(1).await;
     assert!(
         frames.iter().any(|frame| matches!(frame, Frame::RespEnd)),
@@ -198,7 +183,7 @@ async fn charged_when_streamed_then_ended(streamed: u64, end_cpu: u64) -> u64 {
         },
         sleeper(&sleep_gate),
     ));
-    send(&mut world, 1, SPINNER, "/spin/1").await;
+    get(&mut world, 1, SPINNER, "/spin/1").await;
     settle().await;
     world.until(|w| !w.dispatched_targets().is_empty()).await;
     world.advance(Duration::from_millis(30)).await;
@@ -253,7 +238,7 @@ async fn a_cost_after_the_response_ended_charges_nothing() {
         ],
     };
     let mut world = World::start(options(raw, sleeper(&sleep_gate)));
-    send(&mut world, 1, SPINNER, "/spin/1").await;
+    get(&mut world, 1, SPINNER, "/spin/1").await;
     world.until(|w| w.event_by_path("/spin/1").is_some()).await;
     assert_eq!(
         world.cost_of("/spin/1"),

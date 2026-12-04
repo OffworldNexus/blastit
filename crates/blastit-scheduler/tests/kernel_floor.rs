@@ -17,12 +17,12 @@
 
 mod common;
 
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::Arc;
 use std::time::Duration;
 
 use blastit_frame::{DoneOutcome, Frame, RequestCost};
-use common::{Options, Script, ViewProcess, World, head_from, resp_head};
+use common::{Options, Script, ViewProcess, World, get, head_from, resp_head, spawn_process};
 use tokio::sync::Semaphore;
 
 /// One route for every request, so one view serves them all.
@@ -45,14 +45,6 @@ fn options(script: Script, process: ViewProcess, eager: bool) -> Options {
     options.view_process = process;
     options.cfg.eager_spawn = eager;
     options
-}
-
-/// Sends one `GET` for `path` as stream `stream`.
-async fn get(world: &mut World, stream: u32, path: &str) {
-    world
-        .http
-        .send_request(stream, head_from("GET", path, CLIENT, None), b"")
-        .await;
 }
 
 /// The pid of the view process the fake init started `index`-th.
@@ -106,7 +98,7 @@ async fn a_view_that_burns_cpu_and_bails_out_pays_its_kernel_floor() {
         .cpu_ns;
     assert!(kernel > 0, "the burning view spent no measurable CPU");
 
-    get(&mut world, 1, "/burn").await;
+    get(&mut world, 1, CLIENT, "/burn").await;
     world.until(|w| w.event_by_path("/burn").is_some()).await;
     assert_eq!(
         world.cost_of("/burn"),
@@ -129,7 +121,7 @@ async fn a_burning_view_that_streams_its_kernel_total_pays_it_once() {
     let pid = pid_of(&world, 0);
     wait_until_finished(pid);
 
-    get(&mut world, 1, "/stream").await;
+    get(&mut world, 1, CLIENT, "/stream").await;
     world.until(|w| !w.dispatched_targets().is_empty()).await;
     // Two seconds in flight, so the kernel total fits inside the wall time the
     // COST frame is capped by.
@@ -167,9 +159,9 @@ async fn an_under_reporting_view_pays_its_kernel_total_exactly_once() {
         .cpu_ns;
     assert!(kernel > 0, "the burning view spent no measurable CPU");
 
-    get(&mut world, 1, "/first").await;
+    get(&mut world, 1, CLIENT, "/first").await;
     world.until(|w| w.event_by_path("/first").is_some()).await;
-    get(&mut world, 2, "/second").await;
+    get(&mut world, 2, CLIENT, "/second").await;
     world.until(|w| w.event_by_path("/second").is_some()).await;
 
     assert_eq!(world.cost_of("/first"), kernel, "the first close");
@@ -186,7 +178,7 @@ async fn a_quiet_view_pays_nothing_from_the_kernel_floor() {
         body: b"ok".to_vec(),
     };
     let mut world = World::start(options(answer, ViewProcess::Idle, false));
-    get(&mut world, 1, "/quiet").await;
+    get(&mut world, 1, CLIENT, "/quiet").await;
     world.until(|w| w.event_by_path("/quiet").is_some()).await;
     assert!(
         world.cost_of("/quiet") < QUIET_CEILING_NS,
@@ -202,7 +194,7 @@ async fn a_view_that_streams_nothing_and_dies_fails_closed_to_its_wall_time() {
     // the request was in flight: a crash loop cannot make that free.
     let mut world = World::start(options(Script::Silent, ViewProcess::Idle, false));
     for (stream, (path, held)) in (1_u32..).zip([("/crash/1", 40_u64), ("/crash/2", 25)]) {
-        get(&mut world, stream, path).await;
+        get(&mut world, stream, CLIENT, path).await;
         world
             .until(|w| w.dispatched_targets().len() >= stream as usize)
             .await;
@@ -250,14 +242,7 @@ struct Sleeper(Child);
 
 impl Sleeper {
     fn start() -> Self {
-        let child = Command::new("sleep")
-            .arg("3600")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("a sleeping process");
-        Self(child)
+        Self(spawn_process(ViewProcess::Idle))
     }
 }
 
