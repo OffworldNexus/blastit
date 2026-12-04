@@ -19,7 +19,7 @@ mod root;
 pub use banner::banner;
 pub use exposure::{euid, expose_requested, exposure_error, is_loopback};
 pub use learn::Learn;
-pub use root::{Dev, DevRoot};
+pub use root::{Dev, DevRoot, RANDOM_SOURCE};
 
 /// The `privilege` value every `blastit dev` boot reports (`R22`).
 pub const PRIVILEGE: &str = "unprivileged-dev";

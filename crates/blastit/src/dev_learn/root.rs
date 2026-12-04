@@ -1,11 +1,21 @@
 //! The ephemeral runtime root of one `blastit dev` run (`R20`) and the
 //! `Dev` state stage 1 adopts from stage 0.
 
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use super::exposure::euid;
+
+/// The random source the runtime root's name is drawn from in production
+/// (`R20`).
+pub const RANDOM_SOURCE: &str = "/dev/urandom";
+
+/// Bytes of the root's nonce, read from the random source (`R20`).
+///
+/// There is no fallback: a source that cannot supply them refuses the boot. The
+/// nonce is read before the root is created, so a refusal leaves nothing behind.
+const NONCE_BYTES: usize = 8;
 
 /// The ephemeral `0700` runtime root of one `blastit dev` run (`R20`).
 ///
@@ -21,15 +31,18 @@ pub struct DevRoot {
 }
 
 impl DevRoot {
-    /// Creates this run's root.
+    /// Creates this run's root, its name drawn from `random_source`. The caller
+    /// passes [`RANDOM_SOURCE`] unless `--random-source` names another node; the
+    /// nonce is read from it before anything is created.
     ///
     /// # Errors
     ///
-    /// [`std::io::Error`] when the base cannot be used, the nonce cannot be
-    /// read, or the leaf is not a `0700` directory owned by the caller.
-    pub fn create() -> io::Result<Self> {
+    /// [`std::io::Error`] when the nonce cannot be read from `random_source`,
+    /// the base cannot be used, or the leaf is not a `0700` directory owned by
+    /// the caller.
+    pub fn create(random_source: &Path) -> io::Result<Self> {
         let uid = euid();
-        let nonce = nonce()?;
+        let nonce = nonce(random_source)?;
         let name = format!("blastit-dev-{uid}-{}-{nonce}", std::process::id());
         let base = runtime_base(uid);
         let path = base.join(&name);
@@ -174,24 +187,39 @@ fn verify_private_dir(path: &Path, uid: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// A random nonce for the root's name.
+/// The root's nonce: [`NONCE_BYTES`] from `source`, as hex.
 ///
-/// `getrandom(2)` through `/dev/urandom`; a host without it falls back to the
-/// clock and the pid, because the nonce only has to make two concurrent `dev`
-/// runs of the same uid distinguishable.
-fn nonce() -> io::Result<String> {
-    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
-        let mut bytes = [0u8; 8];
-        use std::io::Read;
-        if file.read_exact(&mut bytes).is_ok() {
-            return Ok(hex(&bytes));
-        }
-    }
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or(0);
-    Ok(format!("{nanos:x}"))
+/// There is no clock or pid fallback. A guessable name lets another local
+/// process pre-create the root, so a source that cannot be opened or does not
+/// yield the bytes is an error that names it.
+///
+/// # Errors
+///
+/// [`std::io::Error`] naming `source` when it cannot be opened or read.
+fn nonce(source: &Path) -> io::Result<String> {
+    let mut bytes = [0u8; NONCE_BYTES];
+    let mut file = std::fs::File::open(source)
+        .map_err(|err| random_source_error(source, err.kind(), &err.to_string()))?;
+    file.read_exact(&mut bytes).map_err(|err| {
+        let reason = if err.kind() == io::ErrorKind::UnexpectedEof {
+            "the entropy source returned too few bytes".to_string()
+        } else {
+            err.to_string()
+        };
+        random_source_error(source, err.kind(), &reason)
+    })?;
+    Ok(hex(&bytes))
+}
+
+/// The refusal for a random source that cannot supply the nonce, naming it.
+fn random_source_error(source: &Path, kind: io::ErrorKind, reason: &str) -> io::Error {
+    io::Error::new(
+        kind,
+        format!(
+            "cannot read the random source {}: {reason}",
+            source.display()
+        ),
+    )
 }
 
 /// `bytes` as lowercase hex.

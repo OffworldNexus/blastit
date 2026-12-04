@@ -286,7 +286,7 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
         .ok()
         .map(|dir| dir.into_os_string().into_vec());
 
-    let root = match DevRoot::create() {
+    let root = match DevRoot::create(&options.random_source) {
         Ok(root) => root,
         Err(err) => dev_fail(&format!("runtime root: {err}")),
     };
