@@ -40,6 +40,11 @@ mod pg_upstream;
 #[path = "common/deployment.rs"]
 mod deployment;
 
+/// The command that runs every uid-0 leg (the `#[ignore]`d ones) as root. It lives
+/// here, not in `deployment`, because a leg that runs on every build (the refusal
+/// that needs an unprivileged caller) names it too, and `deployment` is python-only.
+pub(crate) const ROOT_RUNNER: &str = "make e2e-root";
+
 /// The loopback ports every fixture boots on.
 #[path = "common/ports.rs"]
 mod ports;
@@ -607,7 +612,7 @@ fn production_never_serves_without_isolation_privileges() {
         "production_never_serves_without_isolation_privileges needs an unprivileged caller: the \
          capability refusal cannot be produced as uid 0. Run it as a normal user, not under \
          `{}` (that runner executes only the `#[ignore]`d uid-0 legs)",
-        deployment::ROOT_RUNNER
+        ROOT_RUNNER
     );
     let refusal = refusal_of(&known.1, &known.2);
     for expected in [
