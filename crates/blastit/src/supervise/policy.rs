@@ -33,7 +33,7 @@ impl<'a> Supervisor<'a> {
     /// waits for the one-byte ack (§4.6 step 2, §4.8).
     ///
     /// The channel is the socketpair stage 0 created for this boot, held by
-    /// [`Adoption::policy`](struct@Adoption); it is **never** re-created, so a
+    /// [`super::Adoption::policy`](struct@super::Adoption); it is **never** re-created, so a
     /// save costs no descriptor and no re-bind. `None` is every boot with no
     /// channel (no dbproxy was forked, or the descriptor was not handed over):
     /// there is nothing to refresh and no warning to invent.

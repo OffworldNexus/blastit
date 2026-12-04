@@ -10,7 +10,9 @@ use blastit_events::{
 use blastit_frame::Ctl;
 
 use crate::config::Config;
-use crate::dev_reload::{self, Class, Reload, ReloadConfig, SystemClock};
+#[cfg(feature = "python")]
+use crate::dev_reload::Class;
+use crate::dev_reload::{self, Reload, ReloadConfig, SystemClock};
 use crate::logs::Emitter;
 
 use super::Supervisor;

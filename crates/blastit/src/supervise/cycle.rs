@@ -8,10 +8,12 @@ use std::os::unix::ffi::OsStrExt;
 use std::time::{Duration, Instant, SystemTime};
 
 use blastit_events::Component;
+#[cfg(feature = "python")]
 use blastit_frame::Ctl;
 use blastit_sys::{Pid, Signal, kill, pipe};
 
 use crate::child::Deadline;
+#[cfg(feature = "python")]
 use crate::dev_reload;
 #[cfg(feature = "python")]
 use blastit_manifest::Manifest;

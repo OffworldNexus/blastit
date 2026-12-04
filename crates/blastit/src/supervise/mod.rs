@@ -37,7 +37,6 @@ mod spawn;
 
 use children::ChildTable;
 use cycle::Cycle;
-#[cfg(feature = "python")]
 pub(crate) use policy::policy_pairs;
 #[cfg(feature = "python")]
 pub use reload::open_preload_report;

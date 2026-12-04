@@ -86,7 +86,7 @@ impl ChildTable {
     /// Gives up the report source of every live child of `route`.
     ///
     /// A fresh view's `spawn_now` registers a new end for the route's source
-    /// ([`ReportTable::register`] keys the source, so the old end is gone); the
+    /// ([`crate::dev_reload::ReportTable::register`] keys the source, so the old end is gone); the
     /// stale pid must then not revoke the new one when it is reaped.
     pub(super) fn forget_source(&mut self, route: usize) {
         for child in self.by_pid.values_mut() {
