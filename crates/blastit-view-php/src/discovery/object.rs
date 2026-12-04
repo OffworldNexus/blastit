@@ -8,13 +8,6 @@ use blastit_sys::elf::{Elf, MAX_SECTION_BYTES, SHF_ALLOC, SHF_WRITE, STT_FUNC};
 
 use super::version::PhpVersion;
 
-/// `SHT_DYNSYM`: the dynamic symbol table.
-///
-/// Spelled once, in [`blastit_sys::elf`], and re-exported here because the
-/// boot's fixtures build objects out of these names.
-pub const SHT_DYNSYM: u32 = blastit_sys::elf::SHT_DYNSYM;
-/// `SHT_STRTAB`: a string table.
-pub const SHT_STRTAB: u32 = blastit_sys::elf::SHT_STRTAB;
 /// `EM_X86_64`: the machine whose `lea`-based `php_version` body is read.
 pub const EM_X86_64: u16 = 62;
 /// `EM_AARCH64`: the machine whose `adrp`/`add` body is read.

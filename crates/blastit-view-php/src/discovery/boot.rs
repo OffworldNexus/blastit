@@ -1,5 +1,5 @@
 //! The boot's answer to `entrypoint php` (`ADR-0010` §3): [`PhpBoot`], the
-//! deployment's provenance gate ([`Deployment`], [`deployment_refusal`]), and the
+//! deployment's provenance gate ([`Deployment`], `deployment_refusal`), and the
 //! [`PhpRuntime`] record stage 1 re-opens.
 
 use std::path::{Path, PathBuf};
@@ -59,7 +59,7 @@ impl PhpBoot {
 /// whole sentence's subject and path together. Formatting `{noun}: {detail}`
 /// here duplicated the noun (`the NTS libphp: the file (…) could be replaced`),
 /// and the noun now reaches `Provenance` as the `Claim`'s name, with
-/// [`deployment_refusal`] adding only the route prefix.
+/// `deployment_refusal` adding only the route prefix.
 #[derive(Clone)]
 pub struct Deployment<'a> {
     /// The uid init runs as: root, or init's own in `rootless` mode.
