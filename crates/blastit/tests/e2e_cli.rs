@@ -38,6 +38,7 @@ use std::time::{Duration, Instant};
 
 /// Running and writing the fixture files (`ETXTBSY`-safe exec).
 #[path = "common/exec.rs"]
+#[allow(dead_code)]
 mod exec;
 
 /// The loopback ports every fixture boots on.
