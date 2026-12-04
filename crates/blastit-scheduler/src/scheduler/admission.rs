@@ -1,5 +1,7 @@
 //! Admission: the queue, the worker budget and the per-view bookkeeping.
 
+use std::collections::BTreeSet;
+
 use super::response::retry_after_seconds;
 use super::*;
 
@@ -144,7 +146,7 @@ impl ViewSet {
 pub(super) enum Admission {
     /// §2.4's bounded FIFO, in arrival order.
     Fifo(VecDeque<u32>),
-    /// The two-level fair queue, in budget order.
+    /// The two-level fair queue, in surplus round-robin order.
     Fair(Box<FairQueue>),
 }
 
@@ -268,15 +270,30 @@ impl Admission {
         }
     }
 
-    /// The request that goes next for `route`, and the flow it belongs to
-    /// (D5).
-    pub(super) fn peek(&self, route: u32) -> Option<NextFlow> {
-        self.fair()?.peek(route)
+    /// Take the next request to dispatch, given the routes that can take one
+    /// now (D5).
+    pub(super) fn next(&mut self, ready: &BTreeSet<u32>) -> Option<u32> {
+        self.fair_mut()?.next(ready)
     }
 
-    /// Take the next request for `route` (D5).
-    pub(super) fn pop(&mut self, route: u32) -> Option<u32> {
-        self.fair_mut()?.pop(route)
+    /// Put back a request that was taken out of the fair order but could not
+    /// be dispatched (D5). Only the fair walk requeues, so this is the fair
+    /// queue's restore and nothing else.
+    pub(super) fn restore(
+        &mut self,
+        stream_id: u32,
+        route: u32,
+        flow: Option<FlowRef>,
+        now: Instant,
+    ) {
+        if let Some(queue) = self.fair_mut() {
+            queue.restore(
+                stream_id,
+                route,
+                flow.unwrap_or_else(FairQueue::overflow_flow),
+                now.into_std(),
+            );
+        }
     }
 
     /// Charge a flow for a request (D5).
@@ -674,20 +691,17 @@ impl Scheduler {
         Ok(())
     }
 
-    /// The fair walk (D5): dispatch the queued request whose flow has spent the
-    /// least, among the routes that can take one right now.
+    /// The fair walk (D5): dispatch the next request of the surplus round-robin
+    /// order, among the routes that can take one right now.
     ///
     /// A route whose view is not ready — or not spawned yet — never holds up
     /// another route: the choice is made among the routes that *can* dispatch,
     /// and a route whose spawn is in flight is simply not one of them yet.
     ///
-    /// The candidates are compared by their flow's two-level virtual time, in
-    /// the same order the route's own backlog uses: the outer flow's `used`
-    /// first, then the inner flow's. An outer flow belongs to the *queue*, not
-    /// to a route — one client's budget is one number however many routes it has
-    /// work for — so `(outer.used, inner.used)` is the same key in-route and
-    /// across routes, and the route index is only the last tiebreak, where the
-    /// in-route order breaks ties on the flow keys.
+    /// A flow belongs to the *queue*, not to a route: one client's surplus is
+    /// one number however many routes it has work for, so the round is the same
+    /// across routes, and a flow whose requests all wait for routes that cannot
+    /// take them takes no turn (see [`crate::fair`]).
     pub(super) fn dispatch_queued_fair(&mut self) -> Result<(), SchedulerError> {
         loop {
             if self.slots >= self.cfg.max_workers {
@@ -704,35 +718,21 @@ impl Scheduler {
                 self.dispatch_static(stream_id)?;
                 continue;
             }
-            let mut best: Option<(NextFlow, u32)> = None;
+            // The routes that can take a request now are the only ones the
+            // round may pick from; a route that cannot is grown if nothing of
+            // it has a worker, and does not hold up the others.
+            let mut ready: BTreeSet<u32> = BTreeSet::new();
             for route in self.queue.routes() {
-                if !self.can_dispatch(route as usize) {
-                    if !self.has_dispatchable(route as usize) && !self.draining {
-                        self.grow(route as usize, self.needed_processes(route as usize))?;
-                    }
-                    continue;
-                }
-                let Some(next) = self.queue.peek(route) else {
-                    continue;
-                };
-                let better = match &best {
-                    Some((best, best_route)) => {
-                        (next.outer, next.inner, route) < (best.outer, best.inner, *best_route)
-                    }
-                    None => true,
-                };
-                if better {
-                    best = Some((next, route));
+                if self.can_dispatch(route as usize) {
+                    ready.insert(route);
+                } else if !self.has_dispatchable(route as usize) && !self.draining {
+                    self.grow(route as usize, self.needed_processes(route as usize))?;
                 }
             }
-            let Some((_, route)) = best else {
+            // Taking the request out of the order is the turn it spends: its
+            // flow's surplus was already moved by the round that chose it.
+            let Some(stream_id) = self.queue.next(&ready) else {
                 return Ok(());
-            };
-            // Take it out of the order, and advance the queue's clock to it:
-            // that is what makes a later request from the same flow wait its
-            // turn, and what lets an idle flow catch up and be collected.
-            let Some(stream_id) = self.queue.pop(route) else {
-                continue;
             };
             let slots = self.slots;
             self.dispatch(stream_id)?;
@@ -749,9 +749,9 @@ impl Scheduler {
     /// Puts a request that was taken out of the queue but not dispatched back.
     ///
     /// Its `queued_since` is untouched, so a request that this happens to still
-    /// has the queue timeout it always had. The flow's order puts it at the
-    /// back of its own queue, which is where a request of that flow that took
-    /// no time belongs.
+    /// has the queue timeout it always had. It goes back to the front of its
+    /// own flow's queue; if that flow had drained, it joins the end of the
+    /// current pass, as any newly backlogged flow does.
     pub(super) fn requeue(&mut self, stream_id: u32) {
         let now = Instant::now();
         let route = self
@@ -764,7 +764,7 @@ impl Scheduler {
             .requests
             .get(&stream_id)
             .and_then(|request| request.flow);
-        self.queue.push(stream_id, route, flow, now);
+        self.queue.restore(stream_id, route, flow, now);
     }
 
     /// Hands one request to its view, rewriting its id (§3.1).

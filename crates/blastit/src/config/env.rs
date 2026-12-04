@@ -268,10 +268,10 @@ impl Config {
             config.fq_inner_max,
             parse_usize,
         )?;
-        config.fq_burst = defaulted(
-            settings.get("BLASTIT_FQ_BURST")?,
-            "BLASTIT_FQ_BURST",
-            config.fq_burst,
+        config.fq_quantum = defaulted(
+            settings.get("BLASTIT_FQ_QUANTUM")?,
+            "BLASTIT_FQ_QUANTUM",
+            config.fq_quantum,
             parse_duration,
         )?;
         config.fq_max_debt = defaulted(
@@ -313,6 +313,15 @@ impl Config {
         // the client-IP ones about the variables underneath it.
         config.warnings = preset_warnings;
         config.warnings.extend(warnings);
+        // `BLASTIT_FQ_BURST` is not read any more: a boot that still sets it is
+        // told once, and the value is dropped (D5).
+        if settings
+            .get("BLASTIT_FQ_BURST")?
+            .filter(|value| !value.is_empty())
+            .is_some()
+        {
+            config.warnings.push(Warning::FqBurstIgnored);
+        }
         if let Some(value) = settings
             .get("BLASTIT_HEALTH_PATH")?
             .filter(|value| !value.is_empty())

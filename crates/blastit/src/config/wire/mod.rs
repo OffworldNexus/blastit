@@ -82,7 +82,7 @@ struct WireConfig {
     fq_outer_max: WireUsize<FqOuterMaxField>,
     fq_inner_max_per_outer: WireUsize<FqInnerMaxPerOuterField>,
     fq_inner_max: WireUsize<FqInnerMaxField>,
-    fq_burst_ms: Ms<FqBurstMsField>,
+    fq_quantum_ms: Ms<FqQuantumMsField>,
     fq_max_debt_ms: Ms<FqMaxDebtMsField>,
     fq_debt_ttl_ms: Ms<FqDebtTtlMsField>,
     fq_inner_headers: Names<FqInnerHeadersField>,
@@ -182,7 +182,7 @@ impl WireConfig {
         config.fq_outer_max = self.fq_outer_max.0;
         config.fq_inner_max_per_outer = self.fq_inner_max_per_outer.0;
         config.fq_inner_max = self.fq_inner_max.0;
-        config.fq_burst = self.fq_burst_ms.0;
+        config.fq_quantum = self.fq_quantum_ms.0;
         config.fq_max_debt = self.fq_max_debt_ms.0;
         config.fq_debt_ttl = self.fq_debt_ttl_ms.0;
         config.fq_inner_headers = self.fq_inner_headers.0;

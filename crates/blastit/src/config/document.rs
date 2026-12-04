@@ -178,7 +178,7 @@ impl Config {
             Value::from(self.fq_inner_max_per_outer as u64),
         );
         object.insert("fq_inner_max".into(), Value::from(self.fq_inner_max as u64));
-        object.insert("fq_burst_ms".into(), Value::from(millis(self.fq_burst)));
+        object.insert("fq_quantum_ms".into(), Value::from(millis(self.fq_quantum)));
         object.insert(
             "fq_max_debt_ms".into(),
             Value::from(millis(self.fq_max_debt)),

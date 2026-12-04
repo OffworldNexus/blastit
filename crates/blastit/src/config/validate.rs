@@ -4,7 +4,7 @@ use blastit_frame::{Limits, is_header_name};
 
 use super::invalid;
 use super::parse::check_trusted_proxies;
-use super::settings::{Config, MIN_DEBT_TTL};
+use super::settings::{Config, MAX_DEBT_ROUNDS, MIN_DEBT_TTL, MIN_QUANTUM};
 use super::types::Warning;
 
 impl Config {
@@ -175,6 +175,17 @@ impl Config {
         if self.fq_debt_ttl < MIN_DEBT_TTL {
             self.fq_debt_ttl = MIN_DEBT_TTL;
             self.warnings.push(Warning::DebtTtlFloored);
+        }
+        if self.fq_quantum < MIN_QUANTUM {
+            self.fq_quantum = MIN_QUANTUM;
+            self.warnings.push(Warning::QuantumFloored);
+        }
+        // The debt-repayment loop runs one round per quantum of debt, so a
+        // quantum too small for the debt ceiling is raised, not left to spin.
+        // The quantum is at least `MIN_QUANTUM` here, so the division is safe.
+        if self.fq_max_debt.as_nanos() / self.fq_quantum.as_nanos() > u128::from(MAX_DEBT_ROUNDS) {
+            self.fq_quantum = (self.fq_max_debt / MAX_DEBT_ROUNDS).max(MIN_QUANTUM);
+            self.warnings.push(Warning::QuantumRaised);
         }
     }
 }
