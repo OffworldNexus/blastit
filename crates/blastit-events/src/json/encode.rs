@@ -316,8 +316,8 @@ fn put_str(out: &mut Vec<u8>, text: &str) {
 
 /// `"ts":"2026-10-25T14:02:11.384Z"`: the one spelling the stream uses.
 ///
-/// Written digit by digit rather than through [`crate::format_timestamp`],
-/// which would allocate a `String` per event for a line every event carries.
+/// Written digit by digit rather than through a formatter, which would allocate
+/// a `String` per event for a line every event carries.
 fn push_timestamp_member(out: &mut Vec<u8>, ts: OffsetDateTime) {
     let ts = ts.to_offset(UtcOffset::UTC);
     begin_member(out, "ts");

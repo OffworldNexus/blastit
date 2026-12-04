@@ -29,7 +29,7 @@ impl AppOutput {
 
     /// Marks this event as piece `part` of `parts`.
     ///
-    /// Returns [`PartOutOfRange`] unless `1 <= part <= parts`: a part number
+    /// Returns `PartOutOfRange` unless `1 <= part <= parts`: a part number
     /// outside the set it belongs to would make a reader drop or duplicate
     /// app output, so it is rejected rather than clamped.
     pub fn with_part(self, part: u32, parts: u32) -> Result<Self, PartOutOfRange> {
