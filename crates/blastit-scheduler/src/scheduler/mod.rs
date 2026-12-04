@@ -112,15 +112,18 @@
 //! module, ADR-0018). The end report (`RESP_END_COST`) closes the request with
 //! the rest: its total CPU, capped by the wall time the scheduler itself
 //! observed between dispatch and completion, less what `COST` already debited.
-//! Wall time is never a debit: a thread that waits on I/O spends no CPU. Both
+//! The debit is CPU, read from the view's kernel floor at every close (ADR-0018
+//! point 7); a thread that waits on I/O spends no CPU, so it costs nothing.
+//! Wall time is a debit only when that floor cannot be trusted. Both
 //! numbers are untrusted, because a view is sandboxed and may be compromised, so
 //! a report cannot claim more time than the request took, and a request whose
 //! end frame carries no report (a timeout, a cancellation, a view that died)
-//! closes with no further CPU. A request a view **bailed out of** — the handler
+//! closes on the kernel floor alone. A request a view **bailed out of** — the handler
 //! answered a `5xx` and then `exit()`ed, `die()`d or hit a fatal the SAPI shim
-//! contained, so it never returned — is the exception: its report is not
-//! believed, and it closes with no further CPU, so a crash-loop pays only for
-//! the `COST` frames it sent. That fact is not on `RESP_HEAD`; it is `DONE`'s `bailed`,
+//! contained, so it never returned — its report is not
+//! believed, and it closes on the kernel floor alone, so a crash loop pays for
+//! the CPU its process spent, never its wall time. That fact is not on
+//! `RESP_HEAD`; it is `DONE`'s `bailed`,
 //! so a `5xx` a view answered is labelled and charged at its
 //! `DONE`, one frame later. A `5xx` an app **answered itself** (a framework's
 //! `500`, a script's `http_response_code(500)`) returned from its handler, so it
@@ -349,6 +352,12 @@ struct Scheduler {
     reload_epoch: u64,
     /// `(view, request id)` to http stream id: what a frame from a view means.
     dispatch: HashMap<(ViewKey, u32), u32>,
+    /// Every nanosecond of CPU debited to a view's flows so far, `COST` frames
+    /// and closes alike (ADR-0018 point 7). A view's kernel total is authoritative
+    /// (see [`cost::kernel_closing_ns`]), so a close pays what the total exceeds
+    /// this by. Kept until the view is gone, because its last requests close
+    /// after its process has left the pool.
+    view_cpu: HashMap<ViewKey, cost::ViewCpu>,
     /// Worker slots in use: dispatched requests whose `DONE` has not arrived.
     slots: u32,
     /// Routes whose last spawn failed, and when they may be spawned again.
@@ -440,6 +449,7 @@ impl Scheduler {
             pools: HashMap::new(),
             reload_epoch: 0,
             dispatch: HashMap::new(),
+            view_cpu: HashMap::new(),
             slots: 0,
             backoff: HashMap::new(),
             lru: 0,

@@ -259,6 +259,7 @@ dependencies = [
  "blastit-frame",
  "blastit-ingress",
  "blastit-manifest",
+ "blastit-sys",
  "blastit-view",
  "blastit-view-static",
  "rustix 1.1.5",
