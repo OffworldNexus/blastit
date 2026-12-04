@@ -393,24 +393,46 @@ fn verify_private_dir(path: &Path, uid: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// A random nonce for the root's name.
+/// The random source the runtime root's name is drawn from.
+const RANDOM_SOURCE: &str = "/dev/urandom";
+
+/// Bytes of randomness in a runtime root's name.
+const NONCE_BYTES: usize = 8;
+
+/// A random nonce for the root's name: [`NONCE_BYTES`] from [`RANDOM_SOURCE`],
+/// as lowercase hex.
 ///
-/// `getrandom(2)` through `/dev/urandom`; a host without it falls back to the
-/// clock and the pid, because the nonce only has to make two concurrent `dev`
-/// runs of the same uid distinguishable.
+/// There is no fallback. A clock and a pid are predictable to another local
+/// process, which could then pre-create the name; a host whose random source
+/// cannot be read refuses the boot instead. It is read before the root is
+/// created, so a refusal leaves nothing behind.
+///
+/// # Errors
+///
+/// [`std::io::Error`] naming [`RANDOM_SOURCE`] when it cannot be opened or does
+/// not yield [`NONCE_BYTES`] bytes.
 fn nonce() -> io::Result<String> {
-    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
-        let mut bytes = [0u8; 8];
-        use std::io::Read;
-        if file.read_exact(&mut bytes).is_ok() {
-            return Ok(hex(&bytes));
-        }
-    }
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or(0);
-    Ok(format!("{nanos:x}"))
+    use std::io::Read;
+    let mut bytes = [0u8; NONCE_BYTES];
+    let mut source =
+        std::fs::File::open(RANDOM_SOURCE).map_err(|err| random_source_error(err.kind(), &err))?;
+    source
+        .read_exact(&mut bytes)
+        .map_err(|err| match err.kind() {
+            io::ErrorKind::UnexpectedEof => {
+                random_source_error(err.kind(), "the entropy source returned too few bytes")
+            }
+            _ => random_source_error(err.kind(), &err),
+        })?;
+    Ok(hex(&bytes))
+}
+
+/// The refusal for a random source that cannot supply the nonce, naming it.
+fn random_source_error(kind: io::ErrorKind, reason: impl std::fmt::Display) -> io::Error {
+    io::Error::new(
+        kind,
+        format!("cannot read the random source {RANDOM_SOURCE}: {reason}"),
+    )
 }
 
 /// `bytes` as lowercase hex.

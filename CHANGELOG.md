@@ -5,6 +5,14 @@ lives in `Cargo.toml` (`[workspace.package] version`), and a release is the tag
 `v` plus that version — `scripts/check-release-tag.sh` refuses a tag that says
 anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
+## Unreleased
+
+- **`blastit dev` refuses to start when `/dev/urandom` cannot be read.** Its
+  runtime root is no longer named from the clock and the pid when the random
+  source is unavailable: the boot exits `1` with
+  `blastit dev: runtime root: cannot read the random source /dev/urandom: …`
+  and creates nothing.
+
 ## 0.2.1 (2026-11-22)
 
 **Native packages ship from the Offworld Nexus repositories, one package per
