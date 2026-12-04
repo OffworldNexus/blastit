@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Rerun the jobs GitHub never started, and nothing else (bug #195).
 
-A hosted runner is sometimes never acquired: the job is reported `failure` with
-no `runner_name` and no steps, and GitHub only gives up after 15-19 minutes. That
-is an infrastructure failure, not a test failure, so
+A job can be handed to no runner at all: GitHub gives up on acquiring a hosted
+runner after 15-19 minutes and records the job as `cancelled`, with no `runner_id`,
+no `runner_name` and no steps. The recorded case is run 47375067320, attempt 1,
+where that job sat inside a run concluded `failure` (every other job passed).
+That is an infrastructure failure, not a test failure, so
 `.github/workflows/rerun-unstarted.yml` asks GitHub to rerun the failed jobs of
-that attempt. `gh run rerun --failed` reruns *every* failed job (and every
-cancelled one), so the workflow may only ask when no other job needs a rerun
-decision of its own. A job that ran steps and failed is a real failure, and this
-script says no.
+that attempt. `gh run rerun --failed` reruns *every* failed job and every
+cancelled one, so the workflow may only ask when no other job needs a decision of
+its own. A job that was assigned a runner or ran a step has a real result, and it
+keeps the whole run as it is. A run cancelled as a whole is never reached: the
+workflow only runs for a run concluded `failure`.
 
 Usage (stdlib only):
 
@@ -39,8 +42,11 @@ MAX_ATTEMPT = 3
 
 # Conclusions that never need a decision of their own.
 BENIGN = frozenset({"success", "skipped", "neutral"})
-# A failed job ran until it failed, or timed out: always a real failure.
-FAILED = frozenset({"failure", "timed_out"})
+# Conclusions a job that never reached a runner can carry: a job GitHub gave up on
+# is `cancelled`, and a job that failed before it got a runner is `failure`.
+NEVER_STARTED = frozenset({"failure", "cancelled", "timed_out"})
+# Conclusions that name a real failure, as opposed to a cancellation.
+REAL_FAILURE = frozenset({"failure", "timed_out"})
 
 _WHITESPACE = re.compile(r"\s*")
 
@@ -58,14 +64,16 @@ class Decision:
 
 
 def is_unstarted(job: dict[str, Any]) -> bool:
-    """A failed job GitHub never handed to a runner (bug #195).
+    """A job GitHub never handed to a runner (bug #195).
 
-    The runner was never acquired, so the job has no runner name and no steps.
-    Both must hold: a job that acquired a runner and then failed in setup still
-    ran, and a job with steps has run.
+    The recorded signature is `conclusion` `cancelled`, `runner_id` 0,
+    `runner_name` "" and `steps` [] (run 47375067320, attempt 1). The same shape
+    with `failure` is a job that failed before it got a runner. A job counts only
+    when it has no runner id, no runner name and no step at all: any one of them
+    means a runner was assigned or work ran, and the result is then real.
     """
     return (
-        job.get("conclusion") == "failure"
+        job.get("conclusion") in NEVER_STARTED
         and not _has_runner(job)
         and not job.get("steps")
     )
@@ -74,19 +82,12 @@ def is_unstarted(job: dict[str, Any]) -> bool:
 def blocks(job: dict[str, Any]) -> bool:
     """Whether this job keeps the rerun from happening (`#195`).
 
-    `gh run rerun --failed` would rerun it too, so it must be a real failure, a
-    cancellation that ran, or a conclusion this script does not know. A job that
-    was cancelled before it got a runner never ran, and does not block.
+    Every job that is not benign and is not never-started blocks: a real failure,
+    a cancellation after the job got a runner or a step, and any conclusion this
+    script does not know (`startup_failure`, `action_required`). A rerun would
+    not fix their cause, and `--failed` would rerun them with the rest.
     """
-    conclusion = job.get("conclusion")
-    if conclusion in BENIGN or is_unstarted(job):
-        return False
-    if conclusion == "cancelled":
-        return _has_runner(job) or bool(job.get("steps"))
-    # A failure or timeout that ran, and any other conclusion (`startup_failure`,
-    # `action_required`, ...): their cause is not a runner that was never
-    # acquired, so they stay red and never trigger a rerun on their own.
-    return True
+    return job.get("conclusion") not in BENIGN and not is_unstarted(job)
 
 
 def decide(jobs: list[dict[str, Any]], attempt: int = 1) -> Decision:
@@ -140,7 +141,8 @@ def describe(jobs: list[dict[str, Any]], decision: Decision) -> list[str]:
         steps = _count(len(job.get("steps") or []), "step")
         lines.append(
             f"  {_label(job):<14} {_name(job)} (id {job.get('id')}, "
-            f"conclusion {job.get('conclusion')}, runner {_runner(job)}, {steps})"
+            f"conclusion {job.get('conclusion')}, runner_id {_runner_id(job)}, "
+            f"runner {_runner(job)}, {steps})"
         )
     verdict = "rerun=true" if decision.rerun else "rerun=false"
     lines.append(f"rerun-unstarted: {verdict}: {decision.reason}")
@@ -178,19 +180,24 @@ def load_jobs(text: str) -> list[dict[str, Any]]:
 
 
 def _has_runner(job: dict[str, Any]) -> bool:
-    return bool(job.get("runner_name"))
+    return bool(job.get("runner_id")) or bool(job.get("runner_name"))
 
 
 def _label(job: dict[str, Any]) -> str:
     if is_unstarted(job):
         return "never started"
-    if job.get("conclusion") in FAILED:
+    if job.get("conclusion") in REAL_FAILURE:
         return "real failure"
     return "blocks rerun"
 
 
 def _runner(job: dict[str, Any]) -> str:
     return str(job.get("runner_name") or "never assigned")
+
+
+def _runner_id(job: dict[str, Any]) -> str:
+    runner_id = job.get("runner_id")
+    return "none" if runner_id is None else str(runner_id)
 
 
 def _count(number: int, noun: str) -> str:
@@ -209,8 +216,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Decide whether a run attempt's never-started jobs earn a rerun (bug #195).",
         epilog=(
-            "stdout: rerun=true or rerun=false. stderr: the per-job log. "
-            "Exit 0 for a decision, 2 for input that is not a jobs-API document."
+            "stdout: rerun=true or rerun=false. stderr: the per-job log. A job never "
+            "started when its conclusion is failure, cancelled or timed_out with no "
+            "runner_id, runner_name or steps; any other non-success job blocks the "
+            "rerun. Exit 0 for a decision, 2 for input that is not a jobs-API document."
         ),
     )
     parser.add_argument(

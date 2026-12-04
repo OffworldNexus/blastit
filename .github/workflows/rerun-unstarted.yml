@@ -2,9 +2,10 @@ name: Rerun unstarted
 
 run-name: "Rerun unstarted: ${{ github.event.workflow_run.name }} #${{ github.event.workflow_run.run_number }} (attempt ${{ github.event.workflow_run.run_attempt }})"
 
-# Bug #195: a hosted runner is sometimes never acquired. The job is reported as a
-# `failure` after 15-19 minutes with no runner name and no steps, and the
-# pipeline goes red for infrastructure that never ran the code. GitHub offers no
+# Bug #195: a hosted runner is sometimes never acquired. The job is `cancelled`
+# with no runner id, no runner name and no steps after 15-19 minutes, inside a
+# run concluded `failure` (run 47375067320, attempt 1: its other 13 jobs passed).
+# The pipeline goes red for infrastructure that never ran the code. GitHub offers no
 # job-level retry for runner acquisition, so this workflow asks for the only
 # retry it has, once per attempt, and only for that shape:
 #
@@ -16,8 +17,8 @@ run-name: "Rerun unstarted: ${{ github.event.workflow_run.name }} #${{ github.ev
 #   fires `workflow_run` again, so the job runs only while `run_attempt < 3`:
 #   at most two reruns per run, then the last attempt's verdict stands. The
 #   script enforces the same cap as a second layer.
-# - The job runs on `failure` only. A cancelled or successful run is never
-#   rerun.
+# - The job runs only for a run concluded `failure`. A run cancelled as a whole,
+#   or one that succeeded, is never touched.
 # - The rerun is skipped when a newer attempt already exists. That check and the
 #   rerun call are two requests, so a newer attempt that starts in between is
 #   still possible; the attempt cap bounds the damage, and the window is one API
