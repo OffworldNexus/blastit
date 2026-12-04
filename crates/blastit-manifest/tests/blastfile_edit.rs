@@ -2,11 +2,14 @@
 //! touches only the lines it owns, and a refused edit writes nothing.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
 use blastit_manifest::blastfile::{BlastfileEdits, ProposedGrant, ProposedView, apply_edits};
 use blastit_manifest::edit::EditError;
-use blastit_manifest::{Columns, Manifest, ProxyName, Route, TableGrant, UidLayout};
+use blastit_manifest::{Columns, Manifest, ProxyName, TableGrant};
 
-const BASE: u32 = UidLayout::DEFAULT_BASE;
+use common::{BASE, route};
+
 /// `--learn`'s editing fixture: comments everywhere, both quoting styles, an
 /// existing grant, and the catch-all last.
 const SOURCE: &str = "\
@@ -62,18 +65,10 @@ view fallback \"/*\" {
 }
 ";
 
-/// The one view of `manifest` named `name`.
-fn view<'a>(manifest: &'a Manifest, name: &str) -> &'a Route {
-    manifest
-        .routes()
-        .iter()
-        .find(|route| route.name() == name)
-        .unwrap_or_else(|| panic!("view {name} exists"))
-}
-
 /// The stored queries of one view's grant on one store.
 fn queries(manifest: &Manifest, view_name: &str, store: &str) -> Vec<String> {
-    view(manifest, view_name)
+    route(manifest, view_name)
+        .unwrap_or_else(|| panic!("view {view_name} exists"))
         .grant(&ProxyName::from(store))
         .and_then(blastit_manifest::Grant::as_postgresql)
         .map(|grant| grant.queries().to_vec())
