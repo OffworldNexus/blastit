@@ -29,6 +29,12 @@ pub enum DbproxyError {
         source: std::io::Error,
     },
 
+    /// The operating system's random source could not supply bytes dbproxy needs
+    /// (a CA-bundle name, a cancel secret). Nothing is guessed in its place, so
+    /// the operation that needed them is refused.
+    #[error("{0}")]
+    RandomSource(std::io::Error),
+
     /// A listener's accept loop stopped for good, so dbproxy can no longer
     /// serve its route. init treats this as fatal (`ARCHITECTURE.md` §8).
     #[error("dbproxy listener {index} stopped accepting connections: {message}")]

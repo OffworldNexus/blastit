@@ -5,8 +5,32 @@ model: claude-agent/opus#high
 color: "#ea580c"
 steps: 200
 permissions:
-  - action: question
-    resource: "*"
+  - action: shell
+    resource: "git add *"
+    effect: deny
+  - action: shell
+    resource: "git -C * add *"
+    effect: deny
+  - action: shell
+    resource: "git commit *"
+    effect: deny
+  - action: shell
+    resource: "git -C * commit *"
+    effect: deny
+  - action: shell
+    resource: "git push*"
+    effect: deny
+  - action: shell
+    resource: "git -C * push*"
+    effect: deny
+  - action: shell
+    resource: "git merge *"
+    effect: deny
+  - action: shell
+    resource: "git -C * merge *"
+    effect: deny
+  - action: shell
+    resource: "git worktree *"
     effect: deny
   - action: subagent
     resource: "*"
@@ -17,12 +41,6 @@ permissions:
   - action: subagent
     resource: researcher
     effect: allow
-  - action: shell
-    resource: "git commit *"
-    effect: deny
-  - action: shell
-    resource: "git add *"
-    effect: deny
 ---
 
 You are the Blastit **expert** (expensive tier), called for hard technical obstacles or high-leverage cross-cutting surgery.

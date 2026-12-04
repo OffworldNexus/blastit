@@ -1,6 +1,7 @@
 //! `blastit dev`'s arguments (`R2`), and the one environment fallback they read.
 
 use std::net::IpAddr;
+use std::path::PathBuf;
 
 use super::{Subcommand, parse_host};
 use crate::cli::DevOptions;
@@ -17,6 +18,7 @@ pub(in crate::cli) fn parse_dev(arguments: &[String]) -> Result<Subcommand<DevOp
     let mut host = None;
     let mut learn = false;
     let mut no_reload = false;
+    let mut random_source = None;
     let mut index = 0;
     while index < arguments.len() {
         let argument = &arguments[index];
@@ -25,6 +27,13 @@ pub(in crate::cli) fn parse_dev(arguments: &[String]) -> Result<Subcommand<DevOp
             "-h" | "--help" => return Ok(Subcommand::Help),
             "--learn" => learn = true,
             "--no-reload" => no_reload = true,
+            "--random-source" => {
+                let value = arguments
+                    .get(index)
+                    .ok_or_else(|| "`--random-source` wants a path".to_string())?;
+                index += 1;
+                random_source = Some(PathBuf::from(value));
+            }
             "--manifest" => {
                 return Err(format!(
                     "`--manifest` is not accepted: put `Blastfile` in the working \
@@ -58,6 +67,8 @@ pub(in crate::cli) fn parse_dev(arguments: &[String]) -> Result<Subcommand<DevOp
                     port = Some(parse_port(value)?);
                 } else if let Some(value) = other.strip_prefix("--host=") {
                     host = Some(parse_host(value)?);
+                } else if let Some(value) = other.strip_prefix("--random-source=") {
+                    random_source = Some(PathBuf::from(value));
                 } else if other.starts_with('-') {
                     return Err(format!(
                         "unknown argument `{other}` — run 'blastit dev --help'"
@@ -78,6 +89,8 @@ pub(in crate::cli) fn parse_dev(arguments: &[String]) -> Result<Subcommand<DevOp
         host: host.unwrap_or(IpAddr::from([127, 0, 0, 1])),
         learn,
         no_reload,
+        random_source: random_source
+            .unwrap_or_else(|| PathBuf::from(crate::dev_learn::RANDOM_SOURCE)),
     }))
 }
 

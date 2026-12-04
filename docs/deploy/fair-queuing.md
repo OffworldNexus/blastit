@@ -12,41 +12,62 @@ Fair queuing orders the admission queue by client instead of by arrival.
   *outer* flows, then split by a hash of a few headers and cookies into *inner*
   flows. One browser behind a NAT cannot starve its neighbours, one network
   cannot starve another.
-* **Charged what it cost.** The view measures how long the request really took,
-  reports it back, and the flow pays that number — so a cheap request is cheaper.
-* **Lowest debt goes next.** A flow that just became busy gets one burst
-  allowance (`BLASTIT_FQ_BURST`) before it queues; its debt is capped at
-  `BLASTIT_FQ_MAX_DEBT` and forgotten after `BLASTIT_FQ_DEBT_TTL` idle.
+* **Round-robin turns.** Each flow keeps a *balance*, starting at zero. A turn
+  adds one quantum (`BLASTIT_FQ_QUANTUM`, `20ms`). If the balance is then
+  positive, the flow sends one request; otherwise it waits for the next round.
+  A route that cannot take a request yet takes no turn. A negative balance is
+  *debt*.
+* **Charged its wall time.** The view reports how long its request took, and the
+  scheduler keeps that between its own bounds: no shorter than dispatch to the
+  view's first response, no longer than dispatch to finish. A request the view
+  bailed out of is charged its whole arrival-to-finish time; one the scheduler
+  answered itself is charged its dispatch-to-finish time, which is nothing if it
+  never reached a view.
+* **Debt is capped, then forgiven.** Debt never goes below `BLASTIT_FQ_MAX_DEBT`
+  (`5s`): debt beyond the cap is forgiven, so a flow never owes more than `5s`.
+  It is repaid one quantum per round, so a flow in debt by `1s` at the default
+  quantum needs about 50 rounds, and meanwhile waits behind every flow that is
+  not in debt. A positive balance resets to zero when the backlog empties, so
+  going idle never banks credit.
+* **Forgotten when idle.** An idle flow not in debt is forgotten at once. One
+  still in debt is kept for `BLASTIT_FQ_DEBT_TTL` (`30s`) after its last request.
+  Requests still in flight keep charging it, so going quiet cannot launder debt.
 
 ```mermaid
 flowchart TB
     outer["outer flow · 203.0.113.0/24"]
-    outer --> i1["inner · session a · owes 1s"]
-    outer --> i2["inner · session b · owes 3s"]
-    other["outer flow · 198.51.100.0/24 · owes 0s"] --> next["served first"]
+    outer --> i1["inner · session a · balance -1s"]
+    outer --> i2["inner · session b · balance -3s"]
+    other["outer flow · 198.51.100.0/24"] --> next["served first"]
 ```
 
 ## Turn it on safely
 
-- [ ] **The client IP is right.** Flows key on it: if every request looks like it
-  comes from your load balancer, every client is one client. Measure it first
-  ([deployments overview](index.md#measure-your-ingress)).
+!!! warning
+
+    Flows key on the client address. If every request looks like it comes from
+    your load balancer, all clients share one outer flow and the per-client split
+    is lost. Measure the address first.
+
+- [ ] **The client IP is right.** See the warning above and the
+  [deployments overview](index.md#measure-your-ingress).
 - [ ] **One office or NAT shares a `/24`.** They share a queue — usually fine.
   Tune `BLASTIT_FQ_OUTER_PREFIX_V4` / `_V6` if it is not.
 - [ ] **Split your logged-in users.** Put your session cookie in
   `BLASTIT_FQ_INNER_COOKIES` so they do not queue as one person.
 - [ ] **Turn it on:** `BLASTIT_FAIR_QUEUING=on`. Both presets already do.
-- [ ] **Watch it:** `cost_ns` and `cpu_ns` in the [`request`
-  event](../reference/log-events.md#the-events) show what each request paid; a
-  full queue answers `503` with `Retry-After`.
+- [ ] **Watch it:** `cost_ns` is what each request was charged. `cpu_ns` is the
+  view's CPU time, shown for information only, in the [`request`
+  event](../reference/log-events.md#the-events). A full queue answers `503` with
+  `Retry-After`.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `BLASTIT_FAIR_QUEUING` | `off` | fair order instead of FIFO |
+| `BLASTIT_FAIR_QUEUING` | `off` | fair order instead of FIFO; `1` or `on` enables it |
 | `BLASTIT_FQ_OUTER_PREFIX_V4` / `_V6` | `24` / `56` | how much of an address an outer flow keeps |
-| `BLASTIT_FQ_BURST` | `20ms` | what a flow may spend before it queues |
-| `BLASTIT_FQ_MAX_DEBT` | `5s` | how far ahead of the queue it may borrow |
-| `BLASTIT_FQ_DEBT_TTL` | `30s` | how long an idle debtor is remembered |
+| `BLASTIT_FQ_QUANTUM` | `20ms` | what a flow gains at each turn, the most it may spend before it waits |
+| `BLASTIT_FQ_MAX_DEBT` | `5s` | how far below zero a balance may go; debt beyond it is forgiven |
+| `BLASTIT_FQ_DEBT_TTL` | `30s` | how long an idle flow in debt is remembered |
 | `BLASTIT_FQ_INNER_COOKIES` | `sessionid,session` | the cookies that split one network |
 
 The queue's depth and wait are `BLASTIT_QUEUE_SIZE` (`256`) and
