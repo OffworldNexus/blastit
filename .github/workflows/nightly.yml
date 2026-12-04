@@ -158,10 +158,13 @@ jobs:
         run: |
           set -o pipefail
           uv run --no-project e2e/run_prod.py 2>&1 | tee "$RUNNER_TEMP/prod.log"
-      # A preset that skipped (no Docker, no PgBouncer image, no capability
-      # support) exits 0 and proves nothing; a rootless image the daemon cannot
-      # store file capabilities in is a FAIL in the harness itself. The printout
-      # is the verdict.
+      # A preset that cannot run here (no Docker, no PgBouncer image) is a SKIP,
+      # and `run_prod.py` exits 1 on any SKIP because this step passes no
+      # `--allow-skip`; `pipefail` fails the step above, so this guard does not
+      # run. A rootless image the daemon cannot store file capabilities in is a
+      # FAIL in the harness itself. The `SKIP ` grep below is defence in depth
+      # behind that exit status: when the run did exit 0 it reads the printout
+      # for a `SKIP ` line, and it requires both preset `PASS` proof lines.
       - name: 'guard: both presets ran, none skipped'
         run: |
           set -euo pipefail
