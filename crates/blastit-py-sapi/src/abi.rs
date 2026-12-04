@@ -224,24 +224,3 @@ impl<'a> PyForkHooks<'a> {
         }
     }
 }
-
-impl PyForkHooks<'static> {
-    /// The hooks of an interpreter that is **already live** in this image.
-    ///
-    /// The three `PyOS_*Fork` entry points of a **loaded** shim, built by
-    /// [`crate::loader`]. There is deliberately no constructor for an interpreter
-    /// this process already runs: the universal binary starts none.
-    #[must_use]
-    pub fn hosted(
-        before_fork: extern "C" fn(),
-        after_fork_parent: extern "C" fn(),
-        after_fork_child: extern "C" fn(),
-    ) -> Self {
-        Self {
-            before_fork,
-            after_fork_parent,
-            after_fork_child,
-            _owner: PhantomData,
-        }
-    }
-}
