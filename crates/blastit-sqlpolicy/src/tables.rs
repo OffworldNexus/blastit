@@ -461,33 +461,6 @@ impl TableGrants {
             .map(|(table, _)| table.as_str())
     }
 
-    /// Names one column for every lock left without one, from what *this* grant
-    /// reads.
-    ///
-    /// It is what makes the covering grant of several statements better than any
-    /// one of them: a statement may lock a table it reads no column of while
-    /// another statement of the same route reads one, and PostgreSQL asks for
-    /// the UPDATE privilege on any single column of a locked table. A lock with
-    /// no column to name in the whole grant is left alone.
-    pub fn pick_locking_columns(&mut self) {
-        let picks: Vec<(String, Columns)> = self
-            .tables
-            .iter()
-            .filter(|(_, grant)| {
-                grant.lock_only
-                    && matches!(&grant.update, Some(Columns::List(columns)) if columns.is_empty())
-            })
-            .filter_map(|(table, grant)| {
-                lock_update(grant.select.as_ref()).map(|columns| (table.clone(), columns))
-            })
-            .collect();
-        for (table, columns) in picks {
-            if let Some(grant) = self.tables.get_mut(&table) {
-                grant.update = Some(columns);
-            }
-        }
-    }
-
     /// Renders the grants as the directives a view's `postgres` block holds,
     /// under `locator` (for example `view catalog postgres`, `view catalog
     /// postgres warehouse`, or `trait connection`).
