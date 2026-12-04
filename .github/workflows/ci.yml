@@ -232,34 +232,78 @@ jobs:
         run: |
           set -euo pipefail
           # A production boot (stage 0, `blastit serve`) finds an interpreter only in
-          # /usr/local/bin, /usr/bin and /bin, and it refuses a `libpython` that a
-          # non-root uid could replace. The runner's own `uv` install (setup-uv puts
-          # it under $RUNNER_TEMP) is owned by uid 1001, so every uid-0 leg would
-          # refuse to boot — a real deployment's interpreter is root-owned. So root
+          # /usr/local/bin, /usr/bin and /bin, and it refuses a `libpython` that another
+          # uid could replace: the file and every directory above it must have no group
+          # or other write bit. The runner's own `uv` install (setup-uv puts it under
+          # $RUNNER_TEMP) is uid 1001's, so every uid-0 leg would refuse to boot. So root
           # installs the minors into a root-owned tree and links them from
-          # /usr/local/bin, and the step checks that each link lands in that tree.
+          # /usr/local/bin.
+          #
+          # The tree is not under /opt: the runner image leaves /opt writable by others
+          # (`chmod -R 777 /opt`), and a default ACL there gives every file created under
+          # it group and other write bits whatever the umask. This step clears both, and
+          # the checks below name the first path that is still writable.
+          install_dir=/usr/local/lib/uv-python
+          sudo --non-interactive apt-get update
+          sudo --non-interactive apt-get install -y acl php8.3-dev libphp8.3-embed
+          sudo --non-interactive mkdir -p "$install_dir"
           sudo --non-interactive env "PATH=$PATH" \
-            UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_PYTHON_BIN_DIR=/usr/local/bin \
+            UV_PYTHON_INSTALL_DIR="$install_dir" UV_PYTHON_BIN_DIR=/usr/local/bin \
             uv python install $(bash packaging/languages.sh --py-minors | tr '\n' ' ')
+          sudo --non-interactive setfacl -R -b "$install_dir"
+          sudo --non-interactive chmod -R go-w "$install_dir"
+          offender=$(find "$install_dir" -not -type l \( -perm -020 -o -perm -002 \) -print -quit)
+          if [ -n "$offender" ]; then
+            echo "::error::$offender is group- or other-writable ($(stat -c %a "$offender")) under $install_dir"
+            exit 1
+          fi
+          # What the boot checks for each minor: the link lands in the tree; the
+          # interpreter, its installation and its libpython are root's; and none of them
+          # has a group or other write bit, nor does any directory above them.
+          refuse_if_replaceable() {
+            local path=$1 mode
+            [ "$(stat -c %u "$path")" = 0 ] || { echo "::error::$path is not owned by root"; return 1; }
+            while :; do
+              mode=$(stat -c %a "$path")
+              if [ $(( 8#$mode & 022 )) -ne 0 ]; then
+                echo "::error::$path is group- or other-writable (mode $mode): the boot refuses a libpython or interpreter another uid could replace"
+                return 1
+              fi
+              [ "$path" = / ] && break
+              path=$(dirname "$path")
+            done
+          }
           for minor in $(bash packaging/languages.sh --py-minors); do
             target=$(readlink -f "/usr/local/bin/python$minor")
             case "$target" in
-              /opt/uv-python/*) ;;
+              "$install_dir"/*) ;;
               *)
-                echo "::error::/usr/local/bin/python$minor resolves to $target, not a root-owned /opt/uv-python install"
+                echo "::error::/usr/local/bin/python$minor resolves to $target, not a root-owned $install_dir install"
                 exit 1
                 ;;
             esac
+            home=$(dirname "$(dirname "$target")")
+            libpython=$(find "$home/lib" -maxdepth 1 -name "libpython$minor*" -not -type l)
+            if [ -z "$libpython" ]; then
+              echo "::error::no libpython$minor under $home/lib"
+              exit 1
+            fi
+            for path in "$target" "$home" $libpython; do
+              refuse_if_replaceable "$(readlink -f "$path")"
+            done
           done
           # The later steps' `uv python find` (Makefile PYO3_BIN) must read the same
           # tree: GITHUB_ENV is read in order, so this overrides setup-uv's default.
-          echo "UV_PYTHON_INSTALL_DIR=/opt/uv-python" >> "$GITHUB_ENV"
-          sudo --non-interactive apt-get update
-          sudo --non-interactive apt-get install -y php8.3-dev libphp8.3-embed
+          echo "UV_PYTHON_INSTALL_DIR=$install_dir" >> "$GITHUB_ENV"
       - name: 'Run the uid-0 legs (make e2e-root: each must pass, none is skipped)'
         timeout-minutes: 15
         run: |
           set -o pipefail
+          # `make e2e-root` builds the CPython and PHP shims, and their `cp` and `cc -o`
+          # take this shell's umask. The runner's 0002 leaves each shim group-writable,
+          # and the boot refuses a shim another uid could replace (its test copies keep
+          # the mode). Build them under 0022: they are root's artifacts, as installed.
+          umask 0022
           make e2e-root 2>&1 | tee "$RUNNER_TEMP/e2e-root.log"
       - name: Upload the root-only log
         if: failure()
