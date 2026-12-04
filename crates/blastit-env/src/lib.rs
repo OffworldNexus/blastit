@@ -91,10 +91,7 @@ pub mod postgresql;
 mod secret;
 mod template;
 
-pub use env::{
-    INJECTED_DEFAULTS, Prepared, RESERVED_PREFIX, STRIP_VAR, build, build_from_process,
-    build_with_socket_dir, platform_env_from_os,
-};
+pub use env::{Prepared, build, build_from_process, build_with_socket_dir, platform_env_from_os};
 pub use error::{EnvError, EnvErrors};
 pub use postgresql::Upstream;
 pub use secret::Secret;

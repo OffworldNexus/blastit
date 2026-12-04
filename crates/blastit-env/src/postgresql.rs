@@ -11,7 +11,7 @@
 //!
 //! Three properties matter:
 //!
-//! * **No secret is templatable.** The fields are exactly [`template_fields`]:
+//! * **No secret is templatable.** The fields are exactly those `template_fields_in` builds:
 //!   the local socket directory, this proxy's local port, the socket path, the
 //!   upstream database name and the fixed local user. There is no field for
 //!   the password, the upstream host or the CA, so no output can leak them.
@@ -248,10 +248,9 @@ pub fn upstream(
     parse(proxy, &values).map_err(EnvErrors::new)
 }
 
-/// The template fields a `postgresql` proxy offers (§5.2).
-///
-/// Exactly [`template_fields`]: the local endpoint and two non-secret facts.
-/// There is no field for the password, the upstream host or the CA.
+/// The template fields a `postgresql` proxy offers (§5.2): the local endpoint
+/// and two non-secret facts. There is no field for the password, the upstream
+/// host or the CA.
 ///
 /// # The shape of `url`
 ///
@@ -271,11 +270,6 @@ pub fn upstream(
 /// passes the literal `%2Fproc%2Fself%2Fcwd` as the host, which the driver then
 /// puts through DNS. One spelling that every consumer resolves is worth more
 /// than a shorter one that one of them does not.
-pub fn template_fields(upstream: &Upstream, port: u16) -> Fields {
-    template_fields_in(upstream, port, SOCKET_DIR)
-}
-
-/// [`template_fields`] with a caller-chosen socket directory.
 ///
 /// The runtime uses [`SOCKET_DIR`], each view's own directory. `blastit check`
 /// binds every proxy's socket under `<runtime_dir>/pg` instead, so its
