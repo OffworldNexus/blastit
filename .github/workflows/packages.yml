@@ -22,6 +22,10 @@ name: Packages
 # hand-written leg list is the copy that goes stale; `nightly.yml` is this file's
 # sibling — same graph, stamped versions and the `nightly` channel.
 
+# Runners are pinned, never `*-latest`. A runner-image bump is a deliberate PR
+# that re-checks every package pin in this file (the PHP 8.3 embed packages
+# exist on Ubuntu 24.04 only). See `docs/knowledge/LESSONS.md`.
+
 on:
   push:
     tags: ["v*"]

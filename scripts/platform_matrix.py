@@ -619,7 +619,7 @@ LSP_LEGS = (
     },
     {
         "target": "aarch64-apple-darwin",
-        "runs_on": "macos-latest",
+        "runs_on": "macos-26",
         "platform": "macos",
         "enabled": True,
     },
@@ -631,7 +631,7 @@ LSP_LEGS = (
     },
     {
         "target": "x86_64-pc-windows-msvc",
-        "runs_on": "windows-latest",
+        "runs_on": "windows-2025",
         "platform": "windows",
         "enabled": True,
     },

@@ -264,8 +264,8 @@ artifacts (`--matrix`/`--count`/`--leg` are what the workflows consume, and
   `ubuntu-24.04-arm`.
 * **Portable `blastit-lsp` editor archives** target five native triples:
   `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
-  `aarch64-apple-darwin` (`macos-latest`), `x86_64-apple-darwin`
-  (`macos-15-intel`), and `x86_64-pc-windows-msvc` (`windows-latest`). Only
+  `aarch64-apple-darwin` (`macos-26`), `x86_64-apple-darwin`
+  (`macos-15-intel`), and `x86_64-pc-windows-msvc` (`windows-2025`). Only
   `x86_64-unknown-linux-gnu` is built and session-smoked on a Linux `x86_64`
   workstation; the `aarch64` Linux, macOS, and Windows legs run on native GitHub
   Actions runners (`ci.yml` and `publish-pypi.yml`) when the PR opens and
