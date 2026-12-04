@@ -176,6 +176,7 @@ pub(super) fn fork_dbproxy(
             }
             // An empty environment: dbproxy's `/proc/<pid>/environ` is empty,
             // and the credentials arrive over the pipe it already holds (§4).
+            crate::coverage::flush();
             let err = exec(
                 &program(emitter, &Reexec::program(&placement.dbproxy)),
                 &argv,

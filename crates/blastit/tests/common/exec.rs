@@ -29,6 +29,24 @@ const DENIED_GRACE: Duration = Duration::from_secs(2);
 /// The pause between two `ETXTBSY` attempts.
 const BUSY_PAUSE: Duration = Duration::from_millis(10);
 
+/// The coverage runtime's profile sink. `make coverage` sets it on the test
+/// process; a spawn that `env_clear()`s must hand it on, or the instrumented
+/// child writes `default_*.profraw` into its working directory and nothing it
+/// ran is measured.
+const PROFILE_FILE: &str = "LLVM_PROFILE_FILE";
+
+/// Copies each of `names`, and the coverage profile sink, from this process's
+/// environment into `command` when set: the one way a scrubbed spawn keeps
+/// what the run needs. An unset name is left unset.
+pub fn inherit<'a>(command: &'a mut Command, names: &[&str]) -> &'a mut Command {
+    for name in names.iter().copied().chain([PROFILE_FILE]) {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
+}
+
 /// `Command::output`, retried while the exec is refused with `ETXTBSY`.
 pub fn output(command: &mut Command) -> std::io::Result<Output> {
     retrying_busy(|| command.output())

@@ -21,7 +21,10 @@
 //!
 //! [`flush`] therefore calls the runtime's writer in an instrumented build and
 //! compiles to an empty function otherwise, so a release binary carries no
-//! symbol, no call and no branch. [`inherit`] is the other half: a child spawned
+//! symbol, no call and no branch. An `execve` drops the image's counters the
+//! same way, so every `exec` site calls [`flush`] first; the `%m` in the
+//! profile pattern makes the runtime merge that profile with the one the new
+//! image writes under the same pid instead of overwriting it. [`inherit`] is the other half: a child spawned
 //! with `env_clear` (dbproxy, the suite) keeps `LLVM_PROFILE_FILE` so its profile
 //! lands beside this process's instead of in the working directory. Both are
 //! inert unless the build and the environment asked for them.
@@ -43,7 +46,8 @@ unsafe extern "C" {
     fn __llvm_profile_write_file() -> std::os::raw::c_int;
 }
 
-/// Writes this process's coverage profile, before an `_exit` cannot.
+/// Writes this process's coverage profile, before an `_exit` or an `execve`
+/// drops its counters.
 ///
 /// A no-op in every build that is not instrumented: `flush` is then one empty
 /// inline function, and `__llvm_profile_write_file` is not named at all.

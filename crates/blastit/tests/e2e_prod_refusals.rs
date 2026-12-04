@@ -179,11 +179,7 @@ view app regex '.*' {}
 /// `make check` sets them; the children get `env_clear` so no ambient
 /// `BLASTIT_*` can reach a case that is about the environment.
 fn runtime_env(command: &mut Command) {
-    for name in ["LD_LIBRARY_PATH", "PYTHONHOME"] {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
-    }
+    exec::inherit(command, &["LD_LIBRARY_PATH", "PYTHONHOME"]);
 }
 
 /// This process's effective uid.

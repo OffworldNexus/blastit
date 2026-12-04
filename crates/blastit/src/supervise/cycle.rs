@@ -317,6 +317,7 @@ impl<'a> Supervisor<'a> {
         if let Err(err) = blastit_sys::restore_signal_mask_in_child(self.mask) {
             self.fail(&format!("reload: restoring the signal mask: {err}"));
         }
+        crate::coverage::flush();
         let err = blastit_sys::exec(&program, &argv, &env);
         // A reload that never started must not keep serving.
         self.kill_all();
