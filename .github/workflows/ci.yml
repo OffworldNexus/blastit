@@ -231,10 +231,29 @@ jobs:
       - name: Install the CPython minors and PHP embed SAPI the legs boot
         run: |
           set -euo pipefail
-          uv python install $(bash packaging/languages.sh --py-minors | tr '\n' ' ')
+          # A production boot (stage 0, `blastit serve`) finds an interpreter only in
+          # /usr/local/bin, /usr/bin and /bin, and it refuses a `libpython` that a
+          # non-root uid could replace. The runner's own `uv` install (setup-uv puts
+          # it under $RUNNER_TEMP) is owned by uid 1001, so every uid-0 leg would
+          # refuse to boot — a real deployment's interpreter is root-owned. So root
+          # installs the minors into a root-owned tree and links them from
+          # /usr/local/bin, and the step checks that each link lands in that tree.
+          sudo --non-interactive env "PATH=$PATH" \
+            UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_PYTHON_BIN_DIR=/usr/local/bin \
+            uv python install $(bash packaging/languages.sh --py-minors | tr '\n' ' ')
           for minor in $(bash packaging/languages.sh --py-minors); do
-            sudo --non-interactive ln -sfn "$(uv python find --no-project "$minor")" "/usr/local/bin/python$minor"
+            target=$(readlink -f "/usr/local/bin/python$minor")
+            case "$target" in
+              /opt/uv-python/*) ;;
+              *)
+                echo "::error::/usr/local/bin/python$minor resolves to $target, not a root-owned /opt/uv-python install"
+                exit 1
+                ;;
+            esac
           done
+          # The later steps' `uv python find` (Makefile PYO3_BIN) must read the same
+          # tree: GITHUB_ENV is read in order, so this overrides setup-uv's default.
+          echo "UV_PYTHON_INSTALL_DIR=/opt/uv-python" >> "$GITHUB_ENV"
           sudo --non-interactive apt-get update
           sudo --non-interactive apt-get install -y php8.3-dev libphp8.3-embed
       - name: 'Run the uid-0 legs (make e2e-root: each must pass, none is skipped)'
