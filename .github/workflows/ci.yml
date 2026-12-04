@@ -159,9 +159,11 @@ jobs:
   # valid as uid 0 — `e2e_cli`'s `a_binary_owned_by_another_uid_is_refused` —
   # and under the unprivileged `test` job it prints `SKIP` and passes. This job
   # runs **one** test binary as root (not the old eight), and
-  # `BLASTIT_REQUIRE_ROOT_TESTS=1` turns that skip into a failure.
+  # `BLASTIT_REQUIRE_ROOT_TESTS=1` turns that skip into a failure. The other
+  # uid-0 legs (`e2e_prod_refusals`, `#[ignore]`d for `cargo test`) run in the
+  # second half of this job through `make e2e-root`.
   root-only:
-    name: 'root-only: a binary owned by another uid is refused (uid 0)'
+    name: 'root-only: uid-0 legs (foreign-owned binary, per-view uids, writable tree, socket table)'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -219,12 +221,34 @@ jobs:
             "BLASTIT_REQUIRE_ROOT_TESTS=1" \
             stdbuf -oL -eL "$binary" --test-threads=1 --nocapture 2>&1 \
             | tee "$RUNNER_TEMP/root-only.log"
+      # The uid-0 legs of `e2e_prod_refusals` (per-view uids, the writable-tree
+      # refusal, the socket table) are `#[ignore]`d for `cargo test`, and fail when
+      # run as non-root: `make e2e-root` builds them as the runner and runs only the
+      # test binary under sudo. They need the CPython shims and PHP's embed SAPI, as
+      # the `test` job does.
+      - uses: astral-sh/setup-uv@v10.3.2
+      - name: Install the CPython minors and PHP embed SAPI the legs boot
+        run: |
+          set -euo pipefail
+          uv python install $(bash packaging/languages.sh --py-minors | tr '\n' ' ')
+          for minor in $(bash packaging/languages.sh --py-minors); do
+            sudo --non-interactive ln -sfn "$(uv python find --no-project "$minor")" "/usr/local/bin/python$minor"
+          done
+          sudo --non-interactive apt-get update
+          sudo --non-interactive apt-get install -y php8.3-dev libphp8.3-embed
+      - name: 'Run the uid-0 legs (make e2e-root: each must pass, none is skipped)'
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          make e2e-root 2>&1 | tee "$RUNNER_TEMP/e2e-root.log"
       - name: Upload the root-only log
         if: failure()
         uses: actions/upload-artifact@v6
         with:
           name: root-only-logs
-          path: ${{ runner.temp }}/root-only.log
+          path: |
+            ${{ runner.temp }}/root-only.log
+            ${{ runner.temp }}/e2e-root.log
           if-no-files-found: ignore
 
   e2e:
@@ -254,9 +278,8 @@ jobs:
           set -o pipefail
           uv run --no-project e2e/run_apps.py 2>&1 | tee "$RUNNER_TEMP/apps.log"
       # A leg whose host fact is missing (Docker, a CPython minor, the shims)
-      # prints `SKIP` and exits 0, so a green job would prove nothing. The
-      # printout is the verdict: every framework/static leg PASSed and nothing
-      # skipped.
+      # prints `SKIP`; without `--allow-skip` it also exits 1, and this guard
+      # keeps the printout as the verdict too.
       - name: 'guard: every §2 app leg served, none skipped'
         run: |
           set -euo pipefail

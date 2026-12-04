@@ -36,7 +36,11 @@ It checks the deploy pages' pooler promises first (`docs_deploy.py`), builds the
 fixtures it needs (`e2e/apps/`), starts one `postgres:18`, and prints one
 `PASS`/`FAIL`/`SKIP` line per leg. A missing host fact (Docker, a CPython minor,
 the shims) is a loud `SKIP` naming the command that installs it — never a silent
-pass. The binary under test is `--binary`, `$E2E_BLASTIT`,
+pass: **`make e2e` and `make e2e-prod` exit 1 when any leg SKIPs**, like
+`universal_binary.py`, because a host that cannot prove a claim must not pass the
+suite. A SKIP whose message names no backticked remedy command is itself a `FAIL`.
+`--allow-skip` on `run_apps.py` / `run_prod.py` restores exit 0 for a host that
+knowingly lacks a fact (the Makefile passes none). The binary under test is `--binary`, `$E2E_BLASTIT`,
 `target/release/blastit`, `target/debug/blastit`, or `PATH`; it is mounted into
 each container rather than rebuilt there.
 
@@ -98,6 +102,11 @@ $ uv run --no-project e2e/run_prod.py          # both legs; free ports 28080+
 $ uv run --no-project e2e/run_prod.py --keep   # keep the work directory
 ```
 
+- **`no libpython`** runs `blastit dev` in the fixture image (which ships no
+  `libpython3.*`) against a venv whose prefix has none, for CPython 3.14 and 3.13,
+  and proves the refusal names the minor, the prefix and every remedy (`apt`,
+  `apk`, `dnf`, `uv`). A developer's host that ships a libpython cannot produce
+  that refusal, so this leg lives here and not in `cargo test`.
 - **`root preset`** (`--preset digitalocean-paas`, `apps/prod/Blastfile`, the
   **block** store: `DB_HOST`/`DB_PORT`/`DB_USERNAME`/`DB_DATABASE`/`DB_PASSWORD`,
   no `DATABASE_URL`) runs blastit as container root beside `postgres:18` and
@@ -128,6 +137,17 @@ $ uv run --no-project e2e/run_prod.py --keep   # keep the work directory
   stopped and recovers); fair queuing through the in-container client; a renamed
   or rewritten PHP entry refused before `libphp` opens it; and `SIGTERM`
   draining `blastit-init` with the in-flight request answered.
+
+### The uid-0 legs
+
+Five legs of `e2e_prod_refusals` need uid 0 (per-view uids, the writable-tree
+refusal, the socket table). They are `#[ignore]`d, so `cargo test` and
+`make fast-check` neither run nor skip them; **`make e2e-root`** builds them as
+you and runs only the test binary under `sudo` (run `sudo -v` first: the runner is
+non-interactive). Run as another user with
+`--ignored` they fail and name that command; CI's `root-only` job runs it.
+`production_never_serves_without_isolation_privileges` is the converse and
+fails when run as root.
 
 Only the containers, volume, network and images this run created are removed
 (`blastit-prod-*`, then `docker rmi`). Docker, a binary, `postgres:18`,
