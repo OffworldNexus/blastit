@@ -59,7 +59,7 @@ use rustix::fs::{Mode, OFlags};
 use rustix::process::geteuid;
 
 use super::Command;
-use super::busy::retry_while_busy;
+use super::busy::retry_exec;
 use super::exec::exec_verified;
 
 /// Non-empty once a handoff has happened, so the project's `blastit` does not
@@ -106,6 +106,23 @@ pub(super) struct Verified {
     is_self: bool,
 }
 
+impl Verified {
+    /// Whether [`Self::path`] still names the very file the descriptor was
+    /// verified on (same device and inode, not a link). `execve` of a `#!`
+    /// script resolves the path again, so this is asked right before each attempt;
+    /// the window left is the instant between this `stat` and the `execve`.
+    pub(super) fn names_the_verified_file(&self) -> std::io::Result<()> {
+        let verified = self.bin.metadata()?;
+        let named = std::fs::symlink_metadata(&self.path)?;
+        if named.dev() == verified.dev() && named.ino() == verified.ino() {
+            return Ok(());
+        }
+        Err(std::io::Error::other(
+            "the path was replaced after it was verified",
+        ))
+    }
+}
+
 /// Hands `command` to the project's `blastit`, or answers why this image keeps
 /// running instead.
 ///
@@ -147,7 +164,7 @@ pub(super) fn attempt(command: Command, argv: &[String]) -> Option<u8> {
         }
         // Never returns on success. A file that cannot be started is the same
         // class of failure as a check that failed, with the same policy.
-        let err = retry_while_busy(|| exec_verified(&verified, argv));
+        let err = retry_exec(|| exec_verified(&verified, argv));
         let reason = err.to_string();
         if candidate.explicit {
             return Some(refuse(name, &verified.path, &reason));

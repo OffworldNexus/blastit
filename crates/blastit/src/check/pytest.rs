@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::cli::CheckOptions;
+use crate::cli::busy::retry_while_busy;
 
 use super::session::stdio_stderr;
 use super::{CTL_FD, DJANGO_SETUP, HTTP_OBS};
@@ -49,8 +50,7 @@ pub fn imports(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let status = command
-        .status()
+    let status = retry_while_busy(|| command.status())
         .map_err(|error| format!("{}: {error}", python.display()))?;
     match status.code() {
         Some(0) => Ok(true),
@@ -146,7 +146,7 @@ pub fn run_pytest(spawn: PytestSpawn<'_>) -> Result<i32, String> {
         command.stdout(Stdio::inherit());
     }
     command.stderr(Stdio::inherit());
-    let mut child = command.spawn().map_err(|error| {
+    let mut child = retry_while_busy(|| command.spawn()).map_err(|error| {
         format!(
             "{}: {error} (install pytest in the environment blastit runs on: \
              `uv add --dev pytest`)",

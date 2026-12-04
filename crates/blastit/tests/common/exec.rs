@@ -23,6 +23,9 @@ use std::time::{Duration, Instant};
 
 /// How long a refused exec may keep answering `ETXTBSY` before the error is real.
 const BUSY_DEADLINE: Duration = Duration::from_secs(5);
+/// How long a denied `/proc/<pid>/syscall` read is tolerated before it is a
+/// host that forbids it.
+const DENIED_GRACE: Duration = Duration::from_secs(2);
 /// The pause between two `ETXTBSY` attempts.
 const BUSY_PAUSE: Duration = Duration::from_millis(10);
 
@@ -35,6 +38,60 @@ pub fn output(command: &mut Command) -> std::io::Result<Output> {
 /// caller keeps the child.
 pub fn spawn(command: &mut Command) -> std::io::Result<Child> {
     retrying_busy(|| command.spawn())
+}
+
+/// Waits until `child` is blocked in a sleep syscall, then returns `true`. The
+/// binaries under test sleep only between two refused execs (their `ETXTBSY`
+/// retry), so this is the observable "it was refused and is retrying" event a
+/// test releases a held shim on, never a fixed delay. Returns `false` if the
+/// child exits first (an unfixed binary gives up on the first refusal) or never
+/// sleeps within `within`; that is a timeout, not a delay a fixed tree waits for.
+///
+/// The kernel gates `/proc/<pid>/syscall` behind the ptrace access a parent has
+/// to its own child (`kernel.yama.ptrace_scope` 0 or 1); a host that refuses it
+/// fails the test with that reason, not a false "never retried".
+pub fn wait_until_sleeping(child: &mut Child, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    let mut denied_since = None;
+    while Instant::now() < deadline {
+        if child.try_wait().expect("poll the binary").is_some() {
+            return false;
+        }
+        match is_sleeping(child.id()) {
+            Ok(true) => return true,
+            Ok(false) => denied_since = None,
+            // Right after `exec` the kernel answers `EACCES` for a moment (the
+            // new image is not yet inspectable); only a denial that lasts is a
+            // host that forbids the read.
+            Err(err) => {
+                let since = *denied_since.get_or_insert_with(Instant::now);
+                assert!(
+                    since.elapsed() < DENIED_GRACE,
+                    "this host denies reading /proc/{}/syscall of the test's own child ({err}); \
+                     the test needs kernel.yama.ptrace_scope <= 1 and no ptrace-blocking sandbox",
+                    child.id()
+                );
+            }
+        }
+        std::thread::yield_now();
+    }
+    false
+}
+
+/// Whether process `pid` is in `nanosleep` / `clock_nanosleep` right now (the
+/// first field of `/proc/<pid>/syscall` is the syscall number). `Err` is a
+/// denied read; a process that already exited is `Ok(false)`.
+fn is_sleeping(pid: u32) -> std::io::Result<bool> {
+    let line = match std::fs::read_to_string(format!("/proc/{pid}/syscall")) {
+        Ok(line) => line,
+        Err(err) if err.kind() == ErrorKind::PermissionDenied => return Err(err),
+        Err(_) => return Ok(false),
+    };
+    let number = line
+        .split_whitespace()
+        .next()
+        .and_then(|number| number.parse::<i64>().ok());
+    Ok(number == Some(libc::SYS_nanosleep) || number == Some(libc::SYS_clock_nanosleep))
 }
 
 /// Writes `body` to `path` as a `0755` file, creating its parent directories.
