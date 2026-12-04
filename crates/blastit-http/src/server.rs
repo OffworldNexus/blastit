@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use blastit_events::RejectReason;
-use blastit_frame::Limits;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -34,15 +33,6 @@ impl TcpAcceptor {
     /// Wrap an already-bound, already-listening socket.
     pub fn new(listener: TcpListener) -> Self {
         Self { listener }
-    }
-
-    /// The address this listener is bound to.
-    ///
-    /// # Errors
-    ///
-    /// Whatever the socket reports, exactly as [`TcpListener::local_addr`].
-    pub fn local_addr(&self) -> io::Result<std::net::SocketAddr> {
-        self.listener.local_addr()
     }
 }
 
@@ -97,21 +87,6 @@ impl Server {
             emit,
             live: Arc::new(AtomicUsize::new(0)),
         }
-    }
-
-    /// The configuration this server was built with.
-    pub fn config(&self) -> &HttpConfig {
-        &self.cfg
-    }
-
-    /// The frame size limit of `http.chan`.
-    pub fn limits(&self) -> Limits {
-        self.chan.limits()
-    }
-
-    /// Whether the scheduler end of `http.chan` is gone.
-    pub fn is_closed(&self) -> bool {
-        self.chan.is_closed()
     }
 
     /// Serve one already-accepted connection until it ends.

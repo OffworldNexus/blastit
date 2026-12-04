@@ -65,11 +65,6 @@ impl Decoder {
         }
     }
 
-    /// The limits this decoder enforces.
-    pub fn limits(&self) -> &Limits {
-        &self.limits
-    }
-
     /// Feed bytes as they arrive from the channel.
     ///
     /// Pushing to a poisoned decoder does nothing: the bytes cannot be trusted
