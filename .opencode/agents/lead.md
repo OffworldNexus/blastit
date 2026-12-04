@@ -12,23 +12,74 @@ permissions:
     resource: "git push *"
     effect: allow
   - action: shell
+    resource: "git -C * push *"
+    effect: allow
+  - action: shell
     resource: "git push *--force*"
+    effect: deny
+  - action: shell
+    resource: "git -C * push *--force*"
     effect: deny
   - action: shell
     resource: "git push *-f*"
     effect: deny
   - action: shell
+    resource: "git -C * push *-f*"
+    effect: deny
+  - action: shell
+    resource: "git push * -f"
+    effect: deny
+  - action: shell
+    resource: "git -C * push * -f"
+    effect: deny
+  - action: shell
     resource: "git push *--delete*"
+    effect: deny
+  - action: shell
+    resource: "git -C * push *--delete*"
     effect: deny
   - action: shell
     resource: "git push *--tags*"
     effect: deny
   - action: shell
+    resource: "git -C * push *--tags*"
+    effect: deny
+  - action: shell
     resource: "git push *develop*"
+    effect: deny
+  - action: shell
+    resource: "git -C * push *develop*"
     effect: deny
   - action: shell
     resource: "git push *release/*"
     effect: deny
+  - action: shell
+    resource: "git -C * push *release/*"
+    effect: deny
+  - action: shell
+    resource: "gh pr create*"
+    effect: allow
+  - action: shell
+    resource: "gh pr view*"
+    effect: allow
+  - action: shell
+    resource: "gh pr list*"
+    effect: allow
+  - action: shell
+    resource: "gh pr checks*"
+    effect: allow
+  - action: shell
+    resource: "gh pr status*"
+    effect: allow
+  - action: shell
+    resource: "gh pr edit*"
+    effect: allow
+  - action: shell
+    resource: "gh pr ready*"
+    effect: allow
+  - action: shell
+    resource: "gh pr comment*"
+    effect: allow
   - action: shell
     resource: "gh pr merge*"
     effect: deny

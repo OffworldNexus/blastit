@@ -8,34 +8,55 @@ permissions:
     resource: "*"
     effect: allow
   - action: shell
-    resource: "git push origin release/*"
+    resource: "git branch -D *"
     effect: allow
   - action: shell
-    resource: "git push -u origin release/*"
+    resource: "git branch -D *develop*"
+    effect: deny
+  - action: shell
+    resource: "git push *"
     effect: allow
   - action: shell
-    resource: "git push --set-upstream origin release/*"
+    resource: "git -C * push *"
     effect: allow
+  - action: shell
+    resource: "git push *--delete*develop*"
+    effect: deny
+  - action: shell
+    resource: "git -C * push *--delete*develop*"
+    effect: deny
   - action: shell
     resource: "git push *--force*"
+    effect: deny
+  - action: shell
+    resource: "git -C * push *--force*"
     effect: deny
   - action: shell
     resource: "git push *-f *"
     effect: deny
   - action: shell
+    resource: "git -C * push *-f *"
+    effect: deny
+  - action: shell
     resource: "git push * -f"
     effect: deny
   - action: shell
-    resource: "git push *--delete*"
+    resource: "git -C * push * -f"
     effect: deny
   - action: shell
     resource: "git push *--tags*"
     effect: deny
   - action: shell
-    resource: "git push *:*develop*"
+    resource: "git -C * push *--tags*"
     effect: deny
   - action: shell
-    resource: "gh pr create *"
+    resource: "git push *develop*"
+    effect: deny
+  - action: shell
+    resource: "git -C * push *develop*"
+    effect: deny
+  - action: shell
+    resource: "gh pr create*"
     effect: allow
   - action: shell
     resource: "gh pr view*"
@@ -50,7 +71,13 @@ permissions:
     resource: "gh pr status*"
     effect: allow
   - action: shell
-    resource: "gh pr edit *"
+    resource: "gh pr edit*"
+    effect: allow
+  - action: shell
+    resource: "gh pr ready*"
+    effect: allow
+  - action: shell
+    resource: "gh pr comment*"
     effect: allow
   - action: shell
     resource: "gh pr merge*"
