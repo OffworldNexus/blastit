@@ -184,11 +184,6 @@ pub enum Backend {
 /// One declared static root: its dirfd and the policy that shapes an answer.
 #[derive(Debug)]
 pub struct StaticRoot {
-    /// The root exactly as declared, for boot-time messages.
-    // Read by `SchedulerError::Protocol`'s message and the boot probe; this
-    // leaf only stores it.
-    #[allow(dead_code)]
-    pub(crate) root: String,
     /// The one `O_PATH|O_DIRECTORY|O_CLOEXEC` dirfd every lookup starts from.
     pub(crate) dirfd: OwnedFd,
     /// The `index` file, relative to `root` (validation guarantees no
@@ -276,7 +271,6 @@ impl StaticRoot {
             Backend::Openat2
         };
         Ok(Self {
-            root: policy.root.clone(),
             dirfd,
             index: policy.index.clone(),
             fallback: policy.fallback.clone(),
