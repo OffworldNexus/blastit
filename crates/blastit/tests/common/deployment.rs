@@ -16,13 +16,15 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use crate::ports::free_port;
 
 /// How long a boot may take to announce `ready`.
 const READY: Duration = Duration::from_secs(30);
@@ -356,14 +358,6 @@ fn spawn_reader(pipe: impl Read + Send + 'static, sink: Arc<Mutex<Vec<String>>>)
             }
         }
     });
-}
-
-/// A port nothing listens on, taken from the range the suites share.
-fn free_port() -> u16 {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a port");
-    let port = listener.local_addr().expect("the port").port();
-    drop(listener);
-    port
 }
 
 /// The real uid of `pid`, from `/proc/<pid>/status`; `None` when it is gone.

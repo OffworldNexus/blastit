@@ -12,6 +12,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use crate::exec;
+
 /// The manifest the fixture audits: one store, one declared route, and two paths
 /// nothing routes (so `--learn` proposes two views).
 pub const MANIFEST: &str = "\
@@ -105,12 +107,10 @@ _send(channel, {"op": "pop"})
 /// Writes the shim, the suite and the manifest into `dir`, and returns the shim
 /// the run is pointed at with `BLASTIT_PYTHON`.
 pub fn write_fixture(dir: &Path, python: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     std::fs::write(dir.join("Blastfile"), MANIFEST).expect("the fixture manifest");
     std::fs::write(dir.join("suite.py"), SUITE).expect("the fixture suite");
     let shim = dir.join("python3");
-    std::fs::write(
+    exec::write_executable(
         &shim,
         format!(
             "#!/bin/sh\n\
@@ -119,10 +119,7 @@ pub fn write_fixture(dir: &Path, python: &Path) -> PathBuf {
             python = shell_quote(python),
             suite = shell_quote(&dir.join("suite.py")),
         ),
-    )
-    .expect("the shim interpreter");
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
-        .expect("an executable shim");
+    );
     shim
 }
 
@@ -148,7 +145,5 @@ pub fn dry_run(dir: &Path, binary: &Path, shim: &Path, url: &str) -> Output {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    command
-        .output()
-        .expect("run `blastit check --learn --dry-run`")
+    exec::output(&mut command).expect("run `blastit check --learn --dry-run`")
 }

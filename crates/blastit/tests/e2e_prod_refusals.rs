@@ -37,13 +37,25 @@ mod pg_upstream;
 #[path = "common/deployment.rs"]
 mod deployment;
 
+/// The loopback ports every fixture boots on.
+#[path = "common/ports.rs"]
+mod ports;
+
+/// Writing the executable stand-ins a boot is pointed at.
+#[path = "common/exec.rs"]
+#[allow(dead_code)]
+mod exec;
+
+use ports::free_port;
 use std::fs;
 #[cfg(any(feature = "python", feature = "php"))]
 use std::io::BufRead;
 use std::io::Read;
 #[cfg(any(feature = "python", feature = "php"))]
 use std::io::Write;
-use std::net::{TcpListener, TcpStream};
+#[cfg(feature = "python")]
+use std::net::TcpListener;
+use std::net::TcpStream;
 #[cfg(any(feature = "python", feature = "php"))]
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
@@ -127,9 +139,9 @@ impl Scratch {
 
     /// Writes a `0755` stand-in executable, as a WSGI host probe expects.
     #[cfg(feature = "python")]
-    fn exec(&self, rel: &str) -> PathBuf {
-        let path = self.write(rel, "#!/bin/sh\nexit 0\n");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("an executable");
+    fn stand_in(&self, rel: &str) -> PathBuf {
+        let path = self.dir.join(rel);
+        exec::write_executable(&path, "#!/bin/sh\nexit 0\n");
         path
     }
 }
@@ -158,15 +170,6 @@ fn runtime_env(command: &mut Command) {
             command.env(name, value);
         }
     }
-}
-
-/// A TCP port nothing listens on right now.
-fn free_port() -> u16 {
-    TcpListener::bind(("127.0.0.1", 0))
-        .expect("a probe listener")
-        .local_addr()
-        .expect("the probe address")
-        .port()
 }
 
 /// This process's effective uid.
@@ -1112,7 +1115,7 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
         )
     };
 
-    let old = dir.exec("py312/bin/python3.12");
+    let old = dir.stand_in("py312/bin/python3.12");
     let (code, stdout, stderr) = run(&old.to_string_lossy());
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     for expected in [
@@ -1127,7 +1130,7 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
         );
     }
 
-    let free = dir.exec("pyt/bin/python3.14t");
+    let free = dir.stand_in("pyt/bin/python3.14t");
     let (_, _, stderr) = run(&free.to_string_lossy());
     for expected in [
         "CPython 3.14t at",
@@ -1161,7 +1164,7 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
         return;
     };
     let prefix = dir.path().join("prefix");
-    let interpreter = dir.exec(&format!("prefix/bin/python{minor}"));
+    let interpreter = dir.stand_in(&format!("prefix/bin/python{minor}"));
     dir.write(
         ".venv/pyvenv.cfg",
         &format!(

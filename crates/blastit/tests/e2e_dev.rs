@@ -16,10 +16,9 @@
 #![cfg(any(feature = "python", feature = "php", feature = "static"))]
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -44,6 +43,10 @@ use views::{Client, Response};
 #[path = "common/static_assets.rs"]
 mod static_assets;
 
+/// The loopback ports every fixture boots on.
+#[path = "common/ports.rs"]
+mod ports;
+
 /// The temporary project root every fixture lives in.
 #[path = "common/project.rs"]
 mod project;
@@ -52,11 +55,17 @@ mod project;
 #[path = "common/proc.rs"]
 mod proc;
 
+/// Writing the fixture interpreters this suite's refusals read.
+#[path = "common/exec.rs"]
+#[allow(dead_code)]
+mod exec;
+
 /// The two-view live-reload project and its app.
 #[cfg(feature = "python")]
 #[path = "common/reload.rs"]
 mod reload;
 
+use ports::free_port;
 use project::Project;
 #[cfg(feature = "python")]
 use reload::{RELOAD_APP, RELOAD_MANIFEST};
@@ -69,16 +78,6 @@ use views::{assert_200, burst};
 
 /// The binary cargo built for this suite.
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
-
-/// The first port a fixture may take: `28080+`, so no boot races a developer's
-/// own server in the ephemeral range.
-const FIRST_PORT: u16 = 28_080;
-
-/// The last port a fixture may take before the suite blames a leaked listener.
-const LAST_PORT: u16 = 28_999;
-
-/// The next port to try; every boot takes one so two fixtures never collide.
-static NEXT_PORT: AtomicU32 = AtomicU32::new(28_080);
 
 /// How long a boot may take to answer, or to be refused.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -96,21 +95,6 @@ const STOP_SLACK: Duration = Duration::from_secs(10);
 /// The default command line: no live reload, so a case that is not about the
 /// watcher reads the configuration it booted with.
 const NO_RELOAD: &[&str] = &["--no-reload"];
-
-/// A port nothing listens on right now, taken from [`FIRST_PORT`] upward.
-fn free_port() -> u16 {
-    loop {
-        let candidate = NEXT_PORT.fetch_add(1, Ordering::Relaxed);
-        assert!(
-            candidate <= u32::from(LAST_PORT),
-            "no free port in {FIRST_PORT}..={LAST_PORT}: a boot in this suite leaked a listener"
-        );
-        let port = u16::try_from(candidate).unwrap_or(FIRST_PORT);
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return port;
-        }
-    }
-}
 
 /// `target/py-sapi`, where `make py-sapi` writes the per-minor CPython shims.
 fn python_shim_dir() -> Option<PathBuf> {
@@ -1248,11 +1232,8 @@ fn python_for(minor: &str) -> PathBuf {
 /// executes the interpreter it refuses.
 #[cfg(feature = "python")]
 fn executable(project: &Project, relative: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
-    let path = project.write(relative, b"");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-        .expect("an executable fixture");
+    let path = project.path(relative);
+    exec::write_executable(&path, b"");
     path
 }
 

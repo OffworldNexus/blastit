@@ -15,8 +15,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+/// The loopback ports every fixture boots on.
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_port;
 use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
@@ -115,15 +119,6 @@ fn bind_listener(dir: &Path) -> (UnixListener, PathBuf) {
     rustix::net::sockopt::set_socket_passcred(&listener, true)
         .expect("SO_PASSCRED on the listener");
     (listener, path)
-}
-
-/// A port nothing listens on: bound once to learn a free number, then released.
-fn closed_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .expect("a free port")
-        .local_addr()
-        .expect("its address")
-        .port()
 }
 
 /// One case's inputs to dbproxy's boot.
@@ -377,7 +372,7 @@ fn refuses_the_connection_without_a_source(tag: &str, make_source: fn(&Path)) {
     let (listener, path) = bind_listener(&dir);
     let plan = Plan {
         listener: &listener,
-        upstream_port: closed_port(),
+        upstream_port: free_port(),
         source: Some(&source),
         ca_cert: None,
         tmp: &tmp,
@@ -445,7 +440,7 @@ fn dbproxy_refuses_the_boot_when_the_ca_bundle_name_cannot_be_drawn() {
     let (listener, _path) = bind_listener(&dir);
     let plan = Plan {
         listener: &listener,
-        upstream_port: closed_port(),
+        upstream_port: free_port(),
         source: Some(&source),
         ca_cert: Some(CA_CERT),
         tmp: &tmp,
@@ -482,7 +477,7 @@ fn dbproxy_issues_its_key_from_a_readable_urandom() {
     let (listener, path) = bind_listener(&dir);
     let plan = Plan {
         listener: &listener,
-        upstream_port: closed_port(),
+        upstream_port: free_port(),
         source: None,
         ca_cert: None,
         tmp: &tmp,

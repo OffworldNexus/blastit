@@ -12,11 +12,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(feature = "static")]
 
+#[path = "common/ports.rs"]
+mod ports;
 #[path = "common/project.rs"]
 mod project;
 
+use ports::free_port;
+
 use std::fs::{self, File};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -30,12 +34,6 @@ const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One static mount: the boot needs no interpreter and no view.
 const BLASTFILE: &str = "static \"/\" {\n  root \"public\"\n}\n";
-
-/// A port nothing listens on right now.
-fn free_port() -> u16 {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a free loopback port");
-    listener.local_addr().expect("the port").port()
-}
 
 /// Boots `blastit dev` with `extra` in its environment, waits until it answers,
 /// and returns everything it wrote on stdout and stderr up to then.
