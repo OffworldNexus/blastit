@@ -17,6 +17,9 @@ permissions:
   - action: chrome-devtools_*
     resource: "*"
     effect: allow
+  - action: playwright_*
+    resource: "*"
+    effect: allow
   - action: shell
     resource: "git commit *"
     effect: deny
