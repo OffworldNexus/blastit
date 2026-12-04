@@ -1214,6 +1214,73 @@ fn grant_leg(minor: &str) {
     );
 }
 
+/// §2/§4: a `TMPDIR` of 108+ bytes and no `$XDG_RUNTIME_DIR` does not stop
+/// `blastit dev` from serving a postgres view.
+///
+/// An `AF_UNIX` path holds at most 107 bytes, and the dbproxy socket sits at
+/// `<runtime root>/views/<n>/.s.PGSQL.<port>`, so a root made under a deep
+/// `TMPDIR` used to end the boot with `path must be shorter than SUN_LEN`. The
+/// root now moves under `/tmp`, still private, and is gone once the boot ends.
+#[cfg(feature = "python")]
+#[test]
+fn a_long_tmpdir_does_not_break_the_dev_postgres_socket() {
+    use pg_upstream::PgUpstream;
+
+    let server = PgUpstream::start();
+    let url = format!(
+        "postgresql://real-user:s3cr3t@127.0.0.1:{}/shop?sslmode=disable",
+        server.port()
+    );
+    let project = Project::new("long-tmp");
+    project.write("Blastfile", GRANT_MANIFEST);
+    project.write("app.py", GRANT_APP);
+    // Grow `TMPDIR` until a socket below it no longer fits an `AF_UNIX` path,
+    // using the same `SocketAddrUnix::new` call the real bind makes.
+    let mut tmp = project.path("tmp");
+    while rustix::net::SocketAddrUnix::new(tmp.join(".s.PGSQL.65535").as_path()).is_ok() {
+        tmp = tmp.join("a-deliberately-long-directory-name");
+    }
+    std::fs::create_dir_all(&tmp).expect("the long TMPDIR");
+    let interpreter = python_for("3.13");
+    let mut dev = Dev::start(
+        &project,
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("TMPDIR", tmp.to_str().expect("a UTF-8 TMPDIR")),
+            (
+                "BLASTIT_PYTHON",
+                interpreter.to_str().expect("a UTF-8 interpreter path"),
+            ),
+        ],
+    );
+    let pid = dev.child.id();
+    let dev = StopOnDrop(&mut dev);
+    dev.0.wait_ready("/a/env");
+    assert_eq!(dev.0.get("/a/read").status, 200, "{}", dev.0.text());
+
+    let prefix = format!("blastit-dev-{}-{pid}-", rustix::process::geteuid().as_raw());
+    let roots_in_tmp = || -> Vec<String> {
+        std::fs::read_dir("/tmp")
+            .expect("/tmp")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(&prefix))
+            .collect()
+    };
+    assert_eq!(roots_in_tmp().len(), 1, "one short root under /tmp");
+    assert!(
+        std::fs::read_dir(&tmp).expect("the long TMPDIR").count() == 0,
+        "the long TMPDIR must stay untouched"
+    );
+
+    dev.0.stop();
+    assert!(
+        roots_in_tmp().is_empty(),
+        "the runtime root outlived the boot: {:?}",
+        roots_in_tmp()
+    );
+}
+
 // ---------------------------------------------------------------------------
 // §2/§4: the host-interpreter rules, verbatim.
 // ---------------------------------------------------------------------------
