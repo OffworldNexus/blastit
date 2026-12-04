@@ -7,6 +7,11 @@
 //! first refusal would print the busy-shim warning and run the global binary,
 //! so the shim's marker would never appear. The real binary is driven here, with
 //! the writer held by a real forked child, not a stand-in.
+//!
+//! Both cases live in ONE `#[test]` fn, run one after the other. A fork made
+//! while another case's holder still has its shim writer open would inherit
+//! that writer and keep the shim busy, so the two holds must never overlap
+//! across parallel test threads (see `held_shim`).
 
 #[path = "common/held_shim.rs"]
 mod held_shim;
@@ -63,8 +68,7 @@ fn project_with_shim(tag: &str) -> (Project, PathBuf, PathBuf) {
 /// Reproduction: the shim is busy for a moment (a sibling fork still holds its
 /// write descriptor), and the handoff must wait that out and run the project's
 /// own `blastit` rather than the global one.
-#[test]
-fn a_shim_busy_for_a_moment_is_still_run() {
+fn busy_for_a_moment_is_still_run() {
     let (project, shim, marker) = project_with_shim("etxtbsy-brief");
     // Released 150 ms after the fork: inside the handoff's 250 ms retry budget,
     // and long enough that the first `exec` attempt lands while the shim is busy.
@@ -90,8 +94,7 @@ fn a_shim_busy_for_a_moment_is_still_run() {
 /// The bound: a shim still busy when the retry budget is spent keeps today's
 /// warning and fallback, and the shim never runs. The holder is released only
 /// after the run has ended, so the busy state is not a timing accident.
-#[test]
-fn a_shim_busy_past_the_bound_keeps_the_warning_and_the_fallback() {
+fn busy_past_the_bound_keeps_the_warning() {
     let (project, shim, marker) = project_with_shim("etxtbsy-held");
     let holder = hold_shim_open(&shim, &marker_script(&marker), None);
     let output = run_fmt(&project.dir);
@@ -106,4 +109,12 @@ fn a_shim_busy_past_the_bound_keeps_the_warning_and_the_fallback() {
         "the fallback sentence is missing; stderr: {stderr}"
     );
     assert!(!marker.exists(), "a busy shim must not have run");
+}
+
+/// Both cases, in order: the brief busy shim is run, then the held shim keeps
+/// the warning. Each case drops its holder before the next one starts.
+#[test]
+fn the_handoff_waits_out_a_brief_busy_and_gives_up_past_the_bound() {
+    busy_for_a_moment_is_still_run();
+    busy_past_the_bound_keeps_the_warning();
 }

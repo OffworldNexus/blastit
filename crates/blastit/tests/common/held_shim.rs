@@ -7,27 +7,20 @@
 //! shim, forks a child that keeps the descriptor, and closes the parent's copy,
 //! so the shim stays busy until the child is released.
 //!
-//! Holders are serialised for their whole lifetime. Tests in one binary run on
-//! parallel threads, and a fork from a second holder that lands while the first
-//! holder's writer is still open would hand that writer to the second child,
-//! keeping the first shim busy past any retry budget. The process-wide lock
-//! below is taken before the shim is opened and released only when the
-//! [`Holder`] is dropped, so no fork can happen inside another holder's window.
-//! A test must therefore never hold two [`Holder`]s at once on one thread: the
-//! second `hold_shim_open` would wait on the lock forever.
+//! A test that holds more than one shim must run those holds sequentially in
+//! ONE `#[test]` fn, dropping each [`Holder`] before the next is created. Tests
+//! in one binary run on parallel threads, and a fork made while another
+//! holder's shim writer is still open inherits that writer and keeps the other
+//! shim busy past any retry budget.
 
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use rustix::pipe::{PipeFlags, pipe_with};
-
-/// Serialises every holder from opening its shim until it is dropped.
-static HOLDING: Mutex<()> = Mutex::new(());
 
 /// The forked child that keeps a shim busy. Dropping it releases the child and
 /// reaps it, so a run that ends first never leaves a zombie behind.
@@ -35,21 +28,15 @@ pub struct Holder {
     pid: libc::pid_t,
     /// The write end of the release pipe: closing it wakes the child.
     release: Option<OwnedFd>,
-    /// The holder lock. Declared last, so it is released after `drop` has
-    /// killed and reaped the child.
-    _serial: MutexGuard<'static, ()>,
 }
 
 /// Writes `body` as the executable `path`, then forks a child that holds the
 /// shim's write descriptor until `hold` elapses (`Some`) or the returned
 /// [`Holder`] is dropped (`None`).
 ///
-/// Blocks while another [`Holder`] is alive (see the module docs).
-///
 /// The hold is the child's own wait, so a caller never sleeps to synchronise
 /// with it: the test decides when the shim is released by dropping the holder.
 pub fn hold_shim_open(path: &Path, body: &str, hold: Option<Duration>) -> Holder {
-    let serial = HOLDING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut writer = OpenOptions::new()
         .write(true)
         .create(true)
@@ -86,7 +73,6 @@ pub fn hold_shim_open(path: &Path, body: &str, hold: Option<Duration>) -> Holder
     Holder {
         pid,
         release: Some(write),
-        _serial: serial,
     }
 }
 
