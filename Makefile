@@ -192,8 +192,10 @@ coverage: ## Per-file line/region % + uncovered lines (TESTS="-p <crate> --tests
 # which builds inside `quay.io/pypa/manylinux_2_28_<arch>` and hands the ceiling to
 # `scripts/build-standalone.sh` / `scripts/build-lsp.sh` there. This leg keeps that
 # owner honest: it refuses to let the ceiling disappear.
-# `e2e_prod_refusals` runs with the default `php` feature, so this target needs the shim too.
-rs-no-python: php-sapi ## Build + inspect the universal binary: zero libpython, zero libphp, zero RUNPATH
+# `e2e_prod_refusals` runs with the default `python,php,static` features and boots a
+# Python view and a PHP route, so this target needs both shims: `python-runtime` builds
+# both CPython shims (fail-closed) and `php-sapi` builds the PHP shim, as `rs-test` does.
+rs-no-python: python-runtime php-sapi ## Build + inspect the universal binary: zero libpython, zero libphp, zero RUNPATH
 	@echo "cargo build -p blastit --locked            # default universal artifact"
 	$(STANDALONE_ENV) $(CARGO) build -p blastit --locked
 	scripts/check-portable-elf.sh "$(CURDIR)/target/debug/blastit"

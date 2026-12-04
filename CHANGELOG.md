@@ -8,8 +8,11 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 ## Unreleased
 
 - `blastit dev` names the cause of a live-reload `EPERM` (seccomp filter, or a missing capability on kernels < 5.13), and only the errno otherwise; `dev.reload.unavailable` gains an optional `cause`.
+- `blastit check` no longer stops with `path must be shorter than SUN_LEN` when `TMPDIR` is deep: only its postgres socket directory moves to a short private `0700` directory under `/tmp`, removed on exit; everything else stays under `TMPDIR`.
 - Building from source on a `umask 0002` host (the Debian, Ubuntu and Fedora default) no longer produces group-writable shims that a production boot refuses: `make php-sapi`, `make py-sapi`, `make install` and the packaging scripts give the same `0755`/`0644` modes whatever the caller's umask.
 - The safe handoff to a project's own `blastit` waits out a shim that is briefly busy (`Text file busy`, up to about 250 ms) instead of warning and running the global binary. A shim still busy after that keeps today's warning and fallback.
+- `blastit check` waits out a `BLASTIT_PYTHON` interpreter that is briefly busy (`Text file busy`, up to about 250 ms per start) instead of failing with exit `2`. An interpreter still busy after that keeps today's message.
+- **Security:** the safe handoff to a project's own `#!` script re-checks, before every start and every busy retry, that the path still names the file it verified, and refuses a path swapped in meanwhile.
 - Fair queuing charges each flow the CPU its view spent, not wall time. A view streams that CPU as `COST` frames (`0x0D`) before each send, the scheduler debits it on arrival, and a request that waits on I/O costs its flow nothing (ADR-0018).
 - A contained bailout now pays only the CPU its `COST` frames streamed, not its wall time.
 - **`blastit dev` refuses to start when `/dev/urandom` cannot be read.** Its

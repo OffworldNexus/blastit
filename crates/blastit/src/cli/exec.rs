@@ -96,6 +96,13 @@ pub(super) fn exec_verified(verified: &Verified, arguments: &[String]) -> io::Er
         let Ok(path) = CString::new(OsStr::new(&verified.path).as_bytes()) else {
             return io::Error::new(io::ErrorKind::InvalidInput, "the path contains a NUL byte");
         };
+        // `execve` takes a path, so unlike the ELF branch it resolves the name
+        // again. Before every attempt (a busy file is retried for a while) the
+        // name must still be the verified file; anything else was never checked
+        // and is refused, never run.
+        if let Err(err) = verified.names_the_verified_file() {
+            return err;
+        }
         // SAFETY: the same arrays, and `path` is a NUL-terminated path to the
         // very file whose descriptor was verified; the kernel resolves the
         // interpreter named by the `#!` line. The pointer arrays are the same
