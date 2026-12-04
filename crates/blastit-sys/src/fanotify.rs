@@ -381,9 +381,7 @@ fn errno_symbol(errno: i32) -> String {
 const fn fix_for(errno: i32) -> &'static str {
     match errno {
         libc::ENOSYS => "this kernel has no fanotify; serving without live reload",
-        libc::EPERM => {
-            "allow fanotify_init in the devcontainer's profile, or run blastit dev on the host"
-        }
+        libc::EPERM => "fanotify_init was refused; serving without live reload",
         libc::EINVAL => {
             "this kernel does not accept the file-handle group; serving without live reload"
         }
@@ -814,27 +812,9 @@ pub fn filesystem_type(path: &Path) -> Option<&'static str> {
 /// Whether the running kernel is at least `major.minor`.
 ///
 /// Read from `uname(2)`'s release rather than guessed, because the answer
-/// decides whether `AT_HANDLE_FID` exists (Linux 6.5+).
+/// decides whether `AT_HANDLE_FID` exists (Linux 6.5+). See [`crate::kernel`].
 fn kernel_at_least(major: u32, minor: u32) -> bool {
-    // SAFETY: `utsname` is plain old data, so all-zero is a valid value, and
-    // `uname` fills it before it is read.
-    let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
-    // SAFETY: `uname` takes one writable pointer to a `utsname`.
-    if unsafe { libc::uname(&mut uts) } == -1 {
-        return false;
-    }
-    // SAFETY: `uname` filled `release` with a NUL-terminated string, and the
-    // borrow ends before `uts` is dropped.
-    let release = unsafe { CStr::from_ptr(uts.release.as_ptr()) };
-    let release = release.to_string_lossy();
-    let mut numbers = release.split('.').filter_map(|part| {
-        let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
-        digits.parse::<u32>().ok()
-    });
-    match (numbers.next(), numbers.next()) {
-        (Some(found_major), Some(found_minor)) => (found_major, found_minor) >= (major, minor),
-        _ => false,
-    }
+    crate::kernel::version().is_some_and(|found| found >= (major, minor))
 }
 
 /// Read the native-endian bytes of one fixed-width integer at `off`.

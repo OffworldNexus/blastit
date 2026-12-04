@@ -71,24 +71,72 @@ impl DevReload {
     }
 }
 
+/// Why the kernel refused the watcher with `EPERM`, when the process's own
+/// state shows it (§4.7). Absent from the event otherwise: an `EPERM` with no
+/// visible cause is just the errno.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionCause {
+    /// A seccomp filter in the process refuses `fanotify_init` (a container
+    /// profile, or a filter wrapped around `blastit dev`).
+    Seccomp,
+    /// No filter, and `CAP_SYS_ADMIN` is not held.
+    Capability,
+}
+
+impl PermissionCause {
+    /// The word the JSON `cause` member carries.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Seccomp => "seccomp",
+            Self::Capability => "capability",
+        }
+    }
+
+    /// The cause a JSON `cause` word names; any other word is not a cause this
+    /// crate wrote, so the line is undecodable rather than inventing one.
+    pub fn parse(word: &str) -> Option<Self> {
+        Some(match word {
+            "seccomp" => Self::Seccomp,
+            "capability" => Self::Capability,
+            _ => return None,
+        })
+    }
+}
+
 /// `blastit dev` could not watch anything at boot, and serves without live
 /// reload (§4.7 `dev.reload.unavailable`, §4.9).
 ///
 /// `errno` is the symbolic name (`EPERM`); a value outside the failure ladder
-/// is spelled `E<number>`.
+/// is spelled `E<number>`. `cause` is set only for an `EPERM` whose cause the
+/// process can see (see [`PermissionCause`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DevReloadUnavailable {
     pub(crate) errno: String,
     pub(crate) filesystem: String,
+    pub(crate) cause: Option<PermissionCause>,
 }
 
 impl DevReloadUnavailable {
-    /// An unavailable-watcher record.
+    /// An unavailable-watcher record, with no cause.
     pub fn new(errno: impl Into<String>, filesystem: impl Into<String>) -> Self {
         Self {
             errno: errno.into(),
             filesystem: filesystem.into(),
+            cause: None,
         }
+    }
+
+    /// The same record with its cause named.
+    ///
+    /// `None` unless the errno is `EPERM`: a cause explains that one refusal
+    /// and no other errno, so a record that names one for `ENOSPC` is refused.
+    #[must_use]
+    pub fn with_cause(mut self, cause: PermissionCause) -> Option<Self> {
+        if self.errno != "EPERM" {
+            return None;
+        }
+        self.cause = Some(cause);
+        Some(self)
     }
 
     /// The symbolic errno, for example `EPERM`.
@@ -96,9 +144,14 @@ impl DevReloadUnavailable {
         &self.errno
     }
 
-    /// The filesystem type, for example `overlayfs`.
+    /// The filesystem type, for example `xfs`.
     pub fn filesystem(&self) -> &str {
         &self.filesystem
+    }
+
+    /// The cause of an `EPERM`, when the process showed one.
+    pub fn cause(&self) -> Option<PermissionCause> {
+        self.cause
     }
 }
 

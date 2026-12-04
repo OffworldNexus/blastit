@@ -152,6 +152,7 @@ pub mod caps;
 pub mod child;
 pub mod elf;
 pub mod fanotify;
+pub mod kernel;
 pub mod mem;
 pub mod pin;
 

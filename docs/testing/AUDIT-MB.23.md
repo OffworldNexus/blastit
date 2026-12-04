@@ -88,6 +88,8 @@ Findings: **0 BLOCKER, 5 MAJOR, 13 MINOR.** Every gap has a follow-up node (§5)
 | 7 docs shipped, critics passed, fence executed live | `make docs-test` + `executed=True` (§4.1) | ✓ |
 | 8 this audit + 75 % floor + every gap filed | §3, §5 | ✓ |
 
+Follow-up (#215): the seccomp `EPERM` is now witnessed by a real filter in the boot process (`seccomp_denied_fanotify_init_names_the_seccomp_cause_and_keeps_serving`, `crates/blastit/tests/e2e_dev.rs`); row 4's Docker-default-profile harness is still open.
+
 ### 1.4 Unprotected accepted requirements (the gap list)
 
 | Design row | Requirement | Why it is unprotected |

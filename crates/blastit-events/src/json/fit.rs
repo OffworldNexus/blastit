@@ -98,6 +98,7 @@ fn string_slots(event: &mut Event) -> Vec<(&'static str, &mut String)> {
         // whole by `drop_reload_entry` before any string is touched; its
         // `reason` is a fixed word.
         EventKind::DevReload(_) => {}
+        // `cause` is a fixed word, so it needs no slot here.
         EventKind::DevReloadUnavailable(info) => {
             slots.push(("errno", &mut info.errno));
             slots.push(("filesystem", &mut info.filesystem));

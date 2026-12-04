@@ -2,7 +2,7 @@
 
 use crate::{
     DevReloadUnavailable, Event, EventKind, ExitKind, Level, Lifecycle, MAX_EVENT_BYTES, Outcome,
-    RequestInfo, Runtime, floor_boundary, format_clock_time,
+    PermissionCause, RequestInfo, Runtime, floor_boundary, format_clock_time,
 };
 
 const RESET: &str = "\u{1b}[0m";
@@ -156,19 +156,33 @@ fn summary(event: &Event, color: bool) -> String {
 /// §4.7's one sentence: `reload disabled: <cause> (<ERRNO> on <fs>); serving
 /// without live reload`.
 ///
-/// The cause clause is chosen by the symbolic errno, so every row of the
-/// failure ladder has its own words; anything outside the ladder still says
+/// The cause clause is chosen by the symbolic errno, and for `EPERM` by the
+/// `cause` the event names, so each cause carries its own remedy. An `EPERM`
+/// with no visible cause says only that. Anything outside the ladder still says
 /// `reload disabled` and carries the errno it was given.
 fn reload_disabled_summary(info: &DevReloadUnavailable) -> String {
-    let cause = match info.errno() {
-        "ENOSYS" => "fanotify is not available here: this kernel has no fanotify",
-        "EPERM" => "fanotify is not permitted here: a container security profile",
-        "EINVAL" => {
+    let cause = match (info.errno(), info.cause()) {
+        ("EPERM", Some(PermissionCause::Seccomp)) => {
+            "fanotify_init was refused and a seccomp filter is active, so allow it \
+             (--security-opt seccomp=unconfined) or run blastit dev on the host"
+        }
+        ("EPERM", Some(PermissionCause::Capability)) => {
+            "this kernel (< 5.13) needs CAP_SYS_ADMIN for the file-handle group: \
+             --cap-add SYS_ADMIN, or run on the host"
+        }
+        ("EPERM", None) => {
+            "fanotify_init was refused and no cause is visible from here, so run blastit dev \
+             on the host"
+        }
+        ("ENOSYS", _) => "fanotify is not available here: this kernel has no fanotify",
+        ("EINVAL", _) => {
             "fanotify refused this boot's flags: this kernel does not accept the file-handle group"
         }
-        "EOPNOTSUPP" => "this filesystem has no file handles: bind-mount the project from the host",
-        "ENOSPC" => "no marks left: the reloads already marked keep working",
-        "EMFILE" => "no fanotify group is left: close another one and restart",
+        ("EOPNOTSUPP", _) => {
+            "this filesystem has no file handles: bind-mount the project from the host"
+        }
+        ("ENOSPC", _) => "no marks left: the reloads already marked keep working",
+        ("EMFILE", _) => "no fanotify group is left: close another one and restart",
         _ => "fanotify refused to start",
     };
     format!(

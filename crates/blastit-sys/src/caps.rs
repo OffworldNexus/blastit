@@ -83,6 +83,10 @@ impl Capability {
     /// `CAP_SETPCAP`: drop capabilities from the bounding set, so a child
     /// cannot regain one even through a file with file capabilities.
     pub const SETPCAP: Self = Self(8);
+    /// `CAP_SYS_ADMIN`: on a kernel before 5.13, `fanotify_init` needs it for
+    /// the file-handle group, and `blastit dev` reads it when a watcher is
+    /// refused with `EPERM`.
+    pub const SYS_ADMIN: Self = Self(21);
 
     /// The capabilities an unprivileged `init` needs, in ascending order —
     /// which is also the order [`Capability::SETCAP`] and its log lines spell
@@ -323,10 +327,21 @@ impl Capabilities {
     /// [`Error::CapabilityStatus`] when it does not hold the fields
     /// [`Capabilities::parse_status`] documents.
     pub fn read() -> io::Result<Self> {
-        let status = std::fs::read_to_string("/proc/self/status")
-            .map_err(|err| io::Error::new(err.kind(), format!("/proc/self/status: {err}")))?;
-        Self::parse_status(&status)
+        Self::parse_status(&read_status()?)
     }
+}
+
+/// The calling process's `/proc/self/status`, read once.
+///
+/// The one read a privilege or seccomp decision takes its text from, so the
+/// capability sets and [`parse_seccomp_mode`] describe the same moment.
+///
+/// # Errors
+///
+/// [`std::io::Error`] when `/proc/self/status` cannot be read.
+pub fn read_status() -> io::Result<String> {
+    std::fs::read_to_string("/proc/self/status")
+        .map_err(|err| io::Error::new(err.kind(), format!("/proc/self/status: {err}")))
 }
 
 /// The field of a [`Capabilities`] value that holds `set`.
@@ -338,6 +353,20 @@ fn slot(sets: &mut Capabilities, set: CapSet) -> &mut u64 {
         CapSet::Bounding => &mut sets.bounding,
         CapSet::Ambient => &mut sets.ambient,
     }
+}
+
+/// The `Seccomp:` field of `/proc/self/status`: `0` for no filter, `1` strict,
+/// `2` a filter installed with `seccomp(2)` or `prctl`.
+///
+/// Pure, so it is tested on the text the kernel writes. `None` when the line is
+/// absent (a kernel without seccomp) or is not a number; `Seccomp_filters:` is
+/// a different field and never matches.
+#[must_use]
+pub fn parse_seccomp_mode(status: &str) -> Option<u32> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Seccomp:"))
+        .and_then(|value| value.trim().parse().ok())
 }
 
 /// A `Cap*` field of `/proc/self/status`, or `None` when the line is absent.
@@ -747,4 +776,18 @@ pub(crate) fn capset(inheritable: u64, permitted: u64, effective: u64) -> io::Re
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_seccomp_mode;
+
+    #[test]
+    fn the_seccomp_field_is_read_from_the_status_text() {
+        let status = "Name:\tblastit\nSeccomp:\t2\nSeccomp_filters:\t1\n";
+        assert_eq!(parse_seccomp_mode(status), Some(2));
+        assert_eq!(parse_seccomp_mode("Seccomp:\t0\n"), Some(0));
+        assert_eq!(parse_seccomp_mode("Name:\tblastit\n"), None);
+        assert_eq!(parse_seccomp_mode("Seccomp:\tlots\n"), None);
+    }
 }

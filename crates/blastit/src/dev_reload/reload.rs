@@ -6,9 +6,11 @@ use std::io;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::time::Instant;
 
+use blastit_events::PermissionCause;
 use blastit_sys::fanotify::WatcherError;
 use rustix::event::PollFlags;
 
+use super::cause::{Facts, decide};
 use super::config::ReloadConfig;
 use super::report::Source;
 use super::watch::{Clock, Fire, Policy, ReloadWatcher};
@@ -21,10 +23,13 @@ pub struct Unavailable {
     pub errno: i32,
     /// The filesystem type, or `"unknown"`.
     pub filesystem: String,
+    /// Why an `EPERM` happened, when this process's own state shows it
+    /// ([`Unavailable::with_permission_cause`]). `None` for every other errno.
+    pub cause: Option<PermissionCause>,
 }
 
 impl Unavailable {
-    /// Classifies a watcher failure.
+    /// Classifies a watcher failure, with no cause read yet.
     ///
     /// The typed [`WatcherError`] is the classification, never
     /// `io::Error::raw_os_error` — it is `None` on the errors this module
@@ -34,7 +39,21 @@ impl Unavailable {
         Self {
             errno: errno_of(err),
             filesystem: filesystem.to_string(),
+            cause: None,
         }
+    }
+
+    /// Names the cause of an `EPERM` from the facts the boot read at the failure
+    /// ([`super::read_facts`]). Pure: no I/O happens here.
+    ///
+    /// Any other errno comes back unchanged: the cause is a statement about
+    /// `fanotify_init` refusing the process, and nothing else.
+    #[must_use]
+    pub fn with_permission_cause(mut self, facts: Facts) -> Self {
+        if self.errno == libc::EPERM {
+            self.cause = decide(facts);
+        }
+        self
     }
 
     /// The symbolic errno the event carries: the ladder's names, else
@@ -315,6 +334,7 @@ impl Reload {
         Unavailable {
             errno: libc::ENOSPC,
             filesystem: self.policy.config().filesystem.clone(),
+            cause: None,
         }
     }
 
