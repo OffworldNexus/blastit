@@ -74,23 +74,6 @@ pub(super) fn probe_timeout() -> Result<Option<Duration>, String> {
 #[cfg(debug_assertions)]
 pub(crate) const TEST_SWAP_POINT_VAR: &str = "BLASTIT_TEST_SWAP_POINT";
 
-/// The debug-only fault seam that makes the live-reload boot
-/// take a ladder row on purpose.
-///
-/// `BLASTIT_TEST_RELOAD_FAULT=open` makes stage 1's watcher construction fail
-/// `EPERM`, so `critical_dev_reload` can witness "exactly one
-/// `dev.reload.unavailable`, then serve" against real processes. Read here, in
-/// the composition root, because `blastit-env` strips every `BLASTIT_*`
-/// variable before stage 1 — it travels in the configuration document exactly
-/// as [`TEST_SWAP_POINT_VAR`] does, and exists only in a `debug_assertions`
-/// build.
-#[cfg(debug_assertions)]
-pub(crate) const TEST_RELOAD_FAULT_VAR: &str = "BLASTIT_TEST_RELOAD_FAULT";
-
-/// The configuration document member [`TEST_RELOAD_FAULT_VAR`] travels under.
-#[cfg(debug_assertions)]
-pub(crate) const TEST_RELOAD_FAULT_MEMBER: &str = "test_reload_fault";
-
 /// The configuration document member [`TEST_SWAP_POINT_VAR`] travels under.
 ///
 /// Stage 1 reads it back (`stage1::read_config`) and pauses at
@@ -127,17 +110,6 @@ pub(super) fn config_document(config: &Config) -> Result<serde_json::Value, Stri
         object.insert(
             TEST_SWAP_POINT_MEMBER.to_string(),
             serde_json::Value::from(point.to_string_lossy().into_owned()),
-        );
-    }
-    // The reload ladder's fault seam, carried the same way and
-    // compiled out of every release build.
-    #[cfg(debug_assertions)]
-    if let Some(fault) = std::env::var_os(TEST_RELOAD_FAULT_VAR)
-        && let Some(object) = value.as_object_mut()
-    {
-        object.insert(
-            TEST_RELOAD_FAULT_MEMBER.to_string(),
-            serde_json::Value::from(fault.to_string_lossy().into_owned()),
         );
     }
     Ok(value)

@@ -836,7 +836,7 @@ if [ -s "$scratch/members" ]; then
         # assertion just read. A release binary that an environment variable can
         # pause before it binds is the denial-of-service surface the archive's
         # binary is checked for in `scripts/build-standalone.sh`.
-        for seam in BLASTIT_TEST_SWAP_POINT BLASTIT_TEST_RELOAD_FAULT BLASTIT_TEST_RELOAD_PAUSE; do
+        for seam in BLASTIT_TEST_SWAP_POINT; do
             if grep -a -q -F -- "$seam" "$extracted"; then
                 echo "error: $member carries the test-only seam $seam: this wheel ships" >&2
                 echo "  a boot an environment variable can hold open before it binds" >&2

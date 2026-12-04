@@ -76,7 +76,6 @@ pub fn run(options: Options, colour: Colour) -> ! {
         swap_point: test_swap_point,
         bytes: config_bytes,
         restart,
-        reload_fault,
     } = read_config(&boot, dev.as_ref(), options.config_fd);
     #[cfg(not(feature = "php"))]
     let _ = php_probe_timeout;
@@ -441,7 +440,6 @@ pub fn run(options: Options, colour: Colour) -> ! {
             .into_iter()
             .collect(),
         announce: adopted.is_none(),
-        reload_fault,
         reload_since: options.dev_reload_since.and_then(|nanos| {
             u64::try_from(nanos)
                 .ok()

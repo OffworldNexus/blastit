@@ -5,7 +5,7 @@ use std::ffi::CString;
 use std::os::fd::{AsRawFd, BorrowedFd};
 #[cfg(feature = "python")]
 use std::os::unix::ffi::OsStrExt;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use blastit_events::Component;
 #[cfg(feature = "python")]
@@ -232,8 +232,6 @@ impl<'a> Supervisor<'a> {
         let Some(adoption) = self.adoption.take() else {
             self.fail("reload: this boot forked no components to adopt");
         };
-        #[cfg(debug_assertions)]
-        reload_pause();
         let since = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
@@ -404,36 +402,4 @@ fn abandoned_cycle_warning(wedged: &[String]) -> String {
          the previous topology keeps serving — save again to retry",
         CYCLE_GRACE.as_secs()
     )
-}
-
-/// The debug-only rendezvous between "the scheduler is stopped" and the
-/// `execve` (§4.6 step 5, `T31`).
-///
-/// `BLASTIT_TEST_RELOAD_PAUSE` names a path; the supervisor creates
-/// `<path>.ready` and waits (bounded) for `<path>.go`, so a test can save a
-/// tracked file precisely in the no-watcher window. Compiled out of a release
-/// build — an environment variable that holds a boot open before it re-execs is
-/// a denial-of-service surface in a shipped image, the same reason
-/// `BLASTIT_TEST_SWAP_POINT` is debug-only.
-#[cfg(debug_assertions)]
-fn reload_pause() {
-    use std::ffi::OsString;
-    let Some(path) = std::env::var_os("BLASTIT_TEST_RELOAD_PAUSE") else {
-        return;
-    };
-    let append = |suffix: &str| {
-        let mut name = OsString::from(&path);
-        name.push(suffix);
-        std::path::PathBuf::from(name)
-    };
-    let ready = append(".ready");
-    let go = append(".go");
-    let _ = std::fs::write(&ready, b"ready\n");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while Instant::now() < deadline {
-        if go.exists() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
 }

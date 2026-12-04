@@ -41,8 +41,6 @@ pub(super) struct BootConfig {
     pub(super) bytes: Vec<u8>,
     /// Stage 0's stage-1 program prefix, for the cycle.
     pub(super) restart: Option<Vec<String>>,
-    /// The debug-only reload fault seam.
-    pub(super) reload_fault: Option<String>,
 }
 
 pub(super) fn read_config(
@@ -86,15 +84,6 @@ pub(super) fn read_config(
                 .collect::<Vec<String>>()
         })
         .filter(|argv| !argv.is_empty());
-    // The debug-only reload fault seam, read back where the swap
-    // point is. A release build has neither the member's name nor this read.
-    #[cfg(debug_assertions)]
-    let reload_fault = value
-        .get(crate::stage0::TEST_RELOAD_FAULT_MEMBER)
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_string);
-    #[cfg(not(debug_assertions))]
-    let reload_fault: Option<String> = None;
     match Config::from_json(&value) {
         Ok(config) => BootConfig {
             config,
@@ -102,7 +91,6 @@ pub(super) fn read_config(
             swap_point,
             bytes,
             restart,
-            reload_fault,
         },
         Err(err) => fail(emitter, dev, &err.to_string()),
     }
