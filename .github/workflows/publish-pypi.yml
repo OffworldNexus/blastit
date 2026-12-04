@@ -442,7 +442,12 @@ jobs:
   lsp:
     name: blastit-lsp (${{ matrix.target }})
     needs: [guard, matrix]
-    if: needs.guard.outputs.should_build == 'true'
+    # Not on `pull_request`: the rehearsal's `verify` and `pypi` never read these
+    # archives, and each PR push would otherwise start two macOS runners for a
+    # build `ci.yml`'s `lsp` job already smokes. `release` still needs this job on
+    # `develop` and on tags, where it is the only place the archive is published.
+    # PRs are proven by ci.yml's `lsp` job; only the upload/checksum steps are proven on the develop push.
+    if: needs.guard.outputs.should_build == 'true' && github.event_name != 'pull_request'
     # The native runner per leg comes from the matrix; a Linux leg is built
     # inside the image whose glibc is its floor, exactly like the standalone
     # archive but with no shims and no PHP.

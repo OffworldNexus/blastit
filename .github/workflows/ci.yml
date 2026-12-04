@@ -336,6 +336,51 @@ jobs:
             -e BLASTIT_BIN=/usr/local/bin/blastit \
             debian:trixie-slim bash /usr/local/bin/standalone-runtime-check.sh --require-no-python
 
+  # Two macOS runners per push is the scarcest capacity this file asks for, and
+  # a pull request that touches none of the editor binaries' inputs gains
+  # nothing from them. Pushes (`develop`) and `release/*` pull requests always
+  # run the legs; any other pull request runs them only when its diff reaches
+  # one of the paths below.
+  #
+  # The crate paths are the `blastit-lsp` dependency closure, read from the
+  # `path = …` dependencies of each manifest: blastit-lsp -> blastit-manifest
+  # -> blastit-ingress, blastit-sqlpolicy (neither of those has a workspace
+  # path dependency). The scripts are the ones the legs run (`build-lsp.sh`
+  # runs `check-portable-elf.sh`, its Linux image sources `dnf-retry.sh`, and
+  # `platform_matrix.py` imports `languages.py`, which parses `languages.tsv`).
+  # Keep this list in step with those files.
+  changes:
+    name: which editor legs this change touches
+    runs-on: ubuntu-24.04
+    outputs:
+      lsp: ${{ steps.paths.outputs.lsp }}
+    steps:
+      # Full history: a pull request's base commit is not in the shallow
+      # checkout of its merge commit, and the diff below needs it.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: paths
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          lsp_inputs='^(crates/(blastit-lsp|blastit-manifest|blastit-ingress|blastit-sqlpolicy)/|editors/|Cargo\.(toml|lock)$|\.github/workflows/ci\.yml$|scripts/(build-lsp\.sh|check-portable-elf\.sh|dnf-retry\.sh|lsp_smoke\.py|platform_matrix\.py|languages\.py)$|packaging/languages\.tsv$|\.github/workflows/publish-pypi\.yml$|\.cargo/config\.toml$|rust-toolchain(\.toml)?$)'
+          run=true
+          if [[ $EVENT_NAME == pull_request && $HEAD_REF != release/* ]]; then
+              # Captured first: `grep -q` closing the pipe would SIGPIPE `git diff`,
+              # and under pipefail that reads as "no match".
+              changed=$(git diff --no-renames --name-only "$BASE_SHA...HEAD")
+              run=false
+              if grep -Eq "$lsp_inputs" <<< "$changed"; then
+                  run=true
+              fi
+          fi
+          echo "lsp=$run" >> "$GITHUB_OUTPUT"
+          echo "editor legs (lsp): $run"
+
   # The editor binaries (`MB.35`): five targets, declared once in
   # `scripts/platform_matrix.py --matrix lsp` and built on each **native** runner.
   # A leg is a proof only after `scripts/lsp_smoke.py` drove a real session
@@ -343,6 +388,8 @@ jobs:
   # are exactly the files the Zed extension downloads (§8.3a).
   matrix:
     name: the leg list (scripts/platform_matrix.py)
+    needs: changes
+    if: needs.changes.outputs.lsp == 'true'
     runs-on: ubuntu-24.04
     outputs:
       lsp: ${{ steps.legs.outputs.lsp }}
@@ -354,7 +401,8 @@ jobs:
 
   lsp:
     name: '§7.4 blastit-lsp (${{ matrix.target }}) drives a real session'
-    needs: matrix
+    needs: [matrix, changes]
+    if: needs.changes.outputs.lsp == 'true'
     # The native runner per leg comes from the matrix: an artifact nothing
     # executed is a claim, not a proof (`MB.35.1`).
     runs-on: ${{ matrix.runs_on }}
