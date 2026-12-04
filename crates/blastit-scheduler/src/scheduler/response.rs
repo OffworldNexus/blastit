@@ -1,7 +1,5 @@
-//! Responses the scheduler writes, what a request is charged, and the
-//! `request` / `process.retired` events.
+//! Responses the scheduler writes itself, and the release of a request's slot.
 
-use super::cost::{Closing, closing_cpu_ns, in_flight_ns, kernel_closing_ns};
 use super::*;
 
 impl Scheduler {
@@ -230,508 +228,57 @@ impl Scheduler {
             self.queue.release_flow(flow, Instant::now());
         }
     }
-}
-impl Scheduler {
-    /// What this request's CPU costs its flow, and when (ADR-0018, D5, `R19`).
+
+    /// Hands a static admission slot back, once.
     ///
-    /// A request is charged **CPU only**: a thread that waits on I/O spends none,
-    /// so a slow request is not a debit. The view streams what it spends as
-    /// `COST` frames, one before each send, and [`Scheduler::view_cost`] debits
-    /// each as it arrives. `charge` runs at the request's close and debits only
-    /// the rest: the end report's CPU, capped by the wall time the scheduler
-    /// observed between dispatch and completion, less what the `COST` frames
-    /// already debited ([`closing_cpu_ns`]).
-    ///
-    /// A request with no report (the view crashed, timed out, was cancelled, or
-    /// the client went away), and a view with no thread clock, closes with no
-    /// report-based CPU. So does a request a view **bailed out of**
-    /// (`view_answered`, `bailed` and `status >= 500`: a `5xx` a contained
-    /// `exit()`/`die()`/fatal answered, reported by `DONE`): its report is not
-    /// believed at all, and a crash must not be able to shorten its own bill.
-    ///
-    /// Every close also pays the view's **kernel floor** (ADR-0018 point 7): the
-    /// view process's CPU total, read from `/proc` now, less what its flows have
-    /// already been debited ([`cost::kernel_closing_ns`]). So a request that
-    /// streams nothing and never reports still pays for the CPU its process
-    /// spent. When the total cannot be read (the process is gone, or `/proc`
-    /// hides it), the close fails closed to the wall time the request was in
-    /// flight, which is `R19`'s ceiling.
-    ///
-    /// It is idempotent, and every path that concludes a request charges before
-    /// it emits that request's `request` event: the response end, the scheduler's
-    /// own answer, a cancellation, a refusal, a view failure.
-    /// [`Scheduler::release`] charges as the fallback for the requests no earlier
-    /// path could charge: the deferred `5xx` a view answered (its `DONE` labels it,
-    /// or its channel closes first), and a `DONE` for a response whose head is out
-    /// but whose `RESP_END` never came. The event's `cost_ns` is the whole charge:
-    /// the streamed CPU plus the close.
-    ///
-    /// The fair-queue debit for the close lands at the first of those charges,
-    /// not at the release that frees the slot: when the request already has a
-    /// view, a client cancellation and a refused body both leave the slot held
-    /// to that view's `DONE`, so the close is debited when the response ends. That
-    /// endpoint is deliberate: the event must already report the charge.
-    pub(super) fn charge(&mut self, stream_id: u32) {
-        let Some(request) = self.requests.get(&stream_id) else {
-            return;
+    /// The only place `slots` is decremented for a static answer. `false` when
+    /// the request holds no slot, or when a read is still parked on it: the
+    /// read result owns the transition then, so a timeout or a cancellation can
+    /// never free a descriptor that is still in use (design §4.6).
+    pub(super) fn release_static_slot(&mut self, stream_id: u32) -> bool {
+        let Some(request) = self.requests.get_mut(&stream_id) else {
+            return false;
         };
-        if request.charged {
-            return;
+        if !slot_releasable(request.slots, request.pumping) {
+            return false;
         }
-        let now = Instant::now();
-        let observed = in_flight_ns(request, now);
-        let report = closing_cpu_ns(&Closing {
-            reported: request.report.and_then(|report| report.cpu_ns),
-            observed,
-            streamed: request.streamed_cpu_ns,
-            failed: answered_a_bailout(request.view_answered, request.status, request.bailed),
-        });
-        let streamed = request.streamed_cpu_ns;
-        let flow = request.flow;
-        let view = request.view.map(|(key, _)| key);
-        let closing = match view {
-            Some(key) => {
-                // The kernel floor, read now: a process that is gone, or that the pid
-                // no longer names, yields `None`, and the close fails closed.
-                let kernel = self.kernel_total(key);
-                let cpu = self.view_cpu.entry(key).or_default();
-                let closing = kernel_closing_ns(report, observed, streamed, cpu.paid, kernel);
-                cpu.paid = cpu.paid.saturating_add(closing);
-                closing
-            }
-            None => report,
-        };
-        let charged = streamed.saturating_add(closing);
-        if let Some(request) = self.requests.get_mut(&stream_id) {
-            request.charged_ns = charged;
-            request.charged = true;
-        }
-        if let Some(flow) = flow {
-            self.queue.debit(&flow, closing, now);
-        }
+        request.slots = false;
+        self.slots = self.slots.saturating_sub(1);
+        true
     }
 
-    /// Emits the one `request` event a request gets, once (§8.1).
+    /// Answers a request the static responder refused (design §4.4).
     ///
-    /// [`Scheduler::charge`] runs first, always: the event reports
-    /// `charged_ns`, so an event emitted before its charge says `cost_ns: 0`
-    /// for a request that did hold a worker . The debug assertion is
-    /// what keeps that ordering true for every path.
-    pub(super) fn emit_request(&mut self, stream_id: u32) {
-        let Some(request) = self.requests.get(&stream_id) else {
-            return;
-        };
-        if request.emitted {
-            return;
-        }
-        debug_assert!(
-            request.charged,
-            "a request event is emitted only after the request was charged"
-        );
-        let now = Instant::now();
-        let queued_until = request.dispatched_at.unwrap_or(now);
-        let queued_ms = millis(queued_until.duration_since(request.arrived));
-        // §8.1: `duration_ms` is the time to the last response byte, which is
-        // where `finished_at` was set. The event itself may wait for the view's
-        // `DONE` (D5), which is where the cost report travels.
-        let duration_ms = millis(
-            request
-                .finished_at
-                .unwrap_or(now)
-                .duration_since(request.arrived),
-        );
-        // §8.1: the `path` is the routed `PATH_INFO`, and never a query
-        // string. A target the scheduler could not decode has no `PATH_INFO`
-        // at all, so it reports the target with its query string removed.
-        //
-        // Both are handed to `from_target` as borrowed text, which is what
-        // strips the query and allocates the `path` once: cloning `path_info`
-        // first would allocate the same string twice per request.
-        let method = String::from_utf8_lossy(&request.head.method);
-        let routed_path = match &request.path_info {
-            Some(path_info) => Cow::Borrowed(path_info.as_str()),
-            None => String::from_utf8_lossy(path_of_target(&request.head.target)),
-        };
-        let mut info = RequestInfo::from_target(&*method, &routed_path)
-            .with_status(request.status)
-            .with_outcome(request.outcome)
-            .with_timings(queued_ms, duration_ms)
-            .with_bytes(request.bytes_in, request.bytes_out)
-            .with_remote_addr(request.head.remote_addr.clone())
-            .with_cost(
-                request.charged_ns,
-                // The view's own CPU measurement, when it could take one:
-                // absent is not the same as zero (§8.1).
-                request.report.and_then(|report| report.cpu_ns),
-            );
-        if let Some(rule) = request.rule {
-            info = info.with_rule(rule);
-        }
-        let mut event = Event::now(Component::Scheduler, EventKind::Request(info))
-            .with_request_id(request.request_id.clone());
-        if let Some(route) = request.route
-            && !request.learn_fallback
-            && let Some(route) = self.routes.get(route)
-        {
-            event = event.with_route(route.name.clone());
-        } else if !request.learn_fallback && served_by_static(request) {
-            // §9.2: the `static` mount answered, and saying so is the whole
-            // point of the column: a served file otherwise reads
-            // `GET /css/app.css` with an unmatched route, as if nothing had
-            // matched it. A request neither a mount nor a route claimed keeps
-            // `None` and still renders `(unmatched)`.
-            event = event.with_route("static".to_string());
-        }
-        if let Some(request) = self.requests.get_mut(&stream_id) {
-            request.emitted = true;
-        }
-        (self.emit)(event);
-    }
-
-    /// Emits `process.retired` for a view the scheduler retired (§8.1).
-    pub(super) fn emit_retired(&mut self, key: ViewKey, reason: &RetireReason) {
-        let uid = self
-            .routes
-            .get(key.route)
-            .map(|route| route.uid)
-            .unwrap_or(0);
-        let mut event = Event::now(
-            Component::Scheduler,
-            EventKind::ProcessRetired(ProcessRetired::new(key.pid, uid, reason.clone())),
-        );
-        if let Some(route) = self.routes.get(key.route) {
-            event = event.with_route(route.name.clone());
-        }
-        (self.emit)(event);
-    }
-
-    // ----------------------------------------------------------- view frames
-}
-impl Scheduler {
-    /// `DONE` from a view: the thread exited, so the slot is free (§2.4).
-    ///
-    /// A `DONE` that arrives twice releases the slot the first time and is
-    /// counted as dropped the second (`release` removed the dispatch entry). One
-    /// that arrives for a request the scheduler already completed — its `504`,
-    /// its `502`, a cancellation, or the `5xx` it held back for exactly this
-    /// frame — still frees the slot; the only thing it can change is the label
-    /// of a `5xx` the view itself answered
-    /// ([`a_done_may_relabel_a_completed_5xx`]).
-    ///
-    /// This frame is also the only one that says whether the handler
-    /// **returned** or **bailed**, so a `5xx` a view answered is labelled and
-    /// charged here rather than at its `RESP_END` (see [`Scheduler::view_end`]).
-    /// `view_died` stays what the events crate says it is — the view process
-    /// died mid-request — and a `5xx` a view **completed** is never that,
-    /// whether its handler returned (`ok`) or bailed (`bailed`).
-    pub(super) fn view_done(
+    /// The one helper for all four refusals: `canned` supplies the reason and
+    /// body, `Allow` is added only for the `405` the caller chose (with its one
+    /// value, `GET, HEAD`), and `Cache-Control: no-store` is added to every one
+    /// of them.
+    pub(super) fn refuse_static(
         &mut self,
-        key: ViewKey,
-        id: u32,
-        outcome: DoneOutcome,
+        stream_id: u32,
+        status: u16,
+        allow: Option<&[u8]>,
     ) -> Result<(), SchedulerError> {
-        // A `DONE { Bailed }` the worker sends to conclude its **own** request
-        // retires it: the handler never returned, so the runtime retires the
-        // process after that request, and the pump between this frame and the
-        // close must grow a replacement for the queue instead of dispatching
-        // into it.
-        //
-        // A `DONE { Bailed }` for a request the scheduler already answered
-        // itself is `LateDone`'s shape: its slot was freed by that
-        // answer, and the worker's fate is the ordered close's business, so the
-        // route still dispatches to it. Two things narrow the mark to the first
-        // shape, and neither is a policy this frame could widen:
-        //
-        // * the early return just below — no dispatch entry, no mark — which is
-        //   what a `DONE` arriving after `release` hits (a repeated `DONE`, or a
-        //   request the scheduler answered and let go); and
-        // * the `!timed_out && !cancelled` guard below, which is what a cancel
-        //   or a timeout of a *dispatched* request hits: `release` has not run
-        //   yet (it runs at the bottom of this function, because the view keeps
-        //   its slot until its `DONE`), so the entry is still there and that
-        //   guard is the only thing that speaks.
-        //
-        // So a client disconnect during a handler that bails is **not**
-        // covered: the worker still retires (`crates/blastit-view-php/src/worker.rs`
-        // sets `worker.bailed |= retire` and `recycle` acts on it), but its
-        // `DONE` is forced to `Aborted` for the cancelled stream (`if
-        // io.cancelled`), `cancelled` is set, and no mark is made. Such a
-        // worker is bounded only by `expire_exited_views`, one `request_timeout`
-        // after its channel closes, instead of at the next dispatch. The fix is
-        // for the transport to say it is retiring — an explicit `RETIRING`
-        // frame rather than an outcome the scheduler has to infer — which is a
-        // protocol change and belongs to its own node.
-        let Some(&stream_id) = self.dispatch.get(&(key, id)) else {
-            self.dropped += 1;
-            return Ok(());
-        };
-        let (complete, head_sent, view_answered, cancelled, timed_out, status) =
-            match self.requests.get(&stream_id) {
-                Some(request) => (
-                    request.complete,
-                    request.head_sent,
-                    request.view_answered,
-                    request.cancelled,
-                    request.timed_out,
-                    request.status,
-                ),
-                None => return Ok(()),
-            };
-        if outcome == DoneOutcome::Bailed && !timed_out && !cancelled {
-            self.view_retiring(key);
+        // The slot goes back before the status is written, so the answer never
+        // holds admission capacity while it is being framed.
+        self.release_static_slot(stream_id);
+        let (reason, body) = canned(status);
+        let mut extra: Vec<(&[u8], &[u8])> = Vec::with_capacity(2);
+        if let Some(allow) = allow {
+            extra.push((&b"Allow"[..], allow));
         }
-        let bailed = outcome == DoneOutcome::Bailed;
-        if !complete {
-            match outcome {
-                DoneOutcome::Completed | DoneOutcome::Bailed if head_sent => {
-                    // The thread finished; only its `RESP_END` is missing.
-                    self.http_push(stream_id, Frame::RespEnd)?;
-                    if let Some(request) = self.requests.get_mut(&stream_id) {
-                        request.complete = true;
-                        request.bailed = bailed;
-                        if !request.cancelled {
-                            request.outcome =
-                                completed_outcome(view_answered, request.status, bailed);
-                        }
-                    }
-                    self.mark_finished(stream_id);
-                }
-                DoneOutcome::Completed | DoneOutcome::Bailed | DoneOutcome::Errored => {
-                    self.fail_request(stream_id, Outcome::ViewDied, 502)?;
-                }
-                DoneOutcome::Aborted => {
-                    let outcome = if cancelled {
-                        Outcome::ClientGone
-                    } else {
-                        Outcome::ViewDied
-                    };
-                    let status = if head_sent { status } else { 502 };
-                    self.fail_request(stream_id, outcome, status)?;
-                }
-            }
-        } else if let Some(request) = self.requests.get_mut(&stream_id) {
-            // A completed `5xx` was held back for this frame: whether the
-            // handler returned (the app's own failure, an answer) or bailed
-            // (the `R19` crash) is a fact only `DONE` carries.
-            if a_done_may_relabel_a_completed_5xx(
-                request.view_answered,
-                request.cancelled,
-                request.status,
-            ) {
-                request.bailed = bailed;
-                request.outcome = completed_outcome(request.view_answered, request.status, bailed);
-            }
+        extra.push((&b"Cache-Control"[..], &b"no-store"[..]));
+        self.respond_with(stream_id, status, reason, body, None, &extra)?;
+        if let Some(request) = self.requests.get_mut(&stream_id) {
+            request.complete = true;
+            request.outcome = Outcome::Unmatched;
         }
-        // `release` is what charges the request and emits its event, so a `5xx`
-        // is billed exactly once, with the label this frame decided.
+        self.mark_finished(stream_id);
+        self.charge(stream_id);
+        self.emit_request(stream_id);
         self.release(stream_id);
         Ok(())
     }
-
-    /// `RESP_HEAD` from a view.
-    pub(super) fn view_head(
-        &mut self,
-        key: ViewKey,
-        id: u32,
-        head: RespHead,
-    ) -> Result<(), SchedulerError> {
-        let Some(&stream_id) = self.dispatch.get(&(key, id)) else {
-            self.dropped += 1;
-            return Ok(());
-        };
-        let forward = match self.requests.get(&stream_id) {
-            Some(request) => !request.complete && !request.head_sent,
-            None => false,
-        };
-        if !forward {
-            return Ok(());
-        }
-        if let Some(request) = self.requests.get_mut(&stream_id) {
-            request.status = head.status;
-            request.head_sent = true;
-            // The status a `DONE` may label this response with came from the
-            // view itself, which is a different fact from "a head went out":
-            // the scheduler's own `5xx` must not become `bailed`.
-            request.view_answered = true;
-        }
-        self.http_push(stream_id, Frame::RespHead(head))
-    }
-
-    /// `RESP_BODY` from a view, which may not exceed the credit http granted.
-    pub(super) fn view_body(
-        &mut self,
-        key: ViewKey,
-        id: u32,
-        body: Vec<u8>,
-    ) -> Result<(), SchedulerError> {
-        let Some(&stream_id) = self.dispatch.get(&(key, id)) else {
-            self.dropped += 1;
-            return Ok(());
-        };
-        let (forward, credit) = match self.requests.get(&stream_id) {
-            Some(request) => (
-                !request.complete && request.head_sent,
-                request.download_credit,
-            ),
-            None => (false, 0),
-        };
-        if !forward {
-            return Ok(());
-        }
-        if body.len() as u64 > credit as u64 {
-            // The view sent more than http allowed (§3.1): recycle it.
-            return self.retire(key, RetireReason::Other(CREDIT_OVERFLOW.to_string()));
-        }
-        if let Some(request) = self.requests.get_mut(&stream_id) {
-            request.download_credit -= body.len() as u32;
-            request.bytes_out += body.len() as u64;
-        }
-        self.http_push(stream_id, Frame::RespBody(body))
-    }
-
-    /// `RESP_END` from a view: the response is complete, the slot is not.
-    ///
-    /// `cost` is the view's end report for this request (D5) when it sent one.
-    /// Its `cpu_ns` is the view's total CPU for the request, `COST` frames
-    /// included, and its `wall_ns` is the view's wall time, which is never
-    /// debited. It is untrusted, so [`Scheduler::charge`] caps the CPU at the
-    /// wall time the scheduler observed and debits only the part its `COST`
-    /// frames did not already.
-    ///
-    /// A response that streams is charged here, when its stream ends, which is
-    /// exactly when the report arrives — **unless** the view answered a `5xx`
-    /// . That one response is finalized at its `DONE`, one frame
-    /// later on the same channel, because the status cannot say whether the
-    /// handler returned (the app's own failure, an answer) or bailed (`R19`'s
-    /// crash). [`Scheduler::release`] is what charges and emits it, and the
-    /// paths that reach it are exact: the request's `DONE`, or the
-    /// ordered close of the view's channel — which is also how a
-    /// `stuck_threads` retire ends, because a retire drops that channel
-    /// ([`Scheduler::retire`]). A live view that simply loses that one frame
-    /// holds the request — and its event — until one of those happens:
-    /// `client_cancel` returns early on a completed request and
-    /// `expire_requests` only marks it overdue (the `stuck_threads` retire that
-    /// may follow ends it through the close).
-    pub(super) fn view_end(
-        &mut self,
-        key: ViewKey,
-        id: u32,
-        cost: Option<RequestCost>,
-    ) -> Result<(), SchedulerError> {
-        let Some(&stream_id) = self.dispatch.get(&(key, id)) else {
-            self.dropped += 1;
-            return Ok(());
-        };
-        let forward = match self.requests.get(&stream_id) {
-            Some(request) => !request.complete && request.head_sent,
-            None => false,
-        };
-        if !forward {
-            return Ok(());
-        }
-        self.http_push(stream_id, Frame::RespEnd)?;
-        let mut deferred = false;
-        if let Some(request) = self.requests.get_mut(&stream_id) {
-            request.complete = true;
-            if !request.cancelled {
-                // Anything below a `5xx` is an answer: the view produced a
-                // complete response, and the status says the rest.
-                deferred = request.status >= 500;
-                if !deferred {
-                    request.outcome = Outcome::Ok;
-                }
-            }
-        }
-        self.mark_finished(stream_id);
-        // D5: the response's last byte is where a request's cost is fixed. The
-        // view's CPU report, when it sent one, is what the close debits; when
-        // it did not, nothing further is debited. The event then carries what
-        // was actually charged, and the flow is behind the others before its
-        // thread even exits. Every path that concludes a request charges before
-        // it emits. [`Scheduler::release`] only charges a request that reaches
-        // it uncharged: a deferred `5xx` once its `DONE` labels it or its view's
-        // channel closes first, and a `DONE` for a response whose head is out
-        // but whose `RESP_END` never came ([`Scheduler::view_done`]).
-        if let Some(cost) = cost
-            && let Some(request) = self.requests.get_mut(&stream_id)
-        {
-            request.report = Some(cost);
-        }
-        if !deferred {
-            self.charge(stream_id);
-            self.emit_request(stream_id);
-        }
-        Ok(())
-    }
-
-    /// `RESP_ABORT` from a view: the thread gave up, with or without a head.
-    ///
-    /// This is the runtime's own failure — a transport error, a WSGI callable
-    /// that raised before answering — not a handler that bailed after answering
-    /// (that one is `DONE`'s `bailed`). §8.1's outcomes have no "the
-    /// app raised", so it is reported as `view_died`, the same as a process that
-    /// went away mid-response.
-    pub(super) fn view_abort(
-        &mut self,
-        key: ViewKey,
-        id: u32,
-        reason: &str,
-    ) -> Result<(), SchedulerError> {
-        let Some(&stream_id) = self.dispatch.get(&(key, id)) else {
-            self.dropped += 1;
-            return Ok(());
-        };
-        let head_sent = match self.requests.get(&stream_id) {
-            Some(request) if !request.complete => request.head_sent,
-            _ => return Ok(()),
-        };
-        if head_sent {
-            self.http_push(
-                stream_id,
-                Frame::RespAbort {
-                    reason: reason.to_string(),
-                },
-            )?;
-        } else {
-            self.respond(stream_id, 502, "Bad Gateway", "bad gateway\n", None)?;
-        }
-        if let Some(request) = self.requests.get_mut(&stream_id) {
-            request.complete = true;
-            request.outcome = Outcome::ViewDied;
-        }
-        self.mark_finished(stream_id);
-        // A `502` the scheduler wrote for a view that aborted: the span is
-        // final, so its event carries the charge.
-        self.charge(stream_id);
-        self.emit_request(stream_id);
-        Ok(())
-    }
-
-    /// `WINDOW` from a view: the app consumed that much of the request body,
-    /// which extends the credit http may send under (§3.1).
-    pub(super) fn view_window(
-        &mut self,
-        key: ViewKey,
-        id: u32,
-        bytes: u32,
-    ) -> Result<(), SchedulerError> {
-        let Some(&stream_id) = self.dispatch.get(&(key, id)) else {
-            self.dropped += 1;
-            return Ok(());
-        };
-        match self.requests.get(&stream_id) {
-            Some(request) if !request.complete => {}
-            _ => return Ok(()),
-        }
-        if let Some(request) = self.requests.get_mut(&stream_id) {
-            request.upload_credit = request.upload_credit.saturating_add(bytes);
-        }
-        self.http_push(stream_id, Frame::Window { bytes })
-    }
-}
-/// Milliseconds as a float, for `request` events.
-pub(super) fn millis(duration: Duration) -> f64 {
-    duration.as_secs_f64() * 1000.0
 }
 
 /// The `Retry-After` a `503` carries, in seconds: §2.4's queue timeout rounded
@@ -747,74 +294,6 @@ pub(super) fn retry_after_seconds(timeout: Duration) -> u64 {
         .as_secs()
         .saturating_add(u64::from(timeout.subsec_nanos() > 0));
     seconds.max(1)
-}
-
-/// The outcome of a response a view completed: `ok`, or — when the handler
-/// bailed out of a `5xx` it had already answered — [`Outcome::Bailed`].
-///
-/// The status alone decides nothing. An app that answers
-/// `http_response_code(500)`, Django's own `500`, a Node or JVM error response:
-/// the view **returned** from the handler and produced a complete response, so
-/// it is [`Outcome::Ok`] — the crate's gloss for exactly that, "the view
-/// answered" — and `status` carries the failure. Only `bailed` (the `DONE` the
-/// SAPI shim sends for a contained `exit()`/`die()`/fatal) is a request whose
-/// handler never returned, and it is not `view_died` either: it answered before
-/// it went away, so it is no death mid-request ([`Outcome::Bailed`]'s own
-/// gloss). The worker retires after that request — a bailout leaves the
-/// interpreter unusable (`crates/blastit-view-php/src/worker.rs`) — and its ordered
-/// `view.chan` frames are read before the close that would fail what it owes
-/// ([`Scheduler::view_exited`]).
-///
-/// `view_answered` is required because a bailout with no `RESP_HEAD` from the
-/// view answered nothing at all, so there is no completed response to label. It
-/// has to be the view's own head: a `5xx` the scheduler wrote itself
-/// is an answer the view never gave.
-pub(super) fn completed_outcome(view_answered: bool, status: u16, bailed: bool) -> Outcome {
-    if view_answered && status >= 500 && bailed {
-        Outcome::Bailed
-    } else {
-        Outcome::Ok
-    }
-}
-
-/// Whether a view **bailed out of a `5xx` it had answered**, which is what
-/// `R19` charges the crash ceiling for.
-///
-/// All three halves are needed, and each keeps a different request out of the
-/// crash bill:
-///
-/// * `bailed` is the `DONE`'s own word — the handler did not return. An app's
-///   own `500` returned, so its report is believed within the clamp exactly
-///   like a `200`'s.
-/// * `view_answered` is set only when a `RESP_HEAD` came from the view, so a
-///   `5xx` the scheduler wrote itself — the `502` of a view that never
-///   answered, the `504` of `BLASTIT_REQUEST_TIMEOUT`, a `503` refusal — is not
-///   a view failure and keeps the dispatch→completion charge: the view never
-///   reported for it, and the crash bill's arrival→last-byte span would charge
-///   a queue wait the request never spent on a worker.
-///   `head_sent` cannot say this: `respond` sets that one too, for a head the
-///   scheduler wrote, and a view that bails out *after* the scheduler already
-///   answered that same request must not turn it into the crash bill.
-/// * `status >= 500` keeps a bailout that still completed its response
-///   (`echo "…"; exit;` answers `200`) out of the crash rule: the client got
-///   everything the app produced.
-pub(super) const fn answered_a_bailout(view_answered: bool, status: u16, bailed: bool) -> bool {
-    view_answered && bailed && status >= 500
-}
-
-/// Whether a `DONE` may label a response the scheduler already completed.
-///
-/// Only a response the **view** answered can carry the handler's own verdict: a
-/// `5xx` the scheduler wrote itself — a `504` timeout, the `502` of a view that
-/// died — is that answer, and a view that finishes afterwards, even with
-/// `DONE { Bailed }`, must not turn it into `bailed` nor into `R19`'s crash
-/// bill. A cancelled request keeps the label it already has for the same reason.
-pub(super) const fn a_done_may_relabel_a_completed_5xx(
-    view_answered: bool,
-    cancelled: bool,
-    status: u16,
-) -> bool {
-    !cancelled && view_answered && status >= 500
 }
 
 /// The reason phrase and body of a status the scheduler writes itself.
@@ -836,21 +315,17 @@ pub(super) fn canned(status: u16) -> (&'static str, &'static str) {
     }
 }
 
-/// Whether a `static` mount answered this request (§9.2).
+/// Whether a static admission slot may be handed back now (design §4.6).
 ///
-/// The mount is recorded on every request the responder admitted, so this is
-/// exactly "a mount served this" — a genuinely unmatched path has no mount and
-/// keeps its `(unmatched)` rendering. A request a mount matched but a **view**
-/// then answered keeps its route name, because the route branch is asked first.
-fn served_by_static(request: &Request) -> bool {
-    #[cfg(feature = "static")]
-    {
-        request.static_mount.is_some()
-    }
-    #[cfg(not(feature = "static"))]
-    {
-        // A build without the responder has no mount a request could hold.
-        let _ = request;
-        false
-    }
+/// `holds_slot && !pumping`: a request that never took a slot has nothing to
+/// give back, and one whose `pread` is still parked keeps it until the read
+/// result arrives — a `pread` on a stalled mount cannot be cancelled, so
+/// releasing it earlier would free the slot (and the descriptor) while the
+/// blocking task still owns it.
+///
+/// It is the one predicate [`Scheduler::release_static_slot`] consults, and the
+/// timeout and cancellation paths reach the slot through that function, so a
+/// figure that disagrees with this one cannot free a parked request.
+fn slot_releasable(holds_slot: bool, pumping: bool) -> bool {
+    holds_slot && !pumping
 }
