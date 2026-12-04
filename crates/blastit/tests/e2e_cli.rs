@@ -599,7 +599,8 @@ fn run_in(dir: &Path, arguments: &[&str], environment: &[(&str, &str)]) -> Outpu
 /// A fixture that hard-links the running image has to `execve` the file it
 /// linked, not the one cargo built elsewhere: `handoff` compares the candidate's
 /// device and inode with `/proc/self/exe`'s, so the copy the fixture links is
-/// the one that must run.
+/// the one that must run. The run retries only on `ETXTBSY` (see
+/// `output_retrying_busy`).
 fn run_with(binary: &Path, dir: &Path, arguments: &[&str], environment: &[(&str, &str)]) -> Output {
     let mut command = Command::new(binary);
     command
@@ -612,7 +613,41 @@ fn run_with(binary: &Path, dir: &Path, arguments: &[&str], environment: &[(&str,
     for (name, value) in environment {
         command.env(name, value);
     }
+    output_retrying_busy(&mut command)
+}
+
+/// Runs `command`, retrying only when the exec is refused with `ETXTBSY`. The
+/// copy a fixture links and runs is open for writing until its own `fs::copy`
+/// returns, and a sibling test thread that forks in that window leaves a child
+/// holding the copy's writable descriptor until that child execs, so exec of
+/// the copy can fail with `ExecutableFileBusy` for a moment. A refused exec
+/// ran nothing, so the retry is safe;
+/// any other error fails at once, and the last attempt panics with its error.
+fn output_retrying_busy(command: &mut Command) -> Output {
+    for _ in 0..50 {
+        match command.output() {
+            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            outcome => return outcome.expect("run the blastit binary"),
+        }
+    }
     command.output().expect("run the blastit binary")
+}
+
+/// [`output_retrying_busy`] for a caller that keeps the child: the same bounded
+/// retry on `ETXTBSY`, for `spawn`. A refused spawn ran nothing, so retrying it
+/// is safe; any other error fails at once.
+fn spawn_retrying_busy(command: &mut Command) -> std::process::Child {
+    for _ in 0..50 {
+        match command.spawn() {
+            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            outcome => return outcome.expect("start the running image"),
+        }
+    }
+    command.spawn().expect("start the running image")
 }
 
 /// Writes an executable `/bin/sh` script that records what the new image sees.
@@ -1313,7 +1348,8 @@ fn an_explicit_blastit_bin_that_is_this_image_is_not_refused() {
     fs::write(project.path("site/index.html"), "hello from the fixture\n").expect("write the page");
     let port = free_port();
 
-    let mut child = Command::new(&runnable)
+    let mut command = Command::new(&runnable);
+    command
         .args(["dev", "--port", &port.to_string()])
         .current_dir(&project.dir)
         .env_clear()
@@ -1321,9 +1357,8 @@ fn an_explicit_blastit_bin_that_is_this_image_is_not_refused() {
         .env("BLASTIT_BIN", &named)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start the running image");
+        .stderr(Stdio::piped());
+    let mut child = spawn_retrying_busy(&mut command);
     let mut serving = false;
     for _ in 0..400 {
         if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
