@@ -28,6 +28,10 @@ use std::time::{Duration, Instant};
 use crate::ports::free_port;
 use crate::{ROOT_RUNNER, require_root};
 
+/// The keep-or-remove guard both fixtures end with (see `scratch.rs`).
+#[path = "scratch.rs"]
+mod scratch;
+
 /// How long a boot may take to announce `ready`.
 const READY: Duration = Duration::from_secs(30);
 
@@ -52,7 +56,7 @@ impl Fixture {
         ));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("create the deployment fixture directory");
-        // Owned before the mode change, so `Drop` removes it on any later panic.
+        // Owned before the mode change: `Drop` releases it (removed on pass, kept on panic).
         let fixture = Self { path };
         fs::set_permissions(&fixture.path, fs::Permissions::from_mode(0o755))
             .expect("make the fixture directory 0755");
@@ -71,8 +75,14 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        scratch::release(&self.path, &run_family("blastit-deploy"));
     }
+}
+
+/// The name prefix of this run's fixture directories under a shared parent
+/// (`/opt` and the like), so the keep cap counts this run's kept trees only.
+fn run_family(kind: &str) -> String {
+    format!("{kind}-{}-", std::process::id())
 }
 
 /// The directory a deployment fixture lives in: `/opt`, `/usr/local` or `/srv`,
@@ -117,7 +127,7 @@ impl StagedBinary {
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create the staged binary directory");
-        // Owned before anything else can panic, so `Drop` removes the copy.
+        // Owned before anything else can panic: `Drop` releases the copy (removed on pass, kept on panic).
         let staged = Self { dir };
         fs::set_permissions(&staged.dir, fs::Permissions::from_mode(0o755))
             .expect("make the staged directory 0755");
@@ -156,7 +166,7 @@ impl StagedBinary {
 
 impl Drop for StagedBinary {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
+        scratch::release(&self.dir, &run_family("blastit-bin"));
     }
 }
 
