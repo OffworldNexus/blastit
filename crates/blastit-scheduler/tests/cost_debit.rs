@@ -14,7 +14,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use blastit_frame::{DoneOutcome, Frame};
-use blastit_scheduler::FairConfig;
 use common::{Options, Script, World, head_from, resp_head};
 use tokio::sync::Semaphore;
 
@@ -29,21 +28,12 @@ const OTHER: &str = "192.0.2.1:5000";
 
 /// One worker, fair queuing with a 1 ms quantum, and the two scripts.
 fn options(spin: Script, sleep: Script) -> Options {
-    let mut options = Options::new()
+    Options::new()
         .blastfile(APP)
         .script(0, spin)
-        .script(1, sleep);
-    options.cfg.max_workers = 1;
-    options.cfg.queue_size = 256;
-    options.cfg.queue_timeout = Duration::from_secs(3600);
-    options.cfg.request_timeout = Duration::from_secs(3600);
-    options.cfg.fair_queuing = true;
-    options.cfg.fair = FairConfig {
-        quantum: Duration::from_millis(1),
-        max_debt: Duration::from_secs(5),
-        ..FairConfig::default()
-    };
-    options
+        .script(1, sleep)
+        .one_worker()
+        .fair_queued()
 }
 
 /// A spinner that answers each request once `gate` grants it a permit.
@@ -63,21 +53,6 @@ fn sleeper(gate: &Arc<Semaphore>) -> Script {
     }
 }
 
-/// The paths the views were handed, in dispatch order.
-fn dispatched(world: &World) -> Vec<String> {
-    world
-        .log
-        .lock()
-        .expect("log lock")
-        .received
-        .iter()
-        .filter_map(|(_, _, frame)| match frame {
-            Frame::ReqHead(head) => Some(String::from_utf8_lossy(&head.target).into_owned()),
-            _ => None,
-        })
-        .collect()
-}
-
 /// Lets the scheduler read everything the client sent.
 async fn settle() {
     for _ in 0..512 {
@@ -93,14 +68,6 @@ async fn send(world: &mut World, stream: u32, peer: &str, path: &str) {
         .await;
 }
 
-/// The CPU the request event for `path` charged, in nanoseconds.
-fn cost_of(world: &World, path: &str) -> u64 {
-    world
-        .event_by_path(path)
-        .unwrap_or_else(|| panic!("no request event for {path}"))
-        .cost_ns()
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_spinner_falls_behind_a_sleeper_that_waits_on_io() {
     let spin_gate = Arc::new(Semaphore::new(0));
@@ -113,32 +80,32 @@ async fn a_spinner_falls_behind_a_sleeper_that_waits_on_io() {
     // Warm the sleeper's view up first: a route whose view is not ready cannot
     // take a request, and the queue would serve the spinner meanwhile.
     send(&mut world, 9, OTHER, "/sleep/0").await;
-    world.until(|w| !dispatched(w).is_empty()).await;
+    world.until(|w| !w.dispatched_targets().is_empty()).await;
     sleep_gate.add_permits(1);
     world.until(|w| w.event_by_path("/sleep/0").is_some()).await;
 
     // The spinner holds the slot for 30 ms, which is 30 ms of CPU it spent.
     send(&mut world, 1, SPINNER, "/spin/1").await;
     settle().await;
-    world.until(|w| dispatched(w).len() >= 2).await;
+    world.until(|w| w.dispatched_targets().len() >= 2).await;
     world.advance(Duration::from_millis(30)).await;
     spin_gate.add_permits(1);
     world.until(|w| w.event_by_path("/spin/1").is_some()).await;
-    assert_eq!(cost_of(&world, "/spin/1"), 30_000_000);
+    assert_eq!(world.cost_of("/spin/1"), 30_000_000);
 
     // A blocker takes the slot, and the spinner and the sleeper queue behind it.
     send(&mut world, 2, OTHER, "/spin/0").await;
     settle().await;
-    world.until(|w| dispatched(w).len() >= 3).await;
+    world.until(|w| w.dispatched_targets().len() >= 3).await;
     send(&mut world, 3, SPINNER, "/spin/2").await;
     send(&mut world, 4, SLEEPER, "/sleep/1").await;
     settle().await;
     spin_gate.add_permits(1);
-    world.until(|w| dispatched(w).len() >= 4).await;
+    world.until(|w| w.dispatched_targets().len() >= 4).await;
 
     // The spinner is 29 ms in debt; the sleeper owes nothing, so it goes first.
     assert_eq!(
-        dispatched(&world)[..4],
+        world.dispatched_targets()[..4],
         ["/sleep/0", "/spin/1", "/spin/0", "/sleep/1"],
         "the sleeper waited behind the spinner's debt"
     );
@@ -147,11 +114,11 @@ async fn a_spinner_falls_behind_a_sleeper_that_waits_on_io() {
     world.advance(Duration::from_secs(2)).await;
     sleep_gate.add_permits(1);
     world.until(|w| w.event_by_path("/sleep/1").is_some()).await;
-    assert_eq!(cost_of(&world, "/sleep/1"), 0, "wall time was charged");
+    assert_eq!(world.cost_of("/sleep/1"), 0, "wall time was charged");
 
-    world.until(|w| dispatched(w).len() >= 5).await;
+    world.until(|w| w.dispatched_targets().len() >= 5).await;
     assert_eq!(
-        dispatched(&world),
+        world.dispatched_targets(),
         ["/sleep/0", "/spin/1", "/spin/0", "/sleep/1", "/spin/2"],
         "the spinner was not served after its debt was repaid"
     );
@@ -167,11 +134,11 @@ async fn a_request_slow_in_wall_time_with_no_cost_charges_nothing() {
     ));
     send(&mut world, 1, SLEEPER, "/sleep/1").await;
     settle().await;
-    world.until(|w| !dispatched(w).is_empty()).await;
+    world.until(|w| !w.dispatched_targets().is_empty()).await;
     world.advance(Duration::from_secs(2)).await;
     sleep_gate.add_permits(1);
     world.until(|w| w.event_by_path("/sleep/1").is_some()).await;
-    assert_eq!(cost_of(&world, "/sleep/1"), 0);
+    assert_eq!(world.cost_of("/sleep/1"), 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -185,12 +152,12 @@ async fn a_cost_over_the_wall_time_of_its_stream_is_clamped() {
     ));
     send(&mut world, 1, SPINNER, "/spin/1").await;
     settle().await;
-    world.until(|w| !dispatched(w).is_empty()).await;
+    world.until(|w| !w.dispatched_targets().is_empty()).await;
     world.advance(Duration::from_millis(30)).await;
     spin_gate.add_permits(1);
     world.until(|w| w.event_by_path("/spin/1").is_some()).await;
     assert_eq!(
-        cost_of(&world, "/spin/1"),
+        world.cost_of("/spin/1"),
         30_000_000,
         "the claim was not capped by the wall time the stream took"
     );
@@ -233,11 +200,11 @@ async fn charged_when_streamed_then_ended(streamed: u64, end_cpu: u64) -> u64 {
     ));
     send(&mut world, 1, SPINNER, "/spin/1").await;
     settle().await;
-    world.until(|w| !dispatched(w).is_empty()).await;
+    world.until(|w| !w.dispatched_targets().is_empty()).await;
     world.advance(Duration::from_millis(30)).await;
     gate.add_permits(1);
     world.until(|w| w.event_by_path("/spin/1").is_some()).await;
-    cost_of(&world, "/spin/1")
+    world.cost_of("/spin/1")
 }
 
 #[tokio::test(start_paused = true)]
@@ -289,7 +256,7 @@ async fn a_cost_after_the_response_ended_charges_nothing() {
     send(&mut world, 1, SPINNER, "/spin/1").await;
     world.until(|w| w.event_by_path("/spin/1").is_some()).await;
     assert_eq!(
-        cost_of(&world, "/spin/1"),
+        world.cost_of("/spin/1"),
         0,
         "a COST after RESP_END was charged"
     );

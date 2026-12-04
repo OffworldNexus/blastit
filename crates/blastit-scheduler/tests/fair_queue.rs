@@ -22,7 +22,6 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use blastit_frame::Frame;
 use blastit_scheduler::FairConfig;
 use common::{Options, Script, World, head_from};
 use tokio::sync::Semaphore;
@@ -48,18 +47,17 @@ const UNREADABLE: &str = "not-an-address";
 fn options(gate: &Arc<Semaphore>, fair: Option<FairConfig>) -> Options {
     // A spinner: a held request spends its wall time as CPU (ADR-0018), so the
     // debt these cases build is the time the test advanced, charged as CPU.
-    let mut options = Options::new().blastfile(APP).script(
-        0,
-        Script::Spin {
-            body: b"ok".to_vec(),
-            gate: gate.clone(),
-            extra: Duration::ZERO,
-        },
-    );
-    options.cfg.max_workers = 1;
-    options.cfg.queue_size = 256;
-    options.cfg.queue_timeout = Duration::from_secs(3600);
-    options.cfg.request_timeout = Duration::from_secs(3600);
+    let mut options = Options::new()
+        .blastfile(APP)
+        .script(
+            0,
+            Script::Spin {
+                body: b"ok".to_vec(),
+                gate: gate.clone(),
+                extra: Duration::ZERO,
+            },
+        )
+        .one_worker();
     if let Some(fair) = fair {
         options.cfg.fair_queuing = true;
         options.cfg.fair = fair;
@@ -75,21 +73,6 @@ fn fair(max_debt: Duration) -> FairConfig {
         max_debt,
         ..FairConfig::default()
     }
-}
-
-/// The paths the one view has been handed, in the order the queue dispatched.
-fn dispatched(world: &World) -> Vec<String> {
-    world
-        .log
-        .lock()
-        .expect("log lock")
-        .received
-        .iter()
-        .filter_map(|(_, _, frame)| match frame {
-            Frame::ReqHead(head) => Some(String::from_utf8_lossy(&head.target).into_owned()),
-            _ => None,
-        })
-        .collect()
 }
 
 /// The client a `/<client>/<n>` path belongs to.
@@ -129,7 +112,7 @@ impl Rig {
     }
 
     fn dispatched(&self) -> Vec<String> {
-        dispatched(&self.world)
+        self.world.dispatched_targets()
     }
 
     /// Lets the scheduler read every frame the client sent. It runs on this
@@ -142,7 +125,9 @@ impl Rig {
 
     /// Waits until the `n`th dispatch (1-based) has reached the view.
     async fn wait_dispatched(&self, n: usize) {
-        self.world.until(|world| dispatched(world).len() >= n).await;
+        self.world
+            .until(|world| world.dispatched_targets().len() >= n)
+            .await;
     }
 
     /// Answers dispatches `from..=to` (1-based), one permit each. A dispatch is
@@ -177,10 +162,7 @@ impl Rig {
 
     /// The `cost_ns` of the request event for `path`.
     fn cost_of(&self, path: &str) -> u64 {
-        self.world
-            .event_by_path(path)
-            .unwrap_or_else(|| panic!("no request event for {path}"))
-            .cost_ns()
+        self.world.cost_of(path)
     }
 
     /// The position of `path` in the dispatch order.
