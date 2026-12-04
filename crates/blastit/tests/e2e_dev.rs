@@ -6,12 +6,12 @@
 //! `common/ports.rs` (`28080+`), a boot whose whole stdout/stderr is collected,
 //! deadline-based waits. Every leg is a real `blastit dev` on loopback; the
 //! database legs dial a real PostgreSQL v3 peer (`tests/common/pg_upstream.rs`).
-//! Nothing is `#[ignore]`d. A host with no NTS `libphp` + shim fails its PHP legs
-//! with the command that installs it: they are never skipped. The one class of
-//! leg that still passes without running is the reload legs on a host that
-//! cannot watch for saves (Docker `overlayfs` answers `EPERM`): they print a
-//! `SKIP …` line, which cargo shows only with `--nocapture`, and they need a
-//! filesystem that can watch.
+//! Nothing is `#[ignore]`d and nothing is skipped. A host with no NTS `libphp` +
+//! shim fails its PHP legs with the command that installs it. A host whose boot
+//! cannot watch every directory it needs (a container profile that denies
+//! `fanotify_init`, a kernel without file handles, or a spent mark limit) fails
+//! its reload legs with the errno, the filesystem and the remedy: they never pass
+//! without grading a reload.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 // Every leg below needs at least one view runtime; a build with none has no
@@ -2356,21 +2356,53 @@ fn both_static_backends_serve_the_same_bytes_and_the_same_refusals() {
 // interpreter's own preflight sentence, and a `.php` save.
 // ---------------------------------------------------------------------------
 
-/// `true` (and one `SKIP` line, shown only with `--nocapture`) when the boot could
-/// not watch for saves — a Docker `overlayfs` answers `EPERM` — so a reload leg
-/// does not grade the host. It needs a filesystem that can watch, not a uid.
-fn reload_unavailable(dev: &Dev, what: &str) -> bool {
-    let unavailable = dev
-        .events()
-        .iter()
-        .any(|event| event["event"] == "dev.reload.unavailable");
-    if unavailable {
-        eprintln!(
-            "SKIP {what}: this host cannot watch for saves (`dev.reload.unavailable`; Docker's \
-             overlayfs answers EPERM), so no live reload runs here"
-        );
+/// Panics when the boot could not watch every directory it needs. The boot then
+/// emitted `dev.reload.unavailable`, which also covers a watcher that placed
+/// some marks before a spent mark limit stopped it, so a reload leg that carried
+/// on would grade a project that was not fully watched. The panic names the leg,
+/// the errno and filesystem from that event, and the remedy for that errno, in
+/// the same shape as `php_host::require_host_php`. Callers wait for `ready`
+/// first, so the event is already on the stream.
+fn require_live_reload(dev: &Dev, what: &str) {
+    let unavailable = dev.events_named("dev.reload.unavailable");
+    let Some(unavailable) = unavailable.first() else {
+        return;
+    };
+    let errno = unavailable["errno"].as_str().unwrap_or("an unnamed errno");
+    let filesystem = match unavailable["filesystem"].as_str() {
+        None | Some("unknown") => "an unidentified filesystem".to_string(),
+        Some(name) => format!("`{name}`"),
+    };
+    panic!(
+        "{what}: the boot could not watch every directory it needs (`dev.reload.unavailable`: \
+         {errno} on {filesystem}), so this leg cannot grade a reload. {}",
+        reload_remedy(errno)
+    );
+}
+
+/// The remedy for one `dev.reload.unavailable` errno, one clause each. The words
+/// mirror `fix_for` in `blastit-sys`, which is private to that crate.
+fn reload_remedy(errno: &str) -> &'static str {
+    match errno {
+        "EPERM" => {
+            "The container's seccomp profile denies `fanotify_init`: allow it (`--security-opt \
+             seccomp=unconfined`, as `make rs-test-php-image` runs it), or run the suite on the \
+             host or a CI runner."
+        }
+        "ENOSYS" | "EINVAL" => {
+            "This kernel is too old for the file-handle watch group: run the suite on a newer \
+             kernel, or on the host or a CI runner."
+        }
+        "EOPNOTSUPP" => {
+            "The filesystem has no file handles: set `TMPDIR` to a path on a bind-mounted host \
+             or tmpfs/ext4 volume, then rerun."
+        }
+        "ENOSPC" => {
+            "The fanotify mark limit is spent: raise `fs.fanotify.max_user_marks`, then rerun."
+        }
+        "EMFILE" => "The process is out of file descriptors: raise `ulimit -n`, then rerun.",
+        _ => "Run the suite on the host or a CI runner that can watch for saves.",
     }
-    unavailable
 }
 
 /// §4: a `Blastfile` or preloaded module that does not parse prints the
@@ -2387,9 +2419,8 @@ fn a_broken_save_keeps_serving_and_a_good_one_reloads_without_dropping_a_request
     let mut dev = Dev::start_with(&project, &[("BLASTIT_LOG_FORMAT", "json")], &[]);
     let dev = StopOnDrop(&mut dev);
     dev.0.wait_ready("/");
-    if reload_unavailable(dev.0, "live reload of a broken save") {
-        return;
-    }
+    dev.0.wait_event("ready");
+    require_live_reload(dev.0, "live reload of a broken save");
     assert!(
         dev.0.get("/").body.contains("reload:1"),
         "the boot serves the preloaded module:\n{}",
@@ -2531,9 +2562,8 @@ fn a_php_save_reloads_and_the_next_request_serves_the_new_source() {
     let mut dev = start_php(&project, &host, &[], &[]);
     let dev = StopOnDrop(&mut dev);
     dev.0.wait_ready("/");
-    if reload_unavailable(dev.0, "live reload of a `.php` save") {
-        return;
-    }
+    dev.0.wait_event("ready");
+    require_live_reload(dev.0, "live reload of a `.php` save");
     assert!(
         dev.0.get("/").body.contains("php-reload:1"),
         "the boot serves the included file:\n{}",

@@ -141,7 +141,9 @@ fi
 # `PY_SAPI_OUT` must be absolute: `make -C "$root"` resolves a relative value
 # against the checkout rather than this shell's working directory, so the
 # artifact would land somewhere this script never reads.
-mkdir -p "$out"
+# #218: pin the staged modes, not the caller's umask (production refuses group/other-writable shims).
+umask 022
+install -d -m 0755 "$out"
 out=$(cd "$out" && pwd)
 
 # The shim's contract is asserted on the artifact itself below (`readelf`/`nm`),

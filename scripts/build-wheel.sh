@@ -264,7 +264,7 @@ requested_py_minors() {
 
 # The staged `blastit/_bin/` payload for the repack: `blastit-lsp` and the shims.
 blob_dir=${blob_dir:-target/wheel-blobs}
-mkdir -p "$blob_dir"
+install -d -m 0755 "$blob_dir"
 blob_abs=$(cd "$blob_dir" && pwd)
 rm -f "$blob_abs"/blastit-lsp "$blob_abs"/libblastit_*.so
 
@@ -474,7 +474,8 @@ DOCKER
         echo "error: could not locate standalone maturin executable for --manylinux build" >&2
         exit 1
     fi
-    mkdir -p "$out_dir" "target/manylinux_${manylinux_ver}" python/blastit/_bin
+    mkdir -p "$out_dir" "target/manylinux_${manylinux_ver}"
+    install -d -m 0755 python/blastit/_bin
     out_abs=$(cd "$out_dir" && pwd)
     # Clean older wheels from `$out_dir` so an e2e consumer (`e2e/run_packaging.py --wheel`)
     # never sees both an old host `2_39` wheel and the new `manylinux_2_28` wheel.
