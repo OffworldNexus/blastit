@@ -123,7 +123,8 @@ impl fmt::Debug for QuerySite {
 ///
 /// [`PartialEq`] compares the grant's **semantics** and not its
 /// [`QuerySite`]s: a site is source metadata, so a manifest comparison and the
-/// parity oracle keep passing on grants the builder produces. `Debug` derives, so `QuerySite`'s own `Debug` redacts.
+/// parity oracle keep passing on grants the builder produces. `Debug` derives,
+/// so `QuerySite`'s own `Debug` redacts.
 #[derive(Clone, Debug, Default)]
 pub struct PgGrant {
     queries: Vec<String>,
