@@ -53,6 +53,38 @@ at a time); you decide what is worth doing and you review what they produce.
 2. Everything below runs in that worktree. Read `.opencode/state/curator-last` (written by the
    conductor) only to know the previous pass date; use `git log --since` for what changed since.
 
+## Owner intent: the test behind every deletion and every challenge
+
+The goal is not to remove whatever the owner did not spell out. It is to make sure that something
+was ASKED before we maintain it forever. Classify each feature, option, behaviour, fallback, config
+knob, compatibility shim, helper surface and spec you touch:
+
+1. **Asked:** traceable to the owner. Sources, in order: `docs/VISION.md`, `TESTING_PLAN.md`
+   stories, accepted ADRs, milestone/epic charters, owner comments on issues (`gh issue view
+   <n> --comments`, author is the owner), `kind:human` issues the owner answered or closed, owner
+   commits. Keep it; record the source in your notes.
+2. **Necessary consequence:** nobody asked for it by name, but an asked thing cannot work, stay
+   safe or stay testable without it (a parser a requested syntax needs, a refusal a security story
+   needs). Keep it.
+3. **Incidental consequence:** it exists because an asked thing happened to allow it, an earlier
+   agent added it "for completeness", or it handles a case nobody needs (extra flags, fallbacks for
+   situations that cannot happen, options with one caller, legacy spellings, speculative
+   generality). Remove it, or challenge it (below).
+4. **Unknown:** you cannot tell. Challenge it; never guess in either direction.
+
+How to act on 3 and 4:
+- **Internal and invisible to users** (a helper, a fallback arm, an unused option, a shim): remove it
+  in the pass, with the intent evidence in the commit message (what asked for it, and why the
+  remaining behaviour does not need it).
+- **User-visible or specified** (a CLI flag, a Blastfile key, a documented behaviour, a spec rule,
+  an environment variable): never remove it on your own authority. Put it in the ONE batched
+  `kind:human`, `human:decision` issue: numbered items, what it is (file:line), who added it and
+  why (`git log -S`), what asked for it if anything, your recommendation (keep, drop), and the
+  cost of keeping it (lines, tests, docs). Nothing blocks on the answer; when the owner says drop,
+  the next pass removes it.
+Never remove a security wall, a denied path or a refusal because it is "unasked": those are
+necessary consequences of the security stories (class 2).
+
 ## 1. Measure with the core tests only
 
 Core tests are the ones that map to a `TESTING_PLAN.md` story: the real-binary `e2e_*` suites that
@@ -68,7 +100,7 @@ need no Docker, and `critical_*` tests. Not Docker/e2e-heavy suites, not mutatio
 
 ## 2. Dead code: delete as much as you can prove dead
 
-A candidate is code that no core test reaches. It is DEAD, and you delete it, only when ALL hold:
+A candidate is code that no core test reaches (or that fails the owner-intent test as class 3). It is DEAD, and you delete it, only when ALL hold:
 - no reference outside its own file (`rg` for the symbol, its re-exports, `cfg` and feature
   gates, `#[cfg(target_os)]` arms that the Linux run cannot see, build scripts, docs examples);
 - it is not a security wall or a denied path whose test is simply missing (that is an untested
@@ -99,10 +131,9 @@ Report each as an issue (`status:triage`, evidence required: a command output, a
 - **Flaky:** `gh run list --status failure --limit 50 --json databaseId,conclusion,name,headBranch`
   and the failure logs of the last 14 days: group by cause; a failure that passed on rerun is a
   flake and a `kind:bug`, top priority.
-- **Untraceable specs:** rules in `ARCHITECTURE.md`, ADRs or `docs/` that no owner decision backs
-  (no issue comment, ADR acceptance or owner message) or that contradict the code. Never delete a
-  spec. Batch them into ONE `kind:human`, `human:decision` issue: numbered questions, "is this
-  intended? keep / drop", your recommendation each, nothing blocked meanwhile.
+- **Untraceable specs and features:** apply the owner-intent test above to rules in
+  `ARCHITECTURE.md`, ADRs and `docs/`, and to features and options in the code. Evidence per
+  item: the sources you searched and what you found.
 - **Debt markers:** `TODO`/`FIXME`/`allow(dead_code)`/`#[ignore]`/skipped tests, files over 500 prod
   LOC, hidden `env::var` reads outside the composition root, mocks or source-grep guards the rules
   forbid.
