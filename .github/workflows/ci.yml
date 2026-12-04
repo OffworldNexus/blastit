@@ -162,9 +162,10 @@ jobs:
   # `BLASTIT_REQUIRE_ROOT_TESTS=1` turns that skip into a failure. The other
   # uid-0 legs (`e2e_prod_refusals`, `#[ignore]`d for `cargo test`) run in the
   # second half of this job through `make e2e-root`.
+  # Pinned like the `test` job: the PHP 8.3 embed packages exist on Ubuntu 24.04 only.
   root-only:
     name: 'root-only: uid-0 legs (foreign-owned binary, per-view uids, writable tree, socket table)'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
