@@ -315,9 +315,9 @@ struct Harness {
     client: Client,
     scheduler: Scheduler,
     events: Events,
-    /// Held so the connection task lives as long as the harness does.
-    #[allow(dead_code)]
-    task: JoinHandle<Result<(), HttpError>>,
+    /// Owns the connection task. Dropping a tokio `JoinHandle` detaches the
+    /// task rather than cancelling it, so this field only records ownership.
+    _task: JoinHandle<Result<(), HttpError>>,
 }
 
 impl Harness {
@@ -331,7 +331,7 @@ impl Harness {
             client: Client::new(client_side),
             scheduler: Scheduler::new(scheduler_chan),
             events,
-            task,
+            _task: task,
         }
     }
 }

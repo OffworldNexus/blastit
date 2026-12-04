@@ -33,6 +33,7 @@ mod php_host;
 /// The real loopback PostgreSQL peer the dbproxy dials (§6 per-view rights).
 #[cfg(feature = "python")]
 #[path = "common/pg_upstream.rs"]
+#[allow(dead_code)] // `port` is read by the database legs, not by this suite
 mod pg_upstream;
 
 /// A **deployment** boot (root, real uid isolation) for the §6 serving legs.

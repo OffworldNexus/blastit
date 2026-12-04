@@ -10,7 +10,6 @@
 //! binary, and no product code is stubbed.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
 
 use crate::exec;
 
@@ -119,34 +118,9 @@ pub fn write_fixture(dir: &Path, python: &Path) -> PathBuf {
             "#!/bin/sh\n\
              case \"$*\" in *pytest_django*) exit 1 ;; *-c*) exit 0 ;; esac\n\
              exec {python} {suite} \"$@\"\n",
-            python = shell_quote(python),
-            suite = shell_quote(&dir.join("suite.py")),
+            python = crate::check_suite::quote(python),
+            suite = crate::check_suite::quote(&dir.join("suite.py")),
         ),
     );
     shim
-}
-
-/// One `'…'`-quoted word, so a path with spaces still reaches `exec`.
-fn shell_quote(path: &Path) -> String {
-    format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
-}
-
-/// Runs `<blastit> check --learn --dry-run` in `dir` with `url` as the store.
-pub fn dry_run(dir: &Path, binary: &Path, shim: &Path, url: &str) -> Output {
-    let mut command = Command::new(binary);
-    command
-        .args(["check", "--learn", "--dry-run"])
-        .current_dir(dir)
-        .env_clear()
-        .env("BLASTIT_PYTHON", shim)
-        .env("DATABASE_URL", url)
-        .env(
-            "LD_LIBRARY_PATH",
-            std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default(),
-        )
-        .env("TMPDIR", std::env::var_os("TMPDIR").unwrap_or_default())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    exec::output(&mut command).expect("run `blastit check --learn --dry-run`")
 }
