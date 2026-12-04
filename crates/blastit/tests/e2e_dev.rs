@@ -2,12 +2,16 @@
 //! dev`: live reload, `--learn`, loopback safety, clean shutdown) and §6
 //! (`body raw` fail-closed) — driven through the real binary.
 //!
-//! One harness for the whole file: a temporary project, a port from `28080+`, a
-//! boot whose whole stdout/stderr is collected, deadline-based waits. Every leg
-//! is a real `blastit dev` on loopback; the database legs dial a real PostgreSQL
-//! v3 peer (`tests/common/pg_upstream.rs`). Nothing is `#[ignore]`d: a host with
-//! no NTS `libphp` + shim, or no live-reload watch (Docker `overlayfs` answers
-//! `EPERM`), skips its legs **loudly** with one `SKIP …` line.
+//! One harness for the whole file: a temporary project, a port reserved by
+//! `common/ports.rs` (`28080+`), a boot whose whole stdout/stderr is collected,
+//! deadline-based waits. Every leg is a real `blastit dev` on loopback; the
+//! database legs dial a real PostgreSQL v3 peer (`tests/common/pg_upstream.rs`).
+//! Nothing is `#[ignore]`d. A host with no NTS `libphp` + shim fails its PHP legs
+//! with the command that installs it: they are never skipped. The one class of
+//! leg that still passes without running is the reload legs on a host that
+//! cannot watch for saves (Docker `overlayfs` answers `EPERM`): they print a
+//! `SKIP …` line, which cargo shows only with `--nocapture`, and they need a
+//! filesystem that can watch.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 // Every leg below needs at least one view runtime; a build with none has no
@@ -16,10 +20,9 @@
 #![cfg(any(feature = "python", feature = "php", feature = "static"))]
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -44,6 +47,10 @@ use views::{Client, Response};
 #[path = "common/static_assets.rs"]
 mod static_assets;
 
+/// The loopback ports every fixture boots on.
+#[path = "common/ports.rs"]
+mod ports;
+
 /// The temporary project root every fixture lives in.
 #[path = "common/project.rs"]
 mod project;
@@ -52,11 +59,17 @@ mod project;
 #[path = "common/proc.rs"]
 mod proc;
 
+/// Writing the fixture interpreters this suite's refusals read.
+#[path = "common/exec.rs"]
+#[allow(dead_code)]
+mod exec;
+
 /// The two-view live-reload project and its app.
 #[cfg(feature = "python")]
 #[path = "common/reload.rs"]
 mod reload;
 
+use ports::free_port;
 use project::Project;
 #[cfg(feature = "python")]
 use reload::{RELOAD_APP, RELOAD_MANIFEST};
@@ -70,21 +83,13 @@ use views::{assert_200, burst};
 /// The binary cargo built for this suite.
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 
-/// The first port a fixture may take: `28080+`, so no boot races a developer's
-/// own server in the ephemeral range.
-const FIRST_PORT: u16 = 28_080;
-
-/// The last port a fixture may take before the suite blames a leaked listener.
-const LAST_PORT: u16 = 28_999;
-
-/// The next port to try; every boot takes one so two fixtures never collide.
-static NEXT_PORT: AtomicU32 = AtomicU32::new(28_080);
-
 /// How long a boot may take to answer, or to be refused.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How many times a boot is retried when another process took the port between
-/// [`free_port`]'s probe and the child's `bind` (`EADDRINUSE`).
+/// How many times a boot is retried when a process outside the test suites took
+/// the port between [`free_port`] and the child's `bind` (`EADDRINUSE`). Another
+/// test process of this user cannot: [`free_port`] reserves the port until this
+/// one exits.
 const PORT_ATTEMPTS: u32 = 3;
 
 /// How long a boot may take to leave after `SIGTERM`/`SIGINT`.
@@ -96,21 +101,6 @@ const STOP_SLACK: Duration = Duration::from_secs(10);
 /// The default command line: no live reload, so a case that is not about the
 /// watcher reads the configuration it booted with.
 const NO_RELOAD: &[&str] = &["--no-reload"];
-
-/// A port nothing listens on right now, taken from [`FIRST_PORT`] upward.
-fn free_port() -> u16 {
-    loop {
-        let candidate = NEXT_PORT.fetch_add(1, Ordering::Relaxed);
-        assert!(
-            candidate <= u32::from(LAST_PORT),
-            "no free port in {FIRST_PORT}..={LAST_PORT}: a boot in this suite leaked a listener"
-        );
-        let port = u16::try_from(candidate).unwrap_or(FIRST_PORT);
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return port;
-        }
-    }
-}
 
 /// `target/py-sapi`, where `make py-sapi` writes the per-minor CPython shims.
 fn python_shim_dir() -> Option<PathBuf> {
@@ -1248,11 +1238,8 @@ fn python_for(minor: &str) -> PathBuf {
 /// executes the interpreter it refuses.
 #[cfg(feature = "python")]
 fn executable(project: &Project, relative: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
-    let path = project.write(relative, b"");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-        .expect("an executable fixture");
+    let path = project.path(relative);
+    exec::write_executable(&path, b"");
     path
 }
 
@@ -1467,20 +1454,6 @@ fn a_threaded_wsgi_route_serves_four_requests_at_once() {
 // `php2shell`, and the entry pin.
 // ---------------------------------------------------------------------------
 
-/// The host's NTS `libphp` + shim, or one loud `SKIP` line naming what a PHP
-/// view needs.
-#[cfg(feature = "php")]
-fn host_php_or_skip(what: &str) -> Option<php_host::HostPhp> {
-    let host = php_host::host_php();
-    if host.is_none() {
-        eprintln!(
-            "SKIP {what}: this host has no usable NTS libphp + shim (install the PHP embed \
-             package and run `make php-sapi`); the served half needs the real pair"
-        );
-    }
-    host
-}
-
 /// Starts a PHP boot with the probe's own pair and the JSON event stream — the
 #[cfg(feature = "php")]
 fn start_php(
@@ -1646,9 +1619,7 @@ echo json_encode($payload);
 fn a_multi_view_php_front_controller_serves_assets_and_only_its_view_grants() {
     use pg_upstream::PgUpstream;
 
-    let Some(host) = host_php_or_skip("PHP per-view grants") else {
-        return;
-    };
+    let host = php_host::require_host_php("PHP per-view grants");
     let server = PgUpstream::start();
     let secret = format!("php-secret-{}", std::process::id());
     let url = format!(
@@ -1809,9 +1780,7 @@ echo 'blastit-php-ok php:' . ($_GET['m'] ?? 'none') . ':' . getmypid() . "\n";
 #[cfg(feature = "php")]
 #[test]
 fn a_php_exit_and_a_fatal_recover_without_dropping_the_pool() {
-    let Some(host) = host_php_or_skip("PHP fault isolation") else {
-        return;
-    };
+    let host = php_host::require_host_php("PHP fault isolation");
     let project = Project::new("php-faults");
     project.write("Blastfile", PHP_FAULT_MANIFEST);
     project.write("public/index.php", PHP_FAULT_APP);
@@ -1927,9 +1896,7 @@ fn php_pids(what: &str, responses: &[Response]) -> Vec<u32> {
 #[cfg(feature = "php")]
 #[test]
 fn the_view_process_cap_bounds_one_views_pool() {
-    let Some(host) = host_php_or_skip("PHP view-process cap") else {
-        return;
-    };
+    let host = php_host::require_host_php("PHP view-process cap");
     let project = Project::new("php-view-cap");
     project.write("Blastfile", PHP_FAULT_MANIFEST);
     project.write("public/index.php", PHP_FAULT_APP);
@@ -2008,9 +1975,7 @@ echo json_encode([
 #[cfg(feature = "php")]
 #[test]
 fn a_php_request_cannot_become_interpreter_arguments_or_a_proxy() {
-    let Some(host) = host_php_or_skip("PHP php2shell immunity") else {
-        return;
-    };
+    let host = php_host::require_host_php("PHP php2shell immunity");
     let project = Project::new("php2shell");
     project.write("Blastfile", PHP_INJECTION_MANIFEST);
     project.write("public/index.php", PHP_INJECTION_APP);
@@ -2090,83 +2055,6 @@ fn assert_injection_free(body: &str, what: &str, dev: &Dev) {
     );
 }
 
-/// The `3.<minor>` number of a dotted minor (`"3.14"` -> `14`).
-#[cfg(feature = "python")]
-fn minor_number(minor: &str) -> u32 {
-    minor
-        .rsplit('.')
-        .next()
-        .and_then(|digits| digits.parse().ok())
-        .expect("a dotted minor")
-}
-
-/// §2: a prefix with no shared `libpython` is refused with the sentence that
-/// names the minor and **every** remedy (Debian/Ubuntu, Alpine, Fedora/RHEL, uv).
-///
-/// The minor is chosen from `blastit-py-sapi`'s own search list, so a host that
-/// ships neither library still gets the refusal and a host that ships *both*
-/// supported minors skips loudly instead of failing a boot that would find one.
-#[cfg(feature = "python")]
-#[test]
-fn a_prefix_without_a_shared_libpython_is_told_every_remedy() {
-    let Some(minor) = ["3.14", "3.13"]
-        .into_iter()
-        .find(|minor| !blastit_py_sapi::discovery::system_has_libpython(minor_number(minor)))
-    else {
-        eprintln!(
-            "SKIP a_prefix_without_a_shared_libpython_is_told_every_remedy: this host ships a \
-             shared libpython for 3.14 and 3.13 in {:?}, so no prefix fixture can make the boot \
-             refuse",
-            blastit_py_sapi::discovery::system_libpython_directories()
-        );
-        return;
-    };
-    let project = Project::new("nolibpython");
-    project.write("Blastfile", PARALLEL_MANIFEST);
-    project.write("app.py", PARALLEL_APP);
-    let prefix = project.path("prefix");
-    // A venv whose recorded home is a prefix with no `lib/libpython3.X.so`: the
-    // refusal is stage 0's, before any view is forked.
-    let interpreter = executable(&project, &format!("prefix/bin/python{minor}"));
-    project.write(
-        ".venv/pyvenv.cfg",
-        format!(
-            "home = {}\nversion = {minor}.0\ninclude-system-site-packages = false\n",
-            prefix.join("bin").display()
-        ),
-    );
-    std::fs::create_dir_all(project.path(".venv/bin")).expect("the venv bin directory");
-    std::os::unix::fs::symlink(&interpreter, project.path(".venv/bin/python3"))
-        .expect("the venv interpreter");
-    std::fs::create_dir_all(project.path(&format!(".venv/lib/python{minor}/site-packages")))
-        .expect("the venv site-packages");
-
-    let outcome = run_dev(&project, &[]);
-    outcome.refused_with("a prefix with no libpython must refuse the boot");
-    let head = format!(
-        "blastit dev: CPython {minor} is installed at {}, but this host has no shared libpython \
-         for CPython {minor}; install it",
-        prefix.display()
-    );
-    assert!(
-        outcome.stderr.contains(&head),
-        "the refusal names the minor and the prefix `{head}`:\n{}",
-        outcome.stderr
-    );
-    for remedy in [
-        format!("apt install libpython{minor}"),
-        "apk add python3".to_owned(),
-        "dnf install python3-libs".to_owned(),
-        format!("uv python install {minor}"),
-    ] {
-        assert!(
-            outcome.stderr.contains(&remedy),
-            "the refusal names the remedy `{remedy}`:\n{}",
-            outcome.stderr
-        );
-    }
-}
-
 /// §6: an entry script rewritten **in place** (the same inode, the same size:
 /// `cp`, `tar -x`, a deploy script) moves `st_ctime`, so the boot's record is
 /// gone — the route refuses with the documented sentence until a restart.
@@ -2175,9 +2063,7 @@ fn a_prefix_without_a_shared_libpython_is_told_every_remedy() {
 fn a_php_entry_rewritten_in_place_is_refused_until_a_restart() {
     use std::os::unix::fs::MetadataExt;
 
-    let Some(host) = host_php_or_skip("PHP entry pin") else {
-        return;
-    };
+    let host = php_host::require_host_php("PHP entry pin");
     let project = Project::new("php-entry-pin");
     project.write("Blastfile", PHP_FAULT_MANIFEST);
     let entry = project.write("public/index.php", PHP_FAULT_APP);
@@ -2471,8 +2357,9 @@ fn both_static_backends_serve_the_same_bytes_and_the_same_refusals() {
 // interpreter's own preflight sentence, and a `.php` save.
 // ---------------------------------------------------------------------------
 
-/// `true` (and one `SKIP` line) when the boot could not watch for saves — a
-/// Docker `overlayfs` answers `EPERM` — so a reload leg never grades the host.
+/// `true` (and one `SKIP` line, shown only with `--nocapture`) when the boot could
+/// not watch for saves — a Docker `overlayfs` answers `EPERM` — so a reload leg
+/// does not grade the host. It needs a filesystem that can watch, not a uid.
 fn reload_unavailable(dev: &Dev, what: &str) -> bool {
     let unavailable = dev
         .events()
@@ -2631,9 +2518,7 @@ fn a_broken_save_keeps_serving_and_a_good_one_reloads_without_dropping_a_request
 #[cfg(feature = "php")]
 #[test]
 fn a_php_save_reloads_and_the_next_request_serves_the_new_source() {
-    let Some(host) = host_php_or_skip("PHP live reload") else {
-        return;
-    };
+    let host = php_host::require_host_php("PHP live reload");
     let project = Project::new("reload-php");
     project.write(
         "Blastfile",

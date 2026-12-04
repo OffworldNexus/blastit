@@ -34,7 +34,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Running and writing the fixture files (`ETXTBSY`-safe exec).
+#[path = "common/exec.rs"]
+mod exec;
+
+/// The loopback ports every fixture boots on.
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_port;
 
 /// The binary cargo built for this suite.
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
@@ -78,7 +88,7 @@ impl Cli {
         for (name, value) in environment {
             command.env(name, value);
         }
-        command.output().expect("run the blastit binary")
+        exec::output(&mut command).expect("run the blastit binary")
     }
 }
 
@@ -397,18 +407,13 @@ fn shell_command(arguments: &[&str]) -> String {
 /// `TERM=dumb` win over the terminal on **both** streams.
 #[test]
 fn colour_is_decided_per_stream_and_the_two_variables_turn_it_off() {
-    let Some(script) = script_on_path() else {
-        eprintln!(
-            "SKIP colour_is_decided_per_stream_and_the_two_variables_turn_it_off: \
-             no `script(1)` on PATH (install util-linux)"
-        );
-        assert!(
-            std::env::var_os("BLASTIT_REQUIRE_PTY_TESTS").is_none(),
-            "BLASTIT_REQUIRE_PTY_TESTS is set, so the colour rule must not go untested: \
-             install util-linux (`script`) or drop the rule from the gate's claims"
-        );
-        return;
-    };
+    let script = script_on_path().unwrap_or_else(|| {
+        panic!(
+            "the colour rule runs the real binary under `script(1)`'s pty, and no `script` is on \
+             PATH: install util-linux (Debian/Ubuntu: `apt install util-linux`; \
+             Alpine: `apk add util-linux-misc`)"
+        )
+    });
     let cli = Cli::new("colour");
     let help = shell_command(&["--help"]);
 
@@ -511,15 +516,12 @@ struct Project {
     dir: PathBuf,
 }
 
-/// `Project::new` or a loud skip: a sandbox with no writable `$HOME` (and no
-/// other root whose ancestors are safe) cannot host the good case at all.
+/// The handoff fixture for this test: [`Project::new`], which panics when no
+/// root can host the good case (a sandbox with no writable `$HOME`).
 macro_rules! project {
-    ($tag:expr) => {{
-        let Some(project) = Project::new($tag) else {
-            return;
-        };
-        project
-    }};
+    ($tag:expr) => {
+        Project::new($tag)
+    };
 }
 
 impl Project {
@@ -528,7 +530,7 @@ impl Project {
     /// The probe *is* the production rule: a marker script at
     /// `./.venv/bin/blastit` must answer `blastit fmt`. Nothing here re-states
     /// the rule, so a test never disagrees with the binary about it.
-    fn new(tag: &str) -> Option<Self> {
+    fn new(tag: &str) -> Self {
         let mut tried = Vec::new();
         for root in roots() {
             let dir = root.join(format!("blastit-e2e-cli-{}-{tag}", std::process::id()));
@@ -544,7 +546,7 @@ impl Project {
             let _ = fs::remove_dir_all(dir.join(".venv"));
             let _ = fs::remove_file(&probe);
             if handed_off {
-                return Some(Self { dir });
+                return Self { dir };
             }
             tried.push(format!(
                 "{}: no handoff ({})",
@@ -552,16 +554,12 @@ impl Project {
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
-        eprintln!(
-            "SKIP handoff fixture {tag}: no fixture root satisfies the tree rule (tried: {})",
+        panic!(
+            "handoff fixture {tag}: no fixture root is usable (tried: {}). Run the suite with a \
+             home directory you own, e.g. `HOME=<a directory you own> cargo test -p blastit \
+             --test e2e_cli`, or set CARGO_TARGET_TMPDIR=<a directory you own>",
             tried.join("; ")
         );
-        assert!(
-            std::env::var_os("BLASTIT_REQUIRE_HANDOFF_TESTS").is_none(),
-            "BLASTIT_REQUIRE_HANDOFF_TESTS is set, so the handoff rule must not go untested: \
-             give this runner a writable, non-world-writable root (`CARGO_TARGET_TMPDIR` or HOME)"
-        );
-        None
     }
 
     fn path(&self, relative: &str) -> PathBuf {
@@ -599,8 +597,7 @@ fn run_in(dir: &Path, arguments: &[&str], environment: &[(&str, &str)]) -> Outpu
 /// A fixture that hard-links the running image has to `execve` the file it
 /// linked, not the one cargo built elsewhere: `handoff` compares the candidate's
 /// device and inode with `/proc/self/exe`'s, so the copy the fixture links is
-/// the one that must run. The run retries only on `ETXTBSY` (see
-/// `output_retrying_busy`).
+/// the one that must run. The run retries on `ETXTBSY` (see `exec::output`).
 fn run_with(binary: &Path, dir: &Path, arguments: &[&str], environment: &[(&str, &str)]) -> Output {
     let mut command = Command::new(binary);
     command
@@ -613,56 +610,18 @@ fn run_with(binary: &Path, dir: &Path, arguments: &[&str], environment: &[(&str,
     for (name, value) in environment {
         command.env(name, value);
     }
-    output_retrying_busy(&mut command)
-}
-
-/// Runs `command`, retrying only when the exec is refused with `ETXTBSY`. The
-/// copy a fixture links and runs is open for writing until its own `fs::copy`
-/// returns, and a sibling test thread that forks in that window leaves a child
-/// holding the copy's writable descriptor until that child execs, so exec of
-/// the copy can fail with `ExecutableFileBusy` for a moment. A refused exec
-/// ran nothing, so the retry is safe;
-/// any other error fails at once, and the last attempt panics with its error.
-fn output_retrying_busy(command: &mut Command) -> Output {
-    for _ in 0..50 {
-        match command.output() {
-            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            outcome => return outcome.expect("run the blastit binary"),
-        }
-    }
-    command.output().expect("run the blastit binary")
-}
-
-/// [`output_retrying_busy`] for a caller that keeps the child: the same bounded
-/// retry on `ETXTBSY`, for `spawn`. A refused spawn ran nothing, so retrying it
-/// is safe; any other error fails at once.
-fn spawn_retrying_busy(command: &mut Command) -> std::process::Child {
-    for _ in 0..50 {
-        match command.spawn() {
-            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            outcome => return outcome.expect("start the running image"),
-        }
-    }
-    command.spawn().expect("start the running image")
+    exec::output(&mut command).expect("run the blastit binary")
 }
 
 /// Writes an executable `/bin/sh` script that records what the new image sees.
 fn write_script(path: &Path, marker: &Path) {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("create the shim's directory");
-    }
     let body = format!(
         "#!/bin/sh\n{{\n  printf 'zero=%s\\n' \"$0\"\n  printf 'args=%s\\n' \"$*\"\n  \
          printf 'pwd=%s\\n' \"$(pwd)\"\n  printf 'done=%s\\n' \"${{BLASTIT_HANDOFF_DONE-unset}}\"\n  \
          printf 'token=%s\\n' \"${{BLASTIT_TEST_TOKEN-unset}}\"\n}} > '{}'\n",
         marker.display()
     );
-    fs::write(path, body).expect("write the shim");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("make the shim executable");
+    exec::write_executable(path, body);
 }
 
 /// The marker's content, or a panic naming the run that failed to produce it.
@@ -680,15 +639,6 @@ fn marker_text(marker: &Path, output: &Output) -> String {
 /// Is this process root? (`/proc/self` is owned by the effective uid.)
 fn is_root() -> bool {
     fs::metadata("/proc/self").is_ok_and(|meta| meta.uid() == 0)
-}
-
-/// A TCP port nothing is listening on: bound once, then released.
-fn free_port() -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a probe port");
-    listener
-        .local_addr()
-        .expect("the probe port's address")
-        .port()
 }
 
 /// §3: the four commands a project's own `blastit` answers, with the command
@@ -799,21 +749,7 @@ fn a_candidate_that_is_this_image_does_not_hand_off() {
     let image = project.path("global/blastit");
     let link = project.path(".venv/bin/blastit");
     fs::create_dir_all(link.parent().expect("the shim's directory")).expect("create .venv/bin");
-    let runnable = match fs::hard_link(real, &link) {
-        Ok(()) => real.to_path_buf(),
-        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
-            fs::create_dir_all(image.parent().expect("the image's directory"))
-                .expect("create global");
-            fs::copy(real, &image).expect("copy the running image");
-            fs::hard_link(&image, &link).unwrap_or_else(|err| {
-                panic!("cannot hard-link the copied image for the self-handoff fixture: {err}")
-            });
-            image
-        }
-        Err(err) => {
-            panic!("cannot hard-link the running image for the self-handoff fixture: {err}")
-        }
-    };
+    let runnable = exec::link_running_image(real, &link, &image);
     // A parent another uid can write is exactly what the tree rule skips — so a
     // candidate that was *not* recognised as this image would be reported. The
     // identity answer precedes that check, so the answer is silence.
@@ -982,12 +918,11 @@ fn an_unsafe_blastit_bin_is_refused_with_the_fix() {
 
 /// §3: a binary another uid owns is refused.
 ///
-/// Building the fixture needs root (`chown` to another uid). The skip is
-/// **loud** and, when `BLASTIT_REQUIRE_ROOT_TESTS` is set, fatal: a gate must
-/// never report a pass for the one assertion an unprivileged runner cannot
-/// make. `smoke (root)` sets that variable, because ambient `CI` is also true in
-/// the unprivileged `test` job, where the fixture's `chown` legitimately cannot
-/// run. Root is its real home.
+/// Building the fixture needs root (`chown` to another uid). Without root the
+/// test prints a `SKIP` line (cargo shows it only with `--nocapture`) and passes;
+/// when `BLASTIT_REQUIRE_ROOT_TESTS` is set it fails instead. CI's `root-only`
+/// job sets that variable and runs this binary as root, so the assertion is
+/// witnessed there. The unprivileged `test` job cannot make it.
 #[test]
 fn a_binary_owned_by_another_uid_is_refused() {
     if !is_root() {
@@ -1065,8 +1000,7 @@ fn an_elf_candidate_runs_from_the_verified_descriptor() {
     let victim = project.path(".venv/bin/blastit");
     fs::create_dir_all(victim.parent().expect("the shim's directory")).expect("create .venv/bin");
     let bytes = fs::read("/bin/true").expect("/bin/true exists on a Linux host");
-    fs::write(&victim, bytes).expect("copy /bin/true");
-    fs::set_permissions(&victim, fs::Permissions::from_mode(0o755)).expect("make it executable");
+    exec::write_executable(&victim, bytes);
     let output = project.run(&["dev"], &[]);
     assert_eq!(
         output.status.code(),
@@ -1092,9 +1026,7 @@ impl Churn {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let handle = std::thread::spawn(move || {
-            let mut round = 0_u32;
-            while !flag.load(Ordering::Relaxed) && round < 1_000_000 {
-                round += 1;
+            while !flag.load(Ordering::Relaxed) {
                 for (index, (contents, mode)) in entries.iter().enumerate() {
                     let next = scratch.join(format!("next-{index}"));
                     if fs::write(&next, contents).is_ok()
@@ -1121,6 +1053,14 @@ impl Drop for Churn {
     }
 }
 
+/// How many `blastit dev` runs every churn gets, whatever it has handed off.
+const CHURN_RUNS: u32 = 60;
+/// How long the runs may keep going past [`CHURN_RUNS`] while none has handed off
+/// to the verified ELF yet. A hit measured about 45 % per run on an idle host in
+/// the #200 investigation, so reaching this bound is not expected on a healthy
+/// host.
+const CHURN_DEADLINE: Duration = Duration::from_secs(60);
+
 /// §3: the ELF branch starts the **verified descriptor**, so a path swapped under
 /// it never runs a program verification refused.
 ///
@@ -1128,9 +1068,15 @@ impl Drop for Churn {
 /// the probe is a churn: a thread renames the candidate between a trusted ELF
 /// (`/bin/true`, `0755`) and a marker-writing script that the mode check must
 /// skip (`0777`, "another user could have written it"). Every run either hands
-/// off to the verified ELF or skips the script; a path re-open would run the
-/// unverified script and leave its marker. `handed_off > 0` proves the churn did
-/// reach the ELF branch, so the test cannot pass by skipping everything.
+/// off to the verified ELF or skips the script, and the marker is checked after
+/// **every** run: a path re-open would run the unverified script and leave its
+/// marker.
+///
+/// Which run happens to meet the ELF is scheduling, so the test never counts on
+/// a fixed number of runs landing on it: it runs at least [`CHURN_RUNS`] and then
+/// keeps going until the verified ELF is handed off, up to [`CHURN_DEADLINE`].
+/// `handed_off > 0` at the end still proves the churn reached the ELF branch, so
+/// the test cannot pass by skipping everything.
 #[test]
 fn a_swapped_path_never_runs_a_program_that_verification_skipped() {
     let project = project!("toctou");
@@ -1142,32 +1088,46 @@ fn a_swapped_path_never_runs_a_program_that_verification_skipped() {
     let marker = project.path("swapped-ran.txt");
     let good = fs::read("/bin/true").expect("/bin/true exists on a Linux host");
     let evil = format!("#!/bin/sh\n: > '{}'\n", marker.display()).into_bytes();
+    // The candidate is in place before the first run. A missing candidate is the
+    // global answer with no skip line, which says nothing about the swap, so the
+    // churn only ever swaps an existing path.
+    fs::write(&candidate, &evil).expect("write the first candidate");
+    fs::set_permissions(&candidate, fs::Permissions::from_mode(0o777))
+        .expect("make the first candidate world-writable");
     let churn = Churn::start(candidate, scratch, vec![(good, 0o755), (evil, 0o777)]);
 
-    let mut handed_off = 0;
-    for _ in 0..60 {
+    let started = Instant::now();
+    let mut runs = 0_u32;
+    let mut handed_off = 0_u32;
+    while runs < CHURN_RUNS || (handed_off == 0 && started.elapsed() < CHURN_DEADLINE) {
+        runs += 1;
         let output = project.run(&["dev"], &[]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             !marker.exists(),
-            "an unverified swapped program ran:\n{}",
-            String::from_utf8_lossy(&output.stderr)
+            "an unverified swapped program ran:\n{stderr}"
         );
         match output.status.code() {
             // The verified ELF ran (`/bin/true`, whatever its argv).
             Some(0) => handed_off += 1,
-            // The `0777` script was skipped, so the global `dev` answered for a
-            // directory that has no `Blastfile`.
-            Some(1) => {}
-            other => panic!(
-                "unexpected status {other:?}:\n{}",
-                String::from_utf8_lossy(&output.stderr)
+            // The `0777` script was refused by its mode and skipped with its
+            // line on stderr; the global `dev` then answered for a directory that
+            // has no `Blastfile`. Any other exit 1 (an ELF that could not start,
+            // for one) is a different failure and must not be read as a skip.
+            Some(1) => assert!(
+                stderr.contains("skipping local binary"),
+                "exit 1 without the skip line: the candidate was not refused by its mode:\n{stderr}"
             ),
+            other => panic!("unexpected status {other:?}:\n{stderr}"),
         }
     }
     drop(churn);
     assert!(
         handed_off > 0,
-        "no run reached the ELF branch, so the churn proved nothing"
+        "no run handed off to the verified ELF in {runs} runs over {:?} (bounds: {CHURN_RUNS} \
+         runs, then {CHURN_DEADLINE:?} while none had handed off); either the churn never \
+         presented the ELF in time or the ELF branch does not hand off.",
+        started.elapsed()
     );
 }
 
@@ -1178,12 +1138,10 @@ fn a_file_that_is_neither_an_elf_image_nor_a_script_is_not_run() {
     let project = project!("not-a-program");
     let victim = project.path(".venv/bin/blastit");
     fs::create_dir_all(victim.parent().expect("the shim's directory")).expect("create .venv/bin");
-    fs::write(
+    exec::write_executable(
         &victim,
         "@echo off\r\nrem a batch file a `node_modules` shim might ship\r\n",
-    )
-    .expect("write a file nothing can execute");
-    fs::set_permissions(&victim, fs::Permissions::from_mode(0o755)).expect("make it executable");
+    );
     let output = project.run(&["dev"], &[]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -1320,21 +1278,7 @@ fn an_explicit_blastit_bin_that_is_this_image_is_not_refused() {
     // The same inode as the running image, which is what `handoff` compares. The
     // copy is the `EXDEV` fallback only, and it is the file this run starts, so
     // `/proc/self/exe` names it.
-    let runnable = match fs::hard_link(real, &named) {
-        Ok(()) => real.to_path_buf(),
-        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
-            let image = project.path("global/blastit");
-            fs::create_dir_all(image.parent().expect("the image's directory"))
-                .expect("create global");
-            fs::copy(real, &image).expect("copy the running image");
-            fs::hard_link(&image, &named)
-                .expect("cannot hard-link the copied image for the explicit self fixture");
-            image
-        }
-        Err(err) => {
-            panic!("cannot hard-link the running image for the explicit self fixture: {err}")
-        }
-    };
+    let runnable = exec::link_running_image(real, &named, &project.path("global/blastit"));
 
     // A manifest that serves, so the process is still there to be inspected once
     // the handoff decision is behind it (that decision is made before a listener
@@ -1358,7 +1302,7 @@ fn an_explicit_blastit_bin_that_is_this_image_is_not_refused() {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = spawn_retrying_busy(&mut command);
+    let mut child = exec::spawn(&mut command).expect("start the running image");
     let mut serving = false;
     for _ in 0..400 {
         if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {

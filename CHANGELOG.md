@@ -7,12 +7,16 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- The safe handoff to a project's own `blastit` waits out a shim that is briefly busy (`Text file busy`, up to about 250 ms) instead of warning and running the global binary. A shim still busy after that keeps today's warning and fallback.
+- Fair queuing charges each flow the CPU its view spent, not wall time. A view streams that CPU as `COST` frames (`0x0D`) before each send, the scheduler debits it on arrival, and a request that waits on I/O costs its flow nothing (ADR-0018).
+- A contained bailout now pays only the CPU its `COST` frames streamed, not its wall time.
 - **`blastit dev` refuses to start when `/dev/urandom` cannot be read.** Its
   runtime root is no longer named from the clock and the pid when the random
   source is unavailable: the boot exits `1` with
   `blastit dev: runtime root: cannot read the random source /dev/urandom: …`
   and creates nothing.
 - dbproxy fails closed when `/dev/urandom` is unreadable: it refuses the connection with `dbproxy could not start this session` and names `/dev/urandom` on stderr, instead of building a cancel secret or a CA-bundle name from the clock and pid.
+- `blastit check` no longer fails a suite that pauses for more than 5 seconds before or between its database control operations (a slow interpreter start, a slow request): dbproxy kept a 5 s idle timer on its control channel, so the suite's next write died with `BrokenPipeError`.
 
 ## 0.2.1 (2026-11-22)
 

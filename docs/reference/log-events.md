@@ -60,13 +60,16 @@ production has no reload at all.
 `view_died`, `bailed`, `client_gone`. `bailed` — the handler exited, died or
 fataled out of a `5xx` it had answered: it answered before it went away, which
 is not a death mid-request.
-`cost_ns` is what the request was charged for fair queuing; `cpu_ns` is `null`
-when the view had no thread clock to report. A request the scheduler answered
-itself is charged the time it held a worker — dispatch to completion, never the
-wait it spent in the queue — which is `0` for one that never reached a worker
-at all, like a `503` refusal or a queue timeout. A `5xx` an app answered itself
-is charged like any other answer; only a `5xx` a handler **bailed out of**
-(`bailed`) is charged its whole wall time, arrival to last byte.
+`cost_ns` is the CPU charged to the request's flow for fair queuing, in
+nanoseconds: the CPU its `COST` frames debited as it went, plus what its end
+report added at the close. Wall time is never charged. `cpu_ns` is the view's
+total CPU over the request, or `null` when the view had no thread clock to
+report. A `5xx` the scheduler answered itself (a `502`, `503` or `504`) is
+charged no CPU, since no view spent any on it; that includes a `503` refusal
+and a queue timeout. A `5xx` an app answered itself is charged like any other
+answer. A `5xx` a handler **bailed out of** (`bailed`) pays only the CPU its
+`COST` frames streamed before the bailout, because its end report is not
+believed.
 
 ## The three `boot` lines
 

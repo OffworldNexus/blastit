@@ -126,6 +126,7 @@ fn serve_loop(
         if io.cancelled {
             end.outcome = DoneOutcome::Aborted;
         }
+        io.cost().map_err(ViewError::Io)?;
         writer.write_frame(
             &Frame::RespEndCost {
                 cost: RequestCost::new(wall_ns, end.cpu_ns),

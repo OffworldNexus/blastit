@@ -13,6 +13,7 @@
 #   make coverage         # instrumented line/region % + uncovered lines (TESTS="…" FILES="…")
 #   make e2e              # application suite (§2): PHP, Django/Flask, static in Docker
 #   make e2e-prod         # both deployment presets in real containers: uids, caps, /proc, fair queue, drain
+#   make e2e-root         # the uid-0 legs of e2e_prod_refusals under sudo (never run by fast-check)
 #   make e2e-packaging    # install stories (§3): deb/rpm, install.sh --user + Alpine musl, wheel, composer
 #   make e2e-universal    # one staged bundle proves every declared CPython minor, PHP, static and handoff (slow)
 #   make install          # stage a self-contained release bundle under PREFIX (default ~/.local)
@@ -104,7 +105,7 @@ CRITICAL_SKIP_PATTERN := \#\[[[:space:]]*ignore|\bneeds_root[[:space:]]*\(|pytes
 
 .PHONY: help fast-check check clean guard workflow-syntax critical-skip-check \
         rs-format rs-fmt rs-lint rs-doc rs-test rs-test-critical rs-no-python rs-no-default coverage \
-        universal-smoke py-format py-lint test-critical docs-check docs-blocks-check docs-unit e2e e2e-prod e2e-packaging \
+        universal-smoke py-format py-lint test-critical docs-check docs-blocks-check docs-unit e2e e2e-prod e2e-root e2e-packaging \
         e2e-universal \
         docs-serve docs-serve-stage docs-serve-check install uninstall php-sapi php-sapi-e2e py-sapi \
         rs-test-php rs-test-php-image python-runtime standalone standalone-glibc \
@@ -157,7 +158,11 @@ rs-doc: ## Check rustdoc across workspace with warnings denied
 python-runtime: ## Build both CPython shims for the test gate (fails closed)
 	$(MAKE) PY_SAPI_REQUIRE_ALL=1 py-sapi
 
-rs-test: python-runtime ## Run all unprivileged Rust unit, integration (including critical_*), and doc tests
+# The PHP legs (`e2e_dev`, `e2e_prod_refusals`, `e2e_check_fmt`) boot the host's real
+# `libphp` with the shim this target builds first (`php-sapi` skips any minor with no
+# `php-config`). A host without that pair fails those legs with the install command
+# instead of passing them without a witness.
+rs-test: python-runtime php-sapi ## Run all unprivileged Rust unit, integration (including critical_*), and doc tests
 	$(RUST_ENV) $(CARGO) test --workspace --all-targets --locked --features python
 	$(RUST_ENV) $(CARGO) test --workspace --doc --locked --features python
 
@@ -187,7 +192,8 @@ coverage: ## Per-file line/region % + uncovered lines (TESTS="-p <crate> --tests
 # which builds inside `quay.io/pypa/manylinux_2_28_<arch>` and hands the ceiling to
 # `scripts/build-standalone.sh` / `scripts/build-lsp.sh` there. This leg keeps that
 # owner honest: it refuses to let the ceiling disappear.
-rs-no-python: ## Build + inspect the universal binary: zero libpython, zero libphp, zero RUNPATH
+# `e2e_prod_refusals` runs with the default `php` feature, so this target needs the shim too.
+rs-no-python: php-sapi ## Build + inspect the universal binary: zero libpython, zero libphp, zero RUNPATH
 	@echo "cargo build -p blastit --locked            # default universal artifact"
 	$(STANDALONE_ENV) $(CARGO) build -p blastit --locked
 	scripts/check-portable-elf.sh "$(CURDIR)/target/debug/blastit"
@@ -375,7 +381,7 @@ docs-blocks-check: ## Assert the generated language blocks match packaging/langu
 
 docs-unit: ## Run the package's offline Python suites (no wheel build)
 	UV_OFFLINE=1 PYTHONPATH="$(CURDIR)/python" $(UV) run --no-project python -m unittest \
-		python/tests/test_check_pytest_gate.py python/tests/test_launcher.py
+		python/tests/test_check_pytest_gate.py python/tests/test_launcher.py python/tests/test_rerun_unstarted.py
 
 # Stage Zensical `site/` + minimal static `Blastfile` and verify portable standalone `blastit`.
 docs-serve-stage:
@@ -525,10 +531,25 @@ e2e: ## Run the application/runtime e2e suite (Docker, PostgreSQL, PHP, Django/F
 # `TESTING_PLAN.md` §6 (`MB.56.4.2`): both deployment presets in real containers.
 # It needs a Docker daemon that can store file capabilities in an image layer and
 # pulls `traefik`/`pgbouncer`; every missing host fact is a loud SKIP naming the
-# command that installs it (the rootless image build is a FAIL, not a SKIP).
+# command that installs it, and any SKIP makes the target exit non-zero (the rootless
+# image build is a FAIL, not a SKIP).
 e2e-prod: ## Both production presets in containers (uids, caps, /proc, fair queuing, drain)
 	$(CARGO) build -p blastit --release --locked
 	$(UV) run --no-project e2e/run_prod.py
+
+# The uid-0 legs (`#[ignore = "needs uid 0 ..."]` in `e2e_prod_refusals`): the tests are
+# built as you and cargo runs only the test binary under `sudo`, so root never
+# touches `target/`. Run `sudo -v` first: sudo is non-interactive, so a missing
+# credential fails the target instead of prompting. The runner gets a cleared
+# environment (`env -i`), with no caller PATH or HOME. Run as another user with
+# `--ignored` they FAIL naming this target; `cargo test` and `make fast-check` never
+# run them. CI's `root-only` job runs it.
+E2E_ROOT_TRIPLE := $(shell rustc -vV 2>/dev/null | sed -n 's/^host: //p')
+E2E_ROOT_RUNNER_VAR := CARGO_TARGET_$(shell echo '$(E2E_ROOT_TRIPLE)' | tr 'a-z-' 'A-Z_')_RUNNER
+
+e2e-root: python-runtime php-sapi ## The uid-0 legs (per-view uids, writable-tree refusal, socket table) under sudo
+	$(RUST_ENV) $(E2E_ROOT_RUNNER_VAR)="sudo --non-interactive env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin PYO3_PYTHON=$(PYO3_BIN) PYTHONHOME=$(PYO3_PREFIX) LD_LIBRARY_PATH=$(PYO3_LIBDIR)" \
+		$(CARGO) test -p blastit --locked --features python --test e2e_prod_refusals -- --ignored --test-threads=1 --nocapture
 
 # `TESTING_PLAN.md` §3 (`MB.56.4.3`): one leg per install story, and each leg
 # installs the artifact it names and then runs the story's own commands inside

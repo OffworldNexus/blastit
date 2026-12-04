@@ -25,6 +25,9 @@ blastit-events = { version = "0.2.1", path = "../blastit-events" }
 blastit-frame = { version = "0.2.1", path = "../blastit-frame" }
 blastit-ingress = { version = "0.2.1", path = "../blastit-ingress" }
 blastit-manifest = { version = "0.2.1", path = "../blastit-manifest" }
+# The kernel's CPU total for a view process (`process_cpu_ns`, ADR-0018 point 7):
+# the one `/proc` reader in the workspace.
+blastit-sys = { version = "0.2.1", path = "../blastit-sys" }
 # The request-target decoder (`path`) is the transport crate's, and only its:
 # `default-features = false` because `blastit-view` still defaults `python`,
 # and an edge with defaults on would link `libpython` into the standalone

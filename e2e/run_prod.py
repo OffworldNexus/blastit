@@ -8,7 +8,8 @@ and real PHP workers. Nothing is mocked: every fact below is read from the
 kernel (`/proc`), from `docker inspect`, or from the JSON event stream blastit
 writes on stdout.
 
-Two legs, one per preset:
+A `no libpython` leg first proves the missing-`libpython` refusal in a fixture
+image that really ships none. Then two legs, one per preset:
 
 * **root** (`--preset digitalocean-paas`, `e2e/apps/prod/Blastfile`): the
   **block** store the DigitalOcean page writes (`DB_HOST`/`DB_PORT`/
@@ -1653,7 +1654,8 @@ def pull(image: str, why: str) -> None:
     got = docker("pull", image, timeout=1200)
     if got.returncode != 0:
         raise Skip(
-            f"{why} needs `{image}`: run `docker pull {image}` ({tail(got.stderr, 3)})"
+            f"could not pull `{image}` for {why}: run `docker pull {image}` "
+            f"({tail(got.stderr, 3)})"
         )
 
 
@@ -1720,10 +1722,96 @@ def gateway_of(network: str) -> str:
     return gateway
 
 
+#: The CPython minors the missing-`libpython` refusal is proved for, and the
+#: remedies its sentence must name (`{minor}` is filled in).
+NO_LIBPYTHON_MINORS = ("3.14", "3.13")
+NO_LIBPYTHON_REMEDIES = (
+    "apt install libpython{minor}",
+    "apk add python3",
+    "dnf install python3-libs",
+    "uv python install {minor}",
+)
+#: A venv whose recorded home is a prefix with no `lib/libpython3.X.so`, then the
+#: boot: the refusal is stage 0's, before any view is forked.
+NO_LIBPYTHON_SCRIPT = r"""
+set -eu
+minor=$1
+found=$(find /usr /lib /opt -name 'libpython3.*so*' 2>/dev/null | head -n 3)
+if [ -n "$found" ]; then echo "image ships libpython: $found" >&2; exit 97; fi
+root=/tmp/nolibpython-$minor
+rm -rf "$root"
+mkdir -p "$root/prefix/bin" "$root/.venv/bin" "$root/.venv/lib/python$minor/site-packages"
+cd "$root"
+printf 'app "app"\nentrypoint python "app:app"\n\nview app "/*" {}\n' > Blastfile
+printf 'def app(environ, start_response):\n    pass\n' > app.py
+: > "prefix/bin/python$minor"
+chmod +x "prefix/bin/python$minor"
+printf 'home = %s/prefix/bin\nversion = %s.0\ninclude-system-site-packages = false\n' \
+  "$root" "$minor" > .venv/pyvenv.cfg
+ln -s "$root/prefix/bin/python$minor" .venv/bin/python3
+exec blastit dev --no-reload --port 8099
+"""
+
+
+def leg_no_libpython(binary: Path, image: str) -> str:
+    """A prefix with no shared `libpython` is refused, naming the minor and every remedy.
+
+    The image is `debian:trixie-slim` with no `libpython3.*` in it, so unlike a
+    developer's host (which may ship one) the refusal is always reachable here.
+    """
+    checks = Checks()
+    for minor in NO_LIBPYTHON_MINORS:
+        ran = docker(
+            "run",
+            "--rm",
+            "-v",
+            f"{binary}:/usr/local/bin/blastit:ro",
+            "-e",
+            "BLASTIT_MEM_HIGH_WATERMARK=100",
+            image,
+            "sh",
+            "-c",
+            NO_LIBPYTHON_SCRIPT,
+            "sh",
+            minor,
+            timeout=120,
+        )
+        if ran.returncode == 97:
+            raise LegFailure(
+                f"the fixture image ships a libpython, so this leg proves nothing: "
+                f"{tail(ran.stderr, 3)}"
+            )
+        stderr = ran.stderr
+        checks.that(
+            ran.returncode == 1, f"{minor}: exit status {ran.returncode}, not 1"
+        )
+        head = (
+            f"blastit dev: CPython {minor} is installed at "
+            f"/tmp/nolibpython-{minor}/prefix, but this host has no shared libpython "
+            f"for CPython {minor}; install it"
+        )
+        checks.that(
+            head in stderr,
+            f"{minor}: the refusal names the minor and the prefix: {tail(stderr, 6)}",
+        )
+        for remedy in NO_LIBPYTHON_REMEDIES:
+            remedy = remedy.format(minor=minor)
+            checks.that(remedy in stderr, f"{minor}: the refusal names `{remedy}`")
+    return checks.done(
+        "a prefix with no shared libpython is refused with every remedy "
+        f"(CPython {', '.join(NO_LIBPYTHON_MINORS)})"
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--binary", type=Path, help="the blastit artifact under test")
     parser.add_argument("--keep", action="store_true", help="keep the work directory")
+    parser.add_argument(
+        "--allow-skip",
+        action="store_true",
+        help="exit 0 when a leg was SKIPped (a host fact, not a proof)",
+    )
     arguments = parser.parse_args()
 
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
@@ -1735,6 +1823,7 @@ def main() -> int:
     canary_name = f"blastit-prod-canary-{os.getpid()}"
     images: list[str] = []
     rootless_ready = False
+    rootless_skip = ""
     try:
         try:
             binary = (
@@ -1744,16 +1833,23 @@ def main() -> int:
             pull(POSTGRES_IMAGE, "both production legs")
         except Skip as skipped:
             summary.add("host", "SKIP", str(skipped))
-            return summary.report()
+            return summary.report(arguments.allow_skip)
         summary.add("binary", "PASS", f"{binary} ({binary.stat().st_size} bytes)")
 
         try:
             php_image = build_php_image()
         except LegFailure as failure:
             summary.add("fixture image", "FAIL", str(failure))
-            return summary.report()
+            return summary.report(arguments.allow_skip)
         images.append(php_image)
         summary.add("fixture image", "PASS", php_image)
+
+        try:
+            summary.add("no libpython", "PASS", leg_no_libpython(binary, php_image))
+        except LegFailure as failure:
+            summary.add("no libpython", "FAIL", str(failure))
+        except Exception as error:  # noqa: BLE001 - one leg must not end the run
+            summary.add("no libpython", "FAIL", f"{type(error).__name__}: {error}")
 
         try:
             for image, why in (
@@ -1763,7 +1859,7 @@ def main() -> int:
                 pull(image, why)
             rootless_ready = True
         except Skip as skipped:
-            summary.add("rootless host", "SKIP", str(skipped))
+            rootless_skip = str(skipped)
 
         created = docker("network", "create", network)
         if created.returncode != 0:
@@ -1825,11 +1921,7 @@ def main() -> int:
             except LegFailure as failure:
                 summary.add("rootless image", "FAIL", str(failure))
         else:
-            summary.add(
-                "rootless preset",
-                "SKIP",
-                f"the host cannot pull {TRAEFIK_IMAGE}/{POOL_IMAGE}",
-            )
+            summary.add("rootless preset", "SKIP", rootless_skip)
     except LegFailure as failure:
         summary.add("harness", "FAIL", str(failure))
     except Skip as skipped:
@@ -1843,7 +1935,7 @@ def main() -> int:
             docker("rmi", "-f", image, timeout=300)
         if not arguments.keep:
             shutil.rmtree(workspace, ignore_errors=True)
-    return summary.report()
+    return summary.report(arguments.allow_skip)
 
 
 if __name__ == "__main__":

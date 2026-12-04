@@ -208,9 +208,9 @@ async fn serve(
 
     // The control channel is dbproxy's half of `ctl.sock`, handed over as a
     // descriptor. It is adopted here, once, and its task runs for the life of
-    // the process: when the peer closes it (or wedges past the 5 s deadline) the
-    // task ends and the channel is closed, which is the only failure signal a
-    // peer that aborts the run needs.
+    // the process: when the peer closes it (or stalls mid-line past the 5 s
+    // deadline) the task ends and the channel is closed. Idle time between lines
+    // is not a stall, so a suite that pauses longer than that keeps its channel.
     if let Some(fd) = config.check_ctl_fd {
         spawn_control(fd, Arc::clone(&shared))?;
     }

@@ -33,6 +33,8 @@ mod pg_upstream;
 #[path = "common/php_host.rs"]
 #[allow(dead_code)]
 mod php_host;
+#[path = "common/ports.rs"]
+mod ports;
 #[path = "common/project.rs"]
 mod project;
 
@@ -41,6 +43,10 @@ use project::Project;
 
 #[path = "common/check_cli.rs"]
 mod check_cli;
+/// Running and writing the fixture files (`ETXTBSY`-safe exec).
+#[path = "common/exec.rs"]
+#[allow(dead_code)]
+mod exec;
 
 use check_cli::{
     BINARY, DEV_ENV, dev_serves, document, env_of, env_pg, pg_url, project, run, run_bounded,
@@ -111,6 +117,92 @@ view shop GET \"/shop/*\" {
         json!({"db": {"statements": 1, "denied": 0}})
     );
     assert_eq!(report["findings"], json!([]));
+}
+
+/// A suite that holds its control channel idle for longer than dbproxy's control
+/// deadline (six seconds: the suite sleeps before its first push, as a slow
+/// interpreter start does) is still served. The wait for the next control line
+/// is not bounded; the statement is attributed to the route, with no finding.
+#[test]
+fn a_slow_suite_keeps_its_control_channel() {
+    let project = project("slow-suite");
+    let server = PgUpstream::start();
+    let manifest = "\
+postgres $DATABASE_URL
+
+view shop GET \"/shop/*\" {
+    postgres {
+        query 'SELECT \"p\".\"id\" FROM \"p\" WHERE \"p\".\"id\" = $?'
+    }
+}
+";
+    let shim = suite(
+        &project,
+        manifest,
+        json!({
+            "http": [{"method": "GET", "path": "/shop/7"}],
+            "push": [{"op": "push_routed", "route": "shop"}],
+            "sql": ["SELECT \"p\".\"id\" FROM \"p\" WHERE \"p\".\"id\" = $1"],
+            "pause_ms": 6000,
+        }),
+    );
+    let url = pg_url(&server);
+    let tmp = project.path("tmp");
+    let env = env_pg(&shim, &tmp, &url);
+
+    let output = run(&project.dir, &["check", "--json"], &env);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report = document(&output);
+    assert_eq!(report["ok"], true, "{report}");
+    assert_eq!(report["statements"], 1, "{report}");
+    assert_eq!(
+        report["proxies"],
+        json!({"db": {"statements": 1, "denied": 0}}),
+        "{report}"
+    );
+    assert_eq!(report["findings"], json!([]), "{report}");
+}
+
+/// A control line that stalls half-written past dbproxy's deadline (six seconds
+/// between its halves, against a five-second line deadline) is cut off without a
+/// reply. The suite's next write or reply read then sees a closed channel, so
+/// the run fails loudly and promptly: `check` exits `3`, names the closed channel
+/// and prints nothing on stdout, rather than attributing a request it can no
+/// longer see.
+#[test]
+fn a_stalled_control_line_is_cut_off_and_the_run_fails() {
+    let project = project("stalled-line");
+    let server = PgUpstream::start();
+    let manifest = "\
+postgres $DATABASE_URL
+
+view shop GET \"/shop/*\" {
+    postgres {
+        query 'SELECT \"p\".\"id\" FROM \"p\" WHERE \"p\".\"id\" = $?'
+    }
+}
+";
+    let shim = suite(
+        &project,
+        manifest,
+        json!({
+            "http": [{"method": "GET", "path": "/shop/7"}],
+            "push": [{"op": "push_routed", "route": "shop"}],
+            "stall_mid_line_ms": 6000,
+        }),
+    );
+    let url = pg_url(&server);
+    let tmp = project.path("tmp");
+    let env = env_pg(&shim, &tmp, &url);
+
+    let output = run(&project.dir, &["check", "--json"], &env);
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+    assert!(output.stdout.is_empty(), "{}", text(&output.stdout));
+    assert!(
+        stderr(&output).contains("the control channel closed"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 /// A store-less app declares no proxy, so `check` starts no dbproxy and audits
@@ -770,9 +862,13 @@ fn the_installed_bundle_carries_the_gate_and_the_venv_wins() {
 
     // A cargo tree: no bundle beside `target/debug/blastit`, so PYTHONPATH is
     // the caller's alone and the project's `.venv` still wins.
-    let output = check_cli::command(Path::new(BINARY), &project.dir, &["check", "--json"], &env)
-        .output()
-        .expect("run the cargo binary");
+    let output = exec::output(&mut check_cli::command(
+        Path::new(BINARY),
+        &project.dir,
+        &["check", "--json"],
+        &env,
+    ))
+    .expect("run the cargo binary");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let record: Value =
         serde_json::from_str(&std::fs::read_to_string(&record_path).expect("the record"))
@@ -788,8 +884,13 @@ fn the_installed_bundle_carries_the_gate_and_the_venv_wins() {
     // the bundle directory follows the caller's entry.
     let installed = installed_binary(&project);
     std::fs::remove_file(&marker).expect("clear the marker");
-    let mut command = check_cli::command(&installed, &project.dir, &["check", "--json"], &env);
-    let output = output_retrying_busy(&mut command);
+    let output = exec::output(&mut check_cli::command(
+        &installed,
+        &project.dir,
+        &["check", "--json"],
+        &env,
+    ))
+    .expect("run the installed binary");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let record: Value =
         serde_json::from_str(&std::fs::read_to_string(&record_path).expect("the record"))
@@ -814,37 +915,15 @@ fn the_installed_bundle_carries_the_gate_and_the_venv_wins() {
 /// Copies the binary into a `make install`-shaped tree with the staged gate,
 /// and returns the copy a user would type.
 fn installed_binary(project: &Project) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     let lib = project.path("install/share/blastit/lib");
     std::fs::create_dir_all(&lib).expect("the installed lib directory");
     let exe = lib.join("blastit");
-    std::fs::copy(BINARY, &exe).expect("copy the binary");
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))
-        .expect("an executable copy");
+    exec::copy_executable(Path::new(BINARY), &exe);
     let package = project.path("install/share/blastit/python/blastit");
     std::fs::create_dir_all(&package).expect("the staged package");
     std::fs::write(package.join("_check_pytest.py"), "").expect("the gate marker");
     std::fs::write(package.join("__main__.py"), "").expect("the package marker");
     exe
-}
-
-/// Runs `command`, retrying only when the spawn fails with `ETXTBSY`. A sibling
-/// test thread that forks while the copy above is open leaves a child holding
-/// the copy's write descriptor until that child execs, so the copy cannot be
-/// executed until it does. The refused spawn ran nothing, so the retry is safe;
-/// any other spawn error fails at once, and the last attempt panics with its
-/// error.
-fn output_retrying_busy(command: &mut Command) -> std::process::Output {
-    for _ in 0..50 {
-        match command.output() {
-            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            outcome => return outcome.expect("run the installed binary"),
-        }
-    }
-    command.output().expect("run the installed binary")
 }
 
 // ---------------------------------------------------------------------------
@@ -1053,38 +1132,45 @@ fn an_unlistable_root_and_a_root_that_is_a_file_are_refused() {
     write_static_root(&project.dir);
     let public = project.path("public");
 
-    if rustix::process::geteuid().as_raw() == 0 {
-        println!("SKIP the unlistable static root: root can list a 0000 directory");
-    } else {
-        std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o000))
-            .expect("chmod the root");
+    // Permissions only stop an unprivileged reader: root lists a `0000`
+    // directory, so the refusal cannot be produced under uid 0 and no test
+    // here can witness it. Every runner of this file (`make rs-test`, CI's
+    // `test` job) runs it as the normal user, so a root run is told to do that.
+    assert_ne!(
+        rustix::process::geteuid().as_raw(),
+        0,
+        "the unlistable static root needs a non-root user: root can list a 0000 directory, \
+         so the permission refusal cannot happen; run `cargo test -p blastit --test e2e_check_fmt` \
+         as your normal user"
+    );
+    std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o000))
+        .expect("chmod the root");
 
-        let check = run(&project.dir, &["check", "--json"], &[]);
-        let dev = run(&project.dir, &["dev"], DEV_ENV);
-        std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o755))
-            .expect("restore the root");
+    let check = run(&project.dir, &["check", "--json"], &[]);
+    let dev = run(&project.dir, &["dev"], DEV_ENV);
+    std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o755))
+        .expect("restore the root");
 
-        assert_eq!(check.status.code(), Some(2), "{}", stderr(&check));
-        assert!(check.stdout.is_empty(), "{}", text(&check.stdout));
-        let refusal = stderr(&check);
-        for expected in [
-            "mount \"/\" (index 0)",
-            "static root \"public\"",
-            "permission denied",
-        ] {
-            assert!(
-                refusal.contains(expected),
-                "{expected} missing from: {refusal}"
-            );
-        }
-        assert_eq!(dev.status.code(), Some(1), "{}", stderr(&dev));
-        assert!(dev.stdout.is_empty(), "{}", text(&dev.stdout));
+    assert_eq!(check.status.code(), Some(2), "{}", stderr(&check));
+    assert!(check.stdout.is_empty(), "{}", text(&check.stdout));
+    let refusal = stderr(&check);
+    for expected in [
+        "mount \"/\" (index 0)",
+        "static root \"public\"",
+        "permission denied",
+    ] {
         assert!(
-            stderr(&dev).contains("static root \"public\""),
-            "{}",
-            stderr(&dev)
+            refusal.contains(expected),
+            "{expected} missing from: {refusal}"
         );
     }
+    assert_eq!(dev.status.code(), Some(1), "{}", stderr(&dev));
+    assert!(dev.stdout.is_empty(), "{}", text(&dev.stdout));
+    assert!(
+        stderr(&dev).contains("static root \"public\""),
+        "{}",
+        stderr(&dev)
+    );
 
     // The same rule for a path that is not a directory.
     std::fs::remove_dir_all(&public).expect("remove the root");
@@ -1267,8 +1353,6 @@ fn check_without_an_app_runs_the_suite_and_dev_names_blastit_app() {
 #[cfg(feature = "php")]
 #[test]
 fn the_php_preflight_validates_the_libphp_gate() {
-    use std::os::unix::fs::PermissionsExt;
-
     let project = project("php-preflight");
     project.write(
         "Blastfile",
@@ -1276,15 +1360,14 @@ fn the_php_preflight_validates_the_libphp_gate() {
     );
     project.write("public/index.php", "<?php\n");
     let marker = project.path("pytest-ran");
-    let shim = project.write(
-        "python3",
+    let shim = project.path("python3");
+    exec::write_executable(
+        &shim,
         format!(
             "#!/bin/sh\nprintf 'ran\\n' >> '{marker}'\nexit 0\n",
             marker = marker.display()
         ),
     );
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
-        .expect("an executable shim");
     let shim = shim.to_str().expect("a UTF-8 shim path");
     let not_a_library = project.write("libphp.so", "this is not an ELF shared object\n");
     let output = run(
@@ -1314,12 +1397,7 @@ fn the_php_preflight_validates_the_libphp_gate() {
     );
 
     // With a usable host libphp, a missing static root is named before pytest.
-    let Some(host) = php_host::host_php() else {
-        println!(
-            "SKIP the missing static root behind a valid libphp: this host has no NTS libphp + shim"
-        );
-        return;
-    };
+    let host = php_host::require_host_php("the missing static root behind a valid libphp");
     project.write(
         "Blastfile",
         "entrypoint php \"public/index.php\"\n\nview app \"/\" {}\n\n\

@@ -7,22 +7,26 @@
 //! force) can only be observed by starting the binary the way an operator does:
 //! as root, in a directory no view uid can write.
 //!
-//! Every leg built on this helper therefore skips **loudly** when the test
-//! process is not root, exactly like the `smoke (root)` CI job's own legs. The
-//! fixture root is picked by the same probe a deployment's provenance check
-//! uses (`blastit::host::facts_of`), so a host with no protected directory makes
-//! the leg print and pass instead of failing for the wrong reason.
+//! Every leg built on this helper is `#[ignore]`d, so `cargo test` (and
+//! `make fast-check`) on a developer machine neither runs nor skips it. The root
+//! runner (`make e2e-root`, and CI's `root-only` job) runs them with
+//! `--ignored`, and a leg run as non-root there **fails**, naming that command
+//! ([`require_root`]). The fixture root is picked by the same probe a
+//! deployment's provenance check uses (`blastit::host::facts_of`); a host with no
+//! protected directory fails the leg, naming the fact.
 #![allow(dead_code)]
 
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use crate::ports::free_port;
 
 /// How long a boot may take to announce `ready`.
 const READY: Duration = Duration::from_secs(30);
@@ -40,23 +44,41 @@ pub fn is_root() -> bool {
     unsafe { libc::getuid() == 0 }
 }
 
+/// The command that runs every uid-0 leg (the `#[ignore]`d ones) as root.
+pub const ROOT_RUNNER: &str = "make e2e-root";
+
+/// A uid-0 leg's first line: it fails, instead of passing without proving
+/// anything, when it is run as another user. `leg` names the test.
+pub fn require_root(leg: &str) {
+    assert!(
+        is_root(),
+        "{leg} proves a promise only uid 0 can reach, and this process is uid {}: \
+         run it with `{ROOT_RUNNER}` (it runs the `#[ignore]`d uid-0 legs under sudo)",
+        // SAFETY: `getuid` takes no arguments and cannot fail.
+        unsafe { libc::getuid() }
+    );
+}
+
 /// A `0755` fixture tree in a directory other uids cannot write.
 struct Fixture {
     path: PathBuf,
 }
 
 impl Fixture {
-    fn new(tag: &str) -> Option<Self> {
-        let mut path = fixture_root()?;
+    fn new(tag: &str) -> Self {
+        let mut path = fixture_root();
         path.push(format!(
             "blastit-deploy-{}-{tag}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).ok()?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).ok()?;
-        Some(Self { path })
+        fs::create_dir_all(&path).expect("create the deployment fixture directory");
+        // Owned before the mode change, so `Drop` removes it on any later panic.
+        let fixture = Self { path };
+        fs::set_permissions(&fixture.path, fs::Permissions::from_mode(0o755))
+            .expect("make the fixture directory 0755");
+        fixture
     }
 
     /// Writes a file every view uid may read (`0644`).
@@ -75,25 +97,89 @@ impl Drop for Fixture {
     }
 }
 
-/// The directory a deployment fixture lives in: `/opt`, `/usr/local` or `/srv`
-/// when the host's own provenance probe accepts it, `/tmp` otherwise (an
-/// unprivileged run never reaches the deployment gate).
-fn fixture_root() -> Option<PathBuf> {
-    if is_root() {
-        for parent in ["/opt", "/usr/local", "/srv"] {
-            let parent = Path::new(parent);
-            let protected = blastit::host::facts_of(parent).is_ok_and(|facts| {
-                // SAFETY: `getuid` takes no arguments and cannot fail.
-                blastit::host::protected(&facts, unsafe { libc::getuid() }).is_ok()
-            });
-            if parent.is_dir() && protected {
-                return Some(parent.to_path_buf());
+/// The directory a deployment fixture lives in: `/opt`, `/usr/local` or `/srv`,
+/// whichever the host's own provenance probe accepts. A host with none fails the
+/// leg (the root runner's host must have a directory only its owner can write).
+pub fn fixture_root() -> PathBuf {
+    for parent in ["/opt", "/usr/local", "/srv"] {
+        let parent = Path::new(parent);
+        let protected = blastit::host::facts_of(parent).is_ok_and(|facts| {
+            // SAFETY: `getuid` takes no arguments and cannot fail.
+            blastit::host::protected(&facts, unsafe { libc::getuid() }).is_ok()
+        });
+        if parent.is_dir() && protected {
+            return parent.to_path_buf();
+        }
+    }
+    panic!(
+        "no directory only root can write was found in /opt, /usr/local, /srv, so a deployment \
+         boot would be refused for the wrong reason: fix it with `sudo chown root:root /opt && \
+         sudo chmod go-w /opt`, then rerun `{ROOT_RUNNER}`"
+    );
+}
+
+/// A root-owned copy of the binary under test with the per-minor shims beside it.
+///
+/// A production boot finds a shim only in its own executable's directory
+/// (`ProductionEnv::exe_dir`), and `cargo` builds the shims under `target/`, so
+/// a deployment leg runs this copy the way an install lays it out.
+pub struct StagedBinary {
+    dir: PathBuf,
+}
+
+impl StagedBinary {
+    /// Copies `blastit` and every `libblastit_*.so` from `target/{py,php}-sapi`.
+    pub fn new(tag: &str) -> Self {
+        require_root("a staged deployment binary");
+        let mut dir = fixture_root();
+        dir.push(format!(
+            "blastit-bin-{}-{tag}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create the staged binary directory");
+        // Owned before anything else can panic, so `Drop` removes the copy.
+        let staged = Self { dir };
+        fs::set_permissions(&staged.dir, fs::Permissions::from_mode(0o755))
+            .expect("make the staged directory 0755");
+        let binary = staged.dir.join("blastit");
+        fs::copy(env!("CARGO_BIN_EXE_blastit"), &binary).expect("copy the binary under test");
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))
+            .expect("make the staged binary 0755");
+        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+        let mut shims = 0;
+        for sapi in ["py-sapi", "php-sapi"] {
+            let Ok(entries) = fs::read_dir(target.join(sapi)) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with("libblastit_") && name.ends_with(".so") {
+                    fs::copy(entry.path(), staged.dir.join(&name)).expect("copy a shim");
+                    shims += 1;
+                }
             }
         }
-        println!("skipped: no directory only its owner can write, on this host");
-        return None;
+        assert!(
+            shims > 0,
+            "no libblastit_*.so under target/py-sapi or target/php-sapi, so a deployment boot \
+             could not load a view runtime: run `make python-runtime php-sapi` (or `{ROOT_RUNNER}`, \
+             which builds them)"
+        );
+        staged
     }
-    Some(std::env::temp_dir())
+
+    /// The staged `blastit`.
+    pub fn path(&self) -> PathBuf {
+        self.dir.join("blastit")
+    }
+}
+
+impl Drop for StagedBinary {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
 }
 
 /// A running deployment boot, with both streams collected as they arrive.
@@ -103,12 +189,14 @@ pub struct Deployment {
     stdout: Arc<Mutex<Vec<String>>>,
     stderr: Arc<Mutex<Vec<String>>>,
     _fixture: Fixture,
+    _binary: StagedBinary,
 }
 
 impl Deployment {
     /// Starts the real image as root with `args`, waits for `ready`, and keeps
-    /// the fixture alive for as long as the boot runs. `None` when this host
-    /// cannot host a deployment leg (no root, no protected directory).
+    /// the fixture alive for as long as the boot runs. Panics, naming
+    /// [`ROOT_RUNNER`], when this process is not root or the host has no
+    /// protected directory.
     pub fn start(
         tag: &str,
         uid_base: u32,
@@ -116,18 +204,16 @@ impl Deployment {
         files: &[(&str, &str)],
         env: &[(&str, &str)],
         args: &[&str],
-    ) -> Option<Self> {
-        if !is_root() {
-            println!("skipped: a deployment boot needs root (this process is not uid 0)");
-            return None;
-        }
-        let fixture = Fixture::new(tag)?;
+    ) -> Self {
+        require_root("a deployment boot");
+        let fixture = Fixture::new(tag);
+        let staged = StagedBinary::new(tag);
         let manifest_path = fixture.write("Blastfile", manifest);
         for (name, contents) in files {
             fixture.write(name, contents);
         }
         let port = free_port();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
+        let mut command = Command::new(staged.path());
         command
             .args(args)
             .env_clear()
@@ -160,9 +246,10 @@ impl Deployment {
             stdout,
             stderr,
             _fixture: fixture,
+            _binary: staged,
         };
         deployment.await_ready();
-        Some(deployment)
+        deployment
     }
 
     /// The port the boot bound.
@@ -356,14 +443,6 @@ fn spawn_reader(pipe: impl Read + Send + 'static, sink: Arc<Mutex<Vec<String>>>)
             }
         }
     });
-}
-
-/// A port nothing listens on, taken from the range the suites share.
-fn free_port() -> u16 {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a port");
-    let port = listener.local_addr().expect("the port").port();
-    drop(listener);
-    port
 }
 
 /// The real uid of `pid`, from `/proc/<pid>/status`; `None` when it is gone.

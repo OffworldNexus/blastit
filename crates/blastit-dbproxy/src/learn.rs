@@ -16,9 +16,12 @@
 //! a route is not known from the connection: the control socket (`check_ctl_fd`)
 //! carries a JSON line per operation — `push_routed`, `push_unrouted`, `pop`,
 //! `set_db` — and the top of the resulting stack is the [`ObsTarget`] the next
-//! statements belong to. Each line is bounded to [`CONTROL_MAX_LINE`] bytes and
-//! every read and write is bounded by [`CONTROL_TIMEOUT`], so a wedged or
-//! hostile peer can neither grow dbproxy's memory nor block it for ever.
+//! statements belong to. Each line is bounded to [`CONTROL_MAX_LINE`] bytes.
+//! Once a line has started, its remaining bytes and every reply write must
+//! complete within [`CONTROL_TIMEOUT`], so a peer that stalls mid-line or stops
+//! reading its replies cannot hold dbproxy for ever. The wait between lines is
+//! not bounded: a suite may pause longer than that, and the orchestrator closes
+//! the channel when the run is over, which ends the task.
 //!
 //! # Session setup
 //!
@@ -72,7 +75,13 @@ pub(crate) const MAX_TARGET_DEPTH: usize = 8;
 /// The largest control line accepted, in bytes (excluding the newline).
 pub(crate) const CONTROL_MAX_LINE: usize = 4096;
 
-/// How long one control read or write may take before the channel is closed.
+/// How long the rest of a control line, or one reply write, may take before the
+/// channel is closed.
+///
+/// The clock starts at a line's first byte, not when dbproxy starts waiting for
+/// one: the wait for the next line is unbounded, because a suite can be busy for
+/// longer than this between two operations (a slow interpreter start, a slow
+/// request), and the orchestrator ends the channel by closing it.
 pub(crate) const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// What one observation belongs to.
@@ -504,16 +513,20 @@ struct ControlReply<'a> {
 /// A malformed or oversized line is answered with an error and closes the
 /// channel: a peer that cannot speak the protocol cannot be trusted to attribute
 /// what follows, and a half-parsed line must never hang the run. A peer that
-/// stops mid-line is cut off after [`CONTROL_TIMEOUT`], which is what keeps a
-/// wedged scheduler from blocking dbproxy's control path for ever.
+/// stalls mid-line, or does not take its reply, is cut off after
+/// [`CONTROL_TIMEOUT`], which keeps a wedged scheduler from blocking dbproxy's
+/// control path for ever. A peer that is idle **between** lines is not cut off:
+/// the task ends when the orchestrator closes the channel (end of stream).
 pub(crate) async fn serve_control(mut stream: UnixStream, learning: Arc<Learning>) {
     let mut line = Vec::new();
     loop {
-        match tokio::time::timeout(CONTROL_TIMEOUT, read_line(&mut stream, &mut line)).await {
+        match read_line(&mut stream, &mut line).await {
             // The peer closed the channel: the run is over.
-            Ok(Ok(false)) => return,
-            Ok(Ok(true)) => {}
-            Ok(Err(error)) => {
+            Ok(false) => return,
+            Ok(true) => {}
+            // The line stalled mid-way: cut the peer off without a reply.
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => return,
+            Err(error) => {
                 let message = if error.kind() == io::ErrorKind::InvalidData {
                     "the control line is longer than 4096 bytes"
                 } else {
@@ -522,9 +535,6 @@ pub(crate) async fn serve_control(mut stream: UnixStream, learning: Arc<Learning
                 let _ = reply(&mut stream, Err(message)).await;
                 return;
             }
-            // No complete line within the deadline: cut the peer off rather
-            // than hold the channel open for ever.
-            Err(_) => return,
         }
         let trimmed = match std::str::from_utf8(&line) {
             Ok(text) => text.trim_end_matches('\r'),
@@ -561,18 +571,40 @@ pub(crate) async fn serve_control(mut stream: UnixStream, learning: Arc<Learning
     }
 }
 
-/// Reads one newline-terminated line, bounded in bytes.
+/// Reads one newline-terminated line, bounded in bytes and, once it has started,
+/// in time.
 ///
-/// Returns `false` on end of stream. A line that grows past
-/// [`CONTROL_MAX_LINE`] is refused with [`io::ErrorKind::InvalidData`] before
-/// another byte is buffered.
+/// Returns `false` on end of stream. Waiting for the first byte is unbounded.
+/// The rest of the line has **one** deadline, [`CONTROL_TIMEOUT`] after that
+/// first byte: a peer that trickles bytes cannot extend it, and when it elapses
+/// the line is abandoned with [`io::ErrorKind::TimedOut`]. A line that grows
+/// past [`CONTROL_MAX_LINE`] is refused with [`io::ErrorKind::InvalidData`]
+/// before another byte is buffered.
 async fn read_line(stream: &mut UnixStream, line: &mut Vec<u8>) -> io::Result<bool> {
     line.clear();
     let mut chunk = [0u8; 256];
+    let mut deadline: Option<tokio::time::Instant> = None;
     loop {
-        let read = stream.read(&mut chunk).await?;
+        let read = match deadline {
+            Some(deadline) => {
+                match tokio::time::timeout_at(deadline, stream.read(&mut chunk)).await {
+                    Ok(read) => read?,
+                    Err(_) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "the control line stalled",
+                        ));
+                    }
+                }
+            }
+            None => stream.read(&mut chunk).await?,
+        };
         if read == 0 {
             return Ok(false);
+        }
+        // The first byte of the line starts its clock; later reads never reset it.
+        if deadline.is_none() {
+            deadline = Some(tokio::time::Instant::now() + CONTROL_TIMEOUT);
         }
         for &byte in &chunk[..read] {
             if byte == b'\n' {

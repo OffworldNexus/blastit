@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use blastit_frame::{Decoder, Frame, ReqHead, RespHead};
 use blastit_view::ViewError;
+use blastit_view::cost::{SendMeter, write_cost};
 use blastit_view::flow::Flow;
 use blastit_view::stream::{OUTPUT_LINE_CAP, OutputStream};
 use blastit_view::wire::Writer;
@@ -51,6 +52,8 @@ pub(super) struct ChanIo<'a> {
     /// The first channel/protocol error, reported once `serve` returns: the
     /// runtime has no way to return it, and a broken channel ends the view.
     pub(super) error: Option<ViewError>,
+    /// The CPU this request spent since its last send, for `COST` (ADR-0018).
+    meter: SendMeter,
 }
 
 impl<'a> ChanIo<'a> {
@@ -76,6 +79,7 @@ impl<'a> ChanIo<'a> {
             head_sent: false,
             cancelled: false,
             error: None,
+            meter: SendMeter::new(thread_cpu_ns()),
         }
     }
 
@@ -306,11 +310,22 @@ impl ChanIo<'_> {
                 "RESP_HEAD was written twice for one request".to_string(),
             )));
         }
+        self.cost()?;
         self.writer
             .write_frame(&Frame::RespHead(head), self.id)
             .map_err(|err| self.fail(err.into()))?;
         self.head_sent = true;
         Ok(())
+    }
+
+    /// `COST` for the CPU this request spent since its last send (ADR-0018).
+    ///
+    /// Sent right before each send the request makes: the head, each body
+    /// chunk, and the final `RESP_END_COST`. Nothing goes out when the thread
+    /// clock gave no new CPU.
+    pub(super) fn cost(&mut self) -> io::Result<()> {
+        let cpu_ns = self.meter.take(thread_cpu_ns());
+        write_cost(self.writer, self.id, cpu_ns).map_err(|err| self.fail(err.into()))
     }
 
     /// Write response-body bytes.
@@ -353,6 +368,7 @@ impl ChanIo<'_> {
                     )));
                 }
                 Some(taken) => {
+                    self.cost()?;
                     let chunk = data[sent..sent + taken].to_vec();
                     self.writer
                         .write_frame(&Frame::RespBody(chunk), self.id)
@@ -409,6 +425,23 @@ impl ChanIo<'_> {
         // the response is on the wire before `serve` returns.
         Ok(())
     }
+}
+
+/// The calling thread's CPU time in nanoseconds (`CLOCK_THREAD_CPUTIME_ID`),
+/// which is what `COST` reports (ADR-0018). A request runs on the thread that
+/// reads this, so its CPU is this thread's.
+///
+/// Clock mix: `COST` is this thread's clock, while the request's total in
+/// `RESP_END_COST` is the shim's `CLOCK_PROCESS_CPUTIME_ID` delta over the same
+/// request. The worker is single-threaded, so the two are equal. Were they ever
+/// to differ, the close debits only what the total exceeds the streamed `COST`
+/// by (saturating): a total below the streamed CPU adds nothing, so no CPU is
+/// debited twice.
+fn thread_cpu_ns() -> Option<u64> {
+    let time = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+    let secs = u64::try_from(time.tv_sec).ok()?;
+    let nanos = u64::try_from(time.tv_nsec).ok()?;
+    secs.checked_mul(1_000_000_000)?.checked_add(nanos)
 }
 
 /// The first [`OUTPUT_LINE_CAP`] bytes of a log line, cut on a character

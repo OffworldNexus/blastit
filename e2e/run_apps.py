@@ -235,10 +235,20 @@ class Summary:
         self.rows: list[tuple[str, str, str]] = []
 
     def add(self, leg: str, state: str, detail: str) -> None:
+        if state == "SKIP" and "`" not in detail:
+            # A SKIP is "this host lacks a fact"; a SKIP whose message names no
+            # backticked remedy command is itself a FAIL.
+            state = "FAIL"
+            detail = f"SKIP without a host fact and its remedy command: {detail}"
         self.rows.append((leg, state, detail))
         print(f"{state:4}  {leg:24}  {detail}", flush=True)
 
-    def report(self) -> int:
+    def report(self, allow_skip: bool = False) -> int:
+        """The exit status: a FAIL fails, and so does a SKIP unless `--allow-skip`.
+
+        A SKIP is "this host cannot prove the claim", never "the claim holds"
+        (`universal_binary.py` follows the same rule).
+        """
         passed = sum(1 for _, state, _ in self.rows if state == "PASS")
         skipped = sum(1 for _, state, _ in self.rows if state == "SKIP")
         failed = sum(1 for _, state, _ in self.rows if state == "FAIL")
@@ -247,7 +257,13 @@ class Summary:
             "(a SKIP names the host fact it needs)",
             flush=True,
         )
-        return 1 if failed else 0
+        if skipped and not allow_skip:
+            print(
+                f"{skipped} leg(s) SKIPped: this host cannot prove their claims; "
+                "run the remedy above or pass --allow-skip",
+                flush=True,
+            )
+        return 1 if failed or (skipped and not allow_skip) else 0
 
 
 # ---------------------------------------------------------------------------
@@ -1072,6 +1088,11 @@ def main() -> int:
         ),
     )
     parser.add_argument("--keep", action="store_true", help="keep the work directory")
+    parser.add_argument(
+        "--allow-skip",
+        action="store_true",
+        help="exit 0 when a leg was SKIPped (a host fact, not a proof)",
+    )
     arguments = parser.parse_args()
     families = [name.strip() for name in arguments.legs.split(",") if name.strip()]
     unknown = sorted(set(families) - {"wsgi", "php", "static"})
@@ -1100,7 +1121,7 @@ def main() -> int:
             require_docker()
         except Skip as skipped:
             summary.add("host", "SKIP", str(skipped))
-            return summary.report()
+            return summary.report(arguments.allow_skip)
         summary.add("binary", "PASS", f"{binary} ({binary.stat().st_size} bytes)")
 
         manifests = [
@@ -1172,7 +1193,7 @@ def main() -> int:
         docker("network", "rm", network, timeout=60)
         if not arguments.keep:
             shutil.rmtree(workspace, ignore_errors=True)
-    return summary.report()
+    return summary.report(arguments.allow_skip)
 
 
 if __name__ == "__main__":
