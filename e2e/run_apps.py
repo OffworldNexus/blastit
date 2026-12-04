@@ -323,15 +323,32 @@ class Postgres:
         )
         if result.returncode != 0:
             raise LegFailure(f"`docker run postgres:18` failed: {tail(result.stderr)}")
+        # The entrypoint's temporary init server listens on the unix socket only
+        # and answers `pg_isready` before `POSTGRES_DB` exists, so readiness is
+        # a query over TCP that only the final server can answer, against `apps`.
+        # The password is expanded inside the container, never on this command line.
+        # `$POSTGRES_PASSWORD` resolves from the container's env under `docker exec`.
+        probe = (
+            'PGCONNECT_TIMEOUT=5 PGPASSWORD="$POSTGRES_PASSWORD" '
+            'psql -h 127.0.0.1 -U apps -d apps -tAc "select 1"'
+        )
         deadline = time.monotonic() + 120
+        last = "(no probe completed)"
         while time.monotonic() < deadline:
-            ready = docker(
-                "exec", self.name, "pg_isready", "-U", "apps", "-d", "apps", timeout=20
-            )
-            if ready.returncode == 0:
+            try:
+                ready = docker("exec", self.name, "sh", "-c", probe, timeout=20)
+            except subprocess.TimeoutExpired:
+                last = "probe timed out after 20s"
+                time.sleep(0.5)
+                continue
+            if ready.returncode == 0 and ready.stdout.strip() == "1":
                 return
+            last = tail(ready.stdout + ready.stderr, 5)
             time.sleep(0.5)
-        raise LegFailure(f"{self.name} never became ready:\n{tail(self.logs())}")
+        raise LegFailure(
+            f"{self.name} never became ready; last probe:\n{last}\n"
+            f"container logs:\n{tail(self.logs())}"
+        )
 
     def apply(self, sql: Path) -> None:
         with sql.open("rb") as handle:
@@ -360,7 +377,8 @@ class Postgres:
             raise LegFailure(f"the schema did not apply: {tail(result.stderr)}")
 
     def logs(self) -> str:
-        return docker("logs", "--tail", "60", self.name, timeout=30).stdout
+        out = docker("logs", "--tail", "60", self.name, timeout=30)
+        return out.stdout + out.stderr
 
 
 # ---------------------------------------------------------------------------
