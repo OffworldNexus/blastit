@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::check_suite;
 use crate::exec;
 use crate::pg_upstream::PgUpstream;
+use crate::ports::free_port;
 use crate::project::Project;
 
 /// The binary cargo built for this suite.
@@ -147,15 +148,6 @@ fn get(port: u16, path: &str) -> Option<u16> {
         .nth(1)?
         .parse()
         .ok()
-}
-
-/// A port the kernel just handed out, released before the child binds it.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0))
-        .expect("a free loopback port")
-        .local_addr()
-        .expect("the bound address")
-        .port()
 }
 
 /// Starts `blastit dev` in `dir`, waits for `GET /` to answer `200`, and stops

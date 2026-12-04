@@ -37,18 +37,25 @@ mod pg_upstream;
 #[path = "common/deployment.rs"]
 mod deployment;
 
+/// The loopback ports every fixture boots on.
+#[path = "common/ports.rs"]
+mod ports;
+
 /// Writing the executable stand-ins a boot is pointed at.
 #[path = "common/exec.rs"]
 #[allow(dead_code)]
 mod exec;
 
+use ports::free_port;
 use std::fs;
 #[cfg(any(feature = "python", feature = "php"))]
 use std::io::BufRead;
 use std::io::Read;
 #[cfg(any(feature = "python", feature = "php"))]
 use std::io::Write;
-use std::net::{TcpListener, TcpStream};
+#[cfg(feature = "python")]
+use std::net::TcpListener;
+use std::net::TcpStream;
 #[cfg(any(feature = "python", feature = "php"))]
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
@@ -163,15 +170,6 @@ fn runtime_env(command: &mut Command) {
             command.env(name, value);
         }
     }
-}
-
-/// A TCP port nothing listens on right now.
-fn free_port() -> u16 {
-    TcpListener::bind(("127.0.0.1", 0))
-        .expect("a probe listener")
-        .local_addr()
-        .expect("the probe address")
-        .port()
 }
 
 /// This process's effective uid.

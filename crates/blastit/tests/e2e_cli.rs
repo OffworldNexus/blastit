@@ -40,6 +40,12 @@ use std::time::Duration;
 #[path = "common/exec.rs"]
 mod exec;
 
+/// The loopback ports every fixture boots on.
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_port;
+
 /// The binary cargo built for this suite.
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 
@@ -645,15 +651,6 @@ fn marker_text(marker: &Path, output: &Output) -> String {
 /// Is this process root? (`/proc/self` is owned by the effective uid.)
 fn is_root() -> bool {
     fs::metadata("/proc/self").is_ok_and(|meta| meta.uid() == 0)
-}
-
-/// A TCP port nothing is listening on: bound once, then released.
-fn free_port() -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a probe port");
-    listener
-        .local_addr()
-        .expect("the probe port's address")
-        .port()
 }
 
 /// §3: the four commands a project's own `blastit` answers, with the command

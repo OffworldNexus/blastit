@@ -33,6 +33,8 @@ mod pg_upstream;
 #[path = "common/php_host.rs"]
 #[allow(dead_code)]
 mod php_host;
+#[path = "common/ports.rs"]
+mod ports;
 #[path = "common/project.rs"]
 mod project;
 
