@@ -8,8 +8,8 @@
 //! so the shim's marker would never appear. The real binary is driven here, with
 //! the writer held by a real forked child, not a stand-in.
 
-#[path = "common/exec.rs"]
-mod exec;
+#[path = "common/held_shim.rs"]
+mod held_shim;
 #[allow(dead_code)]
 #[path = "common/project.rs"]
 mod project;
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
-use exec::hold_shim_open;
+use held_shim::hold_shim_open;
 use project::Project;
 
 /// The binary cargo built for this suite.

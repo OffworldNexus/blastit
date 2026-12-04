@@ -1,87 +1,97 @@
-//! A shim that a forked child still holds open for writing.
+//! Executing and writing the files a test fixture makes runnable.
 //!
-//! `execve` refuses a file while any descriptor open for writing names its
-//! inode (`ETXTBSY`). The descriptor outlives the code that opened it when a
-//! thread forks in that window: the child inherits it, and only the child's own
-//! `exec` closes it. [`hold_shim_open`] reproduces that exactly: it writes the
-//! shim, forks a child that keeps the descriptor, and closes the parent's copy,
-//! so the shim stays busy until the child is released.
+//! A sibling test thread that forks while a fixture's write is open leaves the
+//! child holding the file's writable descriptor until that child execs, so an
+//! exec of the new file can fail with `ETXTBSY` (`ExecutableFileBusy`) for a
+//! moment. A refused exec ran nothing, so [`output`] and [`spawn`] retry that
+//! one error until a wall-clock deadline; any other error, and the last
+//! attempt's error, is returned unchanged for the caller to report.
+//!
+//! [`write_executable`], [`copy_executable`] and [`link_running_image`] are how
+//! a fixture makes a file it will run: every one of them ends with the file
+//! closed and `0755`.
+//!
+//! Only execs the test process itself issues are covered. A file the binary
+//! under test execs (a handoff candidate, a `BLASTIT_PYTHON` shim) is exec'd by
+//! that binary, which this module cannot retry.
 
-use std::fs::OpenOptions;
-use std::io::Write;
-use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
-use std::time::Duration;
+use std::io::ErrorKind;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output};
+use std::time::{Duration, Instant};
 
-use rustix::pipe::{PipeFlags, pipe_with};
+/// How long a refused exec may keep answering `ETXTBSY` before the error is real.
+const BUSY_DEADLINE: Duration = Duration::from_secs(5);
+/// The pause between two `ETXTBSY` attempts.
+const BUSY_PAUSE: Duration = Duration::from_millis(10);
 
-/// The forked child that keeps a shim busy. Dropping it releases the child and
-/// reaps it, so a run that ends first never leaves a zombie behind.
-pub struct Holder {
-    pid: libc::pid_t,
-    /// The write end of the release pipe: closing it wakes the child.
-    release: Option<OwnedFd>,
+/// `Command::output`, retried while the exec is refused with `ETXTBSY`.
+pub fn output(command: &mut Command) -> std::io::Result<Output> {
+    retrying_busy(|| command.output())
 }
 
-/// Writes `body` as the executable `path`, then forks a child that holds the
-/// shim's write descriptor until `hold` elapses (`Some`) or the returned
-/// [`Holder`] is dropped (`None`).
-///
-/// The hold is the child's own wait, so a caller never sleeps to synchronise
-/// with it: the test decides when the shim is released by dropping the holder.
-pub fn hold_shim_open(path: &Path, body: &str, hold: Option<Duration>) -> Holder {
-    let mut writer = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o755)
-        .open(path)
-        .expect("open the shim for writing");
-    writer.write_all(body.as_bytes()).expect("write the shim");
-    let (read, write) = pipe_with(PipeFlags::CLOEXEC).expect("a release pipe");
-    let timeout = hold.map_or(-1, |hold| {
-        i32::try_from(hold.as_millis()).unwrap_or(i32::MAX)
-    });
-    // SAFETY: the child calls only `close`, `poll` and `_exit`, which are
-    // async-signal-safe, and it never returns or runs a destructor, so the
-    // inherited write descriptor stays open until `_exit`.
-    let pid = unsafe { libc::fork() };
-    assert!(pid >= 0, "fork the shim holder");
-    if pid == 0 {
-        // SAFETY: see above; `watch` is a valid `pollfd` for one descriptor.
-        unsafe {
-            libc::close(write.as_raw_fd());
-            let mut watch = libc::pollfd {
-                fd: read.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            libc::poll(&mut watch, 1, timeout);
-            libc::_exit(0);
+/// `Command::spawn`, retried while the exec is refused with `ETXTBSY`. The
+/// caller keeps the child.
+pub fn spawn(command: &mut Command) -> std::io::Result<Child> {
+    retrying_busy(|| command.spawn())
+}
+
+/// Writes `body` to `path` as a `0755` file, creating its parent directories.
+pub fn write_executable(path: &Path, body: impl AsRef<[u8]>) {
+    create_parent(path);
+    std::fs::write(path, body).unwrap_or_else(|err| panic!("write {}: {err}", path.display()));
+    set_executable(path);
+}
+
+/// Copies `from` to `to` as a `0755` file, creating its parent directories.
+pub fn copy_executable(from: &Path, to: &Path) {
+    create_parent(to);
+    std::fs::copy(from, to)
+        .unwrap_or_else(|err| panic!("copy {} to {}: {err}", from.display(), to.display()));
+    set_executable(to);
+}
+
+/// Makes `link` a hard link to the running image `real`, and returns the path
+/// the run must start from. A hard link cannot cross filesystems (`EXDEV`, the
+/// `sudo`/container case): then `copy` is the image, a `0755` copy of `real`
+/// that `link` hard-links instead.
+pub fn link_running_image(real: &Path, link: &Path, copy: &Path) -> PathBuf {
+    match std::fs::hard_link(real, link) {
+        Ok(()) => real.to_path_buf(),
+        Err(err) if err.kind() == ErrorKind::CrossesDevices => {
+            copy_executable(real, copy);
+            std::fs::hard_link(copy, link).unwrap_or_else(|err| {
+                panic!("hard-link {} to {}: {err}", copy.display(), link.display())
+            });
+            copy.to_path_buf()
         }
-    }
-    drop(read);
-    // The parent's copy goes now; from here the child alone keeps the shim busy.
-    drop(writer);
-    Holder {
-        pid,
-        release: Some(write),
+        Err(err) => panic!("hard-link {} to {}: {err}", real.display(), link.display()),
     }
 }
 
-impl Drop for Holder {
-    fn drop(&mut self) {
-        // Closing the write end wakes the child if it is still waiting, but a
-        // sibling fork made later inherits that write end and keeps the pipe open
-        // until it execs, so pipe EOF alone can leave this drop blocked. The kill
-        // is what guarantees the child (and the descriptor it holds) is gone.
-        drop(self.release.take());
-        // SAFETY: `pid` is this holder's own child and is not reaped until the
-        // `waitpid` below, so the number still names that child.
-        unsafe { libc::kill(self.pid, libc::SIGKILL) };
-        let mut status = 0;
-        // SAFETY: `pid` is this holder's own child, reaped exactly once here.
-        unsafe { libc::waitpid(self.pid, &mut status, 0) };
+/// The one retry loop. `attempt` runs again only while it fails with `ETXTBSY`
+/// and the deadline has not passed; its last outcome is returned as it is.
+fn retrying_busy<T>(mut attempt: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let deadline = Instant::now() + BUSY_DEADLINE;
+    loop {
+        let outcome = attempt();
+        let busy = matches!(&outcome, Err(err) if err.kind() == ErrorKind::ExecutableFileBusy);
+        if !busy || Instant::now() >= deadline {
+            return outcome;
+        }
+        std::thread::sleep(BUSY_PAUSE);
     }
+}
+
+fn create_parent(path: &Path) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .unwrap_or_else(|err| panic!("create {}: {err}", parent.display()));
+    }
+}
+
+fn set_executable(path: &Path) {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|err| panic!("make {} executable: {err}", path.display()));
 }

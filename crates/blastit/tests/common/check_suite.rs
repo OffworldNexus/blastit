@@ -26,6 +26,8 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
+use crate::exec;
+
 /// The suite `-m pytest` runs: observations first, then the control channel and
 /// the session, then the recorded facts, then the exit shape.
 const SUITE: &str = r#"
@@ -232,8 +234,6 @@ pub fn write_shim(
     pytest: bool,
     django: bool,
 ) {
-    use std::os::unix::fs::PermissionsExt;
-
     let mut body = String::from("#!/bin/sh\n");
     if let Some((marker, label)) = marker {
         body.push_str(&format!("printf '{label}\\n' >> {}\n", quote(marker)));
@@ -244,9 +244,7 @@ pub fn write_shim(
         u8::from(!pytest)
     ));
     body.push_str(&format!("exec {} {} \"$@\"\n", quote(python), quote(suite)));
-    std::fs::write(path, body).expect("the interpreter shim");
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-        .expect("an executable shim");
+    exec::write_executable(path, body);
 }
 
 /// One `'…'`-quoted word, so a path with spaces still reaches `exec`.

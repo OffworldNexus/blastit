@@ -33,6 +33,8 @@ mod pg_upstream;
 #[path = "common/php_host.rs"]
 #[allow(dead_code)]
 mod php_host;
+#[path = "common/ports.rs"]
+mod ports;
 #[path = "common/project.rs"]
 mod project;
 
@@ -41,6 +43,10 @@ use project::Project;
 
 #[path = "common/check_cli.rs"]
 mod check_cli;
+/// Running and writing the fixture files (`ETXTBSY`-safe exec).
+#[path = "common/exec.rs"]
+#[allow(dead_code)]
+mod exec;
 
 use check_cli::{
     BINARY, DEV_ENV, dev_serves, document, env_of, env_pg, pg_url, project, run, run_bounded,
@@ -770,9 +776,13 @@ fn the_installed_bundle_carries_the_gate_and_the_venv_wins() {
 
     // A cargo tree: no bundle beside `target/debug/blastit`, so PYTHONPATH is
     // the caller's alone and the project's `.venv` still wins.
-    let output = check_cli::command(Path::new(BINARY), &project.dir, &["check", "--json"], &env)
-        .output()
-        .expect("run the cargo binary");
+    let output = exec::output(&mut check_cli::command(
+        Path::new(BINARY),
+        &project.dir,
+        &["check", "--json"],
+        &env,
+    ))
+    .expect("run the cargo binary");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let record: Value =
         serde_json::from_str(&std::fs::read_to_string(&record_path).expect("the record"))
@@ -788,8 +798,13 @@ fn the_installed_bundle_carries_the_gate_and_the_venv_wins() {
     // the bundle directory follows the caller's entry.
     let installed = installed_binary(&project);
     std::fs::remove_file(&marker).expect("clear the marker");
-    let mut command = check_cli::command(&installed, &project.dir, &["check", "--json"], &env);
-    let output = output_retrying_busy(&mut command);
+    let output = exec::output(&mut check_cli::command(
+        &installed,
+        &project.dir,
+        &["check", "--json"],
+        &env,
+    ))
+    .expect("run the installed binary");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let record: Value =
         serde_json::from_str(&std::fs::read_to_string(&record_path).expect("the record"))
@@ -814,37 +829,15 @@ fn the_installed_bundle_carries_the_gate_and_the_venv_wins() {
 /// Copies the binary into a `make install`-shaped tree with the staged gate,
 /// and returns the copy a user would type.
 fn installed_binary(project: &Project) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     let lib = project.path("install/share/blastit/lib");
     std::fs::create_dir_all(&lib).expect("the installed lib directory");
     let exe = lib.join("blastit");
-    std::fs::copy(BINARY, &exe).expect("copy the binary");
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))
-        .expect("an executable copy");
+    exec::copy_executable(Path::new(BINARY), &exe);
     let package = project.path("install/share/blastit/python/blastit");
     std::fs::create_dir_all(&package).expect("the staged package");
     std::fs::write(package.join("_check_pytest.py"), "").expect("the gate marker");
     std::fs::write(package.join("__main__.py"), "").expect("the package marker");
     exe
-}
-
-/// Runs `command`, retrying only when the spawn fails with `ETXTBSY`. A sibling
-/// test thread that forks while the copy above is open leaves a child holding
-/// the copy's write descriptor until that child execs, so the copy cannot be
-/// executed until it does. The refused spawn ran nothing, so the retry is safe;
-/// any other spawn error fails at once, and the last attempt panics with its
-/// error.
-fn output_retrying_busy(command: &mut Command) -> std::process::Output {
-    for _ in 0..50 {
-        match command.output() {
-            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            outcome => return outcome.expect("run the installed binary"),
-        }
-    }
-    command.output().expect("run the installed binary")
 }
 
 // ---------------------------------------------------------------------------
@@ -1267,8 +1260,6 @@ fn check_without_an_app_runs_the_suite_and_dev_names_blastit_app() {
 #[cfg(feature = "php")]
 #[test]
 fn the_php_preflight_validates_the_libphp_gate() {
-    use std::os::unix::fs::PermissionsExt;
-
     let project = project("php-preflight");
     project.write(
         "Blastfile",
@@ -1276,15 +1267,14 @@ fn the_php_preflight_validates_the_libphp_gate() {
     );
     project.write("public/index.php", "<?php\n");
     let marker = project.path("pytest-ran");
-    let shim = project.write(
-        "python3",
+    let shim = project.path("python3");
+    exec::write_executable(
+        &shim,
         format!(
             "#!/bin/sh\nprintf 'ran\\n' >> '{marker}'\nexit 0\n",
             marker = marker.display()
         ),
     );
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
-        .expect("an executable shim");
     let shim = shim.to_str().expect("a UTF-8 shim path");
     let not_a_library = project.write("libphp.so", "this is not an ELF shared object\n");
     let output = run(

@@ -189,6 +189,21 @@ CASES = {
         ("gh api -X DELETE repos/OffworldNexus/blastit/issues/164", D),
         ("git commit -m x", D),
     ],
+    "curator": [
+        (f"git -C {WT} add crates/blastit/src/a.rs", A),
+        (f"git -C {WT} commit -F /tmp/m", A),
+        (f"git -C {WT} push -u origin curator-2026-12-05", A),
+        (
+            "gh pr create --base develop --head curator-2026-12-05 --title t --body-file f",
+            A,
+        ),
+        ('make coverage TESTS="-p blastit --tests"', A),
+        ("gh run list --status failure", A),
+        ("gh pr merge 1 --merge", D),
+        ("git push --force origin curator-x", D),
+        ("git push origin develop", D),
+        (".opencode/bin/merge-pr 1", D),
+    ],
     "review-arch": [
         ("git diff ba4457b", A),
         ("cargo clippy", A),

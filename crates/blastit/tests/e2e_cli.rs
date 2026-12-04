@@ -36,6 +36,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+/// Running and writing the fixture files (`ETXTBSY`-safe exec).
+#[path = "common/exec.rs"]
+mod exec;
+
+/// The loopback ports every fixture boots on.
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_port;
+
 /// The binary cargo built for this suite.
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 
@@ -78,7 +88,7 @@ impl Cli {
         for (name, value) in environment {
             command.env(name, value);
         }
-        command.output().expect("run the blastit binary")
+        exec::output(&mut command).expect("run the blastit binary")
     }
 }
 
@@ -599,8 +609,7 @@ fn run_in(dir: &Path, arguments: &[&str], environment: &[(&str, &str)]) -> Outpu
 /// A fixture that hard-links the running image has to `execve` the file it
 /// linked, not the one cargo built elsewhere: `handoff` compares the candidate's
 /// device and inode with `/proc/self/exe`'s, so the copy the fixture links is
-/// the one that must run. The run retries only on `ETXTBSY` (see
-/// `output_retrying_busy`).
+/// the one that must run. The run retries on `ETXTBSY` (see `exec::output`).
 fn run_with(binary: &Path, dir: &Path, arguments: &[&str], environment: &[(&str, &str)]) -> Output {
     let mut command = Command::new(binary);
     command
@@ -613,56 +622,18 @@ fn run_with(binary: &Path, dir: &Path, arguments: &[&str], environment: &[(&str,
     for (name, value) in environment {
         command.env(name, value);
     }
-    output_retrying_busy(&mut command)
-}
-
-/// Runs `command`, retrying only when the exec is refused with `ETXTBSY`. The
-/// copy a fixture links and runs is open for writing until its own `fs::copy`
-/// returns, and a sibling test thread that forks in that window leaves a child
-/// holding the copy's writable descriptor until that child execs, so exec of
-/// the copy can fail with `ExecutableFileBusy` for a moment. A refused exec
-/// ran nothing, so the retry is safe;
-/// any other error fails at once, and the last attempt panics with its error.
-fn output_retrying_busy(command: &mut Command) -> Output {
-    for _ in 0..50 {
-        match command.output() {
-            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            outcome => return outcome.expect("run the blastit binary"),
-        }
-    }
-    command.output().expect("run the blastit binary")
-}
-
-/// [`output_retrying_busy`] for a caller that keeps the child: the same bounded
-/// retry on `ETXTBSY`, for `spawn`. A refused spawn ran nothing, so retrying it
-/// is safe; any other error fails at once.
-fn spawn_retrying_busy(command: &mut Command) -> std::process::Child {
-    for _ in 0..50 {
-        match command.spawn() {
-            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            outcome => return outcome.expect("start the running image"),
-        }
-    }
-    command.spawn().expect("start the running image")
+    exec::output(&mut command).expect("run the blastit binary")
 }
 
 /// Writes an executable `/bin/sh` script that records what the new image sees.
 fn write_script(path: &Path, marker: &Path) {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("create the shim's directory");
-    }
     let body = format!(
         "#!/bin/sh\n{{\n  printf 'zero=%s\\n' \"$0\"\n  printf 'args=%s\\n' \"$*\"\n  \
          printf 'pwd=%s\\n' \"$(pwd)\"\n  printf 'done=%s\\n' \"${{BLASTIT_HANDOFF_DONE-unset}}\"\n  \
          printf 'token=%s\\n' \"${{BLASTIT_TEST_TOKEN-unset}}\"\n}} > '{}'\n",
         marker.display()
     );
-    fs::write(path, body).expect("write the shim");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("make the shim executable");
+    exec::write_executable(path, body);
 }
 
 /// The marker's content, or a panic naming the run that failed to produce it.
@@ -680,15 +651,6 @@ fn marker_text(marker: &Path, output: &Output) -> String {
 /// Is this process root? (`/proc/self` is owned by the effective uid.)
 fn is_root() -> bool {
     fs::metadata("/proc/self").is_ok_and(|meta| meta.uid() == 0)
-}
-
-/// A TCP port nothing is listening on: bound once, then released.
-fn free_port() -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a probe port");
-    listener
-        .local_addr()
-        .expect("the probe port's address")
-        .port()
 }
 
 /// §3: the four commands a project's own `blastit` answers, with the command
@@ -799,21 +761,7 @@ fn a_candidate_that_is_this_image_does_not_hand_off() {
     let image = project.path("global/blastit");
     let link = project.path(".venv/bin/blastit");
     fs::create_dir_all(link.parent().expect("the shim's directory")).expect("create .venv/bin");
-    let runnable = match fs::hard_link(real, &link) {
-        Ok(()) => real.to_path_buf(),
-        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
-            fs::create_dir_all(image.parent().expect("the image's directory"))
-                .expect("create global");
-            fs::copy(real, &image).expect("copy the running image");
-            fs::hard_link(&image, &link).unwrap_or_else(|err| {
-                panic!("cannot hard-link the copied image for the self-handoff fixture: {err}")
-            });
-            image
-        }
-        Err(err) => {
-            panic!("cannot hard-link the running image for the self-handoff fixture: {err}")
-        }
-    };
+    let runnable = exec::link_running_image(real, &link, &image);
     // A parent another uid can write is exactly what the tree rule skips — so a
     // candidate that was *not* recognised as this image would be reported. The
     // identity answer precedes that check, so the answer is silence.
@@ -1065,8 +1013,7 @@ fn an_elf_candidate_runs_from_the_verified_descriptor() {
     let victim = project.path(".venv/bin/blastit");
     fs::create_dir_all(victim.parent().expect("the shim's directory")).expect("create .venv/bin");
     let bytes = fs::read("/bin/true").expect("/bin/true exists on a Linux host");
-    fs::write(&victim, bytes).expect("copy /bin/true");
-    fs::set_permissions(&victim, fs::Permissions::from_mode(0o755)).expect("make it executable");
+    exec::write_executable(&victim, bytes);
     let output = project.run(&["dev"], &[]);
     assert_eq!(
         output.status.code(),
@@ -1178,12 +1125,10 @@ fn a_file_that_is_neither_an_elf_image_nor_a_script_is_not_run() {
     let project = project!("not-a-program");
     let victim = project.path(".venv/bin/blastit");
     fs::create_dir_all(victim.parent().expect("the shim's directory")).expect("create .venv/bin");
-    fs::write(
+    exec::write_executable(
         &victim,
         "@echo off\r\nrem a batch file a `node_modules` shim might ship\r\n",
-    )
-    .expect("write a file nothing can execute");
-    fs::set_permissions(&victim, fs::Permissions::from_mode(0o755)).expect("make it executable");
+    );
     let output = project.run(&["dev"], &[]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -1320,21 +1265,7 @@ fn an_explicit_blastit_bin_that_is_this_image_is_not_refused() {
     // The same inode as the running image, which is what `handoff` compares. The
     // copy is the `EXDEV` fallback only, and it is the file this run starts, so
     // `/proc/self/exe` names it.
-    let runnable = match fs::hard_link(real, &named) {
-        Ok(()) => real.to_path_buf(),
-        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
-            let image = project.path("global/blastit");
-            fs::create_dir_all(image.parent().expect("the image's directory"))
-                .expect("create global");
-            fs::copy(real, &image).expect("copy the running image");
-            fs::hard_link(&image, &named)
-                .expect("cannot hard-link the copied image for the explicit self fixture");
-            image
-        }
-        Err(err) => {
-            panic!("cannot hard-link the running image for the explicit self fixture: {err}")
-        }
-    };
+    let runnable = exec::link_running_image(real, &named, &project.path("global/blastit"));
 
     // A manifest that serves, so the process is still there to be inspected once
     // the handoff decision is behind it (that decision is made before a listener
@@ -1358,7 +1289,7 @@ fn an_explicit_blastit_bin_that_is_this_image_is_not_refused() {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = spawn_retrying_busy(&mut command);
+    let mut child = exec::spawn(&mut command).expect("start the running image");
     let mut serving = false;
     for _ in 0..400 {
         if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
