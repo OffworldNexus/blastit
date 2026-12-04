@@ -8,9 +8,10 @@ use std::time::Duration;
 use blastit_events::Level;
 use blastit_frame::{ClientIpConfig, Limits, TrustedProxies};
 use blastit_scheduler::{
-    FQ_BURST_DEFAULT, FQ_DEBT_TTL_DEFAULT, FQ_INNER_COOKIES_DEFAULT, FQ_INNER_HEADERS_DEFAULT,
-    FQ_INNER_MAX_DEFAULT, FQ_INNER_MAX_PER_OUTER_DEFAULT, FQ_MAX_DEBT_DEFAULT,
-    FQ_OUTER_MAX_DEFAULT, FQ_OUTER_PREFIX_V4_DEFAULT, FQ_OUTER_PREFIX_V6_DEFAULT, FairConfig,
+    FQ_DEBT_TTL_DEFAULT, FQ_INNER_COOKIES_DEFAULT, FQ_INNER_HEADERS_DEFAULT, FQ_INNER_MAX_DEFAULT,
+    FQ_INNER_MAX_PER_OUTER_DEFAULT, FQ_MAX_DEBT_DEFAULT, FQ_OUTER_MAX_DEFAULT,
+    FQ_OUTER_PREFIX_V4_DEFAULT, FQ_OUTER_PREFIX_V6_DEFAULT, FQ_QUANTUM_DEFAULT, FQ_QUANTUM_FLOOR,
+    FairConfig,
 };
 #[cfg(feature = "php")]
 use blastit_view_php::discovery::PhpRuntime;
@@ -35,6 +36,15 @@ pub const TRUSTED_PROXIES_DEFAULT: &[&str] = &["127.0.0.1", "::1"];
 /// expires between two of the queue's own collection sweeps, so a shorter value
 /// is read as this one, with a warning at boot.
 pub const MIN_DEBT_TTL: Duration = Duration::from_secs(1);
+
+/// The shortest `BLASTIT_FQ_QUANTUM` the queue can use (D5): a quantum of zero
+/// never repays a debt, so a shorter one is read as this one, with a warning.
+pub const MIN_QUANTUM: Duration = FQ_QUANTUM_FLOOR;
+
+/// The most rounds one debt may take to repay (D5): `BLASTIT_FQ_MAX_DEBT` divided
+/// by `BLASTIT_FQ_QUANTUM` is capped here, and a quantum too small for that is
+/// raised to a 10 000th of the ceiling, with a warning at boot.
+pub const MAX_DEBT_ROUNDS: u32 = 10_000;
 
 /// Everything `BLASTIT_*` and `PORT` describe (§8.2).
 ///
@@ -119,8 +129,8 @@ pub struct Config {
     pub fq_inner_max_per_outer: usize,
     /// `BLASTIT_FQ_INNER_MAX` (D5).
     pub fq_inner_max: usize,
-    /// `BLASTIT_FQ_BURST` (D5).
-    pub fq_burst: Duration,
+    /// `BLASTIT_FQ_QUANTUM` (D5).
+    pub fq_quantum: Duration,
     /// `BLASTIT_FQ_MAX_DEBT` (D5).
     pub fq_max_debt: Duration,
     /// `BLASTIT_FQ_DEBT_TTL` (D5).
@@ -296,7 +306,7 @@ impl Default for Config {
             fq_outer_max: FQ_OUTER_MAX_DEFAULT,
             fq_inner_max_per_outer: FQ_INNER_MAX_PER_OUTER_DEFAULT,
             fq_inner_max: FQ_INNER_MAX_DEFAULT,
-            fq_burst: FQ_BURST_DEFAULT,
+            fq_quantum: FQ_QUANTUM_DEFAULT,
             fq_max_debt: FQ_MAX_DEBT_DEFAULT,
             fq_debt_ttl: FQ_DEBT_TTL_DEFAULT,
             fq_inner_headers: FQ_INNER_HEADERS_DEFAULT
@@ -379,7 +389,7 @@ impl Config {
             outer_max: self.fq_outer_max,
             inner_max_per_outer: self.fq_inner_max_per_outer,
             inner_max: self.fq_inner_max,
-            burst: self.fq_burst,
+            quantum: self.fq_quantum,
             max_debt: self.fq_max_debt,
             debt_ttl: self.fq_debt_ttl,
             inner_headers: self.fq_inner_headers.clone(),

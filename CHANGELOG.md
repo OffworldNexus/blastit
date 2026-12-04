@@ -12,6 +12,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
   source is unavailable: the boot exits `1` with
   `blastit dev: runtime root: cannot read the random source /dev/urandom: …`
   and creates nothing.
+- dbproxy fails closed when `/dev/urandom` is unreadable: it refuses the connection with `dbproxy could not start this session` and names `/dev/urandom` on stderr, instead of building a cancel secret or a CA-bundle name from the clock and pid.
 
 ## 0.2.1 (2026-11-22)
 

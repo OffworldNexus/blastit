@@ -1,0 +1,232 @@
+//! The ephemeral runtime root of one `blastit dev` run (`R20`) and the
+//! `Dev` state stage 1 adopts from stage 0.
+
+use std::io::{self, Read};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use super::exposure::euid;
+
+/// The random source the runtime root's name is drawn from in production
+/// (`R20`).
+pub const RANDOM_SOURCE: &str = "/dev/urandom";
+
+/// Bytes of the root's nonce, read from the random source (`R20`).
+///
+/// There is no fallback: a source that cannot supply them refuses the boot. The
+/// nonce is read before the root is created, so a refusal leaves nothing behind.
+const NONCE_BYTES: usize = 8;
+
+/// The ephemeral `0700` runtime root of one `blastit dev` run (`R20`).
+///
+/// It is `$XDG_RUNTIME_DIR/blastit-dev-<pid>-<nonce>` when that directory is a
+/// real directory owned by the caller, and `/tmp/blastit-dev-<uid>-<pid>-<nonce>`
+/// otherwise. The leaf is created with [`rustix::fs::mkdir`] and then reopened
+/// with `O_NOFOLLOW | O_DIRECTORY`: a symlink planted at the name, or a
+/// directory another uid owns, is a failed boot rather than a root something
+/// else can write.
+#[derive(Debug)]
+pub struct DevRoot {
+    path: PathBuf,
+}
+
+impl DevRoot {
+    /// Creates this run's root, its name drawn from `random_source`. The caller
+    /// passes [`RANDOM_SOURCE`] unless `--random-source` names another node; the
+    /// nonce is read from it before anything is created.
+    ///
+    /// # Errors
+    ///
+    /// [`std::io::Error`] when the nonce cannot be read from `random_source`,
+    /// the base cannot be used, or the leaf is not a `0700` directory owned by
+    /// the caller.
+    pub fn create(random_source: &Path) -> io::Result<Self> {
+        let uid = euid();
+        let nonce = nonce(random_source)?;
+        let name = format!("blastit-dev-{uid}-{}-{nonce}", std::process::id());
+        let base = runtime_base(uid);
+        let path = base.join(&name);
+        // `mkdir` is masked by the umask; the mode is set again on the open
+        // descriptor below, which is the only check that matters.
+        rustix::fs::mkdir(&path, rustix::fs::Mode::from_bits_truncate(0o700))?;
+        verify_private_dir(&path, uid)?;
+        Ok(Self { path })
+    }
+
+    /// The root itself.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The private directory of the route at `index` (`R20`).
+    ///
+    /// `<root>/views/<index>` — the route's number, never its uid: in `dev` every
+    /// view has the same uid, so the index is the only name that separates them.
+    pub fn view_dir(&self, index: usize) -> PathBuf {
+        self.path.join("views").join(index.to_string())
+    }
+
+    /// Creates every route's private directory, `0700` (`R20`).
+    ///
+    /// # Errors
+    ///
+    /// [`std::io::Error`] when a directory cannot be created or verified.
+    pub fn create_view_dirs(&self, routes: usize) -> io::Result<()> {
+        let views = self.path.join("views");
+        rustix::fs::mkdir(&views, rustix::fs::Mode::from_bits_truncate(0o700))?;
+        verify_private_dir(&views, euid())?;
+        for index in 0..routes {
+            let dir = self.view_dir(index);
+            rustix::fs::mkdir(&dir, rustix::fs::Mode::from_bits_truncate(0o700))?;
+            verify_private_dir(&dir, euid())?;
+        }
+        Ok(())
+    }
+
+    /// Removes the root, best effort.
+    ///
+    /// It is only removed when it is still the private directory this run
+    /// created: a path that became a symlink, or a directory another uid owns, is
+    /// left alone rather than followed.
+    pub fn cleanup(&self) {
+        let Ok(metadata) = std::fs::symlink_metadata(&self.path) else {
+            return;
+        };
+        if !metadata.file_type().is_dir() || metadata.uid() != euid() {
+            return;
+        }
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// The `blastit dev` runtime stage 1 inherited from stage 0 (`R20`, `R22`).
+#[derive(Debug)]
+pub struct Dev {
+    root: PathBuf,
+    host: std::net::IpAddr,
+}
+
+impl Dev {
+    /// Adopts the root stage 0 created and the address http binds.
+    ///
+    /// # Errors
+    ///
+    /// [`std::io::Error`] when the path is not a `0700` directory owned by the
+    /// caller: the flag is internal, and a root somebody else owns is never
+    /// used.
+    pub fn adopt(root: PathBuf, host: std::net::IpAddr) -> io::Result<Self> {
+        verify_private_dir(&root, euid())?;
+        Ok(Self { root, host })
+    }
+
+    /// The route's private directory, `<root>/views/<index>`.
+    ///
+    /// Read by the view fork (`Supervisor::spawn_now`), which only a build with
+    /// an interpreter has.
+    #[cfg_attr(not(feature = "python"), allow(dead_code))]
+    pub fn view_dir(&self, index: usize) -> PathBuf {
+        self.root.join("views").join(index.to_string())
+    }
+
+    /// The address the http role binds.
+    pub fn host(&self) -> std::net::IpAddr {
+        self.host
+    }
+
+    /// Removes the ephemeral root (`R20`).
+    pub fn cleanup(&self) {
+        let Ok(metadata) = std::fs::symlink_metadata(&self.root) else {
+            return;
+        };
+        if !metadata.file_type().is_dir() || metadata.uid() != euid() {
+            return;
+        }
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// The directory the root is created in.
+///
+/// `$XDG_RUNTIME_DIR` is used only when it is absolute, a directory (not a
+/// symlink) and owned by the caller — the same test [`DevRoot::create`] applies
+/// to the leaf, so the root is never created inside somebody else's directory.
+fn runtime_base(uid: u32) -> PathBuf {
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
+        && dir.is_absolute()
+        && let Ok(metadata) = std::fs::symlink_metadata(&dir)
+        && metadata.file_type().is_dir()
+        && metadata.uid() == uid
+        && metadata.permissions().mode() & 0o077 == 0
+    {
+        return dir;
+    }
+    std::env::temp_dir()
+}
+
+/// Opens `path` with `O_NOFOLLOW | O_DIRECTORY` and checks it is a `0700`
+/// directory owned by `uid`.
+fn verify_private_dir(path: &Path, uid: u32) -> io::Result<()> {
+    let dir = blastit_sys::open_dir_nofollow(path)?;
+    let stat = rustix::fs::fstat(&dir)?;
+    if stat.st_uid != uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is owned by uid {}", path.display(), stat.st_uid),
+        ));
+    }
+    if stat.st_mode & 0o777 != 0o700 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "{} is mode {:04o}, not 0700",
+                path.display(),
+                stat.st_mode & 0o777
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The root's nonce: [`NONCE_BYTES`] from `source`, as hex.
+///
+/// There is no clock or pid fallback. A guessable name lets another local
+/// process pre-create the root, so a source that cannot be opened or does not
+/// yield the bytes is an error that names it.
+///
+/// # Errors
+///
+/// [`std::io::Error`] naming `source` when it cannot be opened or read.
+fn nonce(source: &Path) -> io::Result<String> {
+    let mut bytes = [0u8; NONCE_BYTES];
+    let mut file = std::fs::File::open(source)
+        .map_err(|err| random_source_error(source, err.kind(), &err.to_string()))?;
+    file.read_exact(&mut bytes).map_err(|err| {
+        let reason = if err.kind() == io::ErrorKind::UnexpectedEof {
+            "the entropy source returned too few bytes".to_string()
+        } else {
+            err.to_string()
+        };
+        random_source_error(source, err.kind(), &reason)
+    })?;
+    Ok(hex(&bytes))
+}
+
+/// The refusal for a random source that cannot supply the nonce, naming it.
+fn random_source_error(source: &Path, kind: io::ErrorKind, reason: &str) -> io::Error {
+    io::Error::new(
+        kind,
+        format!(
+            "cannot read the random source {}: {reason}",
+            source.display()
+        ),
+    )
+}
+
+/// `bytes` as lowercase hex.
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
