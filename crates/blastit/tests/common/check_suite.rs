@@ -20,6 +20,15 @@
 //! `record` makes the script dump what the child inherited (`PYTHONPATH`, the
 //! one-shot Django handshake and its mode), which is how the gate-root and
 //! handshake promises are observed without reading the product's internals.
+//!
+//! `pause_ms` sleeps that many milliseconds right after the control channel is
+//! opened and before its first line, so a case can keep the channel idle for
+//! longer than dbproxy's control deadline, the way a slow interpreter start does.
+//!
+//! `stall_mid_line_ms` sends the first push line in two halves with that many
+//! milliseconds between them, so a case can keep a line half-written past
+//! dbproxy's deadline. A channel the proxy cut then fails the suite with
+//! `the control channel closed` (exit 3 for `check`), never a hang.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -37,6 +46,7 @@ import signal
 import socket
 import struct
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, "spec.json"), encoding="utf-8") as handle:
@@ -98,11 +108,32 @@ def control():
 
 def send(channel, payload):
     channel.sendall(json.dumps(payload).encode() + b"\n")
+    receive(channel)
+
+
+def receive(channel):
     reply = b""
     while not reply.endswith(b"\n"):
-        reply += channel.recv(4096)
+        chunk = channel.recv(4096)
+        if not chunk:
+            raise OSError(0, "the control channel closed")
+        reply += chunk
     if json.loads(reply).get("ok") is not True:
         raise RuntimeError("the control channel refused a request")
+
+
+def stall_mid_line(channel, payload, pause):
+    line = json.dumps(payload).encode() + b"\n"
+    half = len(line) // 2
+    channel.sendall(line[:half])
+    time.sleep(pause / 1000)
+    try:
+        channel.sendall(line[half:])
+    except BrokenPipeError:
+        # dbproxy cut the channel when the line stalled past its deadline, so
+        # nothing after this can be attributed: the suite fails as a closed channel.
+        raise OSError(0, "the control channel closed") from None
+    receive(channel)
 
 
 http = spec.get("http", [])
@@ -118,8 +149,13 @@ pushes = spec.get("push", [])
 statements = spec.get("sql", [])
 analytics = spec.get("analytics_sql", [])
 channel = control() if pushes or statements or analytics else None
-for push in pushes:
-    send(channel, push)
+if channel is not None:
+    time.sleep(spec.get("pause_ms", 0) / 1000)
+for index, push in enumerate(pushes):
+    if index == 0 and "stall_mid_line_ms" in spec:
+        stall_mid_line(channel, push, spec["stall_mid_line_ms"])
+    else:
+        send(channel, push)
 if statements:
     session("DATABASE_URL", statements)
 if analytics:

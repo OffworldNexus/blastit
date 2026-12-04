@@ -119,6 +119,92 @@ view shop GET \"/shop/*\" {
     assert_eq!(report["findings"], json!([]));
 }
 
+/// A suite that holds its control channel idle for longer than dbproxy's control
+/// deadline (six seconds: the suite sleeps before its first push, as a slow
+/// interpreter start does) is still served. The wait for the next control line
+/// is not bounded; the statement is attributed to the route, with no finding.
+#[test]
+fn a_slow_suite_keeps_its_control_channel() {
+    let project = project("slow-suite");
+    let server = PgUpstream::start();
+    let manifest = "\
+postgres $DATABASE_URL
+
+view shop GET \"/shop/*\" {
+    postgres {
+        query 'SELECT \"p\".\"id\" FROM \"p\" WHERE \"p\".\"id\" = $?'
+    }
+}
+";
+    let shim = suite(
+        &project,
+        manifest,
+        json!({
+            "http": [{"method": "GET", "path": "/shop/7"}],
+            "push": [{"op": "push_routed", "route": "shop"}],
+            "sql": ["SELECT \"p\".\"id\" FROM \"p\" WHERE \"p\".\"id\" = $1"],
+            "pause_ms": 6000,
+        }),
+    );
+    let url = pg_url(&server);
+    let tmp = project.path("tmp");
+    let env = env_pg(&shim, &tmp, &url);
+
+    let output = run(&project.dir, &["check", "--json"], &env);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report = document(&output);
+    assert_eq!(report["ok"], true, "{report}");
+    assert_eq!(report["statements"], 1, "{report}");
+    assert_eq!(
+        report["proxies"],
+        json!({"db": {"statements": 1, "denied": 0}}),
+        "{report}"
+    );
+    assert_eq!(report["findings"], json!([]), "{report}");
+}
+
+/// A control line that stalls half-written past dbproxy's deadline (six seconds
+/// between its halves, against a five-second line deadline) is cut off without a
+/// reply. The suite's next write or reply read then sees a closed channel, so
+/// the run fails loudly and promptly: `check` exits `3`, names the closed channel
+/// and prints nothing on stdout, rather than attributing a request it can no
+/// longer see.
+#[test]
+fn a_stalled_control_line_is_cut_off_and_the_run_fails() {
+    let project = project("stalled-line");
+    let server = PgUpstream::start();
+    let manifest = "\
+postgres $DATABASE_URL
+
+view shop GET \"/shop/*\" {
+    postgres {
+        query 'SELECT \"p\".\"id\" FROM \"p\" WHERE \"p\".\"id\" = $?'
+    }
+}
+";
+    let shim = suite(
+        &project,
+        manifest,
+        json!({
+            "http": [{"method": "GET", "path": "/shop/7"}],
+            "push": [{"op": "push_routed", "route": "shop"}],
+            "stall_mid_line_ms": 6000,
+        }),
+    );
+    let url = pg_url(&server);
+    let tmp = project.path("tmp");
+    let env = env_pg(&shim, &tmp, &url);
+
+    let output = run(&project.dir, &["check", "--json"], &env);
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+    assert!(output.stdout.is_empty(), "{}", text(&output.stdout));
+    assert!(
+        stderr(&output).contains("the control channel closed"),
+        "{}",
+        stderr(&output)
+    );
+}
+
 /// A store-less app declares no proxy, so `check` starts no dbproxy and audits
 /// the HTTP observations alone — the 0-proxy case.
 #[test]

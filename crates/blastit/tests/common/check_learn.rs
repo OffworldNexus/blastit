@@ -93,7 +93,10 @@ def _send(channel, payload):
     channel.sendall(json.dumps(payload).encode() + b"\n")
     reply = b""
     while not reply.endswith(b"\n"):
-        reply += channel.recv(4096)
+        chunk = channel.recv(4096)
+        if not chunk:
+            raise OSError(0, "the control channel closed")
+        reply += chunk
     if json.loads(reply).get("ok") is not True:
         raise RuntimeError("the control channel refused a request")
 
