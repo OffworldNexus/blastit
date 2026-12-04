@@ -29,7 +29,6 @@ pub(in crate::stage1) struct Serving {
     pub(in crate::stage1) declared_routes: usize,
     /// Whether each route may keep `AF_INET`/`AF_INET6`, by route index (§7.3).
     /// Only a build that forks a view reads it.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
     pub(in crate::stage1) egress: Vec<bool>,
     /// The identity and filter each route's view child keeps
     /// (`view-crates-architecture` §4.4 D1), decided above where the boot mode
@@ -60,7 +59,6 @@ pub(in crate::stage1) struct Serving {
     /// default). `false` under `--no-reload`: no watcher, no marks, no report
     /// socket, no audit hook (§4.1, `R1`). Only a build with an interpreter
     /// builds one.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
     pub(in crate::stage1) dev_reload: bool,
     /// The scheduler's end of `http.chan`, kept for a dev boot with reload on
     /// (and for a replacement image that adopted it) so the cycle can hand it
@@ -80,14 +78,11 @@ pub(in crate::stage1) struct Serving {
     /// Whether this image is the first half of a run (`true`) or the replacement
     /// half of a reload (`false`, which repeats neither the boot line nor
     /// `ready`).
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
     pub(in crate::stage1) announce: bool,
     /// The instant the cycle that started this image began, for the one-shot
     /// post-boot `Policy::reconcile` (§4.6 step 7).
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
     pub(in crate::stage1) reload_since: Option<std::time::SystemTime>,
     /// The `(route, proxy)` pairs this image's manifest declares, which are the
     /// pairs dbproxy's listeners were bound for (§4.8).
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
     pub(in crate::stage1) boot_pairs: std::collections::BTreeSet<(String, String)>,
 }

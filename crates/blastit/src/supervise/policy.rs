@@ -2,6 +2,7 @@
 //! sends, the one-byte ack it waits for, and the warnings a listener-set change
 //! owes.
 
+#[cfg(feature = "python")]
 use std::collections::BTreeSet;
 #[cfg(feature = "python")]
 use std::os::fd::{AsFd, BorrowedFd};
@@ -122,7 +123,7 @@ impl<'a> Supervisor<'a> {
 /// grants are now empty. The document is still sent afterwards: an entry that
 /// exists is applied and an entry that does not is never widened, so this
 /// warning never stands in for the refresh and nothing fails open.
-#[cfg_attr(not(feature = "python"), allow(dead_code))]
+#[cfg(feature = "python")]
 fn store_set_warning(
     boot_pairs: &BTreeSet<(String, String)>,
     manifest: &blastit_manifest::Manifest,
@@ -172,7 +173,6 @@ fn postgres_proxies(manifest: &blastit_manifest::Manifest) -> Vec<&blastit_manif
 /// included) or when the route — or an attached group — names the proxy, which
 /// is [`crate::stage0::route_declares_proxy`], the same predicate stage 0 bound
 /// its sockets with.
-#[cfg_attr(not(feature = "python"), allow(dead_code))]
 pub(crate) fn policy_pairs(manifest: &blastit_manifest::Manifest) -> Vec<(String, String)> {
     let proxies = postgres_proxies(manifest);
     let mut pairs = Vec::new();

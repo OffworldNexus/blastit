@@ -36,7 +36,7 @@ pub(crate) struct PyForkHooks<'a>(std::marker::PhantomData<&'a ()>);
 /// A boundary that answered non-zero always wrote a JSON object; anything else
 /// (an empty slot, a shim older than this reader) is reported as the bytes
 /// themselves, lossily, so an operator still sees something actionable.
-#[cfg_attr(not(feature = "python"), allow(dead_code))]
+#[cfg(feature = "python")]
 pub(crate) fn refusal_message(bytes: &[u8]) -> String {
     if bytes.is_empty() {
         return "the CPython shim refused without saying why".to_string();

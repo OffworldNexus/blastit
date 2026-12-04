@@ -77,7 +77,7 @@ pub(crate) const TEST_SWAP_POINT_VAR: &str = "BLASTIT_TEST_SWAP_POINT";
 /// The configuration document member [`TEST_SWAP_POINT_VAR`] travels under.
 ///
 /// Stage 1 reads it back (`stage1::read_config`) and pauses at
-/// [`crate::php_view::await_test_swap`]; a release build has neither constant,
+/// [`blastit_view_php::pinning::await_test_swap`]; a release build has neither constant,
 /// so the member is never written and never honoured.
 #[cfg(debug_assertions)]
 pub(crate) const TEST_SWAP_POINT_MEMBER: &str = "test_swap_point";

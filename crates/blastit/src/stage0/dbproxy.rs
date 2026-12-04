@@ -232,7 +232,7 @@ fn wait_ready_until(ready: &OwnedFd, deadline: Deadline) -> Result<bool, String>
 ///
 /// # Errors
 ///
-/// [`wait_ready`]'s sentence, on the deadline the boot started with.
+/// [`wait_ready_with_line`]'s sentence, on the deadline the boot started with.
 pub(super) fn wait_ready_with_line(emitter: &Emitter, ready: &OwnedFd) -> Result<(), String> {
     let budget = Deadline::after(DBPROXY_READY_TIMEOUT);
     if wait_ready_until(ready, Deadline::after(SLOW_READY_LINE))? {

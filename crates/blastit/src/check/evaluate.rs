@@ -71,17 +71,6 @@ use super::obs::{CheckObsV1, HttpObsLine, SCHEMA_VERSION};
 /// The trait every view attaches so a connection-setup statement is granted once
 /// (`MA.8`, §13.3): `trait connection { … }` plus `use connection`.
 const CONNECTION_TRAIT: &str = "connection";
-/// Parses and validates a manifest document.
-///
-/// # Errors
-///
-/// [`ObsError::Manifest`] with the manifest's own one-line diagnostics.
-pub fn parse_manifest(source: &str) -> Result<Manifest, ObsError> {
-    let (manifest, _warnings) =
-        Manifest::parse_blastfile(source, blastit_manifest::UidLayout::DEFAULT_BASE)
-            .map_err(|errors| ObsError::Manifest(errors.to_string()))?;
-    Ok(manifest)
-}
 
 /// Evaluates the observations against the manifest (`R32..R38`).
 ///

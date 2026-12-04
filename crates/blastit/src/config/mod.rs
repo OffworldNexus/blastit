@@ -36,18 +36,14 @@ mod types;
 mod validate;
 mod wire;
 
-// `ManifestReadError` is reachable from every entry point, but its name is
-// never written down: `read_manifest`'s callers use `.sentence()` on the value
-// it returns. The path stays what it was when the module was one file.
-#[allow(unused_imports)]
+// `read_manifest`'s callers use `.sentence()` on the error it returns, so the
+// error's name is never written down outside `manifest_io`.
 pub(crate) use manifest_io::{
-    MANIFEST_ENV, ManifestReadError, display_path, manifest_path, missing_manifest, read_manifest,
+    MANIFEST_ENV, display_path, manifest_path, missing_manifest, read_manifest,
 };
 pub use manifest_io::{mount_point, seccomp_requested, view_dir};
-pub use preset::{
-    PRESETS, Preset, PresetChoice, PresetPolicy, preset_help, preset_list, preset_unknown,
-};
-pub use settings::{Config, MIN_DEBT_TTL, TRUSTED_PROXIES_DEFAULT};
+pub use preset::{Preset, PresetChoice, PresetPolicy, preset_help, preset_unknown};
+pub use settings::{Config, MIN_DEBT_TTL};
 pub use types::{
     ConfigError, Immortalize, LogFormat, Mode, Privilege, PythonHandoff, SpawnMode, Warning,
 };

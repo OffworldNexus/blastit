@@ -44,7 +44,7 @@ pub fn fail(emitter: &Emitter, message: &str) -> ! {
 /// second `blastit: `, and the same one JSON event per line. A boot that mixed
 /// both heads printed `blastit: blastit serve: …` on one lane and
 /// `blastit serve: …` on the other.
-#[cfg_attr(not(feature = "python"), allow(dead_code))]
+#[cfg(feature = "python")]
 pub fn fail_sentence(emitter: &Emitter, message: &str) -> ! {
     if emitter.refuses_in_text() {
         for line in message.lines() {

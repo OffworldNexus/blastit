@@ -82,7 +82,7 @@ pub struct ReloadConfig {
 }
 
 impl ReloadConfig {
-    /// The design's defaults: [`MAX_PATHS`], [`MAX_MARKS`], and the filesystem
+    /// The design's defaults: [`MAX_PATHS`], `MAX_MARKS`, and the filesystem
     /// the boot read.
     #[must_use]
     pub fn new(root: PathBuf, manifest: PathBuf, filesystem: String) -> Self {

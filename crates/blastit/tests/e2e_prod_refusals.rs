@@ -607,8 +607,7 @@ fn production_never_serves_without_isolation_privileges() {
         0,
         "production_never_serves_without_isolation_privileges needs an unprivileged caller: the \
          capability refusal cannot be produced as uid 0. Run it as a normal user, not under \
-         `{}` (that runner executes only the `#[ignore]`d uid-0 legs)",
-        deployment::ROOT_RUNNER
+         `make e2e-root` (that runner executes only the `#[ignore]`d uid-0 legs)"
     );
     let refusal = refusal_of(&known.1, &known.2);
     for expected in [
