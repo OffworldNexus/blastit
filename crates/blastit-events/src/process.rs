@@ -51,14 +51,6 @@ pub enum ExitKind {
 }
 
 impl ExitKind {
-    /// The JSON field this variant fills: `status` or `signal`.
-    pub const fn field_name(self) -> &'static str {
-        match self {
-            Self::Status(_) => "status",
-            Self::Signal(_) => "signal",
-        }
-    }
-
     /// The exit code or the signal number.
     pub const fn code(self) -> i32 {
         match self {

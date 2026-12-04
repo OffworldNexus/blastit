@@ -364,7 +364,7 @@ impl Config {
     ///
     /// An empty `BLASTIT_TRUSTED_PROXIES` trusts nobody — the list is
     /// authoritative, and the default is a documented list,
-    /// [`TRUSTED_PROXIES_DEFAULT`].
+    /// `TRUSTED_PROXIES_DEFAULT`.
     ///
     /// The header name and the list were checked by [`Config::validate`] before
     /// anything built a resolver; a value that is broken anyway — which no code

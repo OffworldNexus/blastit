@@ -12,9 +12,9 @@
 //!
 //! * **Privacy.** §8.1 never logs query strings, header values, request or
 //!   response bodies, or SQL parameter values, and the model has no field for
-//!   any of them, so no caller can log them. [`RequestInfo::from_target`] and
-//!   [`RequestInfo::with_path`] are the only ways to set a `path`, and both
-//!   drop everything from the first `?`; SQL events carry the normalised
+//!   any of them, so no caller can log them. [`RequestInfo::from_target`] is the
+//!   only way to set a `path`, and it drops everything from the first `?`; SQL
+//!   events carry the normalised
 //!   statement with its parameters left as placeholders.
 //! * **No field-by-field construction.** Every payload field is private and is
 //!   set through a constructor or a `with_*` builder, so a caller cannot place
@@ -58,20 +58,20 @@ mod source;
 mod split;
 mod sql;
 
-pub use app::{AppOutput, PartOutOfRange};
+pub use app::AppOutput;
 pub use dev::{DevReload, DevReloadUnavailable, ReloadBoot, ReloadReason};
 pub use json::{decode_json, encode_json, encode_json_into, restamp_json_into};
-pub use level::{Level, UnknownLevel};
+pub use level::Level;
 pub use lifecycle::{Lifecycle, ManifestWarning};
 pub use pretty::{encode_pretty, escape_inline};
 pub use process::{
     ExitKind, ProcessCap, ProcessExited, ProcessRetired, ProcessSpawned, RetireReason,
 };
 pub use refusal::{HttpRejected, PgRefuseReason, PgRefused, RejectReason};
-pub use request::{Outcome, RequestInfo, strip_query};
-pub use runtime::{PhpRuntime, PythonRuntime, Runtime, RuntimeEntrypoint};
+pub use request::{Outcome, RequestInfo};
+pub use runtime::{PhpRuntime, Runtime};
 pub use source::{Component, Stream};
-pub use split::{split_app_output, split_app_output_at};
+pub use split::split_app_output;
 pub use sql::{SqlDenied, SqlKind};
 
 /// Largest encoded event, in bytes.
@@ -270,13 +270,6 @@ impl Event {
     #[must_use]
     pub fn with_level(mut self, level: Level) -> Self {
         self.level = level;
-        self
-    }
-
-    /// Overrides the timestamp.
-    #[must_use]
-    pub fn with_ts(mut self, ts: OffsetDateTime) -> Self {
-        self.ts = ts;
         self
     }
 

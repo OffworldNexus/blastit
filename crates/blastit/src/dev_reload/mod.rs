@@ -42,11 +42,9 @@ mod report;
 mod watch;
 
 pub use config::{
-    CACHE_DIRS, CACHE_NAMES, FLOOR, MAX_MARKS, MAX_PATH_BYTES, MAX_PATHS, MAX_WAIT, PRELOAD_SOURCE,
-    QUIET, ReloadConfig, SKIP_DIRS, is_cached, is_skipped,
+    FLOOR, MAX_PATH_BYTES, MAX_PATHS, MAX_WAIT, PRELOAD_SOURCE, QUIET, ReloadConfig, is_cached,
+    is_skipped,
 };
-pub use reload::{Effect, MarkOutcome, Reload, Unavailable, errno_symbol};
-pub use report::{Absorbed, Class, Drop, Entry, Report, ReportTable, Source, report_socket};
-pub use watch::{
-    Clock, FanotifyWatcher, Fire, Policy, ReloadWatcher, SystemClock, open, trigger_mask,
-};
+pub use reload::{Effect, MarkOutcome, Reload, Unavailable};
+pub use report::{Class, Drop, Entry, Report, ReportTable, Source, report_socket};
+pub use watch::{Clock, Fire, Policy, ReloadWatcher, SystemClock, open};

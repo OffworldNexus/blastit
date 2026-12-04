@@ -272,7 +272,7 @@ pub struct SchedulerConfig {
     /// `BLASTIT_MEM_HIGH_WATERMARK`: retire one idle view above this usage, in
     /// bytes. `None` disables the check.
     pub mem_high_watermark_bytes: Option<u64>,
-    /// How often the watermark is checked ([`MEMORY_CHECK_INTERVAL`]).
+    /// How often the watermark is checked (`MEMORY_CHECK_INTERVAL`).
     pub memory_check_interval: Duration,
     /// The memory the derived cap is measured against, in bytes: `min(MemTotal,
     /// cgroup limit)` (§8 Sizing). `None` leaves the cap unset.

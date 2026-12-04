@@ -162,7 +162,7 @@ fn config_lifecycle(privilege: &Privilege, config: &Config) -> Lifecycle {
 ///
 /// Short on purpose: init is already failing the boot, and the child that never
 /// reported ready is still alive and still holds the write end of its pipes —
-/// see [`emit_child_output`].
+/// see [`crate::stage0::dbproxy::emit_child_output`].
 pub const CHILD_OUTPUT_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Largest configuration document init will write into a pipe.
@@ -323,7 +323,7 @@ pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
         PhpBoot::Refused(message) => fail(&emitter, &message),
         PhpBoot::Proceed(runtime) => {
             // The line naming what was resolved is the probe's
-            // (`php_view::probe_bindings`): it is the process that
+            // (`blastit_view_php::probe_bindings`): it is the process that
             // runs `php_module_startup`, so it is the only one that can say
             // which `php.ini` the workers will read. Stage 0 records the pair
             // here and says nothing about it in the log.

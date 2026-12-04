@@ -87,14 +87,6 @@ impl ExitStatus {
             Self::Signal(signo) => crate::Signal::from_named_raw(signo),
         }
     }
-
-    /// The raw signal number, when the child was killed by a signal.
-    pub fn raw_signal(self) -> Option<i32> {
-        match self {
-            Self::Code(_) => None,
-            Self::Signal(signo) => Some(signo),
-        }
-    }
 }
 
 impl fmt::Display for ExitStatus {

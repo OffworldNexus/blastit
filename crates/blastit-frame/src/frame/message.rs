@@ -95,14 +95,6 @@ impl Frame {
         }
     }
 
-    /// The `ctl.chan` message, when this is one.
-    pub const fn as_ctl(&self) -> Option<&Ctl> {
-        match self {
-            Self::Ctl(msg) => Some(msg),
-            _ => None,
-        }
-    }
-
     /// Whether this frame has no stream and therefore must carry id 0.
     ///
     /// That is every `ctl.chan` message, plus `READY`, which is about the

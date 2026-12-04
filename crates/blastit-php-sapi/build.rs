@@ -14,8 +14,9 @@
 //! A machine without PHP must still build this crate: the shim is a C artefact
 //! built by `make php-sapi`, and the Rust side is only ABI declarations plus the
 //! security types. So the toolchain half **never** fails the build. When it
-//! finds a usable `php-config` it sets the `php_toolchain` cfg (and the
-//! `BLASTIT_PHP_CONFIG` / `BLASTIT_PHP_VERSION` env vars); when it does not, it
+//! finds a usable `php-config` it sets the `php_toolchain` cfg and emits
+//! `BLASTIT_PHP_CONFIG` / `BLASTIT_PHP_VERSION` as rustc env for this crate; when
+//! it does not, it
 //! prints the one warning that says how to get one, and the crate compiles
 //! without the ABI surface. `tests/critical_shim_contract.rs` asserts both
 //! worlds, so the degrade is tested rather than assumed.

@@ -43,9 +43,7 @@ mod provenance;
 
 pub use capable::placement;
 pub use elf::dynamic_search_paths;
-pub use facts::{
-    Facts, caps_from_errno, facts_of, has_file_caps, plain_is_protected, protected, same_file,
-};
+pub use facts::{Facts, facts_of, has_file_caps, plain_is_protected, protected, same_file};
 pub use install::{FILE_NOUN, Host, Placement, Reexec};
 pub use provenance::{Claim, Provenance};
 

@@ -166,7 +166,7 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
         PhpBoot::Refused(message) => dev_fail(&message),
         PhpBoot::Proceed(runtime) => {
             // The line naming what was resolved is the probe's
-            // (`php_view::probe_bindings`): only the process that ran
+            // (`blastit_view_php::probe_bindings`): only the process that ran
             // `php_module_startup` can say which `php.ini` the workers read, and
             // it says so once the boot is known-good. A pre-banner lane would
             // have to keep that sentence on descriptor 2 and still could not

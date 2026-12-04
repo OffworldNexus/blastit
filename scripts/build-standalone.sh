@@ -171,7 +171,7 @@ if [ ! -r "$binary" ]; then
     echo "error: cannot read $binary, so whether it carries the test seams is unknown" >&2
     exit 2
 fi
-for seam in BLASTIT_TEST_SWAP_POINT BLASTIT_TEST_RELOAD_FAULT BLASTIT_TEST_RELOAD_PAUSE; do
+for seam in BLASTIT_TEST_SWAP_POINT BLASTIT_TEST_RELOAD_FAULT; do
     if grep -a -q -F -- "$seam" "$binary"; then
         echo "error: $binary contains $seam, so a shipped boot could be paused by an" >&2
         echo "  environment variable before it binds a listener — a denial-of-service" >&2

@@ -94,8 +94,7 @@ pub(super) struct Verified {
     /// `exec_verified` in `exec.rs`) across the `execve` of a `#!` script, so the directory
     /// `binfmt_script` resolves through cannot have its inode recycled while the
     /// kernel runs the script.
-    #[allow(dead_code)]
-    parent: File,
+    _parent: File,
     /// The canonical binary itself, `O_RDONLY|O_CLOEXEC|O_NOFOLLOW`.
     pub(super) bin: File,
     pub(super) path: PathBuf,
@@ -277,7 +276,7 @@ fn verify(path: &Path) -> Result<Verified, String> {
     let is_self = is_running_image(meta.dev(), meta.ino());
     if is_self {
         return Ok(Verified {
-            parent,
+            _parent: parent,
             bin,
             path: resolved,
             is_self: true,
@@ -308,7 +307,7 @@ fn verify(path: &Path) -> Result<Verified, String> {
     }
     check_tree(&parent, parent_dir, meta.uid())?;
     Ok(Verified {
-        parent,
+        _parent: parent,
         bin,
         path: resolved,
         is_self: false,

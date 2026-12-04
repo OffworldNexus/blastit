@@ -161,22 +161,6 @@ pub struct BlastfileEdits {
     pub grants: Vec<ProposedGrant>,
 }
 
-impl BlastfileEdits {
-    /// The manifest these edits intend, so the writer and its test share one
-    /// oracle (P4) instead of re-implementing lowering in a test (§14.5).
-    ///
-    /// The routes are grouped by the view that produced them, the grants are
-    /// merged per store, the new views are inserted at the catch-all's index,
-    /// and the sandboxes are renumbered by view index — exactly what `lower`
-    /// does to the edited text. Every top-level field the edits do not touch
-    /// (the `app`, the `preload`, the mounts, the `entrypoint`) is carried
-    /// across, so a mismatch means the writer changed something it does not
-    /// own.
-    pub fn apply_to(&self, manifest: &Manifest) -> Manifest {
-        write::expected(self, manifest)
-    }
-}
-
 /// Applies `--learn`'s proposals to a `Blastfile` document (§14.5, `R28`,
 /// `R29`).
 ///
@@ -186,7 +170,8 @@ impl BlastfileEdits {
 /// first method-unrestricted catch-all view, or at the end of the file when
 /// there is none; a statement already granted for that view and store is not
 /// added twice. The result is re-parsed, re-lowered and compared with
-/// [`BlastfileEdits::apply_to`]'s model, so an edit that would change anything
+/// the model the edits intend (`write::expected`), so an edit that would change
+/// anything
 /// else fails with [`EditError::Verification`] and no output — a view's
 /// `static` mount and the `entrypoint` included.
 ///

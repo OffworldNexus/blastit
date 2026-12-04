@@ -35,23 +35,12 @@ pub enum StaticImmutable {
 }
 
 impl StaticImmutable {
-    /// True for bare `immutable`.
-    pub fn is_all(&self) -> bool {
-        matches!(self, Self::All)
-    }
-
     /// The compiled patterns, in written order: empty for `None` and `All`.
     pub fn patterns(&self) -> &[StaticPattern] {
         match self {
             Self::Patterns(patterns) => patterns,
             Self::None | Self::All => &[],
         }
-    }
-
-    /// The pattern texts, in written order — what `blastit fmt` prints, and
-    /// what a `--json` payload would carry.
-    pub fn texts(&self) -> impl Iterator<Item = &str> {
-        self.patterns().iter().map(StaticPattern::text)
     }
 
     /// Whether an **exact-file** answer whose path is `url_path` is cached for
@@ -185,7 +174,8 @@ impl PartialEq for StaticPattern {
 
 impl Eq for StaticPattern {}
 
-/// A `[route.static]` block: what the responder serves for one route (`R1`–`R5`).
+/// What a `static` mount serves: its directory, index, fallback and cache
+/// patterns (`R1`–`R5`).
 ///
 /// The values are kept exactly as written. Their syntax is checked by
 /// [`Manifest::validate`](crate::Manifest::validate), and whether the directory exists by
@@ -202,9 +192,7 @@ pub struct StaticPolicy {
     /// to `root` (§9.3), or `None` when such a request is a `404`.
     ///
     /// It is a different file from [`StaticPolicy::index`]: a deep link may be
-    /// answered by a shell that is not the directory's index. The retired
-    /// reader lowers the per-route flag that answered every miss with the index
-    /// to `fallback = Some(index)`, so the two spellings carry one fact.
+    /// answered by a shell that is not the directory's index.
     pub fallback: Option<String>,
     /// The files that never change: bare `immutable` caches every exact file
     /// the mount serves, a pattern list caches the exact files it matches, and
@@ -231,8 +219,8 @@ pub struct StaticMount {
     pub policy: StaticPolicy,
 }
 
-/// A `[route.php]` block: the front controller a route's embedded PHP workers
-/// run (`ADR-0010` §2).
+/// The `entrypoint php` front controller the embedded PHP workers run
+/// (`ADR-0010` §2).
 ///
 /// PHP runs embedded in blastit's own unprivileged `view` workers: the host's
 /// NTS `libphp.so` is `dlopen`ed inside the worker, so there is no pool, no
@@ -240,8 +228,7 @@ pub struct StaticMount {
 /// the optional `workers` cap).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PhpPolicy {
-    /// The front controller, relative to the manifest's own directory (beneath
-    /// a `static` mount's `root` when both are declared).
+    /// The front controller, relative to the manifest's own directory.
     pub entry: String,
     /// An optional **cap** on the route's derived concurrency, or `None` to let
     /// blastit use the route's per-view budget unchanged.

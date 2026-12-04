@@ -219,7 +219,7 @@ impl Immortalize {
     /// The pass itself lives in the per-minor shim now (design §1.2.1 item 3),
     /// so the composition root only hands it this three-word spelling — never a
     /// type from a crate it does not depend on.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
+    #[cfg(feature = "python")]
     pub(crate) const fn as_token(self) -> &'static str {
         self.as_str()
     }

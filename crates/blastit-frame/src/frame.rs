@@ -69,7 +69,7 @@
 //! Beyond the encoding, two fields are range-checked in both directions:
 //! `RESP_HEAD.status` must be in [`MIN_STATUS`]`..=`[`MAX_STATUS`]
 //! (`100..=999`), and [`crate::ExitStatus::Signal`] must be a plausible signal
-//! number (see [`crate::MIN_SIGNAL`], [`crate::MAX_SIGNAL`]).
+//! number (see [`crate::ctl::MIN_SIGNAL`], [`crate::ctl::MAX_SIGNAL`]).
 //!
 //! # Log safety
 //!

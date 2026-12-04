@@ -267,27 +267,6 @@ pub struct ChildPlan {
     pub mask: Option<SignalMask>,
 }
 
-impl ChildPlan {
-    /// A plan with nothing privileged in it, for a test that exercises the
-    /// sequence itself.
-    ///
-    /// `Shared` + `Off`, so a unit test needs no privilege and installs no
-    /// filter it cannot remove. It lives here — the crate that owns [`enter`],
-    /// not a view crate — so it is outside the censuses that count
-    /// [`Privileges::Shared`] and [`Filter::Off`] in the composition root.
-    #[doc(hidden)]
-    pub fn for_test(io: ChildIo) -> Self {
-        Self {
-            name: "test child".to_string(),
-            io,
-            privileges: Privileges::Shared,
-            filter: Filter::Off,
-            pgroup: false,
-            mask: None,
-        }
-    }
-}
-
 /// The view child sequence: steps 1–7, in order, and nothing after them.
 ///
 /// This is what a forked view runs before it loads anything: see the module

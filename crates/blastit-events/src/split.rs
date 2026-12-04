@@ -11,7 +11,7 @@ const SHARED_FIELD_BYTES: usize = 256;
 
 /// Turn one line of app output into `app.output` events at the current time.
 ///
-/// See [`split_app_output_at`].
+/// See `split_app_output_at`.
 pub fn split_app_output(
     component: Component,
     route: Option<String>,

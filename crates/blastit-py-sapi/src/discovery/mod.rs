@@ -406,9 +406,8 @@ fn libpython(home: &Path, minor: u32, command: &str) -> Result<PathBuf, Discover
 /// Every directory §2.3's `libpython` search looks in, in order: the
 /// interpreter's own prefix first, then the absolute distro locations.
 ///
-/// This is the one owner of the order — the private search walks it — and a
-/// suite that has to answer "does this host ship one?" asks
-/// [`system_has_libpython`] rather than copying the list and drifting from it.
+/// This is the one owner of the order — the private search walks it — so no
+/// caller copies the list and drifts from it.
 #[must_use]
 pub fn libpython_directories(home: &Path) -> Vec<PathBuf> {
     let triplet = lib_triplet();
@@ -440,18 +439,6 @@ pub fn libpython_file_names(minor: u32) -> [String; 2] {
         format!("libpython3.{minor}.so.1.0"),
         format!("libpython3.{minor}.so"),
     ]
-}
-
-/// Whether this host ships `minor`'s shared `libpython` where a boot looks.
-///
-/// The project's own prefix is not consulted: this is the distro-level answer a
-/// suite needs to pick a minor no host-wide library can rescue.
-#[must_use]
-pub fn system_has_libpython(minor: u32) -> bool {
-    let names = libpython_file_names(minor);
-    system_libpython_directories()
-        .iter()
-        .any(|directory| names.iter().any(|name| directory.join(name).is_file()))
 }
 
 /// §2.3's shim search: a deployment looks beside the executable only.

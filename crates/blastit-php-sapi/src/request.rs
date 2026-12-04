@@ -449,11 +449,6 @@ impl IniPolicy {
     pub fn as_str(&self) -> &str {
         &self.rendered
     }
-
-    /// How many directives the policy pins.
-    pub fn entry_count(&self) -> usize {
-        self.entries
-    }
 }
 
 /// One path value: absolute, free of the bytes that would inject a directive,

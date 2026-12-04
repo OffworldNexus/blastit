@@ -163,10 +163,4 @@ impl SharedObject {
     pub fn as_raw_fd(&self) -> RawFd {
         self.fd.as_raw_fd()
     }
-
-    /// The descriptor itself, for the stage-1 hand-off.
-    #[must_use]
-    pub fn into_fd(self) -> OwnedFd {
-        self.fd
-    }
 }

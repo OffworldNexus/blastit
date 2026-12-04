@@ -530,7 +530,7 @@ pub fn write_config<W: Write>(cfg: &DbproxyConfig, mut out: W) -> Result<(), Dbp
 ///
 /// The bytes read are held in a [`Zeroizing`] buffer that is wiped once the
 /// document has been parsed. A length of zero, or one above
-/// [`MAX_CONFIG_BYTES`], is refused before any allocation happens.
+/// `MAX_CONFIG_BYTES`, is refused before any allocation happens.
 ///
 /// ```
 /// use blastit_dbproxy::{read_config, write_config, DbproxyConfig, ProxySpec};

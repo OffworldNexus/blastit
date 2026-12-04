@@ -24,7 +24,7 @@ use blastit_view::spawn::SpawnContext;
 ///
 /// `ARCHITECTURE.md` §7.2 allows one unit of margin because gVisor leaves the
 /// main thread out of the count; sixteen keeps the same headroom
-/// `crates/blastit/src/php_view.rs` installs in `RLIMIT_NPROC`. Unifying the two
+/// `crates/blastit-view-php/` installs in `RLIMIT_NPROC`. Unifying the two
 /// constants is a follow-up: that module is `php`-gated and private.
 const VIEW_PROCESS_MARGIN: u32 = 16;
 
@@ -145,7 +145,7 @@ impl<'a> Supervisor<'a> {
     /// Forks the view for `index`, hands its channel over, and records it.
     ///
     /// Which runtime to fork is **boot data**, not a question asked here: a
-    /// slot with a [`crate::php_view::PhpBinding`] forks the embedded-PHP worker
+    /// slot with a [`blastit_view_php::pinning::PhpBinding`] forks the embedded-PHP worker
     /// (`ADR-0010` §1) and every other slot the WSGI zygote. The binding was
     /// verified at boot (`st_dev`/`st_ino` against stage 0's record), so a
     /// `SPAWN` can only ever start the runtime this boot already admitted.

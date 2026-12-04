@@ -74,15 +74,15 @@ pub use crate::clientip::{
     ClientIp, ClientIpConfig, ClientIpError, ClientIpSource, TrustedProxies, is_header_name,
     normalize_ip, parse_addr, parse_port, peer_address, values_of,
 };
-pub use crate::ctl::{Ctl, ExitStatus, MAX_SIGNAL, MIN_SIGNAL};
+pub use crate::ctl::{Ctl, ExitStatus};
 pub use crate::decoder::Decoder;
 pub use crate::error::FrameError;
 pub use crate::frame::{
     DoneOutcome, Frame, INITIAL_WINDOW, MAX_STATUS, MIN_STATUS, ReqHead, RequestCost, RespHead,
     Scheme, TypeCode,
 };
-pub use crate::limits::{BodyChunks, Limits, MAX_FRAME_CEILING, MAX_FRAME_DEFAULT, MIN_FRAME};
-pub use crate::raw::{RawFrame, ReqHeadView, ReqHeaders};
+pub use crate::limits::{Limits, MAX_FRAME_DEFAULT};
+pub use crate::raw::{RawFrame, ReqHeadView};
 pub use crate::wire::{HEADER_LEN, MIN_LENGTH};
 
 /// Encode `frame` with `id`, using the default [`Limits`].

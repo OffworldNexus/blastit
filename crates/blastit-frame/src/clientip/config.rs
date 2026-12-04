@@ -32,11 +32,6 @@ impl ClientIp {
         self.source
     }
 
-    /// Whether a trusted client-IP header named it.
-    pub fn is_forwarded(self) -> bool {
-        self.source == ClientIpSource::Header
-    }
-
     /// What the app sees in `REMOTE_ADDR`: the address, and nothing else.
     ///
     /// A bare IP — normalised, so an IPv4-mapped IPv6 address is the IPv4 one,

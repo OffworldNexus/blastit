@@ -78,8 +78,8 @@ pub use crate::config::{
     FAIR_GC_INTERVAL, FQ_DEBT_TTL_DEFAULT, FQ_INNER_COOKIES_DEFAULT, FQ_INNER_HEADERS_DEFAULT,
     FQ_INNER_MAX_DEFAULT, FQ_INNER_MAX_PER_OUTER_DEFAULT, FQ_MAX_DEBT_DEFAULT,
     FQ_OUTER_MAX_DEFAULT, FQ_OUTER_PREFIX_V4_DEFAULT, FQ_OUTER_PREFIX_V6_DEFAULT,
-    FQ_QUANTUM_DEFAULT, FQ_QUANTUM_FLOOR, FairConfig, MEMORY_CHECK_INTERVAL, MIN_MEM_RESERVE,
-    MemoryProbe, SPAWN_BACKOFF, SchedulerConfig, derived_view_cap, mem_reserve,
+    FQ_QUANTUM_DEFAULT, FQ_QUANTUM_FLOOR, FairConfig, MemoryProbe, SchedulerConfig,
+    derived_view_cap,
 };
 pub use crate::ctl::{CtlChannel, UnixCtl};
 pub use crate::error::SchedulerError;

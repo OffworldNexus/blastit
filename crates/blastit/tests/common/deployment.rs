@@ -14,14 +14,13 @@
 //! ([`require_root`]). The fixture root is picked by the same probe a
 //! deployment's provenance check uses (`blastit::host::facts_of`); a host with no
 //! protected directory fails the leg, naming the fact.
-#![allow(dead_code)]
 
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -250,11 +249,6 @@ impl Deployment {
         deployment
     }
 
-    /// The port the boot bound.
-    pub fn port(&self) -> u16 {
-        self.port
-    }
-
     /// Waits for the `ready` event — the ordered signal, not a port probe. Both
     /// log formats are read, because a leg that is *about* the format asks for
     /// `pretty` and the two spellings share nothing.
@@ -372,26 +366,6 @@ impl Deployment {
         self.children()
             .into_iter()
             .find(|pid| process_uid(*pid) == Some(uid))
-    }
-
-    /// Sends `signal` to init.
-    pub fn signal(&self, signal: i32) {
-        // SAFETY: the pid came from `spawn`, so it is a live child of this
-        // process, and `kill` takes two integers.
-        let killed = unsafe { libc::kill(self.child.id() as i32, signal) };
-        assert_eq!(killed, 0, "signalling pid {}", self.child.id());
-    }
-
-    /// Waits for init to exit, returning its status.
-    pub fn wait_exit(&mut self) -> Option<ExitStatus> {
-        let deadline = Instant::now() + PATIENCE;
-        while Instant::now() < deadline {
-            if let Some(status) = self.child.try_wait().expect("the boot's state") {
-                return Some(status);
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        None
     }
 }
 

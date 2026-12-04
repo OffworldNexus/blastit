@@ -56,6 +56,4 @@ pub use discovery::{
     DevEnv, DiscoveredPython, DiscoveryEnv, DiscoveryError, ProductionEnv, activates, discover,
     shim_file,
 };
-pub use loader::{
-    LoadError, LoadedPy, Opened, PinnedRef, REQUIRED_SYMBOLS, gate_libpython, gate_pinned,
-};
+pub use loader::{LoadError, LoadedPy, PinnedRef, gate_libpython};

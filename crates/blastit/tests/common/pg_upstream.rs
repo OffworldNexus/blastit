@@ -335,7 +335,6 @@ fn trim_nul(body: &[u8]) -> &[u8] {
 }
 
 /// One protocol frame: the upstream and the raw client both speak it.
-#[allow(dead_code)] // the `blastit` suite only reads the traffic it recorded
 pub fn frame(tag: u8, body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len() + 5);
     out.push(tag);
