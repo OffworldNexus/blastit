@@ -20,8 +20,8 @@ mod held_shim;
 mod project;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::time::Duration;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use held_shim::hold_shim_open;
 use project::Project;
@@ -43,16 +43,72 @@ fn marker_script(marker: &Path) -> String {
     )
 }
 
-/// `blastit fmt` in `dir`, with the same minimal environment a shell gives.
-fn run_fmt(dir: &Path) -> Output {
+/// How long the test waits for the binary to be seen in its retry step. A
+/// timeout, never a delay: a fixed tree reaches the step within milliseconds;
+/// an unfixed tree exits at once on its first refusal and fails the wait.
+const RETRY_DEADLINE: Duration = Duration::from_secs(10);
+
+/// Spawns `blastit fmt` in `dir`, with the same minimal environment a shell
+/// gives, for the caller to wait on.
+fn spawn_fmt(dir: &Path) -> Child {
     Command::new(BINARY)
         .arg("fmt")
         .current_dir(dir)
         .env_clear()
         .env("PATH", "/usr/bin:/bin:/usr/local/bin")
         .stdin(Stdio::null())
-        .output()
-        .expect("run the blastit binary")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the blastit binary")
+}
+
+/// `blastit fmt` in `dir`, run to completion.
+fn run_fmt(dir: &Path) -> std::process::Output {
+    spawn_fmt(dir)
+        .wait_with_output()
+        .expect("wait for the blastit binary")
+}
+
+/// Whether process `pid` is blocked in a sleep syscall right now, read from the
+/// kernel's `/proc/<pid>/syscall` (its first field is the syscall number, or
+/// `running` / `-1` outside a syscall). The kernel gates that file behind the
+/// ptrace access a parent has to its own child (`kernel.yama.ptrace_scope` 0 or
+/// 1); a host that refuses it fails the test with that reason, not a false
+/// "never retried".
+fn is_sleeping(pid: u32) -> bool {
+    let line = match std::fs::read_to_string(format!("/proc/{pid}/syscall")) {
+        Ok(line) => line,
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => panic!(
+            "this host denies reading /proc/{pid}/syscall of the test's own child ({err}); \
+             the test needs kernel.yama.ptrace_scope <= 1 and no ptrace-blocking sandbox"
+        ),
+        // The child exited between the poll and the read.
+        Err(_) => return false,
+    };
+    let number = line
+        .split_whitespace()
+        .next()
+        .and_then(|number| number.parse::<i64>().ok());
+    number == Some(libc::SYS_nanosleep) || number == Some(libc::SYS_clock_nanosleep)
+}
+
+/// Waits until `child` sleeps, which the handoff does only between two refused
+/// `exec`s: it was refused at least once and is retrying. Returns `false` if it
+/// never slept within [`RETRY_DEADLINE`], or exited first (an unfixed handoff
+/// gives up on the first refusal and falls back).
+fn wait_for_retry(child: &mut Child) -> bool {
+    let deadline = Instant::now() + RETRY_DEADLINE;
+    while Instant::now() < deadline {
+        if child.try_wait().expect("poll the binary").is_some() {
+            return false;
+        }
+        if is_sleeping(child.id()) {
+            return true;
+        }
+        std::thread::yield_now();
+    }
+    false
 }
 
 /// A project whose `.venv/bin/blastit` is the shim, returned with its marker path.
@@ -70,16 +126,19 @@ fn project_with_shim(tag: &str) -> (Project, PathBuf, PathBuf) {
 /// own `blastit` rather than the global one.
 fn busy_for_a_moment_is_still_run() {
     let (project, shim, marker) = project_with_shim("etxtbsy-brief");
-    // Released 150 ms after the fork: inside the handoff's 250 ms retry budget,
-    // and long enough that the first `exec` attempt lands while the shim is busy.
-    let holder = hold_shim_open(
-        &shim,
-        &marker_script(&marker),
-        Some(Duration::from_millis(150)),
-    );
-    let output = run_fmt(&project.dir);
+    // Held until the binary is seen retrying, so its first `exec` is refused
+    // however slow the host is; released only then, so a handoff that retries
+    // finds the shim free. Nothing here is a delay.
+    let holder = hold_shim_open(&shim, &marker_script(&marker), None);
+    let mut child = spawn_fmt(&project.dir);
+    let retrying = wait_for_retry(&mut child);
     drop(holder);
+    let output = child.wait_with_output().expect("wait for the binary");
     let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        retrying,
+        "the handoff never retried the busy shim (no retry sleep seen); stderr: {stderr}"
+    );
     assert!(
         !stderr.contains(WARNING),
         "the busy shim was skipped instead of retried; stderr: {stderr}"
