@@ -30,7 +30,7 @@ use crate::wire::{Reader, Sink};
 ///
 /// Wire value: `u8` tag `0` for a normal exit with a code, `1` for a signal,
 /// each followed by the `i32` value. Signals are validated against
-/// [`MIN_SIGNAL`]`..=`[`MAX_SIGNAL`] so that a forged `EXITED` cannot invent a
+/// `MIN_SIGNAL`..=`MAX_SIGNAL` so that a forged `EXITED` cannot invent a
 /// signal number the kernel does not have; exit codes are left unconstrained,
 /// because there is no upper bound on what a process can return.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
