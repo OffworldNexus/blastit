@@ -191,15 +191,18 @@ pub struct DevRoot {
 }
 
 impl DevRoot {
-    /// Creates this run's root.
+    /// Creates this run's root, its name drawn from `random_source`.
+    ///
+    /// The caller passes [`RANDOM_SOURCE`] unless `--random-source` names another
+    /// node; the nonce is read from it before anything is created.
     ///
     /// # Errors
     ///
     /// [`std::io::Error`] when the base cannot be used, the nonce cannot be
     /// read, or the leaf is not a `0700` directory owned by the caller.
-    pub fn create() -> io::Result<Self> {
+    pub fn create(random_source: &Path) -> io::Result<Self> {
         let uid = euid();
-        let nonce = nonce()?;
+        let nonce = nonce(random_source)?;
         let name = format!("blastit-dev-{uid}-{}-{nonce}", std::process::id());
         let base = runtime_base(uid);
         let path = base.join(&name);
@@ -393,14 +396,14 @@ fn verify_private_dir(path: &Path, uid: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// The random source the runtime root's name is drawn from.
-const RANDOM_SOURCE: &str = "/dev/urandom";
+/// The random source the runtime root's name is drawn from in production.
+pub const RANDOM_SOURCE: &str = "/dev/urandom";
 
 /// Bytes of randomness in a runtime root's name.
 const NONCE_BYTES: usize = 8;
 
-/// A random nonce for the root's name: [`NONCE_BYTES`] from [`RANDOM_SOURCE`],
-/// as lowercase hex.
+/// A random nonce for the root's name: [`NONCE_BYTES`] from `source`, as
+/// lowercase hex.
 ///
 /// There is no fallback. A clock and a pid are predictable to another local
 /// process, which could then pre-create the name; a host whose random source
@@ -409,29 +412,37 @@ const NONCE_BYTES: usize = 8;
 ///
 /// # Errors
 ///
-/// [`std::io::Error`] naming [`RANDOM_SOURCE`] when it cannot be opened or does
-/// not yield [`NONCE_BYTES`] bytes.
-fn nonce() -> io::Result<String> {
+/// [`std::io::Error`] naming `source` when it cannot be opened or does not yield
+/// [`NONCE_BYTES`] bytes.
+fn nonce(source: &Path) -> io::Result<String> {
     use std::io::Read;
     let mut bytes = [0u8; NONCE_BYTES];
-    let mut source =
-        std::fs::File::open(RANDOM_SOURCE).map_err(|err| random_source_error(err.kind(), &err))?;
-    source
-        .read_exact(&mut bytes)
+    let mut file =
+        std::fs::File::open(source).map_err(|err| random_source_error(source, err.kind(), &err))?;
+    file.read_exact(&mut bytes)
         .map_err(|err| match err.kind() {
-            io::ErrorKind::UnexpectedEof => {
-                random_source_error(err.kind(), "the entropy source returned too few bytes")
-            }
-            _ => random_source_error(err.kind(), &err),
+            io::ErrorKind::UnexpectedEof => random_source_error(
+                source,
+                err.kind(),
+                "the entropy source returned too few bytes",
+            ),
+            _ => random_source_error(source, err.kind(), &err),
         })?;
     Ok(hex(&bytes))
 }
 
 /// The refusal for a random source that cannot supply the nonce, naming it.
-fn random_source_error(kind: io::ErrorKind, reason: impl std::fmt::Display) -> io::Error {
+fn random_source_error(
+    source: &Path,
+    kind: io::ErrorKind,
+    reason: impl std::fmt::Display,
+) -> io::Error {
     io::Error::new(
         kind,
-        format!("cannot read the random source {RANDOM_SOURCE}: {reason}"),
+        format!(
+            "cannot read the random source {}: {reason}",
+            source.display()
+        ),
     )
 }
 

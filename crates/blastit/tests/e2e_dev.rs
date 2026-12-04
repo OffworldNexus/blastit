@@ -282,46 +282,16 @@ fn run_to_end(mut child: Child) -> Outcome {
 }
 
 // ---------------------------------------------------------------------------
-// §4: the runtime root's name needs a random source (`R20`). The unreadable
-// source is made by the kernel, not by a hook in the binary: a private mount
-// namespace binds a node over `/dev/urandom` before `blastit dev` execs.
+// §4: the runtime root's name needs a random source (`R20`). Production reads
+// `/dev/urandom`; the refusal legs hand `blastit dev` a real empty file or a
+// real unopenable node through the hidden `--random-source` flag, so they need
+// no namespace and no mount.
 // ---------------------------------------------------------------------------
 
 /// The fixtures are a static SPA, so the boots need no interpreter.
 #[cfg(feature = "static")]
 mod runtime_root {
     use super::*;
-
-    /// The random source every root name is read from.
-    const URANDOM: &str = "/dev/urandom";
-
-    /// The exit `BIND_RANDOM_SOURCE_THEN_EXEC` uses when the host refuses the mount.
-    const MOUNT_REFUSED: i32 = 97;
-
-    /// Binds `$1` over `/dev/urandom`, then `exec`s the rest of the arguments.
-    const BIND_RANDOM_SOURCE_THEN_EXEC: &str =
-        r#"mount --bind "$1" /dev/urandom || exit 97; shift; exec "$@""#;
-
-    /// Panics unless this host gives an unprivileged process a mount namespace.
-    ///
-    /// A host without one fails the refusal leg loudly rather than passing it
-    /// vacuously: the leg cannot prove anything without the namespace.
-    fn require_mount_namespace() {
-        let detail = match Command::new("unshare")
-            .args(["--user", "--map-root-user", "--mount", "--", "true"])
-            .output()
-        {
-            Ok(output) if output.status.success() => return,
-            Ok(output) => String::from_utf8_lossy(&output.stderr)
-                .trim()
-                .replace('\n', " "),
-            Err(err) => err.to_string(),
-        };
-        panic!(
-            "`unshare --user --map-root-user --mount` is unavailable on this host, \
-             so the unreadable-random-source leg cannot run: {detail}"
-        );
-    }
 
     /// A `0700` directory at `path`, created if it is missing.
     fn private_dir(path: &Path) -> PathBuf {
@@ -344,8 +314,8 @@ mod runtime_root {
             .collect()
     }
 
-    /// `blastit dev` with `source` bound over `/dev/urandom` in a private mount
-    /// namespace, and `$XDG_RUNTIME_DIR` / `$TMPDIR` pointed at `runtime` and `tmp`.
+    /// `blastit dev` reading its root's nonce from `source` (`--random-source`),
+    /// with `$XDG_RUNTIME_DIR` / `$TMPDIR` pointed at `runtime` and `tmp`.
     fn dev_with_random_source(
         project: &Project,
         source: &Path,
@@ -353,26 +323,28 @@ mod runtime_root {
         tmp: &Path,
     ) -> Outcome {
         let _serial = boot_lock();
-        let child = scrubbed_command("unshare", &project.dir)
-            .args(["--user", "--map-root-user", "--mount", "--", "sh", "-c"])
-            .arg(BIND_RANDOM_SOURCE_THEN_EXEC)
-            .arg("blastit-urandom")
-            .arg(source)
-            .arg(BINARY)
-            .arg("dev")
-            .args(NO_RELOAD)
-            .arg("--port")
-            .arg(free_port().to_string())
-            .env("XDG_RUNTIME_DIR", runtime)
-            .env("TMPDIR", tmp)
-            .spawn()
-            .expect("spawn `unshare`");
+        let child = dev_command(
+            &project.dir,
+            free_port(),
+            &[
+                (
+                    "XDG_RUNTIME_DIR",
+                    runtime.to_str().expect("a UTF-8 runtime path"),
+                ),
+                ("TMPDIR", tmp.to_str().expect("a UTF-8 temporary path")),
+            ],
+            NO_RELOAD,
+        )
+        .arg("--random-source")
+        .arg(source)
+        .spawn()
+        .expect("spawn `blastit dev`");
         run_to_end(child)
     }
 
     /// The refusal leg for one unreadable random source. `make_source` builds the
-    /// node that replaces `/dev/urandom`. The boot must exit `1` and print one
-    /// refusal line naming `/dev/urandom`, which must contain every `must_contain`
+    /// real node the boot is pointed at. The boot must exit `1` and print one
+    /// refusal line naming that source, which must contain every `must_contain`
     /// fragment and none of the `must_not_contain` ones. It must also have created
     /// no root in either base, because the nonce is read before anything is made.
     fn dev_refuses_when_the_random_source_is_unreadable(
@@ -381,7 +353,6 @@ mod runtime_root {
         must_contain: &[&str],
         must_not_contain: &[&str],
     ) {
-        require_mount_namespace();
         let project = Project::new(tag);
         project.write("Blastfile", SPA_MANIFEST);
         write_spa(&project.dir);
@@ -392,22 +363,16 @@ mod runtime_root {
 
         let outcome = dev_with_random_source(&project, &source, &runtime, &tmp);
         let code = outcome.status.and_then(|status| status.code());
-        assert_ne!(
-            code,
-            Some(MOUNT_REFUSED),
-            "the host refused the bind mount over {URANDOM}, so the refusal leg did not run:\n{}",
-            outcome.stderr
-        );
         outcome.refused_with("a boot with an unreadable random source did not refuse");
         assert_eq!(code, Some(1), "`dev_fail` exits 1:\n{}", outcome.stderr);
 
-        let prefix =
-            format!("blastit dev: runtime root: cannot read the random source {URANDOM}: ");
+        let named = source.display().to_string();
+        let prefix = format!("blastit dev: runtime root: cannot read the random source {named}: ");
         let refusal = outcome
             .stderr
             .lines()
             .find(|line| line.starts_with(&prefix))
-            .unwrap_or_else(|| panic!("the refusal does not name {URANDOM}:\n{}", outcome.stderr));
+            .unwrap_or_else(|| panic!("the refusal does not name {named}:\n{}", outcome.stderr));
         for fragment in must_contain {
             assert!(
                 refusal.contains(fragment),
@@ -429,8 +394,8 @@ mod runtime_root {
         }
     }
 
-    /// `/dev/urandom` that cannot be opened (a socket node answers `ENXIO`) refuses
-    /// the boot, and no runtime root exists.
+    /// A random source that cannot be opened (a socket node answers `ENXIO`)
+    /// refuses the boot, and no runtime root exists.
     #[test]
     fn dev_refuses_when_urandom_cannot_be_opened() {
         dev_refuses_when_the_random_source_is_unreadable(
@@ -438,13 +403,13 @@ mod runtime_root {
             |path| {
                 drop(std::os::unix::net::UnixListener::bind(path).expect("a socket node"));
             },
-            &[URANDOM],
+            &[],
             &["failed to fill"],
         );
     }
 
-    /// `/dev/urandom` that yields no bytes (a short read) refuses the boot with the
-    /// entropy-source reason, and no std internals leak into the sentence.
+    /// A random source that yields no bytes (a short read) refuses the boot with
+    /// the entropy-source reason, and no std internals leak into the sentence.
     #[test]
     fn dev_refuses_when_urandom_yields_no_bytes() {
         dev_refuses_when_the_random_source_is_unreadable(
@@ -452,7 +417,7 @@ mod runtime_root {
             |path| {
                 std::fs::write(path, b"").expect("an empty random source");
             },
-            &[URANDOM, "too few bytes"],
+            &["too few bytes"],
             &["failed to fill", "os error"],
         );
     }
