@@ -1,6 +1,6 @@
 # Vite & Node
 
-Vite & Node runs beside the Python (WSGI) and PHP interfaces: the browser build is a static mount, and the Node handler is one entrypoint behind one `Blastfile`.
+Vite & Node runs beside the Python (WSGI) and PHP interfaces: your Vite app is one Node view, and `blastit dev` serves its source with hot reload on one URL.
 
 ```console
 $ npm install             # your Vite project, no root
@@ -10,20 +10,13 @@ $ blastit dev --learn     # send every route, Ctrl-C, then read git diff
 
 !!! warning "One uid, not a sandbox"
 
-    Every view shares your uid here, so any process you start can read `.env`. Use a
-    throwaway database, never production data; `--host` needs `BLASTIT_DEV_EXPOSE=1`.
+    Every view shares your uid here, so any process can read `.env`; use a throwaway database, and `--host` needs `BLASTIT_DEV_EXPOSE=1`.
 
-`npm run dev` stays the Vite loop: hot reload, your browser, your port. This one proxy line sends `/api` to the views on `blastit dev`:
-
-```ts title="vite.config.ts"
-export default {
-  server: { proxy: { "/api": "http://127.0.0.1:8080" } },
-};
-```
+No process for you to start or manage: Vite and its esbuild child run inside the view under your uid, and the browser talks only to Blastit's one port, with HMR on that port's websocket. Edits go through the fanotify watcher every view uses: a module change becomes an HMR update or a page reload, while `vite.config.*`, `package.json`, the lockfile and the `Blastfile` restart the view. Without fanotify there is neither HMR nor reload, and `blastit` warns at boot, as for every view.
 
 ## The Blastfile
 
-The `static` mount answers every file under `dist/client`. The handler answers every other path, and each view holds its own grant. Export `DATABASE_URL` before `blastit dev`: blastit reads the process environment only.
+`entrypoint` names the built handler and is declared once. The `static` mount answers every file under `dist/client`, and each view holds its own grant. `api` sits above the catch-all because the first match wins; a statement a view is not granted fails with `42501`. Export `DATABASE_URL` before `blastit dev`: blastit reads the process environment only.
 
 ```text title="Blastfile"
 app "shop"
@@ -51,29 +44,28 @@ view page GET "/*" {
 }
 ```
 
-`entrypoint` is declared once, at the top level, and every view reaches that handler. The static mount has no `fallback`, so a deep URL renders on the server. `api` sits above the catch-all, because the first match wins.
-
 ```mermaid
 flowchart LR
-    sched["scheduler"] --> mount["static mount<br/>dist/client"]
-    sched --> api["view api"]
-    sched --> page["view page<br/>node handler"]
-    api --> dbproxy["dbproxy"] --> db[("PostgreSQL")]
-    page --> dbproxy
+    client(["client"]) --> http["http"] --> sched["scheduler"] --> view["node view<br/>your handler"] --> dbproxy["dbproxy"] --> db[("PostgreSQL")]
 ```
 
-A statement a view is not granted fails with `42501`, and the other views are untouched. Egress is closed by default: a view opens no TCP connection until it declares `egress any`, which warns at boot.
+## The handler
+
+The entry is a `.mjs`, `.js` or `.cjs` file exporting `handler`, which wins over `default`: a `(req, res)` function, as SvelteKit's `adapter-node` builds, or an object with `fetch`, as Hono exports. React Router and Nitro have no such export, so you own a three-line `server/handler.mjs` that your build turns into `dist/server/handler.mjs`:
+
+```js title="server/handler.mjs"
+import { createRequestListener } from "@react-router/node";
+import * as build from "../build/server/index.js";
+export const handler = createRequestListener({ build });
+```
+
+Every Node view takes websockets, so nothing is declared: a named `upgrade(req, socket, head)` export in the entry receives each upgrade, `ws` and `@hono/node-ws` run unchanged, and without `upgrade` each upgrade is answered `403`. `permessage-deflate` is never negotiated.
 
 ## Deploy
 
-Your framework's build writes `dist/client` and `dist/server`. The framework's own Node adapter is the handler, with no Blastit plugin.
+`blastit` serves the prebuilt handler and never builds. Before it binds anything, it refuses when `dist/server/handler.mjs` is missing or older than `package.json`, the lockfile, `vite.config.*` or `src/` (exit `1`; `check` exits `2`), naming the build to run. A missing `scripts.build`, no lockfile or several lockfiles is refused too, naming the piece to fix; a dist-only deploy is checked for existence only.
 
-```console
-$ npm run build
-$ blastit serve --backend node
-```
-
-`serve` runs the same file under real uids, one process per view.
+The build follows the lockfile, with no fallback and no override: `pnpm-lock.yaml` runs `pnpm run build`, `yarn.lock` runs `yarn build`, `bun.lock` or `bun.lockb` runs `bun run build`, and `package-lock.json` runs `npm run build`, each one `scripts.build`. Production finds Node 22, 24 or 26 in Blastit's fixed directories or via `BLASTIT_NODE`; `blastit dev` also searches `PATH`.
 
 ## Check in CI
 
@@ -81,7 +73,17 @@ $ blastit serve --backend node
 $ blastit check
 ```
 
-Your test suite sends the requests; `blastit check` audits every statement they make and exits `1` on a finding ([CI/CD](../../ci.md)).
+Run `npm run build` first: `check` never builds or loads Vite. It runs the runner that `scripts.test` names (`node --test`, `vitest` or `jest`) with that runner's flags, pointed at `BLASTIT_URL`. An absent or unsupported runner, such as `npm run lint && mocha`, is refused with exit `2`, naming the file to fix. Your tests still send the requests, and `check` audits every statement they make, exiting `1` on a finding.
+
+## What runs
+
+| You use | Status |
+|---|---|
+| Vite dev server with HMR | yes, inside the view, on Blastit's one URL |
+| SSR via `adapter-node`, Hono, React Router, Nitro; streaming and SSE | yes, through `handler`, `default` or the three-line module |
+| Websockets (`ws`, `@hono/node-ws`) | yes on every Node view, nothing to declare, through `upgrade`; WSGI and PHP views answer `501` |
+| An app that calls `listen()` | no: the view has no network listener |
+| `blastit check` | runs `node --test`, `vitest` or `jest` itself, pointed at `BLASTIT_URL` |
 
 ## Where next
 
