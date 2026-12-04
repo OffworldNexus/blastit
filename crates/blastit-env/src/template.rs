@@ -226,14 +226,6 @@ impl Template {
         &self.source
     }
 
-    /// Every field the template names, in template order.
-    pub fn field_names(&self) -> impl Iterator<Item = &str> {
-        self.segments.iter().filter_map(|segment| match segment {
-            Segment::Field { name, .. } => Some(name.as_str()),
-            Segment::Literal(_) => None,
-        })
-    }
-
     /// True when the template is only literal text and can never fail.
     pub fn is_literal(&self) -> bool {
         !self

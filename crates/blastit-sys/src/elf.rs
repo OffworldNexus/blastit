@@ -274,7 +274,6 @@ pub struct Elf<F> {
     shoff: u64,
     shentsize: usize,
     shnum: usize,
-    shstrndx: usize,
     file_len: u64,
 }
 
@@ -327,7 +326,9 @@ impl<F: Read + Seek> Elf<F> {
         let shoff = shoff.ok_or(ElfError::HeaderTruncated)?;
         let shentsize = usize::from(le_u16(&head, shentsize_at).ok_or(ElfError::HeaderTruncated)?);
         let shnum = usize::from(le_u16(&head, shnum_at).ok_or(ElfError::HeaderTruncated)?);
-        let shstrndx = usize::from(le_u16(&head, shstrndx_at).ok_or(ElfError::HeaderTruncated)?);
+        // `e_shstrndx` has no reader left, but a header too short to hold it is
+        // still refused here, as it always was.
+        le_u16(&head, shstrndx_at).ok_or(ElfError::HeaderTruncated)?;
         if shnum == 0 {
             return Err(ElfError::NoSections);
         }
@@ -351,7 +352,6 @@ impl<F: Read + Seek> Elf<F> {
             shoff,
             shentsize,
             shnum,
-            shstrndx,
             file_len,
         })
     }
@@ -445,44 +445,6 @@ impl<F: Read + Seek> Elf<F> {
         }
         let len = usize::try_from(section.size).map_err(|_| ElfError::SectionTooLargeToAddress)?;
         self.read(section.offset, len)
-    }
-
-    /// The section whose name in the section-name table (`e_shstrndx`) is
-    /// `name`, or `None` when this object names no section that way.
-    ///
-    /// `limit` bounds the name table's read, the same way
-    /// [`Elf::section_bytes`] does.
-    ///
-    /// # Errors
-    ///
-    /// The failures [`Elf::section`] and [`Elf::section_bytes`] report for the
-    /// name table itself. An object with no name table (`e_shstrndx == 0`), an
-    /// `e_shstrndx` past the table, or a name table that is not `SHT_STRTAB` is
-    /// `Ok(None)`: it names nothing.
-    pub fn section_by_name(
-        &mut self,
-        name: &str,
-        limit: u64,
-    ) -> Result<Option<SectionHeader>, ElfError> {
-        if self.shstrndx == 0 || self.shstrndx >= self.shnum {
-            return Ok(None);
-        }
-        let names = self.section(self.shstrndx)?;
-        if names.kind != SHT_STRTAB {
-            return Ok(None);
-        }
-        let bytes = self.section_bytes(&names, limit)?;
-        for index in 0..self.shnum {
-            let section = self.section(index)?;
-            let offset = usize::try_from(section.name).unwrap_or(usize::MAX);
-            let Some(text) = c_str(&bytes, offset) else {
-                continue;
-            };
-            if text == name.as_bytes() {
-                return Ok(Some(section));
-            }
-        }
-        Ok(None)
     }
 
     /// The first section of `kind`, or `None`.

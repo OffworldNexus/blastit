@@ -7,9 +7,13 @@
 //! private helper.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
+use common::{grant, lowered, refusal};
+
 use blastit_manifest::{
-    BodyCodec, BodyOwner, Columns, Grant, IngressPolicy, Manifest, ManifestWarning, PgGrant,
-    Protocol, ProxyName, Route, UidLayout,
+    BodyCodec, BodyOwner, Columns, IngressPolicy, Manifest, ManifestWarning, Protocol, Route,
+    UidLayout,
 };
 
 const BASE: u32 = UidLayout::DEFAULT_BASE;
@@ -85,21 +89,6 @@ view fallback "/*" {
 }
 "#;
 
-/// The lowered manifest of `source`, through the non-validating entry point.
-fn lowered(source: &str) -> Manifest {
-    Manifest::from_blastfile_str(source).unwrap_or_else(|error| panic!("{source}\n{error}"))
-}
-
-/// The one refusal `source` produces, rendered as the developer sees it.
-fn refusal(source: &str) -> String {
-    Manifest::from_blastfile_str(source)
-        .expect_err("the document is refused")
-        .errors()
-        .first()
-        .map(ToString::to_string)
-        .unwrap_or_else(|| "no error".to_owned())
-}
-
 /// The view names of one manifest, in document order.
 fn view_names(manifest: &Manifest) -> Vec<&str> {
     let mut names: Vec<&str> = Vec::new();
@@ -116,17 +105,6 @@ fn methods(route: &Route) -> Option<Vec<&str>> {
     route
         .methods()
         .map(|listed| listed.iter().map(String::as_str).collect())
-}
-
-/// One view's lowered grant on one store.
-fn grant<'a>(manifest: &'a Manifest, view: &str, store: &str) -> &'a PgGrant {
-    manifest
-        .routes()
-        .iter()
-        .find(|route| route.name() == view)
-        .and_then(|route| route.grant(&ProxyName::from(store)))
-        .and_then(Grant::as_postgresql)
-        .unwrap_or_else(|| panic!("view {view} has a postgres grant on {store}"))
 }
 
 #[test]

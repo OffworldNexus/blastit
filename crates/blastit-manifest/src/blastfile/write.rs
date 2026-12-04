@@ -25,8 +25,7 @@
 //!
 //! P4 is the postcondition, and it is not optional: [`apply`] re-parses and
 //! re-lowers the edited text and compares it with the model the edit intended
-//! ([`expected`], which is also what [`super::BlastfileEdits::apply_to`]
-//! returns) using [`Manifest::equivalent`]. A mismatch is
+//! ([`expected`]) using [`Manifest::equivalent`]. A mismatch is
 //! [`EditError::Verification`] and `apply` returns `Err`, so the caller writes
 //! nothing. The comparison covers every field — `static` mounts and the
 //! `entrypoint` included — so an edit that cannot reproduce a block refuses
@@ -258,9 +257,8 @@ fn view_groups(manifest: &Manifest) -> Vec<Vec<Route>> {
 /// The same route with one grant replaced, carrying every other field.
 ///
 /// A rebuild that forgets one of these chains answers a different question than
-/// the writer asked: `Route::new` starts `ingress`, `static_policy` and `php` at
-/// `None`, so a route with a `static` policy or an `entrypoint` would compare
-/// unequal to the parsed one and refuse every edit.
+/// the writer asked: `Route::new` starts `ingress` at `None`, so a route with an
+/// ingress policy would compare unequal to the parsed one and refuse every edit.
 fn with_grant(route: &Route, store: ProxyName, grant: Grant) -> Route {
     let mut grants = route.grants().clone();
     grants.insert(store, grant);
@@ -274,8 +272,6 @@ fn with_grant(route: &Route, store: ProxyName, grant: Grant) -> Route {
         grants,
     )
     .with_ingress(route.ingress())
-    .with_static(route.static_policy().cloned())
-    .with_php(route.php().cloned())
     .with_sandbox(route.sandbox())
 }
 

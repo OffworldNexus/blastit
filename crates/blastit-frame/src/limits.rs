@@ -35,7 +35,7 @@ impl Limits {
     /// # Errors
     ///
     /// Returns [`FrameError::BadLimits`] when `max_frame` is smaller than
-    /// [`MIN_FRAME`] or larger than [`MAX_FRAME_CEILING`].
+    /// `MIN_FRAME` or larger than `MAX_FRAME_CEILING`.
     pub fn new(max_frame: usize) -> Result<Self, FrameError> {
         if !(MIN_FRAME..=MAX_FRAME_CEILING).contains(&max_frame) {
             return Err(FrameError::BadLimits {
@@ -161,16 +161,6 @@ impl Limits {
         out: &mut Vec<u8>,
     ) -> Result<(), FrameError> {
         self.write_body_frames(TypeCode::ReqBody, id, body, out)
-    }
-
-    /// Encode `body` as zero or more `RESP_BODY` frames with `id`.
-    pub fn encode_resp_body(
-        self,
-        id: u32,
-        body: &[u8],
-        out: &mut Vec<u8>,
-    ) -> Result<(), FrameError> {
-        self.write_body_frames(TypeCode::RespBody, id, body, out)
     }
 
     fn write_body_frames(

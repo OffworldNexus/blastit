@@ -42,7 +42,7 @@
 //! the build: it sets `cfg(php_toolchain)` and `BLASTIT_PHP_CONFIG` /
 //! `BLASTIT_PHP_VERSION` when a supported `php-config` exists, and otherwise
 //! prints one warning naming the missing tool and the package, leaving the ABI
-//! surface un-compiled ([`toolchain_present`] is then `false`).
+//! surface un-compiled (`cfg(php_toolchain)` is then unset).
 //!
 //! **A green `make check` on a PHP-free host proves that this Rust side degrades
 //! honestly. It never proves that the C works.** The shim is built and exercised
@@ -79,14 +79,10 @@ pub mod loader;
 pub mod request;
 pub mod toolchain;
 
-pub use loader::{FileSink, Installed, LoadError, Loaded, NoSink, SharedObject, Sink};
-pub use request::{
-    DISABLED_FUNCTIONS, DropReason, Egress, HeaderOutcome, IniError, IniPolicy, PINNED_INI,
-    ReservedVar, ServerVar, ServerVarError, ServerVars,
-};
+pub use loader::{FileSink, LoadError, Loaded, SharedObject, Sink};
+pub use request::{Egress, IniPolicy, ReservedVar, ServerVar, ServerVars};
 pub use toolchain::{
-    CONFIG_NAMES, Env, Minor, NEWEST_MINOR, ProcessEnv, SUPPORTED_MINORS, Toolchain,
-    ToolchainError, supported_minors_sentence,
+    CONFIG_NAMES, Env, Minor, NEWEST_MINOR, SUPPORTED_MINORS, supported_minors_sentence,
 };
 
 /// The C ABI this crate speaks: `blastit_php_abi_v1` is version 1.
@@ -94,25 +90,3 @@ pub use toolchain::{
 /// A shim reporting another value is refused by the worker before any request
 /// (ADR-0010 §1: the vtable is frozen per minor, versioned across changes).
 pub const ABI_VERSION: u32 = 1;
-
-/// Whether the build found a supported `php-config` (`cfg(php_toolchain)`).
-///
-/// `false` is a supported state: the crate compiles, the ABI surface does not,
-/// and [`Toolchain::discover`] explains what to install.
-pub fn toolchain_present() -> bool {
-    cfg!(php_toolchain)
-}
-
-/// The `php-config --version` the crate was built against, when there was one.
-///
-/// Read from `BLASTIT_PHP_VERSION`, set by `build.rs`; `None` on a PHP-free
-/// host. This is build metadata, not a runtime probe: the worker still asks the
-/// loaded shim for `blastit_php_minor()`.
-pub fn build_toolchain_version() -> Option<&'static str> {
-    option_env!("BLASTIT_PHP_VERSION")
-}
-
-/// The `php-config` path the crate was built against, when there was one.
-pub fn build_php_config() -> Option<&'static str> {
-    option_env!("BLASTIT_PHP_CONFIG")
-}

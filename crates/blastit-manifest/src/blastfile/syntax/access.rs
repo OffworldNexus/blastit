@@ -35,7 +35,6 @@ impl Cst {
     }
 
     /// The child nodes of `node`, in source order.
-    #[allow(dead_code)] // the editor walks it
     pub(crate) fn child_nodes(&self, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         let range = self.child_range(node);
         let start = range.start;
@@ -272,17 +271,6 @@ impl Cst {
                 }
             }
             current = next?;
-        }
-    }
-
-    /// The source text `node`'s subtree spans.
-    #[allow(dead_code)] // the editor rewrites a node in place
-    pub(crate) fn node_text(&self, node: NodeId) -> &str {
-        let start = self.first_token(node).and_then(|id| self.token_span(id));
-        let end = self.last_token(node).and_then(|id| self.token_span(id));
-        match (start, end) {
-            (Some(start), Some(end)) => self.slice(start.start..end.end).unwrap_or(""),
-            _ => "",
         }
     }
 

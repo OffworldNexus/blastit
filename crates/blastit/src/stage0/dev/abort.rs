@@ -26,7 +26,7 @@ pub(super) fn dev_fail(message: &str) -> ! {
 /// The discovery's refusals start with `blastit {cmd}: `; a printer that added
 /// its own head produced `blastit dev: blastit dev: …`. This one writes the
 /// sentence verbatim on descriptor 2 and exits `1`.
-#[cfg_attr(not(feature = "python"), allow(dead_code))]
+#[cfg(feature = "python")]
 pub(super) fn dev_refuse(message: &str) -> ! {
     eprintln!("{message}");
     crate::coverage::flush();
@@ -64,7 +64,7 @@ pub(super) fn cstring_dev(root: &DevRoot, value: impl AsRef<OsStr>) -> CString {
     }
 }
 
-/// [`reexec_argv`] for `dev` after [`DevRoot::create`], cleaning `root` on any
+/// [`crate::stage0::exec::reexec_argv`] for `dev` after [`DevRoot::create`], cleaning `root` on any
 /// NUL-byte failure (`R20`).
 pub(super) fn reexec_argv_dev(root: &DevRoot, reexec: &Reexec) -> Vec<CString> {
     let mut argv = vec![cstring_dev(root, &reexec.program)];

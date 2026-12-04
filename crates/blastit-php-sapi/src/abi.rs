@@ -17,9 +17,6 @@ use core::ffi::{c_char, c_void};
 /// `BLASTIT_PHP_ABI_VERSION`: the version this crate speaks.
 pub const ABI_VERSION: u32 = 1;
 
-/// `BLASTIT_PHP_ABI_MAJOR`: every shim speaks the PHP 8 line.
-pub const ABI_MAJOR: u32 = 8;
-
 /// `BLASTIT_PHP_OUTCOME_OK`: the script ran to completion.
 pub const OUTCOME_OK: i32 = 0;
 

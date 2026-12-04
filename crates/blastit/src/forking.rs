@@ -19,8 +19,8 @@
 //!   any role: the three hooks are a phantom and [`fork`] is `fork(2)`.
 //!
 //! This module names no interpreter API: the three entry points are function
-//! pointers the composition root injects ([`crate::py::runtime_hooks`] today,
-//! a shim's vtable once one is loaded), so a fork is the same call whether the
+//! pointers the composition root injects (the embedded interpreter's hooks
+//! today, a shim's vtable once one is loaded), so a fork is the same call whether the
 //! interpreter is embedded or hosted.
 //!
 //! The fork itself is still [`blastit_sys::fork`], which refuses to run in an

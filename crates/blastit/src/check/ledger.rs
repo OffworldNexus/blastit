@@ -14,8 +14,8 @@
 //!
 //! A dead grant is then read off the same record: a granted statement that is
 //! not in `matched` was never used. How the two reports *group* that set is
-//! their own business (the legacy report keeps a named group's grant under each
-//! route, `check` reports it once); what is dead is decided here.
+//! their own business (`dead.rs` reports a group's grant once per group); what
+//! is dead is decided here.
 
 use std::collections::{BTreeMap, BTreeSet};
 

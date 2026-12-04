@@ -6,9 +6,8 @@ use blastit_frame::Limits;
 ///
 /// A view process serves exactly one manifest route under one uid
 /// (ARCHITECTURE.md §2.5); everything here is fixed for the process's lifetime.
-/// The transport-level half of the same configuration — the route's name and
-/// the channel's frame limits — is `blastit_view::ViewConfig`; this one adds
-/// what only a PEP 3333 interpreter has: `SCRIPT_NAME` and the worker cap.
+/// It adds what only a PEP 3333 interpreter has: `SCRIPT_NAME` and the worker
+/// cap.
 #[derive(Debug, Clone, Default)]
 pub struct WsgiConfig {
     /// The route's name, exposed to the application as `blastit.route`, for

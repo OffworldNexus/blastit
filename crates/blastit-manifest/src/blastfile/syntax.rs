@@ -5,8 +5,8 @@
 //! the source the tree owns. The parser builds it in one pre-order pass, so a
 //! node's children are contiguous and ordered and a walk from [`Cst::root`]
 //! visits every element exactly once. Every source byte is in exactly one
-//! token or trivia span, which is what makes [`print_lossless`] return the
-//! original text byte for byte (P1, §14.3).
+//! token or trivia span, which is what makes the tree lossless: its tokens and
+//! trivia rebuild the original text byte for byte (P1, §14.3).
 //!
 //! There is no second AST: `lower` and the printer
 //! read this arena through the accessors below, and the node
@@ -126,37 +126,4 @@ pub(crate) struct Cst {
     patterns: BTreeMap<TokenId, Compiled>,
     /// The source the spans index.
     text: String,
-}
-
-/// The source, rebuilt from the tree: every token's leading trivia, then the
-/// token, in source order (P1, §14.3).
-///
-/// This is a byte-for-byte concatenation with no layout logic, so it proves the
-/// tree lost nothing: `print_lossless(&parse(text)?) == text` for every
-/// parseable text.
-#[allow(dead_code)] // the P1 module tests are its only reader (§14.3)
-pub(crate) fn print_lossless(cst: &Cst) -> String {
-    let mut out = String::with_capacity(cst.text.len());
-    let mut stack: Vec<Element> = cst.children(cst.root).collect();
-    stack.reverse();
-    while let Some(element) = stack.pop() {
-        match element {
-            Element::Token(id) => out.push_str(cst.token_text(id)),
-            Element::Trivia(id) => {
-                if let Some(trivia) = cst.trivia.get(id as usize)
-                    && let Some(text) = cst.slice(trivia.span.clone())
-                {
-                    out.push_str(text);
-                }
-            }
-            Element::Node { first, last, .. } => {
-                for index in (first..last).rev() {
-                    if let Some(child) = cst.elements.get(index as usize) {
-                        stack.push(*child);
-                    }
-                }
-            }
-        }
-    }
-    out
 }

@@ -530,7 +530,6 @@ struct Dev {
     stderr: Arc<Mutex<Vec<String>>>,
     readers: Vec<JoinHandle<()>>,
     /// Released by [`Dev::stop`], so the next boot in this file may start.
-    #[allow(dead_code)]
     serial: Option<std::sync::MutexGuard<'static, ()>>,
 }
 

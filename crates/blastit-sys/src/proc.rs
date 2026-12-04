@@ -2,7 +2,6 @@
 
 use std::ffi::CStr;
 use std::io::{self, Write};
-use std::path::Path;
 
 use crate::error::Error;
 use crate::pid::{Pid, impossible};
@@ -156,11 +155,6 @@ impl Fork {
             Self::Child => None,
         }
     }
-
-    /// Whether this is the child's side of a fork.
-    pub fn is_child(self) -> bool {
-        matches!(self, Self::Child)
-    }
 }
 
 /// `fork()`, refusing to run when more than one thread is alive.
@@ -220,14 +214,6 @@ pub unsafe fn fork_unchecked() -> io::Result<Fork> {
     }
 }
 
-/// Change the working directory of the calling process.
-///
-/// A view's working directory is its own socket directory, which is what makes
-/// `connect("/proc/self/cwd/.s.PGSQL.5432")` work (§2.2).
-pub fn chdir(path: &Path) -> io::Result<()> {
-    rustix::process::chdir(path).map_err(Into::into)
-}
-
 /// Capacity of the buffer `/proc/<pid>/stat` is named in.
 const STAT_PATH_CAP: usize = 32;
 /// How much of `/proc/<pid>/stat` is read. The four counters sit within the
@@ -247,7 +233,7 @@ pub struct ProcCpu {
     pub start_ticks: u64,
 }
 
-/// The kernel's CPU counters for process `pid` (see [`ProcCpu`]).
+/// The kernel's CPU counters for process `pid` (see `ProcCpu`).
 ///
 /// `utime` and `stime` count every thread of the process, exited ones
 /// included; `cutime` and `cstime` count the children it has already reaped. A

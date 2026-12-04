@@ -81,7 +81,6 @@ impl<'a> Supervisor<'a> {
     /// [`Supervisor::send_ctl`]. A view whose `SPAWNED` never arrives must not
     /// outlive init: the child's `PR_SET_PDEATHSIG` is what makes that true,
     /// and init does not get past this point anyway.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
     pub(super) fn send_spawned(&self, bytes: &[u8], fd: BorrowedFd<'_>) {
         let Some(ctl) = self.ctl.as_ref().map(AsFd::as_fd) else {
             self.fail("ctl.chan is closed; SPAWNED cannot be sent");

@@ -22,7 +22,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use blastit_frame::{DoneOutcome, Frame, RequestCost};
-use blastit_scheduler::FairConfig;
 use common::{Options, Script, ViewProcess, World, head_from, resp_head};
 use tokio::sync::Semaphore;
 
@@ -38,19 +37,13 @@ const QUIET_CEILING_NS: u64 = 50_000_000;
 /// spawn starts the view before any request, so a test can let its process
 /// finish first.
 fn options(script: Script, process: ViewProcess, eager: bool) -> Options {
-    let mut options = Options::new().blastfile(APP).script(0, script);
+    let mut options = Options::new()
+        .blastfile(APP)
+        .script(0, script)
+        .one_worker()
+        .fair_queued();
     options.view_process = process;
-    options.cfg.max_workers = 1;
-    options.cfg.queue_size = 256;
-    options.cfg.queue_timeout = Duration::from_secs(3600);
-    options.cfg.request_timeout = Duration::from_secs(3600);
     options.cfg.eager_spawn = eager;
-    options.cfg.fair_queuing = true;
-    options.cfg.fair = FairConfig {
-        quantum: Duration::from_millis(1),
-        max_debt: Duration::from_secs(5),
-        ..FairConfig::default()
-    };
     options
 }
 
@@ -90,26 +83,6 @@ fn wait_until_finished(pid: u32) {
     panic!("process {pid} never finished");
 }
 
-/// The CPU the request event for `path` charged, in nanoseconds.
-fn cost_of(world: &World, path: &str) -> u64 {
-    world
-        .event_by_path(path)
-        .unwrap_or_else(|| panic!("no request event for {path}"))
-        .cost_ns()
-}
-
-/// How many requests the view has been handed so far.
-fn dispatched(world: &World) -> usize {
-    world
-        .log
-        .lock()
-        .expect("log lock")
-        .received
-        .iter()
-        .filter(|(_, _, frame)| matches!(frame, Frame::ReqHead(_)))
-        .count()
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_view_that_burns_cpu_and_bails_out_pays_its_kernel_floor() {
     // The view bails out of a `500` it answered, and never sends a COST or an
@@ -136,7 +109,7 @@ async fn a_view_that_burns_cpu_and_bails_out_pays_its_kernel_floor() {
     get(&mut world, 1, "/burn").await;
     world.until(|w| w.event_by_path("/burn").is_some()).await;
     assert_eq!(
-        cost_of(&world, "/burn"),
+        world.cost_of("/burn"),
         kernel,
         "a bailed-out view that never reported was not charged its kernel total"
     );
@@ -157,7 +130,7 @@ async fn a_burning_view_that_streams_its_kernel_total_pays_it_once() {
     wait_until_finished(pid);
 
     get(&mut world, 1, "/stream").await;
-    world.until(|w| dispatched(w) >= 1).await;
+    world.until(|w| !w.dispatched_targets().is_empty()).await;
     // Two seconds in flight, so the kernel total fits inside the wall time the
     // COST frame is capped by.
     world.advance(Duration::from_secs(2)).await;
@@ -169,7 +142,7 @@ async fn a_burning_view_that_streams_its_kernel_total_pays_it_once() {
         .cpu_ns;
     assert!(kernel > 0, "the burning view spent no measurable CPU");
     assert_eq!(
-        cost_of(&world, "/stream"),
+        world.cost_of("/stream"),
         kernel,
         "the kernel total was charged again at the close after it streamed"
     );
@@ -199,9 +172,9 @@ async fn an_under_reporting_view_pays_its_kernel_total_exactly_once() {
     get(&mut world, 2, "/second").await;
     world.until(|w| w.event_by_path("/second").is_some()).await;
 
-    assert_eq!(cost_of(&world, "/first"), kernel, "the first close");
+    assert_eq!(world.cost_of("/first"), kernel, "the first close");
     assert_eq!(
-        cost_of(&world, "/second"),
+        world.cost_of("/second"),
         0,
         "the same kernel total was charged twice"
     );
@@ -216,9 +189,9 @@ async fn a_quiet_view_pays_nothing_from_the_kernel_floor() {
     get(&mut world, 1, "/quiet").await;
     world.until(|w| w.event_by_path("/quiet").is_some()).await;
     assert!(
-        cost_of(&world, "/quiet") < QUIET_CEILING_NS,
+        world.cost_of("/quiet") < QUIET_CEILING_NS,
         "a view that spent no CPU was charged {} ns",
-        cost_of(&world, "/quiet")
+        world.cost_of("/quiet")
     );
 }
 
@@ -230,13 +203,15 @@ async fn a_view_that_streams_nothing_and_dies_fails_closed_to_its_wall_time() {
     let mut world = World::start(options(Script::Silent, ViewProcess::Idle, false));
     for (stream, (path, held)) in (1_u32..).zip([("/crash/1", 40_u64), ("/crash/2", 25)]) {
         get(&mut world, stream, path).await;
-        world.until(|w| dispatched(w) >= stream as usize).await;
+        world
+            .until(|w| w.dispatched_targets().len() >= stream as usize)
+            .await;
         let pid = pid_of(&world, stream as usize - 1);
         world.advance(Duration::from_millis(held)).await;
         world.stop_view(pid);
         world.until(|w| w.event_by_path(path).is_some()).await;
         assert_eq!(
-            cost_of(&world, path),
+            world.cost_of(path),
             held * 1_000_000,
             "{path} was not charged the wall time it held the request"
         );
@@ -263,7 +238,7 @@ async fn a_request_no_view_ever_saw_is_charged_nothing() {
     world
         .until(|w| w.event_by_path("/_blastit/health").is_some())
         .await;
-    assert_eq!(cost_of(&world, "/_blastit/health"), 0);
+    assert_eq!(world.cost_of("/_blastit/health"), 0);
     assert!(
         world.log.lock().unwrap().pids.is_empty(),
         "the health check started a view process"

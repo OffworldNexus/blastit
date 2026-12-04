@@ -52,8 +52,7 @@ impl Outcome {
 ///
 /// There is deliberately no field for the query string, headers, bodies or
 /// anything else that carries personal data. The `path` is only ever set by
-/// [`RequestInfo::from_target`] or [`RequestInfo::with_path`], both of which
-/// drop the query string.
+/// [`RequestInfo::from_target`], which drops the query string.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RequestInfo {
     pub(crate) method: String,
@@ -93,14 +92,6 @@ impl RequestInfo {
             cost_ns: 0,
             cpu_ns: None,
         }
-    }
-
-    /// Replaces the `path` from a request target, dropping the query string
-    /// exactly as [`RequestInfo::from_target`] does.
-    #[must_use]
-    pub fn with_path(mut self, request_target: &str) -> Self {
-        self.path = strip_query(request_target).to_owned();
-        self
     }
 
     /// The request method, as received.

@@ -20,10 +20,6 @@ pub enum HttpError {
     #[error("http.chan closed")]
     ChannelClosed,
 
-    /// Reading from or writing to `http.chan` failed.
-    #[error("http.chan i/o error: {0}")]
-    ChannelIo(#[source] io::Error),
-
     /// A frame on `http.chan` could not be encoded or decoded.
     #[error("http.chan frame error: {0}")]
     Frame(#[from] FrameError),

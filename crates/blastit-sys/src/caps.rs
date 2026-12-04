@@ -83,9 +83,6 @@ impl Capability {
     /// `CAP_SETPCAP`: drop capabilities from the bounding set, so a child
     /// cannot regain one even through a file with file capabilities.
     pub const SETPCAP: Self = Self(8);
-    /// `CAP_SYS_RESOURCE`: raise a `setrlimit` hard limit. Not needed: blastit
-    /// only ever lowers one.
-    pub const SYS_RESOURCE: Self = Self(24);
 
     /// The capabilities an unprivileged `init` needs, in ascending order —
     /// which is also the order [`Capability::SETCAP`] and its log lines spell
@@ -95,8 +92,8 @@ impl Capability {
     /// an unprivileged uid alike (see [`decide`]): the uid layout
     /// (`setuid`/`setgid`), the private directories (`chown`/`fowner`), opening
     /// one of them (`dac_override`) and signalling a view (`kill`).
-    /// `cap_setpcap` is not in the list; [`Capability::WANTED`] adds it, and a
-    /// boot without it still runs (D6/M1).
+    /// `cap_setpcap` is not in the list, and a boot without it still runs
+    /// (D6/M1).
     pub const NEEDED: [Self; 6] = [
         Self::CHOWN,
         Self::DAC_OVERRIDE,
@@ -104,25 +101,6 @@ impl Capability {
         Self::KILL,
         Self::SETGID,
         Self::SETUID,
-    ];
-
-    /// Everything a deployment should give `init`: [`Capability::NEEDED`] plus
-    /// `cap_setpcap`, which lets it **empty its children's bounding set**.
-    ///
-    /// Without `cap_setpcap` a child still holds nothing, and
-    /// `PR_SET_NO_NEW_PRIVS` — set by every child — still stops an `execve` from
-    /// granting what the bounding set allows, so its absence is a warning at
-    /// boot and a `"bounding_set": "kept"` in the `boot` event rather than a
-    /// refusal: a container that cannot give it (a `--cap-drop` from before, a
-    /// runtime without `PR_CAPBSET_DROP`) must keep working.
-    pub const WANTED: [Self; 7] = [
-        Self::CHOWN,
-        Self::DAC_OVERRIDE,
-        Self::FOWNER,
-        Self::KILL,
-        Self::SETGID,
-        Self::SETUID,
-        Self::SETPCAP,
     ];
 
     /// The whole set as `setcap`/`getcap` spell it, for the error that says how
@@ -260,15 +238,6 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
-    /// Every set is empty.
-    ///
-    /// This is the invariant [`crate::drop_privileges`] leaves behind and
-    /// checks: a child that failed to drop a capability is worse than one that
-    /// refused to start (§4).
-    pub fn is_clear(self) -> bool {
-        self == Self::default()
-    }
-
     /// The process holds no capability: permitted, effective, inheritable and
     /// ambient are empty.
     ///

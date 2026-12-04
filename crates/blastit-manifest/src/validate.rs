@@ -6,22 +6,21 @@ use crate::model::Manifest;
 
 use blastit_ingress::BodyCodec;
 
-/// The fixed rules a `[route.static]` value can break (`R2`, `R3`, `R5`).
-///
-/// The design pins these phrases so a boot message reads the same everywhere
 mod grants;
 mod mounts;
-mod php;
 mod routes;
 mod static_site;
 mod warnings;
 use grants::*;
 use mounts::*;
-use php::*;
 use routes::*;
 use static_site::*;
 use warnings::*;
 
+/// The fixed rules a `static` mount's `root`, `index` and `fallback` can break
+/// (`R2`, `R3`, `R5`).
+///
+/// The design pins these phrases so a boot message reads the same everywhere
 /// and no test depends on the wording of an operating-system error.
 const RELATIVE_PATH: &str = "must be a relative path";
 const NO_PARENT_SEGMENT: &str = "must not contain ..";
@@ -43,26 +42,6 @@ const MOUNT_NO_QUERY: &str = "must not contain ?";
 const MOUNT_NO_FRAGMENT: &str = "must not contain #";
 const MOUNT_NO_ESCAPE: &str = "must not contain %";
 
-/// The fixed rules a `[route.php]` value can break (`ADR-0010` §2; the shape
-/// rules of §4.1 transferred verbatim from the retired key).
-const MUST_END_IN_PHP: &str = "must end in .php";
-const AT_LEAST_ONE: &str = "must be at least 1";
-const AT_MOST_WORKERS: &str = "at most 64";
-
-/// Why a `[route.php]` declaration can never run (`ADR-0010` §2).
-///
-/// A `fallback "<file>"` answers every miss itself, and `CONNECT`/`TRACE` are
-/// the two methods a front controller cannot serve.
-const CONNECT_CANNOT_REACH_WORKER: &str = "CONNECT cannot reach a PHP worker";
-const TRACE_CANNOT_REACH_WORKER: &str = "TRACE cannot reach a PHP worker";
-
-/// The largest `[route.php]` `workers` cap (`ADR-0010` §2).
-///
-/// A grammar bound, not the deployment's: a value above the route's per-view
-/// budget is a separate boot check that has a `Config` (and so is not
-/// `validate`'s, which must keep parsing on a machine with no deployment).
-const MAX_WORKERS: u32 = 64;
-
 /// Validates a manifest and collects its warnings.
 pub(crate) fn validate(
     manifest: &Manifest,
@@ -76,9 +55,7 @@ pub(crate) fn validate(
     check_table_grants(manifest, &mut errors);
     check_queries(manifest, &mut errors);
     check_routes(manifest, &mut errors);
-    check_static(manifest, &mut errors);
     check_mounts(manifest, &mut errors);
-    check_php(manifest, &mut errors);
     check_uids(manifest, base, &mut errors);
 
     if errors.is_empty() {

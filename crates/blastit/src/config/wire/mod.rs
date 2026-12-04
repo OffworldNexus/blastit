@@ -244,13 +244,13 @@ impl<'de> Deserialize<'de> for PresetMember {
 
 /// The `preset` member of the stage 1 document (E1).
 ///
-/// The name is carried as text and is **not** looked up in [`PRESETS`]: what
+/// The name is carried as text and is **not** looked up in `PRESETS`: what
 /// stage 1 reports is what stage 0 decided, so a document written by a build
 /// with a preset this one does not know is still a document stage 1 can boot
 /// from — and a preset that was removed from the table cannot silently change
 /// which defaults a running server was configured with.
 ///
-/// [`PRESETS`]: crate::config::PRESETS
+/// [`PRESETS`]: crate::config::preset::PRESETS
 struct PresetWire(PresetChoice);
 
 impl<'de> Deserialize<'de> for PresetWire {

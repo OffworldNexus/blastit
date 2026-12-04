@@ -2,38 +2,17 @@
 //! and the grant rows, against the real [`RoutingTable`] and lowered model.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
+use common::{grant, lowered, refusal};
+
 use blastit_manifest::{
-    Columns, Grant, Manifest, ManifestError, ManifestWarning, Match, PgGrant, ProxyName,
-    RoutingTable, UidLayout,
+    Columns, Grant, Manifest, ManifestError, ManifestWarning, Match, ProxyName, RoutingTable,
+    UidLayout,
 };
 
 const BASE: u32 = UidLayout::DEFAULT_BASE;
 
-/// The lowered manifest of `source`, through the non-validating entry point.
-fn lowered(source: &str) -> Manifest {
-    Manifest::from_blastfile_str(source).unwrap_or_else(|error| panic!("{source}\n{error}"))
-}
-
-/// The one refusal `source` produces, rendered as the developer sees it.
-fn refusal(source: &str) -> String {
-    Manifest::from_blastfile_str(source)
-        .expect_err("the document is refused")
-        .errors()
-        .first()
-        .map(ToString::to_string)
-        .unwrap_or_else(|| "no error".to_owned())
-}
-
-/// One view's lowered grant on one store.
-fn grant<'a>(manifest: &'a Manifest, view: &str, store: &str) -> &'a PgGrant {
-    manifest
-        .routes()
-        .iter()
-        .find(|route| route.name() == view)
-        .and_then(|route| route.grant(&ProxyName::from(store)))
-        .and_then(Grant::as_postgresql)
-        .unwrap_or_else(|| panic!("view {view} has a postgres grant on {store}"))
-}
 /// The routing table of a document holding only views.
 fn routing(source: &str) -> RoutingTable {
     RoutingTable::new(&lowered(source)).unwrap_or_else(|error| panic!("{error}"))

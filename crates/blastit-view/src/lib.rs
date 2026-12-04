@@ -26,7 +26,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 #![forbid(unsafe_code)]
 
-mod config;
 pub mod cost;
 mod error;
 pub mod flow;
@@ -49,15 +48,13 @@ pub mod stream;
 pub mod sync;
 pub mod wire;
 
-pub use crate::config::ViewConfig;
 pub use crate::error::ViewError;
 // The dev-only loaded-file report: the codec and its bounds, so a consumer can
 // decode a datagram without guessing a number, and the socket pair a view is
 // handed once.
 pub use crate::loaded::{
-    Batch, DecodeError, EncodeError, FLAG_BOOT, FLAG_RESYNC, HEADER_BYTES, LoadedReport,
-    MAX_BATCH_BYTES, MAX_PATH_BYTES, MAX_PATHS, PRELOAD_SOURCE, Reporter, Sent, Sequence, Step,
-    VERSION, chunks, decode,
+    LoadedReport, MAX_BATCH_BYTES, MAX_PATH_BYTES, MAX_PATHS, PRELOAD_SOURCE, Reporter, Sequence,
+    Step, VERSION, chunks, decode,
 };
 pub use crate::stream::{OUTPUT_LINE_CAP, OutputStream};
 

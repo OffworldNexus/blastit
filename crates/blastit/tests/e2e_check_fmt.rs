@@ -22,7 +22,6 @@ use std::process::Command;
 use serde_json::{Value, json};
 
 #[path = "common/check_learn.rs"]
-#[allow(dead_code)]
 mod check_learn;
 #[path = "common/check_suite.rs"]
 mod check_suite;

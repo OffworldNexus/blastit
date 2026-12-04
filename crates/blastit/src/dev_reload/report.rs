@@ -373,12 +373,6 @@ impl ReportTable {
         }
     }
 
-    /// Whether the union's cap has been hit in this boot.
-    #[must_use]
-    pub fn cap_reached(&self) -> bool {
-        self.truncated
-    }
-
     /// Seeds the union with the manifest: always present, always `Blastfile`
     /// (§4.4).
     pub fn track_manifest(&mut self, manifest: &Path) {

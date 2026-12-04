@@ -298,11 +298,6 @@ impl Analysis {
         self.accesses.iter()
     }
 
-    /// The accesses themselves, for a caller that wants the set.
-    pub fn access_set(&self) -> &BTreeSet<Access> {
-        &self.accesses
-    }
-
     /// Every function call the statement makes, as a grant has to spell it:
     /// `lower`, or `myschema.func` when the call named another schema. The
     /// `pg_catalog.` prefix a call may carry is dropped, so `pg_catalog.lower`
@@ -318,13 +313,6 @@ impl Analysis {
     /// [`crate::TableGrants::covering`] writes into `functions = […]`.
     pub fn extra_functions(&self) -> impl Iterator<Item = &str> {
         self.functions().filter(|name| !is_safe_function(name))
-    }
-
-    /// Whether the statement touches nothing at all: no table, no column and no
-    /// function outside the safe set. Such a statement (`SELECT 1`,
-    /// `SELECT now()`) is allowed by any table grant.
-    pub fn touches_nothing(&self) -> bool {
-        self.accesses.is_empty() && self.extra_functions().next().is_none()
     }
 }
 

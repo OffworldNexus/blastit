@@ -5,7 +5,7 @@
 //! that says so (`ADR-0014`). It is deliberately **path-agnostic**: it reports
 //! the directory entry that changed and nothing about views, routes or the set
 //! of files an application loaded — that policy belongs to
-//! `crates/blastit/src/dev_reload.rs`. One group, one event stream, one
+//! `crates/blastit/src/dev_reload/`. One group, one event stream, one
 //! consumer; there is no poll thread, no background task and no async API. The
 //! supervisor owns the descriptor and polls it.
 //!
@@ -185,11 +185,6 @@ impl ReadBuffer {
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
-    }
-
-    /// The buffer as writable bytes, for a caller that reads into it itself.
-    pub fn as_mut_slice(&mut self) -> &mut [u8] {
-        &mut self.0
     }
 
     fn as_mut_ptr(&mut self) -> *mut u8 {

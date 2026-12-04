@@ -222,7 +222,6 @@ pub struct Supervisor<'a> {
     php: Vec<Option<blastit_view_php::PhpBinding>>,
     /// Whether each route's view may reach the network: only the view fork
     /// reads it, and only a build with an interpreter forks one.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
     egress: Vec<bool>,
     /// The identity and the filter each route's view child is forked with
     /// (`view-crates-architecture` §4.4 D1), from stage 1 — the only place the
@@ -243,7 +242,6 @@ pub struct Supervisor<'a> {
     sources: Vec<Source>,
     signals: SignalFd,
     /// The mask a forked view puts back: read by the view fork alone.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
     mask: SignalMask,
     components: BTreeMap<i32, Component>,
     /// Every supervised view child, by pid: the one authority for which route

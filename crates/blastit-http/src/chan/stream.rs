@@ -231,26 +231,6 @@ impl Stream {
         *self.credit.borrow()
     }
 
-    /// Wait until more request-body credit is granted.
-    ///
-    /// Returns `true` once the total changes, so the caller re-reads
-    /// [`Stream::credit`]. `false` means no credit can ever arrive: the stream
-    /// failed, or the scheduler end is gone.
-    pub async fn more_credit(&mut self) -> bool {
-        self.credit.changed().await.is_ok()
-    }
-
-    /// Response bytes received but not yet handed to the client.
-    ///
-    /// Zero means nothing of this stream is waiting in the queue, so a sender
-    /// that has stopped is stopping for credit rather than for work.
-    pub fn queued_bytes(&self) -> usize {
-        self.shared
-            .streams()
-            .get(&self.id)
-            .map_or(0, |entry| entry.buffered)
-    }
-
     /// Whether a response frame is already waiting, keeping it for [`Stream::recv`].
     ///
     /// An upload uses this between frames: any response that arrives while the

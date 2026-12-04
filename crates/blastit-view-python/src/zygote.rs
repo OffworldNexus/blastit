@@ -52,7 +52,6 @@ use blastit_sys::child::{ChildIo, ChildPlan, child_exit, panic_message};
 use blastit_sys::{Fork, Pid};
 use blastit_view::spawn::{ForkProtocol, Forker, SpawnContext};
 use pyo3::prelude::*;
-use pyo3::types::PyTracebackMethods;
 
 use crate::WsgiConfig;
 
@@ -266,19 +265,4 @@ fn set_view_environment(py: Python<'_>, dir: &Path) -> PyResult<()> {
     environ.set_item("HOME", &path)?;
     environ.set_item("TMPDIR", &path)?;
     Ok(())
-}
-
-/// Formats a Python error with its traceback, for the log (§4).
-///
-/// init never writes anywhere but the event stream, so a failed import has to
-/// become events, not a stack trace on stderr. Stage 1's `python_fail` is the
-/// caller.
-pub fn traceback_text(py: Python<'_>, err: &PyErr) -> String {
-    match err.traceback(py) {
-        Some(traceback) => {
-            let header = traceback.format().unwrap_or_default();
-            format!("{header}{err}")
-        }
-        None => err.to_string(),
-    }
 }

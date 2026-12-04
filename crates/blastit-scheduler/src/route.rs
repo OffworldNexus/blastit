@@ -7,7 +7,7 @@
 //! events), whether its view is preforked, the uid its process runs under, and
 //! the `body` policy its request bodies are decoded with.
 
-use blastit_ingress::{BodyCodec, IngressPolicy};
+use blastit_ingress::IngressPolicy;
 use blastit_manifest::{Manifest, UidLayout};
 
 /// One manifest route, in routing-table order.
@@ -62,33 +62,6 @@ impl RouteInfo {
     pub fn with_ingress(mut self, ingress: Option<IngressPolicy>) -> Self {
         self.ingress = ingress;
         self
-    }
-
-    /// This route with the request ceiling one of its processes runs at once.
-    ///
-    /// `None` — the threaded default — means `BLASTIT_VIEW_MAX_WORKERS`.
-    #[must_use]
-    pub fn with_per_process_cap(mut self, cap: u32) -> Self {
-        self.per_process_cap = Some(cap);
-        self
-    }
-
-    /// This route as a request-per-process provider, which may own a pool.
-    #[must_use]
-    pub fn with_process_pool(mut self, pooled: bool) -> Self {
-        self.process_pool = pooled;
-        self
-    }
-
-    /// The policy the scheduler enforces for this route's request bodies.
-    ///
-    /// A view that declared no `body` takes no body at all, exactly like
-    /// `body none` (§4.2 A: `None` at the use site is fail-closed).
-    pub fn ingress_policy(&self) -> IngressPolicy {
-        self.ingress.unwrap_or(IngressPolicy {
-            body: BodyCodec::None,
-            allow_raw: false,
-        })
     }
 }
 

@@ -57,14 +57,6 @@ impl BodyFraming {
             Self::ContentLength(_) | Self::Chunked => true,
         }
     }
-
-    /// How many body bytes the client declared, when it said so.
-    pub const fn declared_len(self) -> Option<u64> {
-        match self {
-            Self::ContentLength(len) => Some(len),
-            Self::None | Self::Chunked => None,
-        }
-    }
 }
 
 /// A request head, parsed and normalised, ready to become a `REQ_HEAD`.

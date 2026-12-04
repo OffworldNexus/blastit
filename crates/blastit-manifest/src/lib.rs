@@ -17,10 +17,6 @@
 //!   the request-body codec a route declared, [`Manifest::mounts`] the static
 //!   mounts a file serves, and [`Manifest::php`] the one front controller an
 //!   embedded `libphp` worker runs;
-//! * [`Route::static_policy`] and [`Route::php`] are the retired per-route
-//!   blocks: no `Blastfile` can set either (a static site is a top-level
-//!   `static` mount and PHP is one `entrypoint php`), and they stay in the
-//!   model until the two pages that still describe them are rewritten;
 //! * [`Manifest::is_all_static`], [`Manifest::static_roots`] and
 //!   [`Manifest::check_static_roots`] answer the app-less static site: no `app`
 //!   is needed when a `static` mount answers every request and no view or
@@ -117,9 +113,7 @@ pub use model::{
     BodyOwner, Executor, Grant, Group, Manifest, PgGrant, PhpPolicy, Protocol, Proxy, ProxyName,
     QuerySite, Route, StaticMount, StaticPolicy,
 };
-pub use routing::{
-    Match, MountMatch, MountTable, REGEX_NEST_LIMIT, REGEX_SIZE_LIMIT, RoutingTable,
-};
+pub use routing::{Match, MountTable, RoutingTable};
 pub use uid::UidLayout;
 
 // A route's `[route.ingress]` is part of the manifest, so the policy type it

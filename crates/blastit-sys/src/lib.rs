@@ -81,7 +81,7 @@
 //! close_fds_except(&[keep])       // fd hygiene: every other fd is gone
 //! set_rlimits(Rlimits { .. })     // NPROC, NOFILE, CORE=0
 //! set_umask(0o077)
-//! chdir(&scratch)                 // a view: /run/blastit/views/<uid>
+//! fchdir(scratch)                 // a view: /run/blastit/views/<uid>, O_NOFOLLOW
 //! drop_privileges(uid)            // caps off, setgroups, setresgid, setresuid (+ checks)
 //! harden_child(Signal::KILL)      // ORDER: setresgid/setresuid clear PDEATHSIG
 //! set_dumpable(false)
@@ -155,26 +155,23 @@ pub mod fanotify;
 pub mod mem;
 pub mod pin;
 
-pub use crate::caps::{CapSet, Capabilities, Capability, Held, PrivilegeMode};
+pub use crate::caps::{Capabilities, Capability, Held, PrivilegeMode};
 pub use crate::child::set_env;
 pub use crate::error::Error;
 pub use crate::exec::{exe_path, exec};
 pub use crate::fanotify::{Event, Readout, Watcher, WatcherError};
-pub use crate::fd::{
-    close_fds_except, close_fds_except_scan, dup_onto, fd_is_cloexec, open_dir_nofollow,
-    set_cloexec,
-};
+pub use crate::fd::{close_fds_except, dup_onto, open_dir_nofollow, set_cloexec};
 pub use crate::pid::{ExitStatus, Pid};
 pub use crate::privs::{
     Rlimits, drop_privileges, dumpable, harden_child, set_dumpable, set_rlimits, set_umask,
 };
-pub use crate::proc::{Fork, ProcCpu, chdir, fork, fork_unchecked, process_cpu, thread_count};
-pub use crate::seccomp::{InstallFailure, PreparedFilter, SeccompRole, install};
+pub use crate::proc::{Fork, fork, fork_unchecked, process_cpu, thread_count};
+pub use crate::seccomp::{SeccompRole, install};
 pub use crate::signal::{
-    Reaped, SignalFd, SignalMask, current_signal_mask, kill, reap, restore_signal_mask_in_child,
+    SignalFd, SignalMask, current_signal_mask, kill, reap, restore_signal_mask_in_child,
 };
 pub use crate::sock::{
-    UNIX_BACKLOG, bind_tcp, bind_unix_listener, make_private_dir, pipe, recv_with_fd, send_with_fd,
+    bind_tcp, bind_unix_listener, make_private_dir, pipe, recv_with_fd, send_with_fd,
     socketpair_stream,
 };
 

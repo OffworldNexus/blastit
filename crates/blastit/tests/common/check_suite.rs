@@ -284,6 +284,6 @@ pub fn write_shim(
 }
 
 /// One `'…'`-quoted word, so a path with spaces still reaches `exec`.
-fn quote(path: &Path) -> String {
+pub fn quote(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
 }

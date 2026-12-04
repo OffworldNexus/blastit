@@ -2,24 +2,14 @@
 //! list budget, and the boot warnings a documented file produces.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
+use common::{lowered, refusal};
+
 use blastit_manifest::{BodyCodec, Manifest, ManifestWarning, UidLayout};
 
 const BASE: u32 = UidLayout::DEFAULT_BASE;
 
-/// The lowered manifest of `source`, through the non-validating entry point.
-fn lowered(source: &str) -> Manifest {
-    Manifest::from_blastfile_str(source).unwrap_or_else(|error| panic!("{source}\n{error}"))
-}
-
-/// The one refusal `source` produces, rendered as the developer sees it.
-fn refusal(source: &str) -> String {
-    Manifest::from_blastfile_str(source)
-        .expect_err("the document is refused")
-        .errors()
-        .first()
-        .map(ToString::to_string)
-        .unwrap_or_else(|| "no error".to_owned())
-}
 #[test]
 fn body_codecs_lower_and_raw_warns_at_boot() {
     for (written, expected) in [
