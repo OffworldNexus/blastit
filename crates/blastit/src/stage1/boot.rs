@@ -2,22 +2,19 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::fs::PermissionsExt;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+use blastit_events::{Component, Level, Stream};
+use blastit_manifest::{Manifest, RoutingTable, UidLayout};
+use blastit_sys::{Signal, SignalFd, bind_tcp};
 
 use crate::child::ChildIo;
-use crate::config::{Config, LogFormat};
+use crate::config::LogFormat;
+#[cfg(all(not(feature = "python"), feature = "php"))]
+use crate::dev_reload::Class;
 use crate::logs::{Colour, Emitter, output_event};
-use crate::mem_usage;
-use crate::roles::{HttpFds, SchedulerFds};
+use crate::roles::SchedulerFds;
 use crate::supervise::ComponentPipes;
-#[cfg(not(feature = "python"))]
-use crate::supervise::{Parts, Supervisor};
-use blastit_events::{Component, Level, Stream};
-use blastit_frame::Limits;
-use blastit_manifest::{Manifest, RoutingTable, UidLayout};
-use blastit_scheduler::routes_from_manifest;
-use blastit_sys::{Pid, Signal, SignalFd, SignalMask, bind_tcp};
 
 #[cfg(feature = "python")]
 use super::adopt::adopt_py_fds;
@@ -25,22 +22,28 @@ use super::adopt::test_swap_pause;
 use super::adopt::{BootConfig, read_config};
 #[cfg(feature = "python")]
 use super::adopt::{dev_root_from_cmdline, stage1_program};
-#[cfg(not(feature = "python"))]
-use super::emit_ready;
-#[cfg(not(feature = "python"))]
-use super::serve::boot_and_seed_reload;
 use super::serve::learn_routing_table;
 #[cfg(feature = "python")]
 use super::serve::serve;
 use super::spawn::{
-    HttpFork, SchedulerFork, ViewChildPlans, component_limits, fork_http, fork_scheduler,
-    http_config, pair_ok, pipe_ok, read_memory, scheduler_config, view_child_plans,
+    SchedulerFork, component_limits, fork_scheduler, pair_ok, pipe_ok, read_memory,
+    scheduler_config, view_child_plans,
 };
-#[cfg(feature = "php")]
-use super::spawn::{emit_php_runtime, php_max_body_bytes, php_max_requests, php_slots};
 use super::{Adoption, Options, fail};
-#[cfg(all(not(feature = "python"), feature = "php"))]
-use crate::dev_reload::Class;
+use fork::{Launch, adopted_http, fork_http_child, handed_dbproxy};
+#[cfg(not(feature = "python"))]
+use no_interpreter::serve_without_interpreter;
+
+mod dev_boot;
+mod fork;
+#[cfg(not(feature = "python"))]
+mod no_interpreter;
+#[cfg(feature = "php")]
+mod php;
+mod routes;
+mod serving;
+
+pub(super) use serving::Serving;
 
 /// Runs stage 1. Never returns.
 ///
@@ -134,14 +137,6 @@ pub fn run(options: Options, colour: Colour) -> ! {
     let layout = UidLayout::new(config.uid_base);
     let learn = options.dev_obs_fd.is_some();
     let declared_routes = manifest.routes().len();
-    // `blastit dev` gives every role one identity — the caller's — so the uid
-    // layout is not consulted at all: every `RouteInfo` names the same uid, and
-    // the private directories are named by route index instead (`R19`, `R20`).
-    // Under `dev --learn`, slot `0` is a dedicated unrouted-request fallback
-    // view (`LEARN_FALLBACK_ROUTE`) that holds no pattern and so never matches,
-    // while declared routes sit at `1..=N` so no declared route collides with
-    // the scheduler's slot-0 fallback (`R26`, `R27`).
-    let dev_uid = crate::dev_learn::euid();
     // `ADR-0009` §5: stage 0 already refused such a boot, and this is the same
     // refusal one process later — stage 1 is the process that would have to fork
     // a view, so it repeats the gate rather than trusting a `--config-fd` it
@@ -150,40 +145,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
     if let Some(message) = crate::stage0::no_python_support(&config, &manifest, learn) {
         fail(&emitter, dev.as_ref(), &message);
     }
-    let routes: Vec<blastit_scheduler::RouteInfo> = match (&dev, learn) {
-        (Some(_), true) => std::iter::once(blastit_scheduler::RouteInfo::new(
-            crate::dev_learn::LEARN_FALLBACK_ROUTE,
-            false,
-            dev_uid,
-        ))
-        .chain(manifest.routes().iter().map(|route| {
-            blastit_scheduler::RouteInfo::new(route.name(), route.prefork(), dev_uid)
-                .with_ingress(route.ingress())
-        }))
-        .collect(),
-        (Some(_), false) => manifest
-            .routes()
-            .iter()
-            .map(|route| {
-                blastit_scheduler::RouteInfo::new(route.name(), route.prefork(), dev_uid)
-                    .with_ingress(route.ingress())
-            })
-            .collect(),
-        (None, _) => routes_from_manifest(&manifest, &layout),
-    };
-    // §7.3: a view may keep `AF_INET`/`AF_INET6` only when its route says so;
-    // the `--learn` fallback slot (`0`) never gets network egress.
-    let egress: Vec<bool> = if dev.is_some() && learn {
-        std::iter::once(false)
-            .chain(manifest.routes().iter().map(|route| route.egress()))
-            .collect()
-    } else {
-        manifest
-            .routes()
-            .iter()
-            .map(|route| route.egress())
-            .collect()
-    };
+    let (routes, egress) = routes::route_table(&manifest, &layout, dev.as_ref(), learn);
     // `view-crates-architecture` §4.4 D1: the view child's identity and its
     // filter are decided **here**, where the boot mode exists, and travel into
     // the view crate as values. Nothing downstream could decide them: a child
@@ -228,47 +190,6 @@ pub fn run(options: Options, colour: Colour) -> ! {
     // (`supervise`). There is no second installation whose stage 1 runs inside
     // CPython already.
     let hooks = None;
-    // `ADR-0010` §3: stage 1 re-opens the NTS `libphp` and the shim stage 0
-    // inspected, asserts `(st_dev, st_ino)` against that record, renders the INI
-    // lockdown once and holds the descriptors every PHP worker is forked with.
-    // A file that moved between the two stages is refused here — before the
-    // listener binds — never by a worker that loads something nobody inspected.
-    // A host with no usable library never reaches stage 1: stage 0 refused it.
-    //
-    // The two values travel as data (`PhpSlot`s), because a view
-    // crate may not name this module's `Config` or the scheduler's `RouteInfo`
-    // (`view-crates-architecture` §4.4 D2). The slots are keyed by **view
-    // slot**, so a `--learn` boot's fallback slot 0 keeps its numbering.
-    #[cfg(feature = "php")]
-    let php_slots = match php_slots(&config, &manifest, &routes, &plans, dev.as_ref()) {
-        Ok(slots) => slots,
-        Err(message) => fail(&emitter, dev.as_ref(), &message),
-    };
-    #[cfg(feature = "php")]
-    let php = match blastit_view_php::pinning::boot_bindings(
-        &manifest,
-        &php_slots,
-        config.php.as_ref(),
-        &config.manifest_dir,
-        blastit_view_php::PhpBootLimits {
-            request_timeout: config.request_timeout,
-            max_requests: php_max_requests(&config),
-            max_body_bytes: php_max_body_bytes(&config),
-        },
-    ) {
-        Ok(bindings) => bindings,
-        Err(message) => fail(&emitter, dev.as_ref(), &message),
-    };
-    // `ADR-0015` decision 1 and 9: the composition root writes the provider's
-    // concurrency shape as boot data. An NTS `libphp` runs **one** request per
-    // process (`max_inflight() == 1`), so a route whose binding slot is bound —
-    // the same datum `spawn_now` reads — may own a pool and admits one request
-    // per worker; the scheduler then forks one worker per concurrent request
-    // under `BLASTIT_MAX_WORKERS` and the memory-derived cap. A route with no
-    // binding (a WSGI view, or the `--learn` fallback slot) keeps the threaded
-    // default. The slots are built from this same `routes`, so index alignment
-    // is what the binding vector promises.
-    //
     // `#[cfg(feature = "php")]`: a build without the feature has no `php`
     // vector and no PHP route can exist (`stage0::no_python_support`'s twin
     // gate refuses one). The shadow keeps `routes` immutable in a build that
@@ -277,46 +198,23 @@ pub fn run(options: Options, colour: Colour) -> ! {
     #[cfg(feature = "php")]
     let mut routes = routes;
     #[cfg(feature = "php")]
-    for (index, route) in routes.iter_mut().enumerate() {
-        if php.get(index).is_some_and(Option::is_some) {
-            route.per_process_cap = Some(1); // the provider's max_inflight(), as data
-            route.process_pool = true; // one request per process ⇒ a pool
-        }
-    }
-    // `ADR-0010` §3: a contained probe child per `entrypoint php` file loads the
-    // pair stage 0 inspected and starts the module **before** anything listens.
-    // A shim that will not load, an ABI this build does not speak, a minor that
-    // disagrees with the library, or a `worker_init` that hangs is this boot's
-    // `exit 1` with §4.1's sentence — never a worker's first request. The
-    // `dlopen` happens below the fork; no `libphp` symbol is reachable here.
+    let pins = php::bind_php(
+        &emitter,
+        &config,
+        &manifest,
+        &mut routes,
+        &plans,
+        dev.as_ref(),
+    );
     #[cfg(feature = "php")]
-    match blastit_view_php::probe::probe_bindings(
-        blastit_view_php::PhpProbeBoot {
-            slots: &php_slots,
-            bindings: &php,
-            limits: blastit_sys::Rlimits {
-                nproc: (dev.is_none()).then(|| {
-                    config
-                        .view_worker_cap()
-                        .saturating_add(blastit_view_php::spawn::VIEW_PROCESS_MARGIN)
-                        as u64
-                }),
-                nofile: Some(blastit_view_php::spawn::VIEW_NOFILE),
-                core_zero: true,
-            },
-            libphp: config.php.as_ref(),
-            timeout: php_probe_timeout,
-            protocol: if hooks.is_some() {
-                blastit_view::spawn::ForkProtocol::InterpreterLive
-            } else {
-                blastit_view::spawn::ForkProtocol::NoInterpreter
-            },
-        },
-        &|protocol| crate::forking::fork_for(protocol, hooks),
-    ) {
-        Ok(report) => emit_php_runtime(&emitter, &config, report),
-        Err(message) => fail(&emitter, dev.as_ref(), &message),
-    }
+    php::probe_php(
+        &emitter,
+        &config,
+        dev.as_ref(),
+        &pins,
+        php_probe_timeout,
+        hooks,
+    );
     let table = if dev.is_some() && learn {
         match learn_routing_table(&manifest) {
             Ok(table) => table,
@@ -373,98 +271,27 @@ pub fn run(options: Options, colour: Colour) -> ! {
         Some(layout.scheduler())
     };
 
+    let launch = Launch {
+        emitter: &emitter,
+        dev: dev.as_ref(),
+        config: &config,
+        layout: &layout,
+        limits,
+        mask,
+        hooks,
+    };
     let mut components: BTreeMap<i32, (Component, ComponentPipes)> = BTreeMap::new();
     // The scheduler's end of `http.chan`: created here, or adopted. A dev boot
     // with reload on **keeps** it after the fork, so `http`'s peer never sees
     // end-of-file when the cycle stops the scheduler (§4.6 step 5).
     let sched_http_end: OwnedFd = match &adopted {
-        Some(adoption) => {
-            let http = &adoption.http;
-            components.insert(
-                http.pid,
-                (
-                    Component::Http,
-                    ComponentPipes {
-                        // SAFETY: the adoption document named descriptors this
-                        // image inherited with `FD_CLOEXEC` cleared; ownership
-                        // is taken here once, as stage 0's own handover is.
-                        events: unsafe { OwnedFd::from_raw_fd(http.events) },
-                        stdout: unsafe { OwnedFd::from_raw_fd(http.stdout) },
-                        stderr: unsafe { OwnedFd::from_raw_fd(http.stderr) },
-                    },
-                ),
-            );
-            if let Some(dbproxy) = &adoption.dbproxy {
-                components.insert(
-                    dbproxy.pid,
-                    (
-                        Component::Dbproxy,
-                        ComponentPipes {
-                            events: unsafe { OwnedFd::from_raw_fd(dbproxy.events) },
-                            stdout: unsafe { OwnedFd::from_raw_fd(dbproxy.stdout) },
-                            stderr: unsafe { OwnedFd::from_raw_fd(dbproxy.stderr) },
-                        },
-                    ),
-                );
-            }
-            unsafe { OwnedFd::from_raw_fd(adoption.chan) }
-        }
+        Some(adoption) => adopted_http(adoption, &mut components),
         None => {
             let listener = match &listener {
                 Some(listener) => listener,
                 None => fail(&emitter, dev.as_ref(), "http: no listener to bind"),
             };
-            let (http_end, http_chan) = pair_ok(&emitter, dev.as_ref(), "http.chan");
-            let (http_out_read, http_out_write) = pipe_ok(&emitter, dev.as_ref(), "http stdout");
-            let (http_err_read, http_err_write) = pipe_ok(&emitter, dev.as_ref(), "http stderr");
-            let (http_ev_read, http_ev_write) = pipe_ok(&emitter, dev.as_ref(), "http events");
-            let drop_http = if dev.is_some() {
-                None
-            } else {
-                Some(layout.http())
-            };
-            let http_pid = match fork_http(HttpFork {
-                child: ChildIo {
-                    stdout: Some(http_out_write),
-                    stderr: Some(http_err_write),
-                    keep: vec![
-                        listener.as_raw_fd(),
-                        http_end.as_raw_fd(),
-                        http_ev_write.as_raw_fd(),
-                    ],
-                    limits: component_limits(&config),
-                    working_dir: None,
-                },
-                fds: HttpFds {
-                    listener: listener.as_raw_fd(),
-                    chan: http_end.as_raw_fd(),
-                    events: http_ev_write.as_raw_fd(),
-                },
-                cfg: http_config(&config, limits),
-                uid: drop_http,
-                mask,
-                seccomp: config.seccomp,
-                hooks,
-            }) {
-                Ok(pid) => pid,
-                Err(err) => fail(&emitter, dev.as_ref(), &format!("forking http: {err}")),
-            };
-            // The parent keeps only the read ends, and never the listening
-            // socket.
-            drop(http_end);
-            drop(http_ev_write);
-            components.insert(
-                http_pid.as_raw(),
-                (
-                    Component::Http,
-                    ComponentPipes {
-                        events: http_ev_read,
-                        stdout: http_out_read,
-                        stderr: http_err_read,
-                    },
-                ),
-            );
-            http_chan
+            fork_http_child(launch, listener, &mut components)
         }
     };
     drop(listener);
@@ -516,27 +343,13 @@ pub fn run(options: Options, colour: Colour) -> ! {
             },
         ),
     );
-    if adopted.is_none()
-        && let (Some(pid), Some(events), Some(stdout), Some(stderr)) = (
+    if adopted.is_none() {
+        handed_dbproxy(
             options.dbproxy_pid,
             options.dbproxy_events_fd,
             options.dbproxy_stdout_fd,
             options.dbproxy_stderr_fd,
-        )
-        && let Some(pid) = Pid::from_raw(pid)
-    {
-        components.insert(
-            pid.as_raw(),
-            (
-                Component::Dbproxy,
-                ComponentPipes {
-                    // SAFETY: stage 0 cleared `FD_CLOEXEC` on exactly these
-                    // descriptors; this process owns them.
-                    events: unsafe { OwnedFd::from_raw_fd(events) },
-                    stdout: unsafe { OwnedFd::from_raw_fd(stdout) },
-                    stderr: unsafe { OwnedFd::from_raw_fd(stderr) },
-                },
-            ),
+            &mut components,
         );
     }
     // A dev boot with reload on keeps the scheduler's end of `http.chan` for
@@ -557,17 +370,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
         Some(adoption) => adoption.learn,
         None => options.dev_obs_fd.map(|obs| (obs, options.dev_ctl_fd)),
     };
-    let learn = match learn_fds {
-        Some((fd, ctl)) => match crate::dev_learn::Learn::adopt(fd, ctl) {
-            Ok(learn) => Some(learn),
-            Err(err) => fail(
-                &emitter,
-                dev.as_ref(),
-                &format!("blastit dev --learn: {err}"),
-            ),
-        },
-        None => None,
-    };
+    let learn = dev_boot::attach_learn(&emitter, dev.as_ref(), learn_fds);
 
     // A replacement image owns no listener of its own, so a route the new
     // manifest just added needs its private directory created here: stage 0
@@ -575,13 +378,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
     if adopted.is_some()
         && let Some(dev) = dev.as_ref()
     {
-        for index in 0..routes.len() {
-            let dir = dev.view_dir(index);
-            if let Err(err) = std::fs::create_dir_all(&dir) {
-                fail(&emitter, Some(dev), &format!("view directory: {err}"));
-            }
-            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-        }
+        dev_boot::view_dirs(&emitter, dev, routes.len());
     }
 
     // What a reload cycle re-execs with (§4.6 step 6). Every other boot carries
@@ -612,7 +409,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
         limits,
         routes,
         #[cfg(feature = "php")]
-        php,
+        php: pins.bindings,
         declared_routes,
         egress,
         plans,
@@ -660,138 +457,4 @@ pub fn run(options: Options, colour: Colour) -> ! {
     serve(&emitter, serving);
     #[cfg(not(feature = "python"))]
     serve_without_interpreter(&emitter, serving)
-}
-
-/// Supervises the forked roles in a build that carries no interpreter
-/// Never returns.
-///
-/// Nothing here can start a WSGI view: [`crate::stage0::no_python_support`]
-/// refused every route that would need one before a listener was bound. It can
-/// and does serve `entrypoint php` (the standalone artifact's default feature
-/// set is `php,static`), which is why this path boots the same live-reload
-/// watcher a WSGI `dev` boot does: a PHP worker needs no
-/// interpreter to fork, and a save is served by repinning the entry, not by
-/// re-execing an image.
-///
-/// A `SPAWN` for a slot this build cannot fork is still a protocol violation,
-/// and [`Supervisor`] fails the boot on it rather than ignoring it.
-#[cfg(not(feature = "python"))]
-pub(super) fn serve_without_interpreter(emitter: &Emitter, serving: Serving) -> ! {
-    // The same construction, PHP boot-file seeding, marking pass, boot line and
-    // §4.6 step 7 `reconcile` a WSGI `dev` boot runs: a PHP worker
-    // needs no interpreter, so this build reloads saves the same way. The no-op
-    // `between` is the one difference — there is no `preload` import here.
-    let (reload, ()) = boot_and_seed_reload(emitter, &serving, |_| ());
-    emit_ready(emitter, &serving.config, serving.declared_routes);
-    let mut supervisor = Supervisor::new(
-        Parts {
-            cfg: serving.config,
-            limits: serving.limits,
-            routes: serving.routes,
-            #[cfg(feature = "php")]
-            php: serving.php,
-            egress: serving.egress,
-            plans: serving.plans,
-            #[cfg(not(feature = "python"))]
-            _runtime: std::marker::PhantomData,
-            ctl: serving.ctl,
-            signals: serving.signals,
-            mask: serving.mask,
-            components: serving.components,
-            py_fds: serving.py_fds,
-            dev: serving.dev,
-            learn: serving.learn,
-            reload,
-            reload_source: None,
-            chan: None,
-            policy: None,
-            learn_fds: None,
-            boot_pairs: serving.boot_pairs,
-        },
-        emitter,
-    );
-    supervisor.run()
-}
-
-/// Everything stage 1 needs once an interpreter is available (§4).
-pub(super) struct Serving {
-    /// The configuration, already parsed.
-    pub(super) config: Config,
-    /// Frame limits of every channel.
-    pub(super) limits: Limits,
-    /// One entry per view slot, in scheduler routing order.
-    pub(super) routes: Vec<blastit_scheduler::RouteInfo>,
-    /// One entry per view slot: the embedded-PHP worker it forks, or `None`
-    /// for a WSGI view (`ADR-0010` §1). Built and verified at boot.
-    #[cfg(feature = "php")]
-    pub(super) php: Vec<Option<blastit_view_php::PhpBinding>>,
-    /// Number of views declared in the `Blastfile` (reported on `ready`).
-    pub(super) declared_routes: usize,
-    /// Whether each route may keep `AF_INET`/`AF_INET6`, by route index (§7.3).
-    /// Only a build that forks a view reads it.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
-    pub(super) egress: Vec<bool>,
-    /// The identity and filter each route's view child keeps
-    /// (`view-crates-architecture` §4.4 D1), decided above where the boot mode
-    /// exists; a build without the `python` feature still lays them out, and
-    /// only the WSGI fork reads them (`fork_for` and the fork it feeds).
-    pub(super) plans: ViewChildPlans,
-    /// The memory reading taken before the fork, for §8 Sizing. Reported by the
-    /// preload event, which only a build with an interpreter emits.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
-    pub(super) memory: Option<mem_usage::Usage>,
-    /// init's end of `ctl.chan`.
-    pub(super) ctl: OwnedFd,
-    /// The signalfd init listens on.
-    pub(super) signals: SignalFd,
-    /// The mask to put back in every child.
-    pub(super) mask: SignalMask,
-    /// The components to supervise, by pid.
-    pub(super) components: BTreeMap<i32, (Component, ComponentPipes)>,
-    /// The `(libpython, shim)` descriptors this image adopted and verified
-    /// (design §1.2.1 item 6). Held until the supervisor either takes them for
-    /// a reload or the boot ends.
-    pub(super) py_fds: Option<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)>,
-    /// The `blastit dev` runtime root, when this is a dev boot (`R20`).
-    pub(super) dev: Option<crate::dev_learn::Dev>,
-    /// The `dev --learn` observation and attribution channels (`R29`).
-    pub(super) learn: Option<crate::dev_learn::Learn>,
-    /// Whether this `dev` boot wants live reload (`--dev-reload=on`, the
-    /// default). `false` under `--no-reload`: no watcher, no marks, no report
-    /// socket, no audit hook (§4.1, `R1`). Only a build with an interpreter
-    /// builds one.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
-    pub(super) dev_reload: bool,
-    /// The scheduler's end of `http.chan`, kept for a dev boot with reload on
-    /// (and for a replacement image that adopted it) so the cycle can hand it
-    /// to the new scheduler without `http` losing its peer (§4.6 step 5).
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
-    pub(super) chan: Option<OwnedFd>,
-    /// This image's end of the dev-only dbproxy policy socket.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
-    pub(super) policy: Option<OwnedFd>,
-    /// The `--learn` descriptor numbers, for the next adoption document.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
-    pub(super) learn_fds: Option<(RawFd, Option<RawFd>)>,
-    /// What a reload cycle re-execs with; `None` on every boot that cannot
-    /// cycle.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
-    pub(super) reload_source: Option<crate::supervise::ReloadSource>,
-    /// Whether this image is the first half of a run (`true`) or the replacement
-    /// half of a reload (`false`, which repeats neither the boot line nor
-    /// `ready`).
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
-    pub(super) announce: bool,
-    /// The instant the cycle that started this image began, for the one-shot
-    /// post-boot `Policy::reconcile` (§4.6 step 7).
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
-    pub(super) reload_since: Option<std::time::SystemTime>,
-    /// The debug-only reload fault seam stage 0 carried across the `execve`
-    /// (`BLASTIT_TEST_RELOAD_FAULT`, compiled out of release builds).
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
-    pub(super) reload_fault: Option<String>,
-    /// The `(route, proxy)` pairs this image's manifest declares, which are the
-    /// pairs dbproxy's listeners were bound for (§4.8).
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
-    pub(super) boot_pairs: std::collections::BTreeSet<(String, String)>,
 }
