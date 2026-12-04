@@ -131,14 +131,12 @@ jobs:
           make php-sapi
       # The fixtures delete themselves on `Drop`, which runs on a panic too, so a red
       # run keeps no scratch: the log is the evidence (the failing assertion and the
-      # stderr cargo printed for it). `TMPDIR` puts whatever the harness does write
-      # to disk under `$RUNNER_TEMP`, where the failure upload below reads it.
+      # stderr cargo printed for it). Do not set `TMPDIR` here: the dev-root tests
+      # look for the root in the test's own temp dir, while the child they spawn
+      # runs with `env_clear` (temp dir `/tmp`), so the two must not diverge.
       - name: Run the workspace tests (log kept for flake evidence)
-        env:
-          TMPDIR: ${{ runner.temp }}/scratch
         run: |
           set -o pipefail
-          mkdir -p "$TMPDIR"
           cargo test --workspace --all-targets --locked --features python 2>&1 | tee "$RUNNER_TEMP/test.log"
           cargo test --workspace --doc --locked --features python 2>&1 | tee -a "$RUNNER_TEMP/test.log"
       - name: Upload the test evidence (failure only)
@@ -146,9 +144,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: test-evidence
-          path: |
-            ${{ runner.temp }}/test.log
-            ${{ runner.temp }}/scratch
+          path: ${{ runner.temp }}/test.log
           if-no-files-found: ignore
           retention-days: 14
 
@@ -387,11 +383,15 @@ jobs:
         run: make python-runtime
       - name: Build the binary under test
         run: cargo build -p blastit --release --locked
-      # `--keep` and a runner-temp TMPDIR: `run_apps.py` deletes its work tree in
-      # `finally` even when a leg fails, so the failure upload below needs it kept.
+      # `--keep` and a short TMPDIR: `run_apps.py` deletes its work tree in `finally`
+      # even when a leg fails, so the failure upload below needs it kept. The root is
+      # short on purpose: `blastit dev` binds `<root>/blastit-dev-<uid>-<pid>-<nonce>/
+      # views/0/.s.PGSQL.5432` under it, and sun_path holds 107 bytes. Worst case here
+      # is 88 bytes (`/tmp/ev/blastit-e2e-apps`); a runner-temp root measured 112 and failed
+      # with `File name too long (os error 36)`.
       - name: Run the application suite (e2e/run_apps.py)
         env:
-          TMPDIR: ${{ runner.temp }}/scratch
+          TMPDIR: /tmp/ev
         run: |
           set -o pipefail
           mkdir -p "$TMPDIR"
@@ -431,8 +431,8 @@ jobs:
           name: e2e-evidence
           path: |
             ${{ runner.temp }}/apps.log
-            ${{ runner.temp }}/scratch/blastit-e2e-apps
-            !${{ runner.temp }}/scratch/**/venv-*
+            /tmp/ev/blastit-e2e-apps
+            !/tmp/ev/**/venv-*
           if-no-files-found: ignore
           retention-days: 14
 
@@ -658,11 +658,13 @@ jobs:
         run: pipx install maturin && scripts/build-wheel.sh --require-shims py --out dist
         env:
           MATURIN: maturin
-      # `--keep` and a runner-temp TMPDIR, as in `e2e`: `run_packaging.py` deletes its
-      # work tree in `finally` even on a red leg, so the failure upload below needs it.
+      # `--keep` and a short TMPDIR, as in `e2e`: `run_packaging.py` deletes its work
+      # tree in `finally` even on a red leg, and host-side `blastit` commands (`check`,
+      # `dev`) bind their sockets under this root. Longest socket here: 88 bytes
+      # (`/tmp/ev/blastit-pkg/blastit-dev-…/views/0/.s.PGSQL.5432`, limit 107).
       - name: Install it in every image its leg names and drive it (e2e/run_packaging.py)
         env:
-          TMPDIR: ${{ runner.temp }}/scratch
+          TMPDIR: /tmp/ev
         run: |
           set -o pipefail
           mkdir -p "$TMPDIR"
@@ -675,6 +677,6 @@ jobs:
           name: wheel-smoke-evidence
           path: |
             ${{ runner.temp }}/wheel-smoke.log
-            ${{ runner.temp }}/scratch/blastit-pkg
+            /tmp/ev/blastit-pkg
           if-no-files-found: ignore
           retention-days: 14

@@ -158,11 +158,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build the binary under test
         run: cargo build -p blastit --release --locked
-      # `--keep` and a runner-temp TMPDIR: `run_prod.py` deletes its work tree in
-      # `finally` even when a preset fails, so the failure upload below needs it kept.
+      # `--keep` and a short TMPDIR: `run_prod.py` deletes its work tree in `finally`
+      # even when a preset fails, so the failure upload below needs it kept. The root
+      # is short for the same reason as in `ci.yml`'s `e2e`: the longest socket under
+      # it is 88 bytes (sun_path limit 107); a runner-temp root would be 112.
       - name: Run both deployment presets (e2e/run_prod.py)
         env:
-          TMPDIR: ${{ runner.temp }}/scratch
+          TMPDIR: /tmp/ev
         run: |
           set -o pipefail
           mkdir -p "$TMPDIR"
@@ -203,7 +205,7 @@ jobs:
           name: prod-evidence
           path: |
             ${{ runner.temp }}/prod.log
-            ${{ runner.temp }}/scratch/blastit-e2e-prod
+            /tmp/ev/blastit-e2e-prod
           if-no-files-found: ignore
           retention-days: 14
 
