@@ -85,8 +85,8 @@ mod tables;
 mod template;
 
 pub use analysis::{
-    Access, Analysis, AnalysisError, Classified, Op, SAFE_FUNCTIONS, StatementClass, StatementKind,
-    analyze, cached_analyses, classify, is_safe_function, is_system_table,
+    Access, Analysis, AnalysisError, Op, SAFE_FUNCTIONS, StatementKind, analyze, cached_analyses,
+    is_safe_function, is_system_table,
 };
 pub use learn::{
     DANGEROUS_LEARN_FUNCTIONS, LearnVerdict, RefuseReason, check_learnable,
