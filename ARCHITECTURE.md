@@ -307,19 +307,55 @@ http.
   hash of the client address and of the headers and cookies the operator listed
   (`BLASTIT_FQ_INNER_HEADERS`, `BLASTIT_FQ_INNER_COOKIES`,
   `BLASTIT_FQ_INNER_INCLUDE_IP`) — one browser behind a NAT cannot starve its
-  neighbours, one network cannot starve another. Both levels keep a virtual
-  time, and both are dispatched lowest-first; a flow that becomes backlogged
-  after being quiet restarts one `BLASTIT_FQ_BURST` (default `20ms`) behind the
-  clock, so a new client may spend one burst before it queues, and every
-  request then charges what it cost, up to one `BLASTIT_FQ_MAX_DEBT` (default
-  `5s`) ahead of the clock, so no flow can borrow unboundedly against the
-  future. Both tables are bounded (`BLASTIT_FQ_OUTER_MAX`,
+  neighbours, one network cannot starve another. Both levels are ordered by
+  **deficit round-robin (DRR)**. The goal is that no flow can starve or flood
+  the server; exact fairness is not.
+
+  * **Deficit and quantum.** Every flow keeps a signed **deficit** in CPU
+    nanoseconds, starting at `0`. When its turn comes, the flow gains one
+    **quantum**, `BLASTIT_FQ_QUANTUM` (default `20ms`, read as `1ms` when it
+    is shorter). A flow is eligible while its deficit is **positive**.
+  * **A turn.** An eligible flow dispatches **one** item from its backlog: a
+    waiting request, or (for a view that feeds bytes, ADR-0018) one chunk of
+    input. It picks the oldest item whose route's view is ready and a slot or
+    credit is free. Then the turn passes on. An ineligible flow passes its turn
+    and keeps the quantum it just gained. At the outer level, an eligible outer
+    flow spends its turn on one turn of its own inner DRR.
+  * **A round** is one pass over the backlogged flows in a fixed order, the
+    order in which each one became backlogged. A flow that becomes backlogged
+    joins the end of the current pass. **A new round starts when every flow
+    that is backlogged has been offered its turn once.** No timer defines a
+    round. If no backlogged flow is eligible, the rounds repeat at once, each
+    adding a quantum, until one is: the queue never idles while work waits.
+  * **Charging after service.** The cost of an item is known only once the view
+    has worked on it: `RESP_END_COST` (below), or, for a Node view, each
+    per-send `COST` (ADR-0018). Each charge, when it arrives, is subtracted
+    from the deficit of the item's inner flow and of its outer flow. A deficit
+    may therefore go negative. It is floored at `−BLASTIT_FQ_MAX_DEBT`
+    (default `5s`), and a charge below the floor is not recorded. A flow in
+    debt waits for rounds: each turn adds one quantum, and it dispatches again
+    only once its deficit is back above zero, about `debt / quantum` rounds
+    later. Under contention that is behind every flow that has not overspent.
+  * **No banked credit.** When a flow's backlog empties, a positive deficit
+    resets to `0`, so being idle never banks credit. A negative deficit is
+    kept, and charges for its items still in flight keep arriving, so going
+    quiet cannot launder debt. `BLASTIT_FQ_BURST` is **removed**: a newly
+    backlogged flow's first quantum is its allowance before it queues behind
+    the others, and a second allowance would grant the same thing twice. A
+    `BLASTIT_FQ_BURST` that is still set is ignored, and `boot` warns about it.
+  * **Removed:** the virtual clock `v` (the queue's virtual time and each
+    flow's `used`), the lowest-`used` ordering, and the "restart one burst
+    behind the clock" rule. Nothing else orders the queue.
+
+  Both tables are bounded (`BLASTIT_FQ_OUTER_MAX`,
   `BLASTIT_FQ_INNER_MAX_PER_OUTER`, `BLASTIT_FQ_INNER_MAX`): a flow that does
   not fit shares one overflow flow with every other one that does not, and a
   request whose client address cannot be read at all goes to that same overflow
-  flow. Idle flows are collected once their debt is paid or after
-  `BLASTIT_FQ_DEBT_TTL` (default `30s`, read as `1s` when it is shorter), so the
-  tables cannot grow with the number of clients that have ever connected. The
+  flow. A flow with no backlog and nothing in flight is collected as soon as its
+  deficit is `0` or more. One still in debt is collected, and its debt
+  forgiven, after `BLASTIT_FQ_DEBT_TTL` (default `30s`, read as `1s` when it is
+  shorter) without a new item. The tables therefore cannot grow with the number
+  of clients that have ever connected. The
   inner key is a per-process seeded hash of header and cookie values, which are
   never logged, and neither is the hash. A route whose view is not ready is not
   a candidate, so it never holds up another route. A knob that is out of range
@@ -1732,9 +1768,9 @@ with `request` events.
 | `BLASTIT_FQ_OUTER_MAX` | `65536` | outer flows per worker; the rest share one overflow flow; read as `1` when `0` |
 | `BLASTIT_FQ_INNER_MAX_PER_OUTER` | `1024` | inner flows one outer flow may hold; read as `1` when `0` |
 | `BLASTIT_FQ_INNER_MAX` | `262144` | inner flows per worker; read as `1` when `0` |
-| `BLASTIT_FQ_BURST` | `20ms` | what a client may spend before it starts queueing behind the others |
-| `BLASTIT_FQ_MAX_DEBT` | `5s` | how far ahead of the queue's virtual time one flow may borrow |
-| `BLASTIT_FQ_DEBT_TTL` | `30s` | how long an idle flow with debt is remembered; read as `1s` when shorter |
+| `BLASTIT_FQ_QUANTUM` | `20ms` | the CPU credit a flow gains at each DRR turn (§2.4); read as `1ms` when shorter |
+| `BLASTIT_FQ_MAX_DEBT` | `5s` | the floor of a flow's deficit (`−5s`); a charge below it is not recorded |
+| `BLASTIT_FQ_DEBT_TTL` | `30s` | how long an idle flow in debt is remembered before its debt is forgiven; read as `1s` when shorter |
 | `BLASTIT_FQ_INNER_HEADERS` | `user-agent,accept-language,sec-ch-ua,sec-ch-ua-platform,sec-ch-ua-mobile,authorization` | headers hashed into the inner flow key (an empty value hashes none); every entry is checked to be a header name |
 | `BLASTIT_FQ_INNER_COOKIES` | `sessionid,session` | cookies hashed into the inner flow key; every entry is checked to be a cookie name |
 | `BLASTIT_FQ_INNER_INCLUDE_IP` | `1` | whether the full client address is part of the inner flow key |
