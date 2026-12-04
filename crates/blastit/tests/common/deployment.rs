@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::ROOT_RUNNER;
 use crate::ports::free_port;
 
 /// How long a boot may take to announce `ready`.
@@ -43,9 +44,6 @@ pub fn is_root() -> bool {
     // SAFETY: `getuid` takes no arguments and cannot fail.
     unsafe { libc::getuid() == 0 }
 }
-
-/// The command that runs every uid-0 leg (the `#[ignore]`d ones) as root.
-pub const ROOT_RUNNER: &str = "make e2e-root";
 
 /// A uid-0 leg's first line: it fails, instead of passing without proving
 /// anything, when it is run as another user. `leg` names the test.

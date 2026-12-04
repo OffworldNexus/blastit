@@ -152,6 +152,31 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # `make rs-no-default` is part of the epic gate (`make check`): it compiles every
+  # test target and clippy with `--no-default-features`, so a test that reaches a
+  # feature-gated helper builds nowhere else and develop went red unnoticed (#244).
+  # None of these legs needs an interpreter. A further feature set is one more
+  # `include` entry naming its `make` target — nothing else in the job changes.
+  feature-sets:
+    name: 'feature set: ${{ matrix.name }} (every target builds, clippy clean)'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: no default features
+            make: rs-no-default
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: feature-sets-${{ matrix.make }}
+      - run: make ${{ matrix.make }}
+
   msrv:
     name: MSRV 1.88 builds the workspace
     runs-on: ubuntu-24.04
