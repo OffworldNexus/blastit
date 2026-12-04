@@ -90,6 +90,12 @@ Take the next open sub-issue whose blockers are closed (skip `owner:human`):
 3. Spawn the owner with a <= 35-line brief (skill `dispatch`), pasting the issue's
    Goal/Paths/Acceptance and the worktree path.
 4. On the report:
+   - **Red check or test** (an `EVIDENCE` line is `FAIL`, or the report carries `FLAKE_EVIDENCE`):
+     before any rerun, write a comment to a file and post it on the task issue with
+     `gh issue comment <task> --body-file <f>`. Its first line is `flake-evidence: <check> red at <sha>`,
+     then the first failing assertion, the last 20 stderr lines and `uptime`, pasted from the report.
+     If `FLAKE_EVIDENCE` is missing, post the `EVIDENCE` FAIL tail plus `uptime` (run by you) as the
+     comment body instead. Only then rerun. A rerun that passes is a flake, and this comment is its only evidence.
    - `done` → spawn **`review-arch` and `review-ux` in parallel** against `<base>` (plus
      `visual-checker` when docs layout, theme or Mermaid changed). Apply Law 2. If genuine
      `[BLOCKER]`/`[MAJOR]` defects remain, dispatch **one** consolidated fix pass; if the same
@@ -118,7 +124,9 @@ Take the next open sub-issue whose blockers are closed (skip `owner:human`):
 When every sub-issue is closed:
 
 1. Run **`make check` once** (plus `make e2e` if `crates/blastit`, proxies or `e2e/` changed, and
-   `TMPDIR=$HOME/.cache/blastit-mutants cargo mutants -p <crate>` for changed policy crates).
+   `TMPDIR=$HOME/.cache/blastit-mutants cargo mutants -p <crate>` for changed policy crates). If it
+   goes red, record the same `flake-evidence` comment on the epic issue before any rerun: the first
+   failing assertion, the last 20 stderr lines of that run, and `uptime`.
 2. Make sure the user-visible change has its lines under `## Unreleased` in `CHANGELOG.md`.
 3. Update the PR body (what changed for users, how it was verified, the tasks), `gh pr ready`, and
    relabel the epic `status:review`. The conductor merges it once CI is green

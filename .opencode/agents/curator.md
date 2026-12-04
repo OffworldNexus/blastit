@@ -130,7 +130,10 @@ Report each as an issue (`status:triage`, evidence required: a command output, a
   reason, or a test sleeping instead of waiting on a condition.
 - **Flaky:** `gh run list --status failure --limit 50 --json databaseId,conclusion,name,headBranch`
   and the failure logs of the last 14 days: group by cause; a failure that passed on rerun is a
-  flake and a `kind:bug`, top priority.
+  flake and a `kind:bug`, top priority. Also read the `flake-evidence` comments
+  (`gh issue list --search "flake-evidence in:comments" --state all`, then `gh issue view <n> --comments`)
+  and download the failed runs' evidence artifacts (`gh run download <id> -n <job>-evidence`, or
+  `root-only-logs`) to group the flakes by their first failing assertion.
 - **Untraceable specs and features:** apply the owner-intent test above to rules in
   `ARCHITECTURE.md`, ADRs and `docs/`, and to features and options in the code. Evidence per
   item: the sources you searched and what you found.
