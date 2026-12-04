@@ -308,41 +308,55 @@ http.
   (`BLASTIT_FQ_INNER_HEADERS`, `BLASTIT_FQ_INNER_COOKIES`,
   `BLASTIT_FQ_INNER_INCLUDE_IP`) — one browser behind a NAT cannot starve its
   neighbours, one network cannot starve another. Both levels are ordered by
-  **deficit round-robin (DRR)**. The goal is that no flow can starve or flood
+  **surplus round-robin (SRR)**. The goal is that no flow can starve or flood
   the server; exact fairness is not.
 
-  * **Deficit and quantum.** Every flow keeps a signed **deficit** in CPU
-    nanoseconds, starting at `0`. When its turn comes, the flow gains one
-    **quantum**, `BLASTIT_FQ_QUANTUM` (default `20ms`, read as `1ms` when it
-    is shorter). A flow is eligible while its deficit is **positive**.
-  * **A turn.** An eligible flow dispatches **one** item from its backlog: a
-    waiting request, or (for a view that feeds bytes, ADR-0018) one chunk of
-    input. It picks the oldest item whose route's view is ready and a slot or
-    credit is free. Then the turn passes on. An ineligible flow passes its turn
-    and keeps the quantum it just gained. At the outer level, an eligible outer
-    flow spends its turn on one turn of its own inner DRR.
+  * **Surplus and quantum.** Every flow keeps a signed **surplus** in CPU
+    nanoseconds, starting at `0`. Once per round, at its turn, each backlogged
+    flow gains one **quantum**, `BLASTIT_FQ_QUANTUM` (default `20ms`, read as
+    `1ms` when it is shorter). A flow may send while its surplus is
+    **positive** at its turn.
+  * **A turn.** A flow with a positive surplus dispatches **one** item from its
+    backlog: a waiting request, or (for a view that feeds bytes, ADR-0018) one
+    chunk of input. It picks the oldest item whose route's view is ready and a
+    slot or credit is free. The cost is not known yet, so a turn sends one item
+    and passes on, which limits any overshoot to that one item. A flow with a
+    surplus of zero or less passes its turn and keeps the quantum it just
+    gained. At the outer level, an eligible outer flow spends its turn on one
+    turn of its own inner SRR.
   * **A round** is one pass over the backlogged flows in a fixed order, the
     order in which each one became backlogged. A flow that becomes backlogged
     joins the end of the current pass. **A new round starts when every flow
-    that is backlogged has been offered its turn once.** No timer defines a
-    round. If no backlogged flow is eligible, the rounds repeat at once, each
-    adding a quantum, until one is: the queue never idles while work waits.
-  * **Charging after service.** The cost of an item is known only once the view
-    has worked on it: `RESP_END_COST` (below), or, for a Node view, each
-    per-send `COST` (ADR-0018). Each charge, when it arrives, is subtracted
-    from the deficit of the item's inner flow and of its outer flow. A deficit
-    may therefore go negative. It is floored at `−BLASTIT_FQ_MAX_DEBT`
-    (default `5s`), and a charge below the floor is not recorded. A flow in
-    debt waits for rounds: each turn adds one quantum, and it dispatches again
-    only once its deficit is back above zero, about `debt / quantum` rounds
-    later. Under contention that is behind every flow that has not overspent.
-  * **No banked credit.** When a flow's backlog empties, a positive deficit
-    resets to `0`, so being idle never banks credit. A negative deficit is
-    kept, and charges for its items still in flight keep arriving, so going
-    quiet cannot launder debt. `BLASTIT_FQ_BURST` is **removed**: a newly
-    backlogged flow's first quantum is its allowance before it queues behind
-    the others, and a second allowance would grant the same thing twice. A
-    `BLASTIT_FQ_BURST` that is still set is ignored, and `boot` warns about it.
+    that is backlogged has had its turn.** No timer defines a round. If no
+    backlogged flow has a positive surplus, rounds repeat at once, each adding
+    a quantum, until one does: the queue never idles while work waits.
+  * **Charging after the send.** A send may overshoot the surplus. Its CPU is
+    subtracted **after** the send, when the charge arrives: `RESP_END_COST`
+    (below), or, for a Node view, each per-send `COST` (ADR-0018). It is
+    subtracted from the surplus of the item's inner flow and of its outer flow,
+    so a surplus can go negative. It is floored at `−BLASTIT_FQ_MAX_DEBT`
+    (default `5s`): a charge that would go below the floor **clamps** the
+    surplus to it, and the part below is not kept in the surplus. That part is
+    still recorded, because the `request` event's `cost_ns` carries the full
+    charge.
+  * **Debt.** A flow whose surplus is negative waits, gaining one quantum per
+    round, until its surplus is positive again, which takes about
+    `debt / quantum` rounds. Under contention that is behind every flow that
+    has not overspent.
+  * **No banked credit.** When a flow's backlog empties, a positive surplus
+    resets to `0`, so being idle never banks credit. A negative surplus (debt)
+    stays until it is repaid or forgiven after `BLASTIT_FQ_DEBT_TTL`, and charges
+    for items still in flight keep arriving, so going quiet cannot launder
+    debt. `BLASTIT_FQ_BURST` is **removed**: a newly backlogged flow's first
+    quantum is its allowance before it queues behind the others, and a second
+    allowance would grant the same thing twice. A `BLASTIT_FQ_BURST` that is
+    still set is ignored, and `boot` warns about it.
+  * **Why SRR and not strict DRR.** Deficit round-robin serves a packet only
+    when its cost, known **up front**, fits the deficit, so the deficit never
+    goes below zero. Blastit learns a request's CPU only **after** the view has
+    spent it. SRR therefore lets the send overshoot and carries the overshoot
+    as negative surplus, paid back by later quanta. That is the owner's choice
+    for #101.
   * **Removed:** the virtual clock `v` (the queue's virtual time and each
     flow's `used`), the lowest-`used` ordering, and the "restart one burst
     behind the clock" rule. Nothing else orders the queue.
@@ -352,7 +366,7 @@ http.
   not fit shares one overflow flow with every other one that does not, and a
   request whose client address cannot be read at all goes to that same overflow
   flow. A flow with no backlog and nothing in flight is collected as soon as its
-  deficit is `0` or more. One still in debt is collected, and its debt
+  surplus is `0` or more. One still in debt is collected, and its debt
   forgiven, after `BLASTIT_FQ_DEBT_TTL` (default `30s`, read as `1s` when it is
   shorter) without a new item. The tables therefore cannot grow with the number
   of clients that have ever connected. The
@@ -1768,8 +1782,8 @@ with `request` events.
 | `BLASTIT_FQ_OUTER_MAX` | `65536` | outer flows per worker; the rest share one overflow flow; read as `1` when `0` |
 | `BLASTIT_FQ_INNER_MAX_PER_OUTER` | `1024` | inner flows one outer flow may hold; read as `1` when `0` |
 | `BLASTIT_FQ_INNER_MAX` | `262144` | inner flows per worker; read as `1` when `0` |
-| `BLASTIT_FQ_QUANTUM` | `20ms` | the CPU credit a flow gains at each DRR turn (§2.4); read as `1ms` when shorter |
-| `BLASTIT_FQ_MAX_DEBT` | `5s` | the floor of a flow's deficit (`−5s`); a charge below it is not recorded |
+| `BLASTIT_FQ_QUANTUM` | `20ms` | the CPU credit each backlogged flow gains once per SRR round, at its turn (§2.4); read as `1ms` when shorter |
+| `BLASTIT_FQ_MAX_DEBT` | `5s` | the floor of a flow's surplus (`−5s`); a charge below it clamps there, and its full value stays in the `request` event's `cost_ns` |
 | `BLASTIT_FQ_DEBT_TTL` | `30s` | how long an idle flow in debt is remembered before its debt is forgiven; read as `1s` when shorter |
 | `BLASTIT_FQ_INNER_HEADERS` | `user-agent,accept-language,sec-ch-ua,sec-ch-ua-platform,sec-ch-ua-mobile,authorization` | headers hashed into the inner flow key (an empty value hashes none); every entry is checked to be a header name |
 | `BLASTIT_FQ_INNER_COOKIES` | `sessionid,session` | cookies hashed into the inner flow key; every entry is checked to be a cookie name |
