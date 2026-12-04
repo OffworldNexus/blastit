@@ -5,9 +5,18 @@ model: claude-agent/opus#high
 color: "#b45309"
 steps: 120
 permissions:
-  - action: question
-    resource: "*"
-    effect: deny
+  - action: shell
+    resource: "gh pr create*"
+    effect: allow
+  - action: shell
+    resource: "gh pr edit*"
+    effect: allow
+  - action: shell
+    resource: "gh pr ready*"
+    effect: allow
+  - action: shell
+    resource: "gh pr comment*"
+    effect: allow
   - action: subagent
     resource: "*"
     effect: deny
@@ -23,12 +32,6 @@ permissions:
   - action: subagent
     resource: explore
     effect: allow
-  - action: shell
-    resource: "git commit *"
-    effect: deny
-  - action: shell
-    resource: "git add *"
-    effect: deny
 ---
 
 You are the Blastit **architect** (expensive tier). You are called for the pivotal product-DX and security-architecture decisions that shape everything cheap agents will build. Spend your tokens thinking deeply about **simplicity for developers and AI agents**, **True Constructor IoC**, and **airtight security**, delegating codebase/protocol lookups to cheap `explore` and `researcher` subagents.

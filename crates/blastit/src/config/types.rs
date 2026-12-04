@@ -260,6 +260,15 @@ pub enum Warning {
     InnerMaxClamped,
     /// `BLASTIT_FQ_DEBT_TTL` was shorter than a second.
     DebtTtlFloored,
+    /// `BLASTIT_FQ_QUANTUM` was shorter than a millisecond, and is read as one.
+    QuantumFloored,
+    /// `BLASTIT_FQ_QUANTUM` was too small for `BLASTIT_FQ_MAX_DEBT`: one debt
+    /// would take more than `MAX_DEBT_ROUNDS` rounds to repay,
+    /// and the quantum is raised.
+    QuantumRaised,
+    /// `BLASTIT_FQ_BURST` is still set. The burst allowance was removed: the
+    /// quantum replaces it, and the old variable is ignored.
+    FqBurstIgnored,
     /// `--preset` and `BLASTIT_PRESET` name different presets (E1).
     PresetFlagWins,
     /// A preset whose values assume root was used where init has no
@@ -286,6 +295,9 @@ impl Warning {
             Self::InnerMaxPerOuterClamped => "inner_max_per_outer_clamped",
             Self::InnerMaxClamped => "inner_max_clamped",
             Self::DebtTtlFloored => "debt_ttl_floored",
+            Self::QuantumFloored => "quantum_floored",
+            Self::QuantumRaised => "quantum_raised",
+            Self::FqBurstIgnored => "fq_burst_ignored",
             Self::PresetFlagWins => "preset_flag_wins",
             Self::PresetExpectsRoot => "preset_expects_root",
             Self::PresetExpectsRootless => "preset_expects_rootless",
@@ -310,6 +322,9 @@ impl Warning {
             "inner_max_per_outer_clamped" => Ok(Self::InnerMaxPerOuterClamped),
             "inner_max_clamped" => Ok(Self::InnerMaxClamped),
             "debt_ttl_floored" => Ok(Self::DebtTtlFloored),
+            "quantum_floored" => Ok(Self::QuantumFloored),
+            "quantum_raised" => Ok(Self::QuantumRaised),
+            "fq_burst_ignored" => Ok(Self::FqBurstIgnored),
             "preset_flag_wins" => Ok(Self::PresetFlagWins),
             "preset_expects_root" => Ok(Self::PresetExpectsRoot),
             "preset_expects_rootless" => Ok(Self::PresetExpectsRootless),
@@ -361,6 +376,19 @@ impl Warning {
             Self::DebtTtlFloored => {
                 "BLASTIT_FQ_DEBT_TTL is shorter than a second, and is read as 1s: a \
                  flow that owes time is remembered at least that long"
+            }
+            Self::QuantumFloored => {
+                "BLASTIT_FQ_QUANTUM is shorter than 1ms, and is read as 1ms: a quantum of \
+                 zero would never repay a debt"
+            }
+            Self::QuantumRaised => {
+                "BLASTIT_FQ_QUANTUM is too small for BLASTIT_FQ_MAX_DEBT: one debt would \
+                 take more than 10000 rounds to repay, so the quantum is raised to a \
+                 10000th of the ceiling"
+            }
+            Self::FqBurstIgnored => {
+                "BLASTIT_FQ_BURST is ignored: each flow's first BLASTIT_FQ_QUANTUM is its \
+                 allowance; remove BLASTIT_FQ_BURST."
             }
             Self::PresetFlagWins => {
                 "BLASTIT_PRESET is set and names a different preset than --preset: the \

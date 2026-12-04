@@ -1,5 +1,7 @@
 //! The admission queue: plain FIFO (§2.4), or the fair queue (D5).
 
+use std::collections::BTreeSet;
+
 use super::*;
 
 /// The admission queue: plain FIFO (§2.4), or the fair queue (D5).
@@ -9,7 +11,7 @@ use super::*;
 pub(super) enum Admission {
     /// §2.4's bounded FIFO, in arrival order.
     Fifo(VecDeque<u32>),
-    /// The two-level fair queue, in budget order.
+    /// The two-level fair queue, in surplus round-robin order.
     Fair(Box<FairQueue>),
 }
 
@@ -133,15 +135,30 @@ impl Admission {
         }
     }
 
-    /// The request that goes next for `route`, and the flow it belongs to
-    /// (D5).
-    pub(super) fn peek(&self, route: u32) -> Option<NextFlow> {
-        self.fair()?.peek(route)
+    /// Take the next request to dispatch, given the routes that can take one
+    /// now (D5).
+    pub(super) fn next(&mut self, ready: &BTreeSet<u32>) -> Option<u32> {
+        self.fair_mut()?.next(ready)
     }
 
-    /// Take the next request for `route` (D5).
-    pub(super) fn pop(&mut self, route: u32) -> Option<u32> {
-        self.fair_mut()?.pop(route)
+    /// Put back a request that was taken out of the fair order but could not
+    /// be dispatched (D5). Only the fair walk requeues, so this is the fair
+    /// queue's restore and nothing else.
+    pub(super) fn restore(
+        &mut self,
+        stream_id: u32,
+        route: u32,
+        flow: Option<FlowRef>,
+        now: Instant,
+    ) {
+        if let Some(queue) = self.fair_mut() {
+            queue.restore(
+                stream_id,
+                route,
+                flow.unwrap_or_else(FairQueue::overflow_flow),
+                now.into_std(),
+            );
+        }
     }
 
     /// Charge a flow for a request (D5).

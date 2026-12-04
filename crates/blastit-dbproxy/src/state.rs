@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::Read;
+use std::io;
 use std::os::fd::FromRawFd;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -21,6 +21,7 @@ use crate::config::{DbproxyConfig, ListenerMode, ListenerSpec, RoutePolicySpec};
 use crate::error::DbproxyError;
 use crate::learn::{Learning, ObsTarget};
 use crate::policy::PolicyError;
+use crate::random::random_bytes;
 use crate::upstream::{CaBundles, SslPlan, upstream_parameters};
 
 /// How long dbproxy waits for the upstream to accept a TCP connection before it
@@ -61,8 +62,6 @@ pub(crate) struct Shared {
     emit: Emit,
     next_connection: AtomicU64,
     next_pid: AtomicI32,
-    /// `/dev/urandom`, opened once; `None` when it could not be opened.
-    urandom: Option<File>,
     /// Connections an authentication hook refused, so that the setup gate knows
     /// the `ErrorResponse` pregresql is about to write is dbproxy's own message
     /// and not an upstream failure.
@@ -164,7 +163,6 @@ impl Shared {
             emit,
             next_connection: AtomicU64::new(1),
             next_pid: AtomicI32::new(1_000_000),
-            urandom: File::open("/dev/urandom").ok(),
             refusals: Mutex::new(HashSet::new()),
             mode: config.mode,
             allow_root_listener: config.allow_root_listener,
@@ -253,35 +251,17 @@ impl Shared {
         self.next_connection.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// The backend key dbproxy hands to one client.
-    pub(crate) fn next_backend_key(&self) -> (i32, i32) {
-        (
-            self.next_pid.fetch_add(1, Ordering::Relaxed),
-            self.random_secret(),
-        )
-    }
-
-    /// A cancel secret: four bytes from `/dev/urandom`, or a mix of the clock
-    /// and the pid if it cannot be read. The secret only has to be unguessable
-    /// to another view, which never sees it.
-    fn random_secret(&self) -> i32 {
-        let mut bytes = [0u8; 4];
-        let from_urandom = match &self.urandom {
-            Some(file) => {
-                let mut reader = file;
-                reader.read_exact(&mut bytes).is_ok()
-            }
-            None => false,
-        };
-        if from_urandom {
-            return i32::from_ne_bytes(bytes);
-        }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0);
-        let mixed = now ^ u64::from(std::process::id()) ^ self.next_connection_id();
-        (mixed as i32) ^ ((mixed >> 32) as i32)
+    /// The backend key dbproxy hands to one client: a pid from the counter and a
+    /// cancel secret from the random source. The secret only has to be
+    /// unguessable to another view, which never sees it.
+    ///
+    /// # Errors
+    ///
+    /// [`io::Error`] naming `/dev/urandom` when it cannot be read. The caller
+    /// refuses the connection; no key is built from anything else.
+    pub(crate) fn next_backend_key(&self) -> io::Result<(i32, i32)> {
+        let secret = i32::from_ne_bytes(random_bytes::<4>()?);
+        Ok((self.next_pid.fetch_add(1, Ordering::Relaxed), secret))
     }
 
     /// Remembers that a hook refused this connection, so the setup gate can
@@ -312,8 +292,11 @@ impl Shared {
         self.emit_event(route, EventKind::PgRefused(refused));
     }
 
-    /// Hands one event to init. Nothing else is written anywhere: dbproxy's
-    /// stdout belongs to init (`ARCHITECTURE.md` §8.1).
+    /// Hands one event to init. Nothing else is written, with one exception:
+    /// the stderr line `blastit: dbproxy: …` that `role.rs` writes when the boot
+    /// is refused, and that `server.rs` writes when a connection is refused for
+    /// an unreadable random source. Both carry no secret. dbproxy's stdout
+    /// belongs to init (`ARCHITECTURE.md` §8.1).
     fn emit_event(&self, route: Option<&str>, kind: EventKind) {
         let mut event = Event::now(Component::Dbproxy, kind);
         if let Some(route) = route {

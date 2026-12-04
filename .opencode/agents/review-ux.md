@@ -5,11 +5,32 @@ model: claude-agent/haiku#high
 color: "#db2777"
 steps: 60
 permissions:
-  - action: question
-    resource: "*"
+  - action: shell
+    resource: "git add *"
     effect: deny
-  - action: subagent
-    resource: "*"
+  - action: shell
+    resource: "git -C * add *"
+    effect: deny
+  - action: shell
+    resource: "git commit *"
+    effect: deny
+  - action: shell
+    resource: "git -C * commit *"
+    effect: deny
+  - action: shell
+    resource: "git push*"
+    effect: deny
+  - action: shell
+    resource: "git -C * push*"
+    effect: deny
+  - action: shell
+    resource: "git merge *"
+    effect: deny
+  - action: shell
+    resource: "git -C * merge *"
+    effect: deny
+  - action: shell
+    resource: "git worktree *"
     effect: deny
   - action: edit
     resource: "*"
@@ -17,11 +38,8 @@ permissions:
   - action: write
     resource: "*"
     effect: deny
-  - action: shell
-    resource: "git commit *"
-    effect: deny
-  - action: shell
-    resource: "git add *"
+  - action: subagent
+    resource: "*"
     effect: deny
 ---
 

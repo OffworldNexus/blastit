@@ -95,8 +95,8 @@
 //! # Fair queuing (D5)
 //!
 //! With `BLASTIT_FAIR_QUEUING=on` the admission queue is ordered by
-//! [`crate::fair`] instead of by arrival: the two-level flow with the least
-//! budget spent goes first, within a route and across routes. Off — the
+//! [`crate::fair`] instead of by arrival: surplus round-robin over two levels of
+//! flow, within a route and across routes. Off — the
 //! default — is exactly the FIFO §2.4 describes, including its one subtlety:
 //! a request at the head that cannot be served must not hold up a later one
 //! whose route has a ready view, so the walk skips it.
@@ -167,7 +167,7 @@ use tokio::time::Instant;
 use crate::config::{FAIR_GC_INTERVAL, SchedulerConfig, derived_view_cap, nanos};
 use crate::ctl::CtlChannel;
 use crate::error::SchedulerError;
-use crate::fair::{Cost, FairQueue, FlowRef, NextFlow};
+use crate::fair::{Cost, FairQueue, FlowRef};
 use crate::path::{
     is_control_byte, normalize_script_name, path_of_target, percent_decode, strip_script_name,
 };

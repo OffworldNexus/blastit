@@ -101,6 +101,10 @@ pub struct DevOptions {
     /// Reload is on by default, so this is the one user-facing switch and its
     /// value is `false` unless the flag is given.
     pub no_reload: bool,
+    /// The random source the runtime root's name is read from: `/dev/urandom`
+    /// unless `--random-source` names another node. Hidden from `--help`; the
+    /// refusal tests pass an empty or unopenable file here.
+    pub random_source: std::path::PathBuf,
 }
 
 /// `blastit check`'s accepted arguments, validated (`R3`).
