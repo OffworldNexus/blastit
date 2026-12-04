@@ -288,7 +288,7 @@ topdir=$(mktemp -d "$scratch_base/blastit-rpmbuild.XXXXXX")
 trap 'rm -rf "$stage" "$topdir"' EXIT
 
 # --- §6.1's tree, as the spec's `/usr` payload --------------------------------
-install -d "$stage/usr/bin" "$stage/usr/share/blastit/lib" \
+install -d -m 0755 "$stage/usr/bin" "$stage/usr/share/blastit/lib" \
     "$stage/usr/share/blastit/python/blastit"
 install -m 0755 "$lib/blastit" "$lib/blastit-lsp" "$stage/usr/share/blastit/lib/"
 shims=0

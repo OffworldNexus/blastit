@@ -376,7 +376,7 @@ deb_version="$version"
 
 # --- blastit: the interpreter-free server and the pure-Python package --------
 core_stage="$scratch/blastit.stage"
-install -d "$core_stage/usr/bin" "$core_stage/usr/share/blastit/lib" \
+install -d -m 0755 "$core_stage/usr/bin" "$core_stage/usr/share/blastit/lib" \
     "$core_stage/usr/share/blastit/python/blastit" "$core_stage/DEBIAN"
 install -m 0755 "$lib/blastit" "$lib/blastit-lsp" "$core_stage/usr/share/blastit/lib/"
 install -m 0644 "$share/LICENSE" "$core_stage/usr/share/blastit/LICENSE"
@@ -412,7 +412,7 @@ for shim in "$lib"/libblastit_*.so; do
         die "$owner has no deb runtime in packaging/package-set.sh"
 
     stage="$scratch/$owner.stage"
-    install -d "$stage/usr/share/blastit/lib" "$stage/DEBIAN"
+    install -d -m 0755 "$stage/usr/share/blastit/lib" "$stage/DEBIAN"
     install -m 0755 "$shim" "$stage/usr/share/blastit/lib/"
 
     floor_of "$shim"

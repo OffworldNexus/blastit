@@ -307,7 +307,9 @@ echo "build-standalone: blastit-view-static present (a static mount is served)"
 stage=$(mktemp -d "${TMPDIR:-/var/tmp}/blastit-standalone-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 name="blastit-$target"
-mkdir -p "$stage/$name"
+# #218: pin the staged modes, not the caller's umask (production refuses group/other-writable shims).
+umask 022
+install -d -m 0755 "$stage/$name"
 install -m 0755 "$binary" "$stage/$name/blastit"
 install -m 0644 LICENSE "$stage/$name/LICENSE"
 
@@ -583,7 +585,7 @@ README
     [ -f "$file" ] && [ "$file" != SHA256SUMS ] && printf '%s\n' "$file"
 done | sort | xargs sha256sum > SHA256SUMS )
 
-mkdir -p "$out"
+install -d -m 0755 "$out"
 tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
 ( cd "$out" && sha256sum "$name.tar.gz" > SHA256SUMS.tmp \
     && mv SHA256SUMS.tmp SHA256SUMS )
