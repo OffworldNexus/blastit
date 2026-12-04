@@ -14,12 +14,11 @@
 //! Nothing here inspects a function: each case starts `blastit` and reads what an
 //! operator reads, on the stream the capability gate really writes to (stage 0
 //! refusals are raw text on fd 2; stage 1 refusals are `app.output` events on
-//! fd 1, per `docs/knowledge/LESSONS.md`). A leg that needs uid 0, or a refusal
-//! only an unprivileged caller can produce, prints a `SKIP` line on stdout and
-//! passes when run under the wrong uid; cargo shows that line only with
-//! `--nocapture`. Those legs need a special host, not a developer tool. A host
-//! without a C compiler or a `libphp` fails that leg, naming the command that
-//! installs it.
+//! fd 1, per `docs/knowledge/LESSONS.md`). A leg that needs uid 0 is `#[ignore]`d
+//! (so `cargo test` never runs or skips it), run by `make e2e-root`, and fails
+//! naming that command when run as another user; the one refusal only an
+//! unprivileged caller can produce fails when run as root. A host without a C
+//! compiler or a `libphp` fails that leg, naming the command that installs it.
 //!
 //! Absorbed and deleted here: `critical_dev_and_fail_closed.rs`,
 //! `no_python_build.rs`, the §6 residue of `critical_config_and_presets.rs` and
@@ -113,7 +112,12 @@ struct Scratch {
 
 impl Scratch {
     fn new(tag: &str, manifest: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
+        Self::new_in(&std::env::temp_dir(), tag, manifest)
+    }
+
+    /// [`Scratch::new`] under `base` (a deployment leg needs one no other uid can write).
+    fn new_in(base: &Path, tag: &str, manifest: &str) -> Self {
+        let dir = base.join(format!(
             "blastit-prod-{}-{tag}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
@@ -191,7 +195,25 @@ fn run_bounded(
     env: &[(&str, &str)],
     bound: Duration,
 ) -> (Option<i32>, String, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
+    run_bounded_as(
+        Path::new(env!("CARGO_BIN_EXE_blastit")),
+        dir,
+        args,
+        env,
+        bound,
+    )
+}
+
+/// [`run_bounded`] for the `program` a deployment would run (the uid-0 legs run a
+/// staged copy with its shims beside it).
+fn run_bounded_as(
+    program: &Path,
+    dir: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    bound: Duration,
+) -> (Option<i32>, String, String) {
+    let mut command = Command::new(program);
     command
         .args(args)
         .env_clear()
@@ -579,14 +601,14 @@ fn production_never_serves_without_isolation_privileges() {
     assert_eq!(known.0, Some(1), "{known:?}");
     assert!(!announced_ready(&known.1), "nothing is served: {}", known.1);
     assert_port_closed(port, "the capability refusal");
-    if effective_uid() == 0 {
-        println!(
-            "SKIP production_never_serves_without_isolation_privileges: this process is uid 0, \
-             so the unprivileged capability refusal cannot be produced here; the CI leg runs this \
-             binary as a real uid"
-        );
-        return;
-    }
+    assert_ne!(
+        effective_uid(),
+        0,
+        "production_never_serves_without_isolation_privileges needs an unprivileged caller: the \
+         capability refusal cannot be produced as uid 0. Run it as a normal user, not under \
+         `{}` (that runner executes only the `#[ignore]`d uid-0 legs)",
+        deployment::ROOT_RUNNER
+    );
     let refusal = refusal_of(&known.1, &known.2);
     for expected in [
         "init runs as uid",
@@ -665,20 +687,18 @@ fn a_blastfile_that_is_a_fifo_is_refused_without_reading_it() {
 /// directory (and the entry it would take over) with the `chmod go-w` fix.
 ///
 /// Needs root: an unprivileged process never reaches the `Production` gate, so
-/// the two writable shapes and the accepted group-class twin are root-only. Off
-/// root the test prints a `SKIP` line (shown only with `--nocapture`) and passes.
+/// the two writable shapes and the accepted group-class twin are root-only, so
+/// the leg is `#[ignore]`d for `cargo test` and run by `make e2e-root`; run as
+/// another user with `--ignored` it fails, naming that command.
 #[cfg(feature = "python")]
 #[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
 fn a_tree_another_uid_can_write_is_refused_before_serving() {
-    if effective_uid() != 0 {
-        println!(
-            "SKIP a_tree_another_uid_can_write_is_refused_before_serving: needs root to reach the \
-             Production gate, this process is uid {}",
-            effective_uid()
-        );
-        return;
-    }
-    let dir = Scratch::new(
+    deployment::require_root("a_tree_another_uid_can_write_is_refused_before_serving");
+    // Under a directory only root can write: a `/tmp` parent would itself be the
+    // refused ancestor, and the leg is about the entries below it.
+    let dir = Scratch::new_in(
+        &deployment::fixture_root(),
         "writable",
         "app \"app\"\nentrypoint python \"app:application\"\n\nview home regex '/.*' {}\n",
     );
@@ -687,9 +707,11 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
         "def application(environ, start_response):\n    pass\n",
     );
     let manifest = dir.path().join("Blastfile");
+    let staged = deployment::StagedBinary::new("writable");
     let walk = |start: &Path, base: &str, mode: u32| {
         fs::set_permissions(start, fs::Permissions::from_mode(mode)).expect("a mode");
-        run_bounded(
+        run_bounded_as(
+            &staged.path(),
             start,
             &[],
             &[
@@ -758,7 +780,8 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     let python_path = format!("{}:{}", dir.path().display(), shared.display());
     for mode in [0o777, 0o755] {
         fs::set_permissions(&shared, fs::Permissions::from_mode(mode)).expect("a mode");
-        let (code, stdout, stderr) = run_bounded(
+        let (code, stdout, stderr) = run_bounded_as(
+            &staged.path(),
             dir.path(),
             &[],
             &[
@@ -798,7 +821,8 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     let base = 48_400;
     std::os::unix::fs::chown(dir.path(), Some(0), Some(base + 1000)).expect("a group");
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o750)).expect("a group mode");
-    let (code, stdout, stderr) = run_bounded(
+    let (code, stdout, stderr) = run_bounded_as(
+        &staged.path(),
         dir.path(),
         &[],
         &[
@@ -1099,9 +1123,9 @@ def application(environ, start_response):
 
 // ------------------------------------------------------------ WSGI host
 
-/// §6/§2: the WSGI host's refusals, verbatim: an unsupported minor, a
-/// free-threaded build, and a prefix without a shared `libpython` (which names
-/// the minor and every remedy).
+/// §6/§2: the WSGI host's refusals, verbatim: an unsupported minor and a
+/// free-threaded build. The prefix without a shared `libpython` is proved in a
+/// container that really lacks one (`e2e/run_prod.py`, leg `no libpython`).
 #[cfg(feature = "python")]
 #[test]
 fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
@@ -1144,67 +1168,6 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
         assert!(
             stderr.contains(expected),
             "the refusal names `{expected}`: {stderr}"
-        );
-    }
-
-    // The missing-`libpython` sentence: one supported minor this host does not
-    // ship, chosen from the discovery's own list so a host that ships both skips
-    // loudly instead of failing a boot that would find one.
-    let minor_number = |minor: &str| -> u32 {
-        minor
-            .rsplit_once('.')
-            .and_then(|(_, digits)| digits.parse().ok())
-            .expect("a dotted minor")
-    };
-    let Some(minor) = ["3.14", "3.13"]
-        .into_iter()
-        .find(|minor| !blastit_py_sapi::discovery::system_has_libpython(minor_number(minor)))
-    else {
-        println!(
-            "SKIP the missing-libpython leg: this host ships a shared libpython for 3.14 and 3.13 \
-             in {:?}, so no prefix fixture can make the boot refuse",
-            blastit_py_sapi::discovery::system_libpython_directories()
-        );
-        return;
-    };
-    let prefix = dir.path().join("prefix");
-    let interpreter = dir.stand_in(&format!("prefix/bin/python{minor}"));
-    dir.write(
-        ".venv/pyvenv.cfg",
-        &format!(
-            "home = {}\nversion = {minor}.0\ninclude-system-site-packages = false\n",
-            prefix.join("bin").display()
-        ),
-    );
-    dir.write(".venv/bin/python3", "");
-    let _ = fs::remove_file(dir.path().join(".venv/bin/python3"));
-    std::os::unix::fs::symlink(&interpreter, dir.path().join(".venv/bin/python3"))
-        .expect("the venv interpreter");
-    fs::create_dir_all(
-        dir.path()
-            .join(format!(".venv/lib/python{minor}/site-packages")),
-    )
-    .expect("the venv site-packages");
-    let (code, stdout, stderr) = run("");
-    assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
-    let head = format!(
-        "blastit dev: CPython {minor} is installed at {}, but this host has no shared libpython \
-         for CPython {minor}; install it",
-        prefix.display()
-    );
-    assert!(
-        stderr.contains(&head),
-        "the refusal names the minor and the prefix `{head}`: {stderr}"
-    );
-    for remedy in [
-        format!("apt install libpython{minor}"),
-        "apk add python3".to_owned(),
-        "dnf install python3-libs".to_owned(),
-        format!("uv python install {minor}"),
-    ] {
-        assert!(
-            stderr.contains(&remedy),
-            "the refusal names the remedy `{remedy}`: {stderr}"
         );
     }
 }
@@ -1653,9 +1616,9 @@ view two regex '/two/.*' {}
 #[cfg(feature = "python")]
 const DEPLOY_UID_BASE: u32 = 52_000;
 
-/// Starts a deployment boot, or returns `None` when this host cannot host one.
+/// Starts a deployment boot as root; it fails, naming `make e2e-root`, anywhere else.
 #[cfg(feature = "python")]
-fn deployed(tag: &str, args: &[&str], env: &[(&str, &str)]) -> Option<deployment::Deployment> {
+fn deployed(tag: &str, args: &[&str], env: &[(&str, &str)]) -> deployment::Deployment {
     deployment::Deployment::start(
         tag,
         DEPLOY_UID_BASE,
@@ -1678,10 +1641,9 @@ fn deployed_body(response: &deployment::Response) -> serde_json::Value {
 /// two CGI keys — the deployment path, as root, on the real binary.
 #[cfg(feature = "python")]
 #[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
 fn a_deployment_runs_each_route_in_its_own_process_and_uid() {
-    let Some(deployment) = deployed("uids", &[], &[]) else {
-        return;
-    };
+    let deployment = deployed("uids", &[], &[]);
     let one = DEPLOY_UID_BASE + 1000;
     let two = DEPLOY_UID_BASE + 1001;
 
@@ -1754,26 +1716,36 @@ fn a_deployment_runs_each_route_in_its_own_process_and_uid() {
 /// other one is ignored, even when the request sends it.
 #[cfg(feature = "python")]
 #[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
 fn a_deployment_preset_is_reported_and_decides_which_forwarded_header_is_trusted() {
     for (preset, believed, ignored) in [
         ("digitalocean-paas", "DO-Connecting-IP", "X-Forwarded-For"),
         ("compose-traefik", "X-Forwarded-For", "DO-Connecting-IP"),
     ] {
-        let Some(deployment) = deployed(
+        let deployment = deployed(
             "preset",
             &["--preset", preset],
             &[("BLASTIT_LOG_FORMAT", "json")],
-        ) else {
-            return;
-        };
+        );
         let boots = deployment.events("boot");
-        let boot = boots.first().expect("a boot event");
+        // The preset is read after stage 0 has announced the privilege, so it is
+        // reported by the `config` boot event.
+        let boot = boots
+            .iter()
+            .find(|boot| boot["stage"] == "config")
+            .unwrap_or_else(|| panic!("no `config` boot event: {boots:?}"));
         assert_eq!(boot["privilege"], "root", "{boot}");
         assert_eq!(boot["preset"], preset, "{boot}");
         let settings = boot["preset_settings"]
             .as_object()
             .expect("what the preset supplied");
-        assert_eq!(settings.len(), 4, "{preset}: {settings:?}");
+        // The preset supplies four settings; the harness's own `BLASTIT_LOG_FORMAT`
+        // wins over one of them, so three are in force and one is listed below.
+        assert_eq!(settings.len(), 3, "{preset}: {settings:?}");
+        assert!(
+            !settings.contains_key("BLASTIT_LOG_FORMAT"),
+            "{preset}: an overridden setting is not in force: {settings:?}"
+        );
         let overridden = boot["preset_overridden"].as_array().expect("the overrides");
         assert!(
             overridden.iter().any(|name| name == "BLASTIT_LOG_FORMAT"),
@@ -1804,10 +1776,9 @@ fn a_deployment_preset_is_reported_and_decides_which_forwarded_header_is_trusted
 /// forwarded event as the human line instead.
 #[cfg(feature = "python")]
 #[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
 fn a_deployment_writes_json_events_unless_the_format_says_pretty() {
-    let Some(json) = deployed("format-json", &[], &[]) else {
-        return;
-    };
+    let json = deployed("format-json", &[], &[]);
     let value = deployed_body(&json.get("/one"));
     assert_eq!(value["uid"], DEPLOY_UID_BASE + 1000, "{value}");
     for line in json.stdout_lines() {
@@ -1834,9 +1805,7 @@ fn a_deployment_writes_json_events_unless_the_format_says_pretty() {
         json.stdout_text()
     );
 
-    let Some(pretty) = deployed("format-pretty", &[], &[("BLASTIT_LOG_FORMAT", "pretty")]) else {
-        return;
-    };
+    let pretty = deployed("format-pretty", &[], &[("BLASTIT_LOG_FORMAT", "pretty")]);
     deployed_body(&pretty.get("/one"));
     assert!(
         pretty.wait_for_event(" request "),
@@ -2574,7 +2543,9 @@ fn no_libphp_is_mapped_above_the_view_worker() {
 /// carries one would be the fallback the architecture forbids.
 #[cfg(feature = "php")]
 #[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
 fn no_php_server_stands_between_blastit_and_the_library() {
+    deployment::require_root("no_php_server_stands_between_blastit_and_the_library");
     let host = php_host::require_host_php("no PHP server stands between blastit and the library");
     let dir = Scratch::new("php-beside", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
@@ -2608,22 +2579,15 @@ fn no_php_server_stands_between_blastit_and_the_library() {
     // a second listener (TCP) or a named Unix socket in that set.
     //
     // A forked role keeps `PR_SET_DUMPABLE(0)`, so its descriptor table is
-    // `EACCES` to an unprivileged reader: init's own table is the witness there.
-    // No runner executes this leg as root yet (CI's `root-only` job runs only
-    // `e2e_cli`; tracked as a follow-up), so without init's table the leg prints
-    // a `SKIP` line and passes rather than assert nothing.
+    // `EACCES` to an unprivileged reader: this leg is root-only (`make e2e-root`)
+    // and reads every table.
     let init = boot.pid();
     let mut fds = socket_inodes(init);
-    if fds.is_empty() {
-        println!(
-            "SKIP no_php_server_stands_between_blastit_and_the_library: init's socket table is not \
-             readable to uid {} (a non-dumpable role needs a root run, which no runner does yet), so no socket could be \
-             attributed",
-            effective_uid()
-        );
-        boot.stop();
-        return;
-    }
+    assert!(
+        !fds.is_empty(),
+        "init's socket table is empty for uid {}, so no socket could be attributed",
+        effective_uid()
+    );
     let mut tree = vec![init];
     let mut index = 0;
     while index < tree.len() {
@@ -2638,25 +2602,15 @@ fn no_php_server_stands_between_blastit_and_the_library() {
         }
     }
     let listeners = tcp_listeners(init, &fds);
-    if listeners.is_empty() {
-        // The listener is held by the forked `http` role, whose table is
-        // `EACCES` unprivileged; only a root run sees it, and no runner has one yet.
-        println!(
-            "SKIP (listener half) no_php_server_stands_between_blastit_and_the_library: the http \
-             listener is held by a non-dumpable forked role, unreadable to uid {}",
-            effective_uid()
-        );
-    } else {
-        assert_eq!(
-            listeners.len(),
-            1,
-            "the tree listens on more than the http port: {listeners:?} (tree {tree:?})"
-        );
-        assert_eq!(
-            listeners[0], boot.port,
-            "the only listener in the tree is the http port"
-        );
-    }
+    assert_eq!(
+        listeners.len(),
+        1,
+        "the tree must listen on exactly the http port: {listeners:?} (tree {tree:?})"
+    );
+    assert_eq!(
+        listeners[0], boot.port,
+        "the only listener in the tree is the http port"
+    );
     let named: Vec<String> = unix_paths(init, &fds);
     for path in &named {
         let lower = path.to_ascii_lowercase();

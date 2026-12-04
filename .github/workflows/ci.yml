@@ -163,10 +163,13 @@ jobs:
   # valid as uid 0 — `e2e_cli`'s `a_binary_owned_by_another_uid_is_refused` —
   # and under the unprivileged `test` job it prints `SKIP` and passes. This job
   # runs **one** test binary as root (not the old eight), and
-  # `BLASTIT_REQUIRE_ROOT_TESTS=1` turns that skip into a failure.
+  # `BLASTIT_REQUIRE_ROOT_TESTS=1` turns that skip into a failure. The other
+  # uid-0 legs (`e2e_prod_refusals`, `#[ignore]`d for `cargo test`) run in the
+  # second half of this job through `make e2e-root`.
+  # Pinned like the `test` job: the PHP 8.3 embed packages exist on Ubuntu 24.04 only.
   root-only:
-    name: 'root-only: a binary owned by another uid is refused (uid 0)'
-    runs-on: ubuntu-latest
+    name: 'root-only: uid-0 legs (foreign-owned binary, per-view uids, writable tree, socket table)'
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -223,12 +226,97 @@ jobs:
             "BLASTIT_REQUIRE_ROOT_TESTS=1" \
             stdbuf -oL -eL "$binary" --test-threads=1 --nocapture 2>&1 \
             | tee "$RUNNER_TEMP/root-only.log"
+      # The uid-0 legs of `e2e_prod_refusals` (per-view uids, the writable-tree
+      # refusal, the socket table) are `#[ignore]`d for `cargo test`, and fail when
+      # run as non-root: `make e2e-root` builds them as the runner and runs only the
+      # test binary under sudo. They need the CPython shims and PHP's embed SAPI, as
+      # the `test` job does.
+      - uses: astral-sh/setup-uv@v10.3.2
+      - name: Install the CPython minors and PHP embed SAPI the legs boot
+        run: |
+          set -euo pipefail
+          # A production boot (stage 0, `blastit serve`) finds an interpreter only in
+          # /usr/local/bin, /usr/bin and /bin, and it refuses a `libpython` that another
+          # uid could replace: the file and every directory above it must have no group
+          # or other write bit. The runner's own `uv` install (setup-uv puts it under
+          # $RUNNER_TEMP) is uid 1001's, so every uid-0 leg would refuse to boot. So root
+          # installs the minors into a root-owned tree and links them from
+          # /usr/local/bin.
+          #
+          # The tree is not under /opt: the runner image leaves /opt writable by others
+          # (`chmod -R 777 /opt`), and a default ACL there gives every file created under
+          # it group and other write bits whatever the umask. This step clears both, and
+          # the checks below name the first path that is still writable.
+          install_dir=/usr/local/lib/uv-python
+          sudo --non-interactive apt-get update
+          sudo --non-interactive apt-get install -y acl php8.3-dev libphp8.3-embed
+          sudo --non-interactive mkdir -p "$install_dir"
+          sudo --non-interactive env "PATH=$PATH" \
+            UV_PYTHON_INSTALL_DIR="$install_dir" UV_PYTHON_BIN_DIR=/usr/local/bin \
+            uv python install $(bash packaging/languages.sh --py-minors | tr '\n' ' ')
+          sudo --non-interactive setfacl -R -b "$install_dir"
+          sudo --non-interactive chmod -R go-w "$install_dir"
+          offender=$(find "$install_dir" -not -type l \( -perm -020 -o -perm -002 \) -print -quit)
+          if [ -n "$offender" ]; then
+            echo "::error::$offender is group- or other-writable ($(stat -c %a "$offender")) under $install_dir"
+            exit 1
+          fi
+          # What the boot checks for each minor: the link lands in the tree; the
+          # interpreter, its installation and its libpython are root's; and none of them
+          # has a group or other write bit, nor does any directory above them.
+          refuse_if_replaceable() {
+            local path=$1 mode
+            [ "$(stat -c %u "$path")" = 0 ] || { echo "::error::$path is not owned by root"; return 1; }
+            while :; do
+              mode=$(stat -c %a "$path")
+              if [ $(( 8#$mode & 022 )) -ne 0 ]; then
+                echo "::error::$path is group- or other-writable (mode $mode): the boot refuses a libpython or interpreter another uid could replace"
+                return 1
+              fi
+              [ "$path" = / ] && break
+              path=$(dirname "$path")
+            done
+          }
+          for minor in $(bash packaging/languages.sh --py-minors); do
+            target=$(readlink -f "/usr/local/bin/python$minor")
+            case "$target" in
+              "$install_dir"/*) ;;
+              *)
+                echo "::error::/usr/local/bin/python$minor resolves to $target, not a root-owned $install_dir install"
+                exit 1
+                ;;
+            esac
+            home=$(dirname "$(dirname "$target")")
+            libpython=$(find "$home/lib" -maxdepth 1 -name "libpython$minor*" -not -type l)
+            if [ -z "$libpython" ]; then
+              echo "::error::no libpython$minor under $home/lib"
+              exit 1
+            fi
+            for path in "$target" "$home" $libpython; do
+              refuse_if_replaceable "$(readlink -f "$path")"
+            done
+          done
+          # The later steps' `uv python find` (Makefile PYO3_BIN) must read the same
+          # tree: GITHUB_ENV is read in order, so this overrides setup-uv's default.
+          echo "UV_PYTHON_INSTALL_DIR=$install_dir" >> "$GITHUB_ENV"
+      - name: 'Run the uid-0 legs (make e2e-root: each must pass, none is skipped)'
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          # `make e2e-root` builds the CPython and PHP shims, and their `cp` and `cc -o`
+          # take this shell's umask. The runner's 0002 leaves each shim group-writable,
+          # and the boot refuses a shim another uid could replace (its test copies keep
+          # the mode). Build them under 0022: they are root's artifacts, as installed.
+          umask 0022
+          make e2e-root 2>&1 | tee "$RUNNER_TEMP/e2e-root.log"
       - name: Upload the root-only log
         if: failure()
         uses: actions/upload-artifact@v6
         with:
           name: root-only-logs
-          path: ${{ runner.temp }}/root-only.log
+          path: |
+            ${{ runner.temp }}/root-only.log
+            ${{ runner.temp }}/e2e-root.log
           if-no-files-found: ignore
 
   e2e:
@@ -258,9 +346,8 @@ jobs:
           set -o pipefail
           uv run --no-project e2e/run_apps.py 2>&1 | tee "$RUNNER_TEMP/apps.log"
       # A leg whose host fact is missing (Docker, a CPython minor, the shims)
-      # prints `SKIP` and exits 0, so a green job would prove nothing. The
-      # printout is the verdict: every framework/static leg PASSed and nothing
-      # skipped.
+      # prints `SKIP`; without `--allow-skip` it also exits 1, and this guard
+      # keeps the printout as the verdict too.
       - name: 'guard: every §2 app leg served, none skipped'
         run: |
           set -euo pipefail
