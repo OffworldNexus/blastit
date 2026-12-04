@@ -1,0 +1,447 @@
+//! The union of tracked paths and the per-source report ends that feed it
+//! (`docs/design/dev-fanotify-reload.md` §4.4): one batch in, the batch's
+//! refusals out, and one place that decides what a source may name.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io;
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+use blastit_events::ReloadReason;
+use blastit_view::loaded::{Sequence, decode};
+
+use super::config::{MAX_PATH_BYTES, is_skipped};
+
+/// The source of a loaded-file report: `PRELOAD_SOURCE`, or a route index.
+pub type Source = u16;
+
+/// Why a path is in the union — and therefore which `reason` word it fires with.
+///
+/// The variant order is the precedence: `Blastfile` wins over `Preload`, which
+/// wins over `Loaded` (§4.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Class {
+    /// A file a worker or the `preload` phase loaded.
+    Loaded,
+    /// A file of a module the manifest's `preload` list names.
+    Preload,
+    /// `./Blastfile` itself.
+    Blastfile,
+}
+
+impl Class {
+    /// The `dev.reload` `reason` word this class fires with (§4.9).
+    #[must_use]
+    pub fn reason(self) -> ReloadReason {
+        match self {
+            Class::Loaded => ReloadReason::Loaded,
+            Class::Preload => ReloadReason::Preload,
+            Class::Blastfile => ReloadReason::Blastfile,
+        }
+    }
+}
+
+/// One tracked path: why it is watched, and whether the boot imported it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    /// Which `reason` word its change fires with.
+    pub class: Class,
+    /// It was imported before the first fork, so the boot heap is stale and its
+    /// change takes the reload cycle (§4.6).
+    pub pre_fork: bool,
+    /// Whether the path is a directory, read from the **one** `stat` the absorb
+    /// already makes (§4.4).
+    ///
+    /// The marking pass must not `stat` the union again: it runs after every
+    /// report datagram and every tick, so a second look at each tracked file
+    /// would put one syscall per tracked path on the request path.
+    pub is_dir: bool,
+}
+
+/// What one reported batch meant (§4.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Report {
+    /// The batch was applied to its source's set.
+    Applied {
+        /// This batch replaced the source's set (a fresh worker).
+        boot: bool,
+        /// The source says "treat everything I reported as changed".
+        resync: bool,
+        /// How many paths this batch added to the source's set.
+        added: usize,
+    },
+    /// The batch was dropped whole.
+    Dropped(Drop),
+}
+
+/// Why a datagram — or a path in one — was dropped.
+///
+/// Dropping a *report* is counted once, never logged per path (§4.10). An event
+/// under a skipped or cached path is not a drop at all: it is ignored at the
+/// union lookup (§4.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Drop {
+    /// The union's path cap was reached (§4.10).
+    Cap,
+    /// The path does not exist as a file or directory right now.
+    Missing,
+    /// The path is not UTF-8, so the `files` array could not carry it.
+    NotUtf8,
+    /// The path is relative; the union is absolute only.
+    NotAbsolute,
+    /// The path is longer than [`MAX_PATH_BYTES`].
+    TooLong,
+    /// The datagram could not be decoded, or its `source` is not the one whose
+    /// descriptor it arrived on.
+    Malformed,
+    /// The descriptor is not a registered report end.
+    Mismatch,
+}
+
+/// What one batch changed in a source's set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Absorbed {
+    /// Paths that were not in the source's set before.
+    pub added: usize,
+    /// Paths (and, for a dropped datagram, the batch) that were refused.
+    pub dropped: Vec<Drop>,
+}
+
+impl Absorbed {
+    /// Whether anything was refused.
+    #[must_use]
+    pub fn refused(&self) -> bool {
+        !self.dropped.is_empty()
+    }
+}
+
+/// One source's report end and set, and the union they derive (§4.4).
+///
+/// The ends are keyed by the descriptor itself, never a number that could be
+/// reused: a socketpair that recycles a reaped view's number must not inherit
+/// its source. A path is in the union once and stays for the boot's life (a
+/// mark is never unmapped), so revoking a source drops its *set* without
+/// un-tracking files another view may still serve.
+#[derive(Debug, Default)]
+pub struct ReportTable {
+    ends: HashMap<RawFd, End>,
+    by_source: HashMap<Source, RawFd>,
+    union: BTreeMap<PathBuf, Entry>,
+    truncated: bool,
+}
+
+/// One registered report end.
+#[derive(Debug)]
+struct End {
+    fd: OwnedFd,
+    source: Source,
+    class: Class,
+    pre_fork: bool,
+    seq: Sequence,
+    paths: BTreeSet<PathBuf>,
+}
+
+impl ReportTable {
+    /// An empty table.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers the supervisor's end of one view's (or the preload phase's)
+    /// reporting socket.
+    ///
+    /// Called by the supervisor at `spawn_now`, before the fork, and once at
+    /// boot for `PRELOAD_SOURCE`. A source that already has an end — a
+    /// route's stale worker replaced by a fresh one that has not been reaped
+    /// yet — gives its previous end back here: the table keys ends by
+    /// descriptor, so leaving both would keep a dead peer in the poll set and
+    /// leak its read end for the boot's life.
+    pub fn register(&mut self, end: OwnedFd, source: Source, class: Class, pre_fork: bool) {
+        let raw = end.as_raw_fd();
+        if let Some(previous) = self.by_source.insert(source, raw)
+            && previous != raw
+        {
+            self.ends.remove(&previous);
+        }
+        self.ends.insert(
+            raw,
+            End {
+                fd: end,
+                source,
+                class,
+                pre_fork,
+                seq: Sequence::new(),
+                paths: BTreeSet::new(),
+            },
+        );
+    }
+
+    /// Closes a source's end and forgets its set (§4.4).
+    ///
+    /// A closed report end is revoked in the same wakeup that noticed
+    /// `POLLHUP`, so the poll set never spins on a dead peer.
+    pub fn revoke(&mut self, source: Source) {
+        if let Some(raw) = self.by_source.remove(&source)
+            && let Some(end) = self.ends.remove(&raw)
+        {
+            drop(end);
+        }
+    }
+
+    /// The source a report end belongs to.
+    #[must_use]
+    pub fn source_of(&self, fd: RawFd) -> Option<Source> {
+        self.ends.get(&fd).map(|end| end.source)
+    }
+
+    /// Every live report end's descriptor, for the supervisor's poll set.
+    pub fn sources(&self) -> impl Iterator<Item = RawFd> + '_ {
+        self.ends.keys().copied()
+    }
+
+    /// Reads one datagram from a registered end.
+    ///
+    /// # Errors
+    ///
+    /// The socket's error: a peer that closed reads as end-of-file, which is
+    /// the supervisor's `revoke`, not a policy decision.
+    pub fn recv(&self, fd: RawFd, out: &mut [u8]) -> io::Result<usize> {
+        match self.ends.get(&fd) {
+            // rustix returns the datagram it filled and the length the kernel
+            // reported; a datagram is never truncated here because the buffer is
+            // the codec's own bound.
+            Some(end) => rustix::net::recv(&end.fd, out, rustix::net::RecvFlags::empty())
+                .map(|(filled, _)| filled)
+                .map_err(io::Error::from),
+            None => Err(io::Error::from_raw_os_error(libc::EBADF)),
+        }
+    }
+
+    /// The union: every tracked path with the class it fires as (§4.4).
+    #[must_use]
+    pub fn union(&self) -> &BTreeMap<PathBuf, Entry> {
+        &self.union
+    }
+
+    /// One source's whole set after the last applied batch.
+    #[must_use]
+    pub fn set_of(&self, source: Source) -> Vec<PathBuf> {
+        self.by_source
+            .get(&source)
+            .and_then(|raw| self.ends.get(raw))
+            .map(|end| end.paths.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// The directories to mark: every union path's parent, a directory itself,
+    /// and the root — minus the skip list (§4.4).
+    ///
+    /// A framework cache directory *is* returned: it is marked so its events
+    /// exist, and dropped later at the lookup (§4.8). Nothing here touches the
+    /// filesystem: [`Entry::is_dir`] was decided by the absorb's single `stat`,
+    /// because this runs after every report datagram and every tick.
+    #[must_use]
+    pub fn dirs_to_mark(&self, root: &Path) -> Vec<PathBuf> {
+        let mut dirs = BTreeSet::new();
+        if !is_skipped(root) {
+            dirs.insert(root.to_path_buf());
+        }
+        for (path, entry) in &self.union {
+            if is_skipped(path) {
+                continue;
+            }
+            if entry.is_dir {
+                dirs.insert(path.clone());
+            }
+            if let Some(parent) = path.parent()
+                && !is_skipped(parent)
+            {
+                dirs.insert(parent.to_path_buf());
+            }
+        }
+        dirs.into_iter().collect()
+    }
+
+    /// Applies one datagram, keyed by the descriptor it arrived on.
+    ///
+    /// The descriptor decides the source; the batch's own `source` is a
+    /// self-check, and a mismatch drops the datagram, so a view can only ever
+    /// speak as itself (§4.4, `S2`).
+    pub fn on_datagram(&mut self, fd: RawFd, bytes: &[u8], max_paths: usize) -> Report {
+        let Some(end) = self.ends.get(&fd) else {
+            return Report::Dropped(Drop::Mismatch);
+        };
+        let source = end.source;
+        let class = end.class;
+        let pre_fork = end.pre_fork;
+        let batch = match decode(bytes) {
+            Ok(batch) => batch,
+            Err(_) => return Report::Dropped(Drop::Malformed),
+        };
+        if batch.source != source {
+            return Report::Dropped(Drop::Mismatch);
+        }
+        let step = match self.ends.get_mut(&fd) {
+            Some(end) => end.seq.accept(&batch),
+            None => return Report::Dropped(Drop::Mismatch),
+        };
+        let paths: Vec<PathBuf> = batch.paths.iter().map(PathBuf::from).collect();
+        let absorbed = self.absorb(source, class, pre_fork, &paths, step.rebuilds(), max_paths);
+        Report::Applied {
+            boot: step.boot,
+            resync: step.resync,
+            added: absorbed.added,
+        }
+    }
+
+    /// Adds `paths` to `source`'s set (replacing it when `replace`) and to the
+    /// union.
+    ///
+    /// A path that is relative, non-UTF-8, too long, missing, or past the
+    /// union's cap is refused once and never marked (`T11`, `T32`).
+    pub fn absorb(
+        &mut self,
+        source: Source,
+        class: Class,
+        pre_fork: bool,
+        paths: &[PathBuf],
+        replace: bool,
+        max_paths: usize,
+    ) -> Absorbed {
+        let mut absorbed = Absorbed::default();
+        let Some(raw) = self.by_source.get(&source).copied() else {
+            absorbed.dropped.push(Drop::Mismatch);
+            return absorbed;
+        };
+        if replace && let Some(end) = self.ends.get_mut(&raw) {
+            end.paths.clear();
+        }
+        for path in paths {
+            let is_dir = match self.path_refusal(path, max_paths) {
+                Ok(is_dir) => is_dir,
+                Err(drop) => {
+                    absorbed.dropped.push(drop);
+                    continue;
+                }
+            };
+            let fresh = match self.ends.get_mut(&raw) {
+                Some(end) => end.paths.insert(path.clone()),
+                None => false,
+            };
+            if fresh {
+                absorbed.added += 1;
+            }
+            let entry = self.union.entry(path.clone()).or_insert(Entry {
+                class,
+                pre_fork,
+                is_dir,
+            });
+            entry.class = entry.class.max(class);
+            entry.pre_fork |= pre_fork;
+            entry.is_dir = is_dir;
+        }
+        absorbed
+    }
+
+    /// Whether `path` may enter the union, and why not (§4.4, §4.10).
+    ///
+    /// On success, whether it is a directory — the one `stat` this path ever
+    /// gets, kept in [`Entry::is_dir`] so the marking pass never repeats it.
+    fn path_refusal(&mut self, path: &Path, max_paths: usize) -> Result<bool, Drop> {
+        if !path.is_absolute() {
+            return Err(Drop::NotAbsolute);
+        }
+        let bytes = path.as_os_str().as_bytes();
+        if bytes.len() > MAX_PATH_BYTES {
+            return Err(Drop::TooLong);
+        }
+        if std::str::from_utf8(bytes).is_err() {
+            return Err(Drop::NotUtf8);
+        }
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return Err(Drop::Missing);
+        };
+        match self.union.contains_key(path) {
+            true => Ok(meta.is_dir()),
+            false if self.union.len() >= max_paths => {
+                self.truncated = true;
+                Err(Drop::Cap)
+            }
+            false => Ok(meta.is_dir()),
+        }
+    }
+
+    /// Whether the union's cap has been hit in this boot.
+    #[must_use]
+    pub fn cap_reached(&self) -> bool {
+        self.truncated
+    }
+
+    /// Seeds the union with the manifest: always present, always `Blastfile`
+    /// (§4.4).
+    pub fn track_manifest(&mut self, manifest: &Path) {
+        self.union.insert(
+            manifest.to_path_buf(),
+            Entry {
+                class: Class::Blastfile,
+                pre_fork: true,
+                is_dir: false,
+            },
+        );
+    }
+
+    /// Seeds the union with paths the **boot** already serves, before any
+    /// worker has reported.
+    ///
+    /// A view's first report is its `boot` batch, and that batch is what puts
+    /// its files in the union — so an app whose front controller is edited
+    /// before the first request was not watched at all, and the save was lost
+    /// until something else armed the window. The one caller is stage 1 on a
+    /// `dev` boot with reload on: it hands over every `entrypoint php` and the
+    /// application root of each PHP slot, which are exactly the paths a PHP
+    /// worker would report one request later.
+    ///
+    /// `pre_fork` is `false`: a PHP file is not in any view's heap, so a change
+    /// to it is the all-views transaction, never the cycle. A path that does
+    /// not stat right now is skipped — a boot never invents a file.
+    pub fn track_boot_files(&mut self, paths: &[PathBuf], class: Class) {
+        for path in paths {
+            let Ok(metadata) = std::fs::metadata(path) else {
+                continue;
+            };
+            let is_dir = metadata.is_dir();
+            if !is_dir && !metadata.is_file() {
+                continue;
+            }
+            self.union.entry(path.clone()).or_insert(Entry {
+                class,
+                pre_fork: false,
+                is_dir,
+            });
+        }
+    }
+}
+
+/// Creates one report socketpair: both ends `SOCK_DGRAM`, both non-blocking
+/// (§4.4, §4.6).
+///
+/// Neither side may ever block: a worker reporting must not wait for the
+/// supervisor, and a supervisor draining a level-triggered poll set must not
+/// wait for a worker. `CLOEXEC` is the std pair's default; the read end is what
+/// is made non-blocking here, and the write end's own [`blastit_view::Reporter`]
+/// enforces the same on the view side.
+///
+/// # Errors
+///
+/// The `socketpair` errno, or the `fcntl` that clears blocking.
+pub fn report_socket() -> std::io::Result<(
+    std::os::unix::net::UnixDatagram,
+    std::os::unix::net::UnixDatagram,
+)> {
+    let (read, write) = std::os::unix::net::UnixDatagram::pair()?;
+    read.set_nonblocking(true)?;
+    write.set_nonblocking(true)?;
+    Ok((read, write))
+}
