@@ -571,12 +571,6 @@ impl Reporter {
         self.source
     }
 
-    /// Whether the next batch will carry `resync`.
-    #[must_use]
-    pub fn resync_pending(&self) -> bool {
-        self.resync
-    }
-
     /// Set `resync` for the next batch (a `chdir`, a lost send).
     pub fn arm_resync(&mut self) {
         self.resync = true;
