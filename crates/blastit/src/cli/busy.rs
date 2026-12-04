@@ -19,19 +19,31 @@ const BUSY_BUDGET: Duration = Duration::from_millis(250);
 /// `SPAWN_RETRY_DELAY`, which waits out the same fork window).
 const BUSY_STEP: Duration = Duration::from_millis(5);
 
-/// Runs `exec` again while it is refused with `ETXTBSY`, for at most
-/// [`BUSY_BUDGET`] of wall-clock time per call.
+/// Runs `attempt` again while it fails with `ETXTBSY`, for at most
+/// [`BUSY_BUDGET`] of wall-clock time per call. It serves the spawns that return
+/// a value (`Command::status`, `Command::spawn`); [`retry_exec`] serves an `exec`
+/// that only ever returns its error.
 ///
-/// A refused `execve` ran nothing, so the retry is safe. Any other error, and a
+/// A refused `execve` ran nothing, so the retry is safe. Any other outcome, and a
 /// file still busy when the budget is spent, is returned unchanged: the caller
 /// then prints its usual warning and falls back.
-pub(super) fn retry_while_busy(mut exec: impl FnMut() -> io::Error) -> io::Error {
+pub(crate) fn retry_while_busy<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let deadline = Instant::now() + BUSY_BUDGET;
     loop {
-        let err = exec();
-        if err.kind() != io::ErrorKind::ExecutableFileBusy || Instant::now() >= deadline {
-            return err;
+        let outcome = attempt();
+        let busy = matches!(&outcome, Err(err) if err.kind() == io::ErrorKind::ExecutableFileBusy);
+        if !busy || Instant::now() >= deadline {
+            return outcome;
         }
         std::thread::sleep(BUSY_STEP);
+    }
+}
+
+/// [`retry_while_busy`] for an `exec` that never returns on success, so its only
+/// outcome is the error.
+pub(crate) fn retry_exec(mut exec: impl FnMut() -> io::Error) -> io::Error {
+    match retry_while_busy(|| Err::<std::convert::Infallible, _>(exec())) {
+        Err(err) => err,
+        Ok(never) => match never {},
     }
 }

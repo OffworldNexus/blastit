@@ -9,7 +9,8 @@
 //!    document.
 //! 2. **The credentials-holding role** is started in
 //!    [`blastit_dbproxy::ListenerMode::DynamicCheck`] on one
-//!    wildcard socket per proxy under `<runtime_dir>/pg`, so it never refuses a
+//!    wildcard socket per proxy in the socket directory (`<runtime_dir>/pg`, or
+//!    a short private one under `/tmp` when that path is too deep), so it never refuses a
 //!    statement a missing grant would have refused (`R26`), and it writes every
 //!    statement to an observation pipe.
 //! 3. **`pytest -q -p no:blastit -p blastit._check_pytest`** runs unprivileged
@@ -238,7 +239,7 @@ fn execute(host: &Host, options: &CheckOptions, colour: Colour) -> Result<u8, St
         return Ok(CLEAN);
     }
 
-    let runtime = CheckRoot::create()?;
+    let mut runtime = CheckRoot::create()?;
     let socket_dir = runtime.postgres_dir()?;
     let socket_dir = socket_dir
         .to_str()

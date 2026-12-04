@@ -25,7 +25,7 @@ use blastit_manifest::Manifest;
 use crate::host::Host;
 use crate::logs::{Emitter, Pipe};
 
-use super::session::{clear_cloexec, stdio_stderr};
+use super::session::{clear_cloexec, socket_name, stdio_stderr};
 
 /// How long dbproxy may take to report that its listeners are ready.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -51,7 +51,7 @@ pub fn bind_listeners(
                 name.as_str()
             ));
         };
-        let path = socket_dir.join(format!(".s.PGSQL.{port}"));
+        let path = socket_dir.join(socket_name(port));
         let listener =
             UnixListener::bind(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         // `0600` and the caller's own uid: the suite, running as this user, is
