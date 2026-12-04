@@ -1,34 +1,31 @@
-use std::ffi::{CString, OsStr};
-use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::net::UnixListener;
+use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStringExt;
 use std::path::Path;
 
-use blastit_dbproxy::ListenerSpec;
 use blastit_events::{
     Component, Event, EventKind, Level, Lifecycle, ManifestWarning as WarningEvent, Stream,
 };
 use blastit_manifest::Manifest;
-use blastit_sys::{bind_unix_listener, pipe};
+use blastit_sys::pipe;
 
 use crate::cli::DevOptions;
 use crate::config::{Config, LogFormat};
 use crate::dev_learn::{DevRoot, PRIVILEGE};
-// The two provenance types are the deployment gate's (`php` only): the rest of
-// stage 0 names neither.
-use crate::host::{Host, Reexec};
-use crate::logs::{Colour, Emitter, fail, output_event};
+use crate::host::Host;
+use crate::logs::{Colour, Emitter, output_event};
 use crate::mem_usage;
 // The `entrypoint php` discovery gate: a stage-0 dependency that
 // names no SAPI type and no `dlopen`, so `init` can answer "can this host embed
 // PHP?" without loading anything (`ADR-0010` §3, design §4.4 D5).
 #[cfg(feature = "php")]
 use blastit_view_php::discovery::{PhpBoot, PhpShimScope};
-// The discovery surface the `php_boot_gate` cases drive: their subjects are the
-// crate's, so the names are the tests' only.
 
-use super::fork_exec::{DevExec, exec_stage1_dev, fork_dbproxy_dev};
-use super::gates::{app_rule, emit_runtime, route_declares_proxy, static_root_permission};
+#[cfg(feature = "python")]
+use self::abort::dev_refuse;
+use self::abort::{dev_fail, fail_dev_root};
+use self::exec::{DevExec, exec_stage1_dev, fork_dbproxy_dev};
+use self::sockets::{dev_policy_channel, dev_view_sockets};
+use super::gates::{app_rule, emit_runtime, static_root_permission};
 #[cfg(not(feature = "php"))]
 use super::no_php_support;
 #[cfg(not(feature = "python"))]
@@ -36,44 +33,16 @@ use super::no_python_support;
 #[cfg(feature = "php")]
 use super::php_boot_gate;
 
+mod abort;
+mod exec;
+mod sockets;
+
 /// Shared stage-0 context of one `blastit dev` boot, once its [`DevRoot`]
 /// exists (`R20`).
 pub(super) struct DevBoot<'a> {
     pub(super) config: &'a Config,
     pub(super) host: &'a Host,
     pub(super) root: &'a DevRoot,
-}
-
-/// Fails a `blastit dev` boot with a diagnostic on stderr and exit `1`
-/// (§1.1: a startup error writes zero bytes on stdout).
-///
-/// The root is removed by [`fail_dev_root`] or [`fail_with_root`] when one
-/// exists; `_exit` runs no destructor, which is why every parent failure after
-/// [`DevRoot::create`] goes through one of those helpers.
-pub(super) fn dev_fail(message: &str) -> ! {
-    eprintln!("blastit dev: {message}");
-    crate::coverage::flush();
-    // SAFETY: the boot is aborting; `_exit` runs no handler.
-    unsafe { libc::_exit(1) }
-}
-
-/// Fails a `blastit dev` boot with a sentence that already names it.
-///
-/// The discovery's refusals start with `blastit {cmd}: `; a printer that added
-/// its own head produced `blastit dev: blastit dev: …`. This one writes the
-/// sentence verbatim on descriptor 2 and exits `1`.
-#[cfg_attr(not(feature = "python"), allow(dead_code))]
-pub(super) fn dev_refuse(message: &str) -> ! {
-    eprintln!("{message}");
-    crate::coverage::flush();
-    // SAFETY: the boot is aborting; `_exit` runs no handler.
-    unsafe { libc::_exit(1) }
-}
-
-/// Removes `root` (`R20`) and aborts via [`dev_fail`].
-pub(super) fn fail_dev_root(root: &DevRoot, message: &str) -> ! {
-    root.cleanup();
-    dev_fail(message)
 }
 
 /// The sentence a `blastit dev` boot above `BLASTIT_MEM_HIGH_WATERMARK` fails
@@ -95,38 +64,6 @@ pub(super) fn memory_reading() -> Option<mem_usage::Usage> {
 /// [`memory_reading`]'s refusal, over the same reading the advisory uses.
 pub(super) fn memory_refusal(usage: &mem_usage::Usage, config: &Config) -> Option<String> {
     mem_usage::boot_refusal(usage, config.mem_high_watermark_percent)
-}
-
-/// Removes `root` (`R20`) and aborts via [`fail`] on `emitter`.
-pub(super) fn fail_with_root(emitter: &Emitter, root: &DevRoot, message: &str) -> ! {
-    root.cleanup();
-    fail(emitter, message)
-}
-
-/// `blastit_sys::pipe` for `dev` after [`DevRoot::create`]: cleans `root` on
-/// failure before exiting (`R20`).
-pub(super) fn pipe_dev(emitter: &Emitter, root: &DevRoot, what: &str) -> (OwnedFd, OwnedFd) {
-    match pipe() {
-        Ok(pair) => pair,
-        Err(err) => fail_with_root(emitter, root, &format!("{what}: {err}")),
-    }
-}
-
-/// An argument or path as a [`CString`] after [`DevRoot::create`], cleaning
-/// `root` if a NUL byte makes the re-exec impossible (`R20`).
-pub(super) fn cstring_dev(root: &DevRoot, value: impl AsRef<OsStr>) -> CString {
-    match CString::new(value.as_ref().as_bytes().to_vec()) {
-        Ok(value) => value,
-        Err(_) => fail_dev_root(root, "an argument contains a NUL byte"),
-    }
-}
-
-/// [`reexec_argv`] for `dev` after [`DevRoot::create`], cleaning `root` on any
-/// NUL-byte failure (`R20`).
-pub(super) fn reexec_argv_dev(root: &DevRoot, reexec: &Reexec) -> Vec<CString> {
-    let mut argv = vec![cstring_dev(root, &reexec.program)];
-    argv.extend(reexec.prefix.iter().map(|arg| cstring_dev(root, arg)));
-    argv
 }
 
 /// Runs `blastit dev`: the unprivileged single-uid simulation (`R19..R22`).
@@ -441,122 +378,4 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
         policy,
         no_reload: options.no_reload,
     })
-}
-
-/// The dev-only dbproxy policy channel (`ADR-0014` §4).
-///
-/// One `AF_UNIX`/`SOCK_STREAM` socketpair, created here and nowhere else: stage
-/// 1's end travels across the `execve` as `--dev-policy-fd`, dbproxy's end
-/// travels in its configuration document as `policy_fd` (legal only with
-/// `dev_policy`). Both ends are close-on-exec at birth and switch to
-/// non-blocking, because the supervisor writes its document through its poll set
-/// and treats a short write as "wait for writability", never as a blocking call.
-///
-/// `--no-reload`, production, `check` and `test` never call this: the channel is
-/// as dev-only as the watcher it exists to serve.
-pub(super) fn dev_policy_channel(emitter: &Emitter, root: &DevRoot) -> (OwnedFd, OwnedFd) {
-    let (stage1, dbproxy) = match blastit_sys::socketpair_stream() {
-        Ok(pair) => pair,
-        Err(err) => fail_with_root(emitter, root, &format!("dev policy socket: {err}")),
-    };
-    for end in [&stage1, &dbproxy] {
-        if let Err(err) = rustix::fs::fcntl_setfl(end, rustix::fs::OFlags::NONBLOCK) {
-            fail_with_root(emitter, root, &format!("dev policy socket: {err}"));
-        }
-    }
-    (stage1, dbproxy)
-}
-
-/// Binds the per-route sockets of a `dev` boot (`R20`).
-///
-/// In production the (route, proxy) pairs are the route's effective grants; in
-/// `dev --learn` every declared `postgresql` proxy is bound for every route, so
-/// one pass sees the statements a route would need grants for.
-pub(super) fn dev_view_sockets(
-    root: &DevRoot,
-    manifest: &Manifest,
-    prepared: &blastit_env::Prepared,
-    learn: bool,
-) -> Result<Vec<(UnixListener, ListenerSpec)>, String> {
-    let uid = crate::dev_learn::euid();
-    let mut listeners: Vec<(UnixListener, ListenerSpec)> = Vec::new();
-    if learn {
-        for (proxy_index, (proxy_name, _upstream)) in prepared.upstreams().iter().enumerate() {
-            let Some(port) = blastit_env::postgresql::local_port(proxy_index) else {
-                return Err(format!(
-                    "{}: no local port left for the postgresql proxies",
-                    proxy_name.as_str()
-                ));
-            };
-            let path = root.view_dir(0).join(format!(".s.PGSQL.{port}"));
-            let listener = bind_unix_listener(&path, uid, 0o600)
-                .map_err(|err| format!("{}: {err}", path.display()))?;
-            listeners.push((
-                listener,
-                ListenerSpec::enforcing(
-                    crate::dev_learn::LEARN_FALLBACK_ROUTE,
-                    proxy_name.as_str(),
-                    uid,
-                    Vec::new(),
-                    false,
-                    false,
-                    Default::default(),
-                ),
-            ));
-        }
-    }
-    let slot_offset = usize::from(learn);
-    for (index, route) in manifest.routes().iter().enumerate() {
-        let slot = index + slot_offset;
-        for (proxy_index, (proxy_name, _upstream)) in prepared.upstreams().iter().enumerate() {
-            let grant = manifest
-                .effective_grants(index)
-                .get(proxy_name)
-                .and_then(|grant| grant.as_postgresql())
-                .cloned();
-            // A route with no declaration at all gets no socket. A route that
-            // declares the proxy with an empty grant still gets one, so its
-            // statements are denied with `42501` instead of the connection
-            // failing with `ENOENT` (`docs/local.md`).
-            if grant.is_none() && !learn && !route_declares_proxy(manifest, index, proxy_name) {
-                continue;
-            }
-            let Some(port) = blastit_env::postgresql::local_port(proxy_index) else {
-                return Err(format!(
-                    "{}: no local port left for the postgresql proxies",
-                    proxy_name.as_str()
-                ));
-            };
-            let path = root.view_dir(slot).join(format!(".s.PGSQL.{port}"));
-            // `SO_PASSCRED` and `0600`, owned by the one uid that may connect:
-            // in `dev` that is the caller, the only identity a view has.
-            let listener = bind_unix_listener(&path, uid, 0o600)
-                .map_err(|err| format!("{}: {err}", path.display()))?;
-            let (queries, transaction_control, unrestricted, tables) = match &grant {
-                Some(grant) => (
-                    grant.queries().to_vec(),
-                    grant.transaction_control(),
-                    grant.is_unrestricted(),
-                    grant.tables().clone(),
-                ),
-                None => (Vec::new(), false, false, Default::default()),
-            };
-            listeners.push((
-                listener,
-                ListenerSpec::enforcing(
-                    route.name(),
-                    proxy_name.as_str(),
-                    uid,
-                    queries,
-                    transaction_control,
-                    unrestricted,
-                    tables,
-                ),
-            ));
-        }
-    }
-    for (listener, spec) in &mut listeners {
-        spec.fd = listener.as_raw_fd();
-    }
-    Ok(listeners)
 }
