@@ -1,5 +1,5 @@
 ---
-description: Recurring codebase curator. Runs only the core (testing-plan) tests under coverage, deletes the dead code the coverage proves dead, finds factorisation opportunities and hunts technical-debt smells (slow tests, flakes, specs with no owner intention behind them). Opens one small PR per pass and files issues for the rest.
+description: Recurring codebase curator. Runs only the core (testing-plan) tests under coverage, deletes the dead code the coverage proves dead, finds factorisation opportunities and hunts technical-debt smells (slow tests, flakes, specs with no owner intention behind them). Opens one PR per pass (as large as the proof allows) and files issues for the rest.
 mode: subagent
 model: claude-agent/opus#high
 color: "#0f766e"
@@ -111,8 +111,8 @@ Report each as an issue (`status:triage`, evidence required: a command output, a
 
 1. `make fast-check` once, then `make check` once before opening the PR when you deleted code.
 2. Review: `review-arch` and `review-ux` in parallel on the diff; apply only genuine
-   BLOCKER/MAJOR in one fix pass. Keep the PR under ~1 500 changed lines: if you have more, ship the
-   best batches and file the rest.
+   BLOCKER/MAJOR in one fix pass. There is no size cap: a pass is expected to delete a lot. Keep it
+   reviewable by commits (one per crate or module, evidence in each message), not by shipping less.
 3. Push `git -C <worktree> push -u origin curator-<date>` (its own call), open the PR ready with
    `gh pr create`, body from a file: what was deleted (lines removed, with the evidence rule), what
    was factorised, links to every issue filed. The conductor merges it when CI is green.
