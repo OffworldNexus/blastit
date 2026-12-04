@@ -103,13 +103,13 @@ use std::sync::Arc;
 use blastit_events::Event;
 
 pub use config::{
-    DbproxyConfig, ListenerMode, ListenerSpec, MAX_CONFIG_BYTES, ProxySpec, RoutePolicySpec,
-    WILDCARD_ROUTE, read_config, write_config,
+    DbproxyConfig, ListenerMode, ListenerSpec, ProxySpec, RoutePolicySpec, WILDCARD_ROUTE,
+    read_config, write_config,
 };
 pub use error::DbproxyError;
 pub use learn::{ObsTarget, WireSqlObs};
 pub use policy::{ACK_REFUSED, ACK_SWAPPED, MAX_POLICY_DOCUMENT};
-pub use server::{run, run_with_listeners, run_with_ready};
+pub use server::{run, run_with_listeners};
 
 /// The dev-only policy channel: one document per save, one ack byte back
 /// (`docs/design/dev-fanotify-reload.md` §4.6 step 2, §4.8, `ADR-0014` §4).
