@@ -1,8 +1,9 @@
 # The real proof for `crates/blastit-php-sapi` (nodes MB.3.12 and MB.3.18).
 #
-# `make check` runs on a host without PHP and can only prove that the Rust side
-# degrades honestly: the C shim is not built there, and nothing loads it. This
-# workflow is the acceptance that counts, and it runs **once per leg** —
+# `make check` needs the host's PHP pair: `rs-test` and `rs-no-python` build the
+# shim where `php-config` is installed, and the PHP legs fail with the install
+# command where a `libphp` or shim is missing. This workflow is the acceptance
+# that counts, and it runs **once per leg** —
 # `scripts/platform_matrix.py --matrix shims` is the list, so a leg is added in
 # one place and appears here, in the publish pipeline and in the counts the
 # documentation is allowed to state.
@@ -169,11 +170,10 @@ jobs:
             echo "| wall time of this step | **${seconds} s** (job bound: 40 min) |"
             echo "| suite | \`e2e_dev\` (the PHP legs) |"
           } >> "$GITHUB_STEP_SUMMARY"
-      # A runner that silently has no PHP must never report green: the PHP legs
-      # pick their branch from their own `host_php()` probe, so a missing pair is
-      # a *passing* test run that prints a `SKIP …` line. The served and
-      # crash-recovery evidence is required as well, so "the markers changed
-      # wording" fails closed too.
+      # A runner with no usable pair fails its PHP legs before this guard runs
+      # (they panic with the install command). The guard stays as the second line:
+      # the served and crash-recovery evidence is required, and any `SKIP` line
+      # from the legs' own printout fails the job too.
       #
       # The skip pattern is anchored on the **legs' own printout** (`^SKIP `),
       # never on a bare boot sentence: `no usable NTS libphp was found`,

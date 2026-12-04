@@ -407,18 +407,13 @@ fn shell_command(arguments: &[&str]) -> String {
 /// `TERM=dumb` win over the terminal on **both** streams.
 #[test]
 fn colour_is_decided_per_stream_and_the_two_variables_turn_it_off() {
-    let Some(script) = script_on_path() else {
-        eprintln!(
-            "SKIP colour_is_decided_per_stream_and_the_two_variables_turn_it_off: \
-             no `script(1)` on PATH (install util-linux)"
-        );
-        assert!(
-            std::env::var_os("BLASTIT_REQUIRE_PTY_TESTS").is_none(),
-            "BLASTIT_REQUIRE_PTY_TESTS is set, so the colour rule must not go untested: \
-             install util-linux (`script`) or drop the rule from the gate's claims"
-        );
-        return;
-    };
+    let script = script_on_path().unwrap_or_else(|| {
+        panic!(
+            "the colour rule runs the real binary under `script(1)`'s pty, and no `script` is on \
+             PATH: install util-linux (Debian/Ubuntu: `apt install util-linux`; \
+             Alpine: `apk add util-linux-misc`)"
+        )
+    });
     let cli = Cli::new("colour");
     let help = shell_command(&["--help"]);
 
@@ -521,15 +516,12 @@ struct Project {
     dir: PathBuf,
 }
 
-/// `Project::new` or a loud skip: a sandbox with no writable `$HOME` (and no
-/// other root whose ancestors are safe) cannot host the good case at all.
+/// The handoff fixture for this test: [`Project::new`], which panics when no
+/// root can host the good case (a sandbox with no writable `$HOME`).
 macro_rules! project {
-    ($tag:expr) => {{
-        let Some(project) = Project::new($tag) else {
-            return;
-        };
-        project
-    }};
+    ($tag:expr) => {
+        Project::new($tag)
+    };
 }
 
 impl Project {
@@ -538,7 +530,7 @@ impl Project {
     /// The probe *is* the production rule: a marker script at
     /// `./.venv/bin/blastit` must answer `blastit fmt`. Nothing here re-states
     /// the rule, so a test never disagrees with the binary about it.
-    fn new(tag: &str) -> Option<Self> {
+    fn new(tag: &str) -> Self {
         let mut tried = Vec::new();
         for root in roots() {
             let dir = root.join(format!("blastit-e2e-cli-{}-{tag}", std::process::id()));
@@ -554,7 +546,7 @@ impl Project {
             let _ = fs::remove_dir_all(dir.join(".venv"));
             let _ = fs::remove_file(&probe);
             if handed_off {
-                return Some(Self { dir });
+                return Self { dir };
             }
             tried.push(format!(
                 "{}: no handoff ({})",
@@ -562,16 +554,12 @@ impl Project {
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
-        eprintln!(
-            "SKIP handoff fixture {tag}: no fixture root satisfies the tree rule (tried: {})",
+        panic!(
+            "handoff fixture {tag}: no fixture root is usable (tried: {}). Run the suite with a \
+             home directory you own, e.g. `HOME=<a directory you own> cargo test -p blastit \
+             --test e2e_cli`, or set CARGO_TARGET_TMPDIR=<a directory you own>",
             tried.join("; ")
         );
-        assert!(
-            std::env::var_os("BLASTIT_REQUIRE_HANDOFF_TESTS").is_none(),
-            "BLASTIT_REQUIRE_HANDOFF_TESTS is set, so the handoff rule must not go untested: \
-             give this runner a writable, non-world-writable root (`CARGO_TARGET_TMPDIR` or HOME)"
-        );
-        None
     }
 
     fn path(&self, relative: &str) -> PathBuf {
@@ -930,12 +918,11 @@ fn an_unsafe_blastit_bin_is_refused_with_the_fix() {
 
 /// §3: a binary another uid owns is refused.
 ///
-/// Building the fixture needs root (`chown` to another uid). The skip is
-/// **loud** and, when `BLASTIT_REQUIRE_ROOT_TESTS` is set, fatal: a gate must
-/// never report a pass for the one assertion an unprivileged runner cannot
-/// make. `smoke (root)` sets that variable, because ambient `CI` is also true in
-/// the unprivileged `test` job, where the fixture's `chown` legitimately cannot
-/// run. Root is its real home.
+/// Building the fixture needs root (`chown` to another uid). Without root the
+/// test prints a `SKIP` line (cargo shows it only with `--nocapture`) and passes;
+/// when `BLASTIT_REQUIRE_ROOT_TESTS` is set it fails instead. CI's `root-only`
+/// job sets that variable and runs this binary as root, so the assertion is
+/// witnessed there. The unprivileged `test` job cannot make it.
 #[test]
 fn a_binary_owned_by_another_uid_is_refused() {
     if !is_root() {

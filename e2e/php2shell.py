@@ -126,6 +126,8 @@ class Checks:
     def __init__(self) -> None:
         self.passed = 0
         self.failed: list[str] = []
+        #: The documented commands this run did not replay, named in the summary.
+        self.skipped: list[str] = []
 
     def that(self, condition: bool, promise: str) -> bool:
         if condition:
@@ -1103,6 +1105,7 @@ def replay(checks: Checks, page: str, matrix: str, site: Path) -> None:
         )
     for command, _ in commands:
         if command_kind(command) == "skip":
+            checks.skipped.append(command)
             print(f"SKIP: {command} ({SKIPS[command]})", flush=True)
 
     # Before `--learn`: the gate is about the file as committed, and the page
@@ -1309,9 +1312,11 @@ def main() -> int:
     if checks.failed:
         print(f"FAIL: {len(checks.failed)} of {total} promises failed", flush=True)
         return 1
+    not_replayed = ", ".join(checks.skipped) or "none"
     print(
         f"PASS: the php2shell matrix and docs/frameworks/php/index.md replayed against a "
-        f"real blastit dev ({total} checks)",
+        f"real blastit dev ({total} checks; {len(checks.skipped)} documented command(s) "
+        f"not replayed here: {not_replayed})",
         flush=True,
     )
     return 0
