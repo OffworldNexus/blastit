@@ -34,6 +34,10 @@ name: Docs
 # `e2e/run_packaging.py --leg install|alpine`, run by `packages.yml` and
 # `publish-pypi.yml`.)
 
+# Runners are pinned, never `*-latest`. A runner-image bump is a deliberate PR
+# that re-checks every package pin in this file (the PHP 8.3 embed packages
+# exist on Ubuntu 24.04 only). See `docs/knowledge/LESSONS.md`.
+
 on:
   push:
     branches: [develop]
@@ -59,7 +63,7 @@ env:
 jobs:
   build:
     name: 'pages: nav/orphan check, strict build, served install.sh + offline suites'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -223,7 +227,7 @@ jobs:
     # environment allows `develop` and `v*` only, so a deployment from a
     # feature branch would be refused.
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       pages: write
       id-token: write
