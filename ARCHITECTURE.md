@@ -41,8 +41,10 @@ Section 9 summarises the parts of both that matter here.
 
 **Non-goals**
 
-* TLS, HTTP/2, HTTP/3, WebSockets and `Upgrade`. The load balancer terminates
-  TLS and downgrades everything to HTTP/1.1. We answer `Upgrade` with `501`.
+* TLS, HTTP/2, HTTP/3, and WebSockets on WSGI and PHP views. The load balancer
+  terminates TLS and downgrades everything to HTTP/1.1. An `Upgrade` to a WSGI
+  or PHP view is answered `501`. Node views always take WebSockets, which
+  depend on the backend kind and are never declared (ADR-0018).
 * Connection pooling. Each request thread opens its own upstream connection. If
   you want pooling, put it in front of the real database (for example
   PgBouncer or DO's connection pools).
