@@ -24,12 +24,16 @@ pub const SPAWN_BACKOFF: Duration = Duration::from_secs(1);
 /// the number of clients that have ever connected.
 pub const FAIR_GC_INTERVAL: Duration = Duration::from_secs(1);
 
-/// §2.4's default for `BLASTIT_FQ_BURST`: what a client may spend before it
-/// starts queueing behind the others.
-pub const FQ_BURST_DEFAULT: Duration = Duration::from_millis(20);
+/// §2.4's default for `BLASTIT_FQ_QUANTUM`: the surplus a flow gains at each of
+/// its turns, which is what it may spend before it has to wait.
+pub const FQ_QUANTUM_DEFAULT: Duration = Duration::from_millis(20);
 
-/// §2.4's default for `BLASTIT_FQ_MAX_DEBT`: how far ahead of the queue's
-/// virtual time one flow may borrow.
+/// The shortest quantum the queue can use (§2.4). A zero quantum would never
+/// make a debtor positive, so a shorter `BLASTIT_FQ_QUANTUM` is read as this.
+pub const FQ_QUANTUM_FLOOR: Duration = Duration::from_millis(1);
+
+/// §2.4's default for `BLASTIT_FQ_MAX_DEBT`: how far below zero one flow's
+/// surplus may be charged.
 pub const FQ_MAX_DEBT_DEFAULT: Duration = Duration::from_secs(5);
 
 /// §2.4's default for `BLASTIT_FQ_DEBT_TTL`: how long an idle debtor is kept.
@@ -81,9 +85,9 @@ pub struct FairConfig {
     pub inner_max_per_outer: usize,
     /// `BLASTIT_FQ_INNER_MAX`: inner flows per worker.
     pub inner_max: usize,
-    /// `BLASTIT_FQ_BURST`: what a flow may spend before it starts queueing.
-    pub burst: Duration,
-    /// `BLASTIT_FQ_MAX_DEBT`: how far ahead of the clock one flow may borrow.
+    /// `BLASTIT_FQ_QUANTUM`: the surplus a flow gains at each of its turns.
+    pub quantum: Duration,
+    /// `BLASTIT_FQ_MAX_DEBT`: how far below zero one flow's surplus may go.
     pub max_debt: Duration,
     /// `BLASTIT_FQ_DEBT_TTL`: how long an idle flow with debt is kept.
     pub debt_ttl: Duration,
@@ -108,7 +112,7 @@ impl Default for FairConfig {
             outer_max: FQ_OUTER_MAX_DEFAULT,
             inner_max_per_outer: FQ_INNER_MAX_PER_OUTER_DEFAULT,
             inner_max: FQ_INNER_MAX_DEFAULT,
-            burst: FQ_BURST_DEFAULT,
+            quantum: FQ_QUANTUM_DEFAULT,
             max_debt: FQ_MAX_DEBT_DEFAULT,
             debt_ttl: FQ_DEBT_TTL_DEFAULT,
             inner_headers: FQ_INNER_HEADERS_DEFAULT
@@ -185,17 +189,16 @@ pub fn derived_view_cap(total: u64, used: u64, estimate: u64) -> u32 {
 }
 
 impl FairConfig {
-    /// `BLASTIT_FQ_BURST`, in nanoseconds.
-    ///
-    /// The virtual clock is nanoseconds, so the knobs are read once per call
-    /// rather than once per request.
-    pub(crate) fn burst_ns(&self) -> u64 {
-        nanos(self.burst)
+    /// `BLASTIT_FQ_QUANTUM`, in nanoseconds, never below [`FQ_QUANTUM_FLOOR`]:
+    /// a quantum of zero would leave a debtor in debt for ever.
+    pub(crate) fn quantum_ns(&self) -> i64 {
+        let floor = self.quantum.max(FQ_QUANTUM_FLOOR);
+        i64::try_from(nanos(floor)).unwrap_or(i64::MAX)
     }
 
-    /// `BLASTIT_FQ_MAX_DEBT`, in nanoseconds.
-    pub(crate) fn max_debt_ns(&self) -> u64 {
-        nanos(self.max_debt)
+    /// `BLASTIT_FQ_MAX_DEBT`, in nanoseconds: the most negative a surplus may be.
+    pub(crate) fn max_debt_ns(&self) -> i64 {
+        i64::try_from(nanos(self.max_debt)).unwrap_or(i64::MAX)
     }
 }
 

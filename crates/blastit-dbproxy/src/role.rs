@@ -74,7 +74,10 @@ pub fn dbproxy(secrets_fd: RawFd, events_fd: RawFd, ready_fd: RawFd, seccomp: bo
     runtime.block_on(async move {
         match crate::run_with_listeners(config, listeners, emit).await {
             Ok(()) => 0,
-            Err(_) => 1,
+            Err(err) => {
+                eprintln!("blastit: dbproxy: {err}");
+                1
+            }
         }
     })
 }

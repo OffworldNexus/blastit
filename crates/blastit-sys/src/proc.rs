@@ -174,6 +174,11 @@ impl Fork {
 /// `Fork::Parent(pid)`. The child must only do async-signal-safe work until it
 /// has replaced its address space or restored the state it needs; see the
 /// crate-level sequence.
+///
+/// The one sanctioned exception is [`crate::child::enter`], the view child
+/// sequence: it allocates and reads `/proc` by design, which is not
+/// async-signal-safe. It is sound only because this fork saw exactly one thread
+/// (ARCHITECTURE.md §2.1); see the `child` module documentation.
 pub fn fork() -> io::Result<Fork> {
     let threads = thread_count()?;
     if threads != 1 {

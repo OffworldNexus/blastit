@@ -79,6 +79,13 @@ const PROTOCOL_SQLSTATE: &str = "08P01";
 /// SQLSTATE an upstream failure reports (`connection_failure`).
 const UPSTREAM_SQLSTATE: &str = "08006";
 
+/// The SQLSTATE for an internal failure dbproxy cannot describe to the client.
+const INTERNAL_SQLSTATE: &str = "XX000";
+
+/// What a client is told when dbproxy cannot issue its backend key. It names no
+/// source and no secret: the event and dbproxy's stderr say why.
+const INTERNAL_MESSAGE: &str = "dbproxy could not start this session";
+
 /// The startup parameters a client may send.
 ///
 /// Everything else can reshape the upstream session (`options`, `search_path`,
@@ -581,7 +588,23 @@ async fn serve_connection(
         message_credentials,
     };
     let id = shared.next_connection_id();
-    let (pid, secret) = shared.next_backend_key();
+    // The session needs a backend key before it exists. Without one the
+    // connection is refused: stderr names the source, the event says why, and
+    // the client gets a fixed message, never a key built from anything else.
+    let (pid, secret) = match shared.next_backend_key() {
+        Ok(key) => key,
+        Err(error) => {
+            eprintln!("blastit: dbproxy: {error}");
+            shared.emit_pg_refused(
+                Some(&route),
+                &proxy.name,
+                PgRefuseReason::Other("random_source_unreadable".to_string()),
+            );
+            let frame = fatal_response(INTERNAL_SQLSTATE, INTERNAL_MESSAGE);
+            let _ = client.write_all(&frame.encode()).await;
+            return;
+        }
+    };
     let gate = SetupGate::new(client, Arc::clone(&shared), id);
     let gate_state = Arc::clone(&gate.state);
     let session = Session::new(
