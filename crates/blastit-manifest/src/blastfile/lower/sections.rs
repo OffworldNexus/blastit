@@ -82,12 +82,11 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// `check_php_entry`'s rules, applied to the one front controller (§12.2).
+    /// The four rules for the one front controller (§12.2).
     ///
-    /// The four rules the design keeps are checked here because the entry is no
-    /// longer declared per view: `validate`'s `check_php` walks routes, and a
-    /// `Blastfile` `entrypoint` is not a route. The path is never echoed — a
-    /// pasted token can end up in that slot (§18).
+    /// They are checked here and nowhere else: the entry is the file's single
+    /// `entrypoint`, not a view's key, so no validator walks to it. The path is
+    /// never echoed — a pasted token can end up in that slot (§18).
     pub(super) fn check_php_entry(&self, entry: &str, node: NodeId) -> Result<(), ManifestError> {
         let rule = if entry.is_empty() || entry.starts_with('/') {
             Some(RELATIVE_PATH)

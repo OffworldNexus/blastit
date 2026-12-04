@@ -151,13 +151,6 @@ pub(crate) fn unexercised_routes(
         let Some(route) = manifest.route(index) else {
             continue;
         };
-        // `R14`: a static route answers from the filesystem before anything
-        // reaches the app, so a suite cannot exercise it in-process. Its
-        // completeness warning is `unrequested_static_roots`, on stderr — never
-        // a finding, never `ok`, never the exit code.
-        if route.static_policy().is_some() {
-            continue;
-        }
         findings.push(Finding::UnexercisedRoute {
             severity: Severity::Error,
             route: route.name().to_string(),

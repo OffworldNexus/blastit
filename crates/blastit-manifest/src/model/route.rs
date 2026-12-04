@@ -69,8 +69,6 @@ pub struct Route {
     pub(super) grants: BTreeMap<ProxyName, Grant>,
     pub(super) ingress: Option<IngressPolicy>,
     pub(super) body_owner: BodyOwner,
-    pub(super) static_policy: Option<StaticPolicy>,
-    pub(super) php: Option<PhpPolicy>,
 }
 
 impl Route {
@@ -105,8 +103,6 @@ impl Route {
             grants,
             ingress: None,
             body_owner: BodyOwner::View,
-            static_policy: None,
-            php: None,
         }
     }
 
@@ -141,26 +137,6 @@ impl Route {
     #[doc(hidden)]
     pub fn with_sandbox(mut self, sandbox: u32) -> Self {
         self.sandbox = sandbox;
-        self
-    }
-
-    /// The same route with its retired `[route.static]`-shaped block (`R1`).
-    ///
-    /// No `Blastfile` can set it: a static site is a top-level `static` mount.
-    /// It stays in the model, and in `check_static`'s coverage, until the
-    /// per-route pair is removed.
-    pub(crate) fn with_static(mut self, static_policy: Option<StaticPolicy>) -> Self {
-        self.static_policy = static_policy;
-        self
-    }
-
-    /// The same route with its retired `[route.php]`-shaped block (`ADR-0010`
-    /// §2).
-    ///
-    /// No `Blastfile` can set it: PHP is one `entrypoint php` for every view.
-    /// It stays in the model until that pair is removed.
-    pub(crate) fn with_php(mut self, php: Option<PhpPolicy>) -> Self {
-        self.php = php;
         self
     }
 
@@ -241,22 +217,6 @@ impl Route {
     /// route may receive an empty body and nothing else.
     pub fn ingress(&self) -> Option<IngressPolicy> {
         self.ingress
-    }
-
-    /// The route's `[route.static]` block, or `None` when the route declares
-    /// none and the responder answers nothing for it (`R1`).
-    pub fn static_policy(&self) -> Option<&StaticPolicy> {
-        self.static_policy.as_ref()
-    }
-
-    /// The route's `[route.php]` block, or `None` when the route is not a PHP
-    /// route (`ADR-0010` §2).
-    ///
-    /// `Some` makes the route its own executor ([`Executor::Php`]): it needs no
-    /// `app`, and every request the responder does not answer from
-    /// `[route.static]` reaches `entry` inside an embedded `libphp` worker.
-    pub fn php(&self) -> Option<&PhpPolicy> {
-        self.php.as_ref()
     }
 
     /// Whether this is the method-unrestricted catch-all `--learn` inserts new

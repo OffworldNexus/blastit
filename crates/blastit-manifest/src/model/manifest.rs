@@ -142,8 +142,7 @@ impl Manifest {
     ///
     /// `Some` makes the manifest its own executor: it needs no `app`, and every
     /// request no mount answers reaches `entry` inside an embedded `libphp`
-    /// worker. The retired TOML reader fills this from the first route that
-    /// declares `[route.php]`, and keeps each route's own block as well.
+    /// worker.
     pub fn php(&self) -> Option<&PhpPolicy> {
         self.php.as_ref()
     }
@@ -153,22 +152,14 @@ impl Manifest {
     /// (§9.5).
     ///
     /// A `Blastfile`'s mounts are the file's, so a static-only file is mounts and
-    /// **no views**, and the `routes.is_empty()` arm below is the whole answer
-    /// for it. The `route.static_policy()` arm is the retired per-route block's
-    /// compatibility path — no `Blastfile` can reach it, and it goes with the
-    /// per-route pair. It is **not** a second definition:
-    /// a `Blastfile` never reaches it. `BLASTIT_APP` may still supply an app, so
-    /// this is the manifest-level answer and the boot decides what to do with it.
+    /// **no views**, and this is the whole answer for it. `BLASTIT_APP` may still
+    /// supply an app, so this is the manifest-level answer and the boot decides
+    /// what to do with it.
     pub fn is_all_static(&self) -> bool {
-        if self.app.is_some() || self.php.is_some() {
-            return false;
-        }
-        if self.routes.is_empty() {
-            return !self.mounts.is_empty();
-        }
-        self.routes
-            .iter()
-            .all(|route| route.static_policy().is_some())
+        self.app.is_none()
+            && self.php.is_none()
+            && self.routes.is_empty()
+            && !self.mounts.is_empty()
     }
 
     /// True when the manifest needs no `BLASTIT_APP`: the file's one front
@@ -180,28 +171,10 @@ impl Manifest {
     /// names the boot reads it by. An `entrypoint php` no view reaches is still
     /// `true` here: §12.2 makes that the `EntrypointNotReached` warning, never a
     /// missing app, so a static mount and a front controller can ship together
-    /// before the catch-all view exists.
-    ///
-    /// The per-route arms are the retired per-route blocks' compatibility path
-    /// (they are unreachable from a `Blastfile` and go with that pair). A
-    /// `Blastfile` never sets `route.php()` or
-    /// `route.static_policy()`, so for it this reduces to §9.5's two shapes. An
-    /// empty manifest is not bootable without an app.
+    /// before the catch-all view exists. An empty manifest is not bootable
+    /// without an app.
     pub fn can_boot_without_app(&self) -> bool {
-        let any_route_declares = self
-            .routes
-            .iter()
-            .any(|route| route.php().is_some() || route.static_policy().is_some());
-        if self.php.is_some() && !any_route_declares {
-            // §12.2: one entrypoint, every view.
-            return true;
-        }
-        if self.routes.is_empty() {
-            return self.php.is_some() || !self.mounts.is_empty();
-        }
-        self.routes
-            .iter()
-            .all(|route| route.static_policy().is_some() || route.php().is_some())
+        self.php.is_some() || (self.routes.is_empty() && !self.mounts.is_empty())
     }
 
     /// The one-based line of every `view` header, in routing order.
