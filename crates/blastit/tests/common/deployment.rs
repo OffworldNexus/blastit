@@ -7,8 +7,9 @@
 //! force) can only be observed by starting the binary the way an operator does:
 //! as root, in a directory no view uid can write.
 //!
-//! Every leg built on this helper therefore skips **loudly** when the test
-//! process is not root, exactly like the `smoke (root)` CI job's own legs. The
+//! Every leg built on this helper therefore prints a `SKIP` line and passes when
+//! the test process is not root (cargo shows it only with `--nocapture`). No
+//! runner executes these legs as root yet (a follow-up). The
 //! fixture root is picked by the same probe a deployment's provenance check
 //! uses (`blastit::host::facts_of`), so a host with no protected directory makes
 //! the leg print and pass instead of failing for the wrong reason.

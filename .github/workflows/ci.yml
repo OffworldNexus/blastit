@@ -56,7 +56,8 @@ jobs:
 
   test:
     name: 'unit + integration: SQL grants against a real PostgreSQL'
-    runs-on: ubuntu-latest
+    # Pinned: the PHP embed install below uses Ubuntu 24.04's package names.
+    runs-on: ubuntu-24.04
     services:
       # A real PostgreSQL for dbproxy's tests (blastit-dbproxy reads BLASTIT_TEST_PG_URL).
       postgres:
@@ -114,6 +115,16 @@ jobs:
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo --non-interactive sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
+      # The PHP legs (`e2e_dev`, `e2e_prod_refusals`, `e2e_check_fmt`) boot the real
+      # pair and fail, not skip, without a libphp and its shim. This runner installs
+      # PHP 8.3's embed SAPI (Ubuntu 24.04's packages) and builds that shim with
+      # `make php-sapi`; each PHP minor is proved per leg by `php-sapi.yml`.
+      - name: Install the PHP embed SAPI and build its shim
+        run: |
+          set -euo pipefail
+          sudo --non-interactive apt-get update
+          sudo --non-interactive apt-get install -y php8.3-dev libphp8.3-embed
+          make php-sapi
       - run: cargo test --workspace --all-targets --locked --features python
       - run: cargo test --workspace --doc --locked --features python
 

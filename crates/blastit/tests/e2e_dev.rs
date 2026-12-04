@@ -5,9 +5,12 @@
 //! One harness for the whole file: a temporary project, a port from `28080+`, a
 //! boot whose whole stdout/stderr is collected, deadline-based waits. Every leg
 //! is a real `blastit dev` on loopback; the database legs dial a real PostgreSQL
-//! v3 peer (`tests/common/pg_upstream.rs`). Nothing is `#[ignore]`d: a host with
-//! no NTS `libphp` + shim, or no live-reload watch (Docker `overlayfs` answers
-//! `EPERM`), skips its legs **loudly** with one `SKIP …` line.
+//! v3 peer (`tests/common/pg_upstream.rs`). Nothing is `#[ignore]`d. A host with
+//! no NTS `libphp` + shim fails its PHP legs with the command that installs it:
+//! they are never skipped. The one class of leg that still passes without
+//! running is the reload legs on a host that cannot watch for saves (Docker
+//! `overlayfs` answers `EPERM`): they print a `SKIP …` line, which cargo shows
+//! only with `--nocapture`, and they need a filesystem that can watch.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 // Every leg below needs at least one view runtime; a build with none has no
@@ -1448,20 +1451,6 @@ fn a_threaded_wsgi_route_serves_four_requests_at_once() {
 // `php2shell`, and the entry pin.
 // ---------------------------------------------------------------------------
 
-/// The host's NTS `libphp` + shim, or one loud `SKIP` line naming what a PHP
-/// view needs.
-#[cfg(feature = "php")]
-fn host_php_or_skip(what: &str) -> Option<php_host::HostPhp> {
-    let host = php_host::host_php();
-    if host.is_none() {
-        eprintln!(
-            "SKIP {what}: this host has no usable NTS libphp + shim (install the PHP embed \
-             package and run `make php-sapi`); the served half needs the real pair"
-        );
-    }
-    host
-}
-
 /// Starts a PHP boot with the probe's own pair and the JSON event stream — the
 #[cfg(feature = "php")]
 fn start_php(
@@ -1627,9 +1616,7 @@ echo json_encode($payload);
 fn a_multi_view_php_front_controller_serves_assets_and_only_its_view_grants() {
     use pg_upstream::PgUpstream;
 
-    let Some(host) = host_php_or_skip("PHP per-view grants") else {
-        return;
-    };
+    let host = php_host::require_host_php("PHP per-view grants");
     let server = PgUpstream::start();
     let secret = format!("php-secret-{}", std::process::id());
     let url = format!(
@@ -1790,9 +1777,7 @@ echo 'blastit-php-ok php:' . ($_GET['m'] ?? 'none') . ':' . getmypid() . "\n";
 #[cfg(feature = "php")]
 #[test]
 fn a_php_exit_and_a_fatal_recover_without_dropping_the_pool() {
-    let Some(host) = host_php_or_skip("PHP fault isolation") else {
-        return;
-    };
+    let host = php_host::require_host_php("PHP fault isolation");
     let project = Project::new("php-faults");
     project.write("Blastfile", PHP_FAULT_MANIFEST);
     project.write("public/index.php", PHP_FAULT_APP);
@@ -1908,9 +1893,7 @@ fn php_pids(what: &str, responses: &[Response]) -> Vec<u32> {
 #[cfg(feature = "php")]
 #[test]
 fn the_view_process_cap_bounds_one_views_pool() {
-    let Some(host) = host_php_or_skip("PHP view-process cap") else {
-        return;
-    };
+    let host = php_host::require_host_php("PHP view-process cap");
     let project = Project::new("php-view-cap");
     project.write("Blastfile", PHP_FAULT_MANIFEST);
     project.write("public/index.php", PHP_FAULT_APP);
@@ -1989,9 +1972,7 @@ echo json_encode([
 #[cfg(feature = "php")]
 #[test]
 fn a_php_request_cannot_become_interpreter_arguments_or_a_proxy() {
-    let Some(host) = host_php_or_skip("PHP php2shell immunity") else {
-        return;
-    };
+    let host = php_host::require_host_php("PHP php2shell immunity");
     let project = Project::new("php2shell");
     project.write("Blastfile", PHP_INJECTION_MANIFEST);
     project.write("public/index.php", PHP_INJECTION_APP);
@@ -2156,9 +2137,7 @@ fn a_prefix_without_a_shared_libpython_is_told_every_remedy() {
 fn a_php_entry_rewritten_in_place_is_refused_until_a_restart() {
     use std::os::unix::fs::MetadataExt;
 
-    let Some(host) = host_php_or_skip("PHP entry pin") else {
-        return;
-    };
+    let host = php_host::require_host_php("PHP entry pin");
     let project = Project::new("php-entry-pin");
     project.write("Blastfile", PHP_FAULT_MANIFEST);
     let entry = project.write("public/index.php", PHP_FAULT_APP);
@@ -2452,8 +2431,9 @@ fn both_static_backends_serve_the_same_bytes_and_the_same_refusals() {
 // interpreter's own preflight sentence, and a `.php` save.
 // ---------------------------------------------------------------------------
 
-/// `true` (and one `SKIP` line) when the boot could not watch for saves — a
-/// Docker `overlayfs` answers `EPERM` — so a reload leg never grades the host.
+/// `true` (and one `SKIP` line, shown only with `--nocapture`) when the boot could
+/// not watch for saves — a Docker `overlayfs` answers `EPERM` — so a reload leg
+/// does not grade the host. It needs a filesystem that can watch, not a uid.
 fn reload_unavailable(dev: &Dev, what: &str) -> bool {
     let unavailable = dev
         .events()
@@ -2612,9 +2592,7 @@ fn a_broken_save_keeps_serving_and_a_good_one_reloads_without_dropping_a_request
 #[cfg(feature = "php")]
 #[test]
 fn a_php_save_reloads_and_the_next_request_serves_the_new_source() {
-    let Some(host) = host_php_or_skip("PHP live reload") else {
-        return;
-    };
+    let host = php_host::require_host_php("PHP live reload");
     let project = Project::new("reload-php");
     project.write(
         "Blastfile",

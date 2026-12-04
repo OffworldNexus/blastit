@@ -14,8 +14,12 @@
 //! Nothing here inspects a function: each case starts `blastit` and reads what an
 //! operator reads, on the stream the capability gate really writes to (stage 0
 //! refusals are raw text on fd 2; stage 1 refusals are `app.output` events on
-//! fd 1, per `docs/knowledge/LESSONS.md`). A host that lacks a capability (root,
-//! a compiler, a `libphp`) skips the leg **loudly** and never panics.
+//! fd 1, per `docs/knowledge/LESSONS.md`). A leg that needs uid 0, or a refusal
+//! only an unprivileged caller can produce, prints a `SKIP` line on stdout and
+//! passes when run under the wrong uid; cargo shows that line only with
+//! `--nocapture`. Those legs need a special host, not a developer tool. A host
+//! without a C compiler or a `libphp` fails that leg, naming the command that
+//! installs it.
 //!
 //! Absorbed and deleted here: `critical_dev_and_fail_closed.rs`,
 //! `no_python_build.rs`, the §6 residue of `critical_config_and_presets.rs` and
@@ -661,8 +665,8 @@ fn a_blastfile_that_is_a_fifo_is_refused_without_reading_it() {
 /// directory (and the entry it would take over) with the `chmod go-w` fix.
 ///
 /// Needs root: an unprivileged process never reaches the `Production` gate, so
-/// the two writable shapes and the accepted group-class twin are root-only and
-/// skip loudly elsewhere.
+/// the two writable shapes and the accepted group-class twin are root-only. Off
+/// root the test prints a `SKIP` line (shown only with `--nocapture`) and passes.
 #[cfg(feature = "python")]
 #[test]
 fn a_tree_another_uid_can_write_is_refused_before_serving() {
@@ -1979,21 +1983,28 @@ int blastit_php_request(const void *request, const void *sink, void *out)
 void blastit_php_worker_shutdown(void) {}
 "#;
 
-/// `cc` on `PATH`, or `None` so a PHP leg can skip loudly.
+/// The `cc` on `PATH`, or a panic naming the package that provides one: these
+/// legs compile a libphp stub, and a missing compiler is a host fact to install.
 #[cfg(feature = "php")]
-fn compiler() -> Option<PathBuf> {
+fn compiler() -> PathBuf {
     std::env::var_os("PATH")
         .into_iter()
         .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
         .map(|dir| dir.join("cc"))
         .find(|path| path.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "these PHP legs compile a libphp stub with `cc`, and no `cc` is on PATH: install \
+                 a C compiler (Debian/Ubuntu: `apt install build-essential`; Alpine: `apk add build-base`)"
+            )
+        })
 }
 
 /// Compiles `source` into `dir/<file_name>` with `-D` defines; panics on a
 /// compiler error because the stub is the fixture.
 #[cfg(feature = "php")]
 fn compile(dir: &Path, file_name: &str, text: &str, defines: &[(&str, String)]) -> PathBuf {
-    let cc = compiler().expect("a C compiler");
+    let cc = compiler();
     let source = dir.join(format!("{file_name}.c"));
     let out = dir.join(file_name);
     fs::write(&source, text).expect("writing the stub source");
@@ -2112,10 +2123,6 @@ fn a_libphp_that_is_not_a_shared_object_names_the_package() {
 #[cfg(feature = "php")]
 #[test]
 fn a_zts_libphp_is_refused_from_dynsym_without_a_dlopen() {
-    if compiler().is_none() {
-        println!("SKIP a_zts_libphp_is_refused_from_dynsym_without_a_dlopen: no `cc` on PATH");
-        return;
-    }
     let dir = Scratch::new("php-zts", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let canary = dir.path().join("zts.canary");
@@ -2154,10 +2161,6 @@ fn a_zts_libphp_is_refused_from_dynsym_without_a_dlopen() {
 #[cfg(feature = "php")]
 #[test]
 fn an_unsupported_php_minor_names_the_supported_set() {
-    if compiler().is_none() {
-        println!("SKIP an_unsupported_php_minor_names_the_supported_set: no `cc` on PATH");
-        return;
-    }
     let dir = Scratch::new("php-minor", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let canary = dir.path().join("libphp82.canary");
@@ -2196,10 +2199,6 @@ fn an_unsupported_php_minor_names_the_supported_set() {
 #[cfg(feature = "php")]
 #[test]
 fn a_shim_for_another_minor_refuses_before_the_listener() {
-    if compiler().is_none() {
-        println!("SKIP a_shim_for_another_minor_refuses_before_the_listener: no `cc` on PATH");
-        return;
-    }
     let dir = Scratch::new("php-shim", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let libphp_canary = dir.path().join("libphp.canary");
@@ -2309,10 +2308,6 @@ fn a_relative_blastit_libphp_is_refused() {
 #[test]
 fn a_probe_that_hangs_is_killed_by_its_timeout_and_reaped() {
     const TIMEOUT_MS: u32 = 2_000;
-    if compiler().is_none() {
-        println!("SKIP a_probe_that_hangs_is_killed_by_its_timeout_and_reaped: no `cc` on PATH");
-        return;
-    }
     let dir = Scratch::new("php-hang", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let shape = dir.path().join("shape");
@@ -2415,10 +2410,6 @@ fn a_probe_that_hangs_is_killed_by_its_timeout_and_reaped() {
 #[cfg(feature = "php")]
 #[test]
 fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
-    if compiler().is_none() {
-        println!("SKIP a_libphp_or_shim_replaced_between_the_stages_is_refused: no `cc` on PATH");
-        return;
-    }
     let source = format!(
         "#define BT_CANARY {}\n#define BT_VERSION {}\n{}",
         quote(""),
@@ -2502,13 +2493,7 @@ fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
 #[cfg(feature = "php")]
 #[test]
 fn no_libphp_is_mapped_above_the_view_worker() {
-    let Some(host) = php_host::host_php() else {
-        println!(
-            "SKIP no_libphp_is_mapped_above_the_view_worker: this host ships no usable NTS libphp \
-             and no shim, so no route can be served"
-        );
-        return;
-    };
+    let host = php_host::require_host_php("no libphp is mapped above the view worker");
     let dir = Scratch::new("php-maps", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let mut boot = Boot::start(
@@ -2590,13 +2575,7 @@ fn no_libphp_is_mapped_above_the_view_worker() {
 #[cfg(feature = "php")]
 #[test]
 fn no_php_server_stands_between_blastit_and_the_library() {
-    let Some(host) = php_host::host_php() else {
-        println!(
-            "SKIP no_php_server_stands_between_blastit_and_the_library: this host ships no usable \
-             NTS libphp and no shim"
-        );
-        return;
-    };
+    let host = php_host::require_host_php("no PHP server stands between blastit and the library");
     let dir = Scratch::new("php-beside", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let mut boot = Boot::start(
@@ -2629,16 +2608,16 @@ fn no_php_server_stands_between_blastit_and_the_library() {
     // a second listener (TCP) or a named Unix socket in that set.
     //
     // A forked role keeps `PR_SET_DUMPABLE(0)`, so its descriptor table is
-    // `EACCES` to an unprivileged reader: init's own table is the witness there,
-    // and the root job (which runs this suite with `--nocapture`) sees every
-    // role. Without even init's table the leg skips loudly rather than assert
-    // nothing.
+    // `EACCES` to an unprivileged reader: init's own table is the witness there.
+    // No runner executes this leg as root yet (CI's `root-only` job runs only
+    // `e2e_cli`; tracked as a follow-up), so without init's table the leg prints
+    // a `SKIP` line and passes rather than assert nothing.
     let init = boot.pid();
     let mut fds = socket_inodes(init);
     if fds.is_empty() {
         println!(
             "SKIP no_php_server_stands_between_blastit_and_the_library: init's socket table is not \
-             readable to uid {} (a non-dumpable role needs the CI root job), so no socket could be \
+             readable to uid {} (a non-dumpable role needs a root run, which no runner does yet), so no socket could be \
              attributed",
             effective_uid()
         );
@@ -2661,7 +2640,7 @@ fn no_php_server_stands_between_blastit_and_the_library() {
     let listeners = tcp_listeners(init, &fds);
     if listeners.is_empty() {
         // The listener is held by the forked `http` role, whose table is
-        // `EACCES` unprivileged; the CI root job sees it and asserts below.
+        // `EACCES` unprivileged; only a root run sees it, and no runner has one yet.
         println!(
             "SKIP (listener half) no_php_server_stands_between_blastit_and_the_library: the http \
              listener is held by a non-dumpable forked role, unreadable to uid {}",

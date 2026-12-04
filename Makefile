@@ -157,7 +157,11 @@ rs-doc: ## Check rustdoc across workspace with warnings denied
 python-runtime: ## Build both CPython shims for the test gate (fails closed)
 	$(MAKE) PY_SAPI_REQUIRE_ALL=1 py-sapi
 
-rs-test: python-runtime ## Run all unprivileged Rust unit, integration (including critical_*), and doc tests
+# The PHP legs (`e2e_dev`, `e2e_prod_refusals`, `e2e_check_fmt`) boot the host's real
+# `libphp` with the shim this target builds first (`php-sapi` skips any minor with no
+# `php-config`). A host without that pair fails those legs with the install command
+# instead of passing them without a witness.
+rs-test: python-runtime php-sapi ## Run all unprivileged Rust unit, integration (including critical_*), and doc tests
 	$(RUST_ENV) $(CARGO) test --workspace --all-targets --locked --features python
 	$(RUST_ENV) $(CARGO) test --workspace --doc --locked --features python
 
@@ -187,7 +191,8 @@ coverage: ## Per-file line/region % + uncovered lines (TESTS="-p <crate> --tests
 # which builds inside `quay.io/pypa/manylinux_2_28_<arch>` and hands the ceiling to
 # `scripts/build-standalone.sh` / `scripts/build-lsp.sh` there. This leg keeps that
 # owner honest: it refuses to let the ceiling disappear.
-rs-no-python: ## Build + inspect the universal binary: zero libpython, zero libphp, zero RUNPATH
+# `e2e_prod_refusals` runs with the default `php` feature, so this target needs the shim too.
+rs-no-python: php-sapi ## Build + inspect the universal binary: zero libpython, zero libphp, zero RUNPATH
 	@echo "cargo build -p blastit --locked            # default universal artifact"
 	$(STANDALONE_ENV) $(CARGO) build -p blastit --locked
 	scripts/check-portable-elf.sh "$(CURDIR)/target/debug/blastit"

@@ -71,6 +71,24 @@ pub fn host_php() -> Option<HostPhp> {
     Some(HostPhp { libphp, shim })
 }
 
+/// [`host_php`], or a panic that names the missing host fact and the commands
+/// that provide it. A PHP leg is a real-pair leg: it must serve or fail, never
+/// pass by proving nothing, so `what` names the leg in the panic.
+pub fn require_host_php(what: &str) -> HostPhp {
+    host_php().unwrap_or_else(|| {
+        let missing = if libphp_path().is_some() {
+            "the shim is missing (or the libphp is not an NTS build): run `make php-sapi`, \
+             which builds the shim where the matching `php-config` is installed"
+        } else {
+            "libphp is missing: install the PHP embed SAPI for a supported NTS minor (8.3-8.6), \
+             then run `make php-sapi`. Debian 13: `apt install php8.4-dev libphp8.4-embed`; \
+             Ubuntu 24.04: `apt install php8.3-dev libphp8.3-embed`; \
+             Alpine: `apk add php84-dev php84-embed`"
+        };
+        panic!("{what}: this host has no usable NTS libphp + shim. {missing}")
+    })
+}
+
 /// Whether `haystack` holds `needle`.
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack

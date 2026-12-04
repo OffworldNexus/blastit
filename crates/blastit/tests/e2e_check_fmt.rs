@@ -1132,38 +1132,45 @@ fn an_unlistable_root_and_a_root_that_is_a_file_are_refused() {
     write_static_root(&project.dir);
     let public = project.path("public");
 
-    if rustix::process::geteuid().as_raw() == 0 {
-        println!("SKIP the unlistable static root: root can list a 0000 directory");
-    } else {
-        std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o000))
-            .expect("chmod the root");
+    // Permissions only stop an unprivileged reader: root lists a `0000`
+    // directory, so the refusal cannot be produced under uid 0 and no test
+    // here can witness it. Every runner of this file (`make rs-test`, CI's
+    // `test` job) runs it as the normal user, so a root run is told to do that.
+    assert_ne!(
+        rustix::process::geteuid().as_raw(),
+        0,
+        "the unlistable static root needs a non-root user: root can list a 0000 directory, \
+         so the permission refusal cannot happen; run `cargo test -p blastit --test e2e_check_fmt` \
+         as your normal user"
+    );
+    std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o000))
+        .expect("chmod the root");
 
-        let check = run(&project.dir, &["check", "--json"], &[]);
-        let dev = run(&project.dir, &["dev"], DEV_ENV);
-        std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o755))
-            .expect("restore the root");
+    let check = run(&project.dir, &["check", "--json"], &[]);
+    let dev = run(&project.dir, &["dev"], DEV_ENV);
+    std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o755))
+        .expect("restore the root");
 
-        assert_eq!(check.status.code(), Some(2), "{}", stderr(&check));
-        assert!(check.stdout.is_empty(), "{}", text(&check.stdout));
-        let refusal = stderr(&check);
-        for expected in [
-            "mount \"/\" (index 0)",
-            "static root \"public\"",
-            "permission denied",
-        ] {
-            assert!(
-                refusal.contains(expected),
-                "{expected} missing from: {refusal}"
-            );
-        }
-        assert_eq!(dev.status.code(), Some(1), "{}", stderr(&dev));
-        assert!(dev.stdout.is_empty(), "{}", text(&dev.stdout));
+    assert_eq!(check.status.code(), Some(2), "{}", stderr(&check));
+    assert!(check.stdout.is_empty(), "{}", text(&check.stdout));
+    let refusal = stderr(&check);
+    for expected in [
+        "mount \"/\" (index 0)",
+        "static root \"public\"",
+        "permission denied",
+    ] {
         assert!(
-            stderr(&dev).contains("static root \"public\""),
-            "{}",
-            stderr(&dev)
+            refusal.contains(expected),
+            "{expected} missing from: {refusal}"
         );
     }
+    assert_eq!(dev.status.code(), Some(1), "{}", stderr(&dev));
+    assert!(dev.stdout.is_empty(), "{}", text(&dev.stdout));
+    assert!(
+        stderr(&dev).contains("static root \"public\""),
+        "{}",
+        stderr(&dev)
+    );
 
     // The same rule for a path that is not a directory.
     std::fs::remove_dir_all(&public).expect("remove the root");
@@ -1390,12 +1397,7 @@ fn the_php_preflight_validates_the_libphp_gate() {
     );
 
     // With a usable host libphp, a missing static root is named before pytest.
-    let Some(host) = php_host::host_php() else {
-        println!(
-            "SKIP the missing static root behind a valid libphp: this host has no NTS libphp + shim"
-        );
-        return;
-    };
+    let host = php_host::require_host_php("the missing static root behind a valid libphp");
     project.write(
         "Blastfile",
         "entrypoint php \"public/index.php\"\n\nview app \"/\" {}\n\n\
