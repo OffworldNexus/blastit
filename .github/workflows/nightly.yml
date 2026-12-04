@@ -158,10 +158,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build the binary under test
         run: cargo build -p blastit --release --locked
+      # `--keep` and a runner-temp TMPDIR: `run_prod.py` deletes its work tree in
+      # `finally` even when a preset fails, so the failure upload below needs it kept.
       - name: Run both deployment presets (e2e/run_prod.py)
+        env:
+          TMPDIR: ${{ runner.temp }}/scratch
         run: |
           set -o pipefail
-          uv run --no-project e2e/run_prod.py 2>&1 | tee "$RUNNER_TEMP/prod.log"
+          mkdir -p "$TMPDIR"
+          uv run --no-project e2e/run_prod.py --keep 2>&1 | tee "$RUNNER_TEMP/prod.log"
       # A preset that cannot run here (no Docker, no PgBouncer image) is a SKIP,
       # and `run_prod.py` exits 1 on any SKIP because this step passes no
       # `--allow-skip`; `pipefail` fails the step above, so this guard does not
@@ -191,6 +196,16 @@ jobs:
             exit 1
           fi
           echo "the production presets served: $(grep -cE '^PASS  (root|rootless) preset ' "$log") preset(s)"
+      - name: Upload the production evidence (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: prod-evidence
+          path: |
+            ${{ runner.temp }}/prod.log
+            ${{ runner.temp }}/scratch/blastit-e2e-prod
+          if-no-files-found: ignore
+          retention-days: 14
 
   shims:
     name: '§2 PHP ${{ matrix.minor }} shim, built and probed (${{ matrix.arch }}-${{ matrix.libc }})'

@@ -129,8 +129,28 @@ jobs:
           sudo --non-interactive apt-get update
           sudo --non-interactive apt-get install -y php8.3-dev libphp8.3-embed
           make php-sapi
-      - run: cargo test --workspace --all-targets --locked --features python
-      - run: cargo test --workspace --doc --locked --features python
+      # The fixtures delete themselves on `Drop`, which runs on a panic too, so a red
+      # run keeps no scratch: the log is the evidence (the failing assertion and the
+      # stderr cargo printed for it). `TMPDIR` puts whatever the harness does write
+      # to disk under `$RUNNER_TEMP`, where the failure upload below reads it.
+      - name: Run the workspace tests (log kept for flake evidence)
+        env:
+          TMPDIR: ${{ runner.temp }}/scratch
+        run: |
+          set -o pipefail
+          mkdir -p "$TMPDIR"
+          cargo test --workspace --all-targets --locked --features python 2>&1 | tee "$RUNNER_TEMP/test.log"
+          cargo test --workspace --doc --locked --features python 2>&1 | tee -a "$RUNNER_TEMP/test.log"
+      - name: Upload the test evidence (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-evidence
+          path: |
+            ${{ runner.temp }}/test.log
+            ${{ runner.temp }}/scratch
+          if-no-files-found: ignore
+          retention-days: 14
 
   msrv:
     name: MSRV 1.88 builds the workspace
@@ -318,6 +338,7 @@ jobs:
             ${{ runner.temp }}/root-only.log
             ${{ runner.temp }}/e2e-root.log
           if-no-files-found: ignore
+          retention-days: 14
 
   e2e:
     name: '§2 apps: PHP 8.4, Django & Flask on 3.13/3.14, static (Docker)'
@@ -341,10 +362,15 @@ jobs:
         run: make python-runtime
       - name: Build the binary under test
         run: cargo build -p blastit --release --locked
+      # `--keep` and a runner-temp TMPDIR: `run_apps.py` deletes its work tree in
+      # `finally` even when a leg fails, so the failure upload below needs it kept.
       - name: Run the application suite (e2e/run_apps.py)
+        env:
+          TMPDIR: ${{ runner.temp }}/scratch
         run: |
           set -o pipefail
-          uv run --no-project e2e/run_apps.py 2>&1 | tee "$RUNNER_TEMP/apps.log"
+          mkdir -p "$TMPDIR"
+          uv run --no-project e2e/run_apps.py --keep 2>&1 | tee "$RUNNER_TEMP/apps.log"
       # A leg whose host fact is missing (Docker, a CPython minor, the shims)
       # prints `SKIP`; without `--allow-skip` it also exits 1, and this guard
       # keeps the printout as the verdict too.
@@ -373,6 +399,17 @@ jobs:
             exit 1
           fi
           echo "the application legs served: $(grep -cE '^PASS  (django|flask|php|static)' "$log") leg(s)"
+      - name: Upload the application-suite evidence (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: e2e-evidence
+          path: |
+            ${{ runner.temp }}/apps.log
+            ${{ runner.temp }}/scratch/blastit-e2e-apps
+            !${{ runner.temp }}/scratch/**/venv-*
+          if-no-files-found: ignore
+          retention-days: 14
 
   # `MB.17`: a plain `cargo build -p blastit` must be the artifact you can copy
   # onto a server that never had Python. Two proofs, because they fail
@@ -596,5 +633,23 @@ jobs:
         run: pipx install maturin && scripts/build-wheel.sh --require-shims py --out dist
         env:
           MATURIN: maturin
+      # `--keep` and a runner-temp TMPDIR, as in `e2e`: `run_packaging.py` deletes its
+      # work tree in `finally` even on a red leg, so the failure upload below needs it.
       - name: Install it in every image its leg names and drive it (e2e/run_packaging.py)
-        run: uv run --no-project e2e/run_packaging.py --require-legs --leg wheel --wheel "$(ls dist/blastit-*-py3-none-*.whl | head -n 1)"
+        env:
+          TMPDIR: ${{ runner.temp }}/scratch
+        run: |
+          set -o pipefail
+          mkdir -p "$TMPDIR"
+          uv run --no-project e2e/run_packaging.py --require-legs --leg wheel --keep \
+            --wheel "$(ls dist/blastit-*-py3-none-*.whl | head -n 1)" 2>&1 | tee "$RUNNER_TEMP/wheel-smoke.log"
+      - name: Upload the packaging evidence (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: wheel-smoke-evidence
+          path: |
+            ${{ runner.temp }}/wheel-smoke.log
+            ${{ runner.temp }}/scratch/blastit-pkg
+          if-no-files-found: ignore
+          retention-days: 14

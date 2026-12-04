@@ -36,7 +36,7 @@ ATTEMPT: <n>. <If a fix pass: list ONLY the filtered genuine [BLOCKER]/[MAJOR] d
 SCOPE: Only touch <paths from the issue>.
 VERIFY: run <make fast-check | make docs-check | acceptance cmd> ONCE at the end.
 DO NOT: git add/commit/push, gh, read .env, or edit files after the final check.
-REPORT: reply with the report block below.
+REPORT: reply with the report block below. On any red check or test, fill FLAKE_EVIDENCE (the parent posts it; you do not call gh).
 ```
 
 ## Report template (child -> parent)
@@ -46,6 +46,7 @@ STATUS: done | needs_split | blocked | failed
 ISSUE: #<n>
 SUMMARY: <2-4 lines>
 EVIDENCE: <one line per verification command: PASS/FAIL + command + tail>
+FLAKE_EVIDENCE: <only on a red check or test: the first failing assertion, then the last 20 stderr lines, verbatim, then the output of uptime>
 FILES: <changed paths, comma-separated>
 FOLLOWUPS: <out-of-scope findings, one line each, or "none">
 RELEASE_READY: <optional: version, when a milestone gate passed>
