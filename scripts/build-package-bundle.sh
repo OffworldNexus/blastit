@@ -239,8 +239,10 @@ INNER
     '
 
 # --- assemble §6.1 -------------------------------------------------------------
+# #218: pin the staged modes, not the caller's umask (production refuses group/other-writable shims).
+umask 022
 rm -rf "$out/bin" "$out/share"
-install -d "$out/bin" "$out/share/blastit/lib" "$out/share/blastit/python/blastit"
+install -d -m 0755 "$out/bin" "$out/share/blastit/lib" "$out/share/blastit/python/blastit"
 install -m 0755 "$target_dir/release/blastit" "$target_dir/release/blastit-lsp" \
     "$out/share/blastit/lib/"
 py_shims=0

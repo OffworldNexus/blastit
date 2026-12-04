@@ -485,13 +485,14 @@ tmp_base=${TMPDIR:-}
 if [ -z "$tmp_base" ] || [ ! -d "$tmp_base" ]; then
     if [ -d /var/tmp ]; then tmp_base=/var/tmp; else tmp_base=/tmp; fi
 fi
+# #218: pin the staged modes, not the caller's umask (production refuses group/other-writable shims).
+umask 022
 stage=$(mktemp -d "$tmp_base/blastit-lsp-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 name=$directory
-mkdir -p "$stage/$name"
-cp "$binary" "$stage/$name/$executable"
-chmod 0755 "$stage/$name/$executable"
-cp LICENSE "$stage/$name/LICENSE"
+install -d -m 0755 "$stage/$name"
+install -m 0755 "$binary" "$stage/$name/$executable"
+install -m 0644 LICENSE "$stage/$name/LICENSE"
 # The in-archive list is built from what is actually staged, and excludes itself:
 # `sha256sum -c SHA256SUMS` (Linux/Windows) or `shasum -a 256 -c SHA256SUMS`
 # (macOS) in the unpacked directory must verify the two files a reader can see.
