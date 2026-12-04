@@ -49,6 +49,7 @@ impl Scheduler {
             pools: HashMap::new(),
             reload_epoch: 0,
             dispatch: HashMap::new(),
+            view_cpu: HashMap::new(),
             slots: 0,
             backoff: HashMap::new(),
             lru: 0,

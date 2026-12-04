@@ -107,7 +107,7 @@ impl Scheduler {
             charged_ns: 0,
             charged: false,
             finished_at: None,
-            head_at: None,
+            streamed_cpu_ns: 0,
             head_sent: false,
             view_answered: false,
             bailed: false,

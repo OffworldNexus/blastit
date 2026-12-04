@@ -60,6 +60,7 @@ impl core::fmt::Debug for Frame {
             Self::RespEndCost { cost } => {
                 f.debug_struct("RespEndCost").field("cost", cost).finish()
             }
+            Self::Cost { cpu_ns } => f.debug_struct("Cost").field("cpu_ns", cpu_ns).finish(),
             Self::Ready => f.write_str("Ready"),
             Self::Window { bytes } => f.debug_struct("Window").field("bytes", bytes).finish(),
             Self::Ctl(msg) => f.debug_tuple("Ctl").field(msg).finish(),

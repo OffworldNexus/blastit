@@ -225,7 +225,7 @@ impl Worker {
 fn serve_request(
     py: Python<'_>,
     head: &ReqHead,
-    ctx: &AppContext,
+    ctx: &Arc<AppContext>,
     state: &Arc<RequestState>,
     writer: &Arc<Writer>,
     body: Receiver<BodyMsg>,
@@ -236,7 +236,13 @@ fn serve_request(
     // iteration of its iterable, the iterable's `close()` and the frames this
     // function writes back.
     let span = Span::start(py, ctx);
-    let resp = Arc::new(Response::new(Arc::clone(writer), id, Arc::clone(state)));
+    let resp = Arc::new(Response::new(
+        Arc::clone(writer),
+        id,
+        Arc::clone(state),
+        Arc::clone(ctx),
+        py,
+    ));
     let input = match Bound::new(
         py,
         Input::new(Arc::clone(state), body, id, Arc::clone(writer)),

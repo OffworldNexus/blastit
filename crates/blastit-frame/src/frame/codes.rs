@@ -34,6 +34,8 @@ pub enum TypeCode {
     /// The same frame kind as [`TypeCode::RespEnd`], with the cost the view
     /// measured attached: see [`Frame::RespEndCost`](crate::frame::Frame::RespEndCost).
     RespEndCost = 0x0C,
+    /// CPU the view spent since its previous send, sent before that send.
+    Cost = 0x0D,
     /// A newly forked view is ready to serve (`view.chan`).
     Ready = 0x0A,
     /// Flow-control credit for one stream's body.
@@ -77,6 +79,7 @@ impl TypeCode {
             0x0A => Ok(Self::Ready),
             0x0B => Ok(Self::Window),
             0x0C => Ok(Self::RespEndCost),
+            0x0D => Ok(Self::Cost),
             0x40 => Ok(Self::Spawn),
             0x41 => Ok(Self::Spawned),
             0x42 => Ok(Self::Retire),
@@ -119,6 +122,7 @@ impl TypeCode {
             Self::RespAbort => "RESP_ABORT",
             Self::Done => "DONE",
             Self::RespEndCost => "RESP_END_COST",
+            Self::Cost => "COST",
             Self::Ready => "READY",
             Self::Window => "WINDOW",
             Self::Spawn => "SPAWN",

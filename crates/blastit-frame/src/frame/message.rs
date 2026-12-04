@@ -32,13 +32,23 @@ pub enum Frame {
     /// view that measured the request sends this, one that has nothing to
     /// report sends `RESP_END`. The scheduler accepts both. The report is
     /// **untrusted** — a view process is sandboxed and may be compromised — so
-    /// [`RequestCost::wall_ns`] is clamped between the time up to the view's
-    /// first response frame and the time the scheduler observed between
-    /// dispatch and completion, and [`RequestCost::cpu_ns`] is only ever
-    /// reported, never scheduled on.
+    /// [`RequestCost::wall_ns`] is never debited, and [`RequestCost::cpu_ns`]
+    /// is the request's total CPU: the close debits it, capped at the wall time
+    /// the scheduler observed, less what the `COST` frames already debited.
     RespEndCost {
         /// What the request cost the view process.
         cost: RequestCost,
+    },
+    /// The CPU the view spent since its previous send (`COST`, ADR-0018).
+    ///
+    /// Sent before each `RESP_HEAD`, `RESP_BODY`, `RESP_END` and `RESP_ABORT`,
+    /// and never on its own. The scheduler debits the flow by this much at that
+    /// moment and never forwards the frame. It is **untrusted**: the scheduler
+    /// debits at most the wall time the stream has been in flight, less what it
+    /// already debited.
+    Cost {
+        /// `CLOCK_THREAD_CPUTIME_ID` since the previous send, in nanoseconds.
+        cpu_ns: u64,
     },
     /// The response failed after its head was sent.
     RespAbort {
@@ -78,6 +88,7 @@ impl Frame {
             Self::RespAbort { .. } => TypeCode::RespAbort.code(),
             Self::Done { .. } => TypeCode::Done.code(),
             Self::RespEndCost { .. } => TypeCode::RespEndCost.code(),
+            Self::Cost { .. } => TypeCode::Cost.code(),
             Self::Ready => TypeCode::Ready.code(),
             Self::Window { .. } => TypeCode::Window.code(),
             Self::Ctl(msg) => msg.code(),
@@ -143,6 +154,10 @@ impl Frame {
                     }
                     None => sink.put_u8(0),
                 }
+                Ok(())
+            }
+            Self::Cost { cpu_ns } => {
+                sink.put_u64(*cpu_ns);
                 Ok(())
             }
             Self::Window { bytes } => {
@@ -218,6 +233,9 @@ impl Frame {
                         }
                     },
                 },
+            },
+            TypeCode::Cost => Self::Cost {
+                cpu_ns: reader.u64("cpu_ns")?,
             },
             TypeCode::Ready => Self::Ready,
             TypeCode::Window => {

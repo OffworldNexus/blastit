@@ -5,11 +5,11 @@ use std::path::PathBuf;
 
 use blastit_events::Level;
 
+use super::client_ip::client_ip_settings;
 use super::manifest_io::{manifest_dir, manifest_path, manifest_wiring};
 use super::parse::{
-    parse_bool, parse_client_ip_header, parse_duration, parse_i32, parse_immortalize,
-    parse_percent, parse_size, parse_size_usize, parse_trusted_proxies, parse_u8, parse_u16,
-    parse_u32, parse_u64, parse_usize, split_list,
+    parse_bool, parse_duration, parse_i32, parse_immortalize, parse_percent, parse_size,
+    parse_size_usize, parse_u8, parse_u16, parse_u32, parse_u64, parse_usize, split_list,
 };
 use super::preset::{PresetChoice, PresetPolicy, Settings, preset_choice};
 use super::settings::Config;
@@ -416,57 +416,6 @@ impl Config {
     pub fn for_check() -> Result<Self, ConfigError> {
         Self::from_env_with_format(None, LogFormat::Pretty, PresetPolicy::IgnoreEnv)
     }
-}
-
-/// The client-IP settings of §8.2 (D5): the header, the peers whose header may
-/// be believed, and what to warn about.
-///
-/// `BLASTIT_TRUST_FORWARDED` is the deprecated predecessor of
-/// `BLASTIT_TRUSTED_PROXIES`, and it is still read so that an existing
-/// deployment keeps working: `0` means no peer is trusted, and `1` means every
-/// peer is (`*`), which is exactly what it used to mean — the last entry of
-/// anybody's `X-Forwarded-For`. Either way the operator is told to move on, and
-/// a `BLASTIT_TRUSTED_PROXIES` that is also set wins, with a warning saying so.
-///
-/// No warning is reported here for a value that is not a boolean at all:
-/// `parse_bool` rejects it and the error names the variable.
-fn client_ip_settings(
-    header: Option<String>,
-    trusted: Option<String>,
-    legacy: Option<String>,
-    default_header: &str,
-    default_trusted: &[String],
-) -> Result<(String, Vec<String>, Vec<Warning>), ConfigError> {
-    let header = match header {
-        Some(value) => parse_client_ip_header(&value)?,
-        None => default_header.to_string(),
-    };
-    let mut warnings = Vec::new();
-    let trusted = match trusted {
-        Some(value) => {
-            if legacy.is_some() {
-                warnings.push(Warning::TrustForwardedIgnored);
-            }
-            parse_trusted_proxies(&value)?
-        }
-        None => match legacy {
-            Some(value) => {
-                let trust = parse_bool("BLASTIT_TRUST_FORWARDED", &value)?;
-                warnings.push(if trust {
-                    Warning::TrustForwardedAny
-                } else {
-                    Warning::TrustForwardedNone
-                });
-                if trust {
-                    vec!["*".to_string()]
-                } else {
-                    Vec::new()
-                }
-            }
-            None => default_trusted.to_vec(),
-        },
-    };
-    Ok((header, trusted, warnings))
 }
 
 /// The map key of a proxy name: lower-cased, with `-` folded to `_`, because

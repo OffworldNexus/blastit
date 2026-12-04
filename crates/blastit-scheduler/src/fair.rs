@@ -43,12 +43,16 @@
 //! at once, each adding a quantum, until one is. The queue never idles while a
 //! request waits for a route that can take it.
 //!
-//! # Charging after the send
+//! # Charging during and after the send
 //!
 //! A request's CPU is known only once the view has spent it, so it is charged
-//! after the send ([`FairQueue::debit`]): the view's own measurement, clamped by
-//! the scheduler, is subtracted from the surplus of the request's inner and outer
-//! flow. A surplus can therefore go negative, and that is the point. It is
+//! after the send ([`FairQueue::debit`]). A view streams the CPU of each send as a
+//! `COST` frame before that send (ADR-0018), and the scheduler subtracts it from
+//! the surplus of the request's inner and outer flow at that moment; the close of
+//! the request subtracts the rest. Only CPU is ever subtracted, never wall time,
+//! so a request that waits on I/O costs its flow nothing. Each charge is the
+//! view's CPU, capped by the wall time the scheduler observed for that stream. A
+//! surplus can therefore go negative, and that is the point. It is
 //! floored at `-BLASTIT_FQ_MAX_DEBT` (default `5s`): a charge that would go lower
 //! clamps the surplus to the floor, and the part below it is not kept. The
 //! `request` event's `cost_ns` still carries the full charge.
@@ -105,8 +109,9 @@
 //!   routes whose views are. Routes compete for one worker budget, so the turn
 //!   order is kept across routes.
 //! * Its cost is the loop time it measures itself, charged while the request
-//!   runs; blastit's comes from the view process (D5), is clamped by the
-//!   scheduler, and is charged when the request ends.
+//!   runs; blastit's is the CPU the view process spent (D5, ADR-0018): streamed
+//!   as `COST` frames before each send, and closed by the request's end report,
+//!   each capped by the scheduler's wall time, never wall time itself.
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet, HashMap};

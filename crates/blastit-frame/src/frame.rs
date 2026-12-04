@@ -22,6 +22,7 @@
 //! | `RESP_BODY` | `0x06` | the body bytes, raw |
 //! | `RESP_END` | `0x07` | empty |
 //! | `RESP_END_COST` | `0x0C` | `cost_ns u64`, `cpu_ns u64` |
+//! | `COST` | `0x0D` | `cpu_ns u64` |
 //! | `RESP_ABORT` | `0x08` | `reason string32` |
 //! | `DONE` | `0x09` | `outcome u8` |
 //! | `READY` | `0x0A` | empty |
@@ -35,6 +36,12 @@
 //! report, so the two ends are not lockstep and a lost report is a fallback
 //! rather than a protocol error. A code this crate does not know is still
 //! forwarded byte for byte by the raw layer.
+//!
+//! `COST` is the thread CPU a view spent since its previous send, and it comes
+//! right before each `RESP_HEAD`, `RESP_BODY` or `RESP_END` (and `RESP_ABORT`)
+//! the view sends (ADR-0018). The scheduler debits the flow at that moment and
+//! never forwards the frame to the client. A view that sends no `COST` is still
+//! accepted: its CPU is then charged at the close, from `RESP_END_COST`.
 //!
 //! `READY` is what a freshly forked view sends on `view.chan` before the
 //! scheduler may dispatch to it (§4); it is view-chan only.

@@ -150,10 +150,6 @@ impl Scheduler {
             // view itself, which is a different fact from "a head went out":
             // the scheduler's own `5xx` must not become `bailed`.
             request.view_answered = true;
-            // D5: the first frame the view produced is the floor of what its
-            // request may be charged — the view cannot shorten that without
-            // delaying its own response.
-            request.head_at = Some(Instant::now());
         }
         self.http_push(stream_id, Frame::RespHead(head))
     }
@@ -192,11 +188,12 @@ impl Scheduler {
 
     /// `RESP_END` from a view: the response is complete, the slot is not.
     ///
-    /// `cost` is the view's report for this request (D5) when it sent one: the
-    /// wall time of `serve_request` — the WSGI call, through the iterable's
-    /// `close()`, and the frames written back — and the thread's CPU time over
-    /// the same span. It is untrusted, so [`Scheduler::charge`] clamps it
-    /// between the view's first frame and the time the scheduler observed.
+    /// `cost` is the view's end report for this request (D5) when it sent one.
+    /// Its `cpu_ns` is the view's total CPU for the request, `COST` frames
+    /// included, and its `wall_ns` is the view's wall time, which is never
+    /// debited. It is untrusted, so [`Scheduler::charge`] caps the CPU at the
+    /// wall time the scheduler observed and debits only the part its `COST`
+    /// frames did not already.
     ///
     /// A response that streams is charged here, when its stream ends, which is
     /// exactly when the report arrives — **unless** the view answered a `5xx`
@@ -243,16 +240,15 @@ impl Scheduler {
             }
         }
         self.mark_finished(stream_id);
-        // D5: the response's last byte is where a request's cost is fixed —
-        // with the view's report when it sent one, with the time the scheduler
-        // observed itself when it did not — so the event carries what was
-        // actually charged, and the flow is behind the others before its thread
-        // even exits. Every path that concludes a request charges before it
-        // emits, so [`Scheduler::release`] only charges a request
-        // that reaches it uncharged — this deferred `5xx` once its `DONE`
-        // labels it or its view's channel closes first, and a `DONE` for a
-        // response whose head is out but whose `RESP_END` never came
-        // ([`Scheduler::view_done`]).
+        // D5: the response's last byte is where a request's cost is fixed. The
+        // view's CPU report, when it sent one, is what the close debits; when
+        // it did not, nothing further is debited. The event then carries what
+        // was actually charged, and the flow is behind the others before its
+        // thread even exits. Every path that concludes a request charges before
+        // it emits. [`Scheduler::release`] only charges a request that reaches
+        // it uncharged: a deferred `5xx` once its `DONE` labels it or its view's
+        // channel closes first, and a `DONE` for a response whose head is out
+        // but whose `RESP_END` never came ([`Scheduler::view_done`]).
         if let Some(cost) = cost
             && let Some(request) = self.requests.get_mut(&stream_id)
         {

@@ -63,6 +63,7 @@ impl Scheduler {
             Frame::Done { outcome } => self.view_done(key, id, outcome),
             Frame::RespEnd => self.view_end(key, id, None),
             Frame::RespEndCost { cost } => self.view_end(key, id, Some(cost)),
+            Frame::Cost { cpu_ns } => self.view_cost(key, id, cpu_ns),
             Frame::RespHead(head) => self.view_head(key, id, head),
             Frame::RespBody(body) => self.view_body(key, id, body),
             Frame::RespAbort { reason } => self.view_abort(key, id, &reason),

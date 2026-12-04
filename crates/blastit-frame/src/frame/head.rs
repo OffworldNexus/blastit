@@ -9,15 +9,20 @@ use super::codes::Scheme;
 /// request was dispatched and when it ended, but not how much of that time the
 /// worker spent on it. Both numbers cover the same span — one call of the WSGI
 /// callable through `serve_request`, its iterable's `close()` included — and are
-/// **untrusted**: a view process is sandboxed and may be compromised, so the
-/// scheduler clamps `wall_ns` between the time to the view's first response
-/// frame and the time it observed itself.
+/// **untrusted**: a view process is sandboxed and may be compromised. The
+/// scheduler never debits `wall_ns`: it charges the CPU in `cpu_ns`, capped at
+/// the wall time it observed itself, less what the view's `COST` frames already
+/// debited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, PartialOrd, Ord, Hash)]
 pub struct RequestCost {
     /// Wall time of the request in the view process, in nanoseconds.
     pub wall_ns: u64,
-    /// `CLOCK_THREAD_CPUTIME_ID` over the same span, in nanoseconds, or `None`
-    /// when the interpreter had no thread clock to read.
+    /// The CPU the view runtime measured over the same span, in nanoseconds, or
+    /// `None` when it had no clock to read. The Python view reads
+    /// `CLOCK_THREAD_CPUTIME_ID`. The PHP view's total is the shim's
+    /// `CLOCK_PROCESS_CPUTIME_ID` delta, which equals the thread's for its
+    /// single-threaded worker, so this is not thread CPU for every runtime. The
+    /// scheduler does not assume which clock a runtime used.
     ///
     /// Absent is not the same as zero: a measurement of zero is a claim about
     /// the request, and an interpreter without `time.thread_time_ns` makes no
