@@ -144,9 +144,7 @@ impl Scratch {
     /// Writes `rel` under the fixture and returns its path.
     fn write(&self, rel: &str, text: &str) -> PathBuf {
         let path = self.dir.join(rel);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("a fixture subdirectory");
-        }
+        exec::create_parent(&path);
         fs::write(&path, text).expect("write a fixture file");
         path
     }
@@ -1976,17 +1974,6 @@ fn quote(value: &str) -> String {
     format!("\"{value}\"")
 }
 
-/// The shim's `libblastit_php<N><N>-<arch>-<libc>.so` spelling.
-#[cfg(feature = "php")]
-fn shim_name(minor: u32) -> String {
-    let libc = if cfg!(target_env = "musl") {
-        "musl"
-    } else {
-        "gnu"
-    };
-    format!("libblastit_php{minor}-{}-{libc}.so", std::env::consts::ARCH)
-}
-
 /// The canary lines a stub wrote, as `(tag, pid, ppid)`.
 #[cfg(feature = "php")]
 fn canaries(path: &Path) -> Vec<(String, u32, u32)> {
@@ -2166,11 +2153,11 @@ fn a_shim_for_another_minor_refuses_before_the_listener() {
     let libphp = compile(dir.path(), "libphp8.4.so", &libphp_source, &[]);
     let shim = compile(
         dir.path(),
-        &shim_name(84),
+        &php_host::shim_name(84),
         &shim_source,
         &[("BT_MINOR", "803".to_string())],
     );
-    assert_eq!(shim.file_name().unwrap(), shim_name(84).as_str());
+    assert_eq!(shim.file_name().unwrap(), php_host::shim_name(84).as_str());
 
     let mut boot = Boot::start(
         dir.path(),
@@ -2274,7 +2261,7 @@ fn a_probe_that_hangs_is_killed_by_its_timeout_and_reaped() {
     let libphp = compile(dir.path(), "libphp8.4.so", &libphp_source, &[]);
     compile(
         dir.path(),
-        &shim_name(84),
+        &php_host::shim_name(84),
         &shim_source,
         &[("BT_MINOR", "804".to_string())],
     );
@@ -2376,7 +2363,7 @@ fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
         let libphp = compile(dir.path(), "libphp8.4.so", &source, &[]);
         let shim = compile(
             dir.path(),
-            &shim_name(84),
+            &php_host::shim_name(84),
             &shim_source,
             &[("BT_MINOR", "804".to_string())],
         );

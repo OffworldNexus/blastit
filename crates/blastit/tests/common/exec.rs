@@ -18,7 +18,7 @@
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 /// How long a refused exec may keep answering `ETXTBSY` before the error is real.
@@ -159,7 +159,24 @@ fn retrying_busy<T>(mut attempt: impl FnMut() -> std::io::Result<T>) -> std::io:
     }
 }
 
-fn create_parent(path: &Path) {
+/// The interpreter `uv python find --no-project <version>` names, when that is a
+/// file. The env-var overrides and the fallbacks are the caller's.
+pub fn uv_find(version: &str) -> Option<PathBuf> {
+    let output = Command::new("uv")
+        .args(["python", "find", "--no-project", version])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+    path.is_file().then_some(path)
+}
+
+/// Creates the parent directories of `path`, if it has any.
+pub fn create_parent(path: &Path) {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .unwrap_or_else(|err| panic!("create {}: {err}", parent.display()));
