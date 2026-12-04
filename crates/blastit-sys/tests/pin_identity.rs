@@ -5,7 +5,7 @@
 //! Two checks carry that rule, and this file is their witness:
 //!
 //! 1. **The pin itself** (`blastit_sys::pin::open_pinned`, `pin.rs:62-63`), which
-//!    `stage0/fork_exec.rs` calls for every Python boot before the `execve`: the
+//!    `stage0/exec.rs` calls for every Python boot before the `execve`: the
 //!    path was replaced between "blastit inspected it" and the open that pins it.
 //! 2. **The live descriptor** — the `fstat`-against-the-record comparison
 //!    `stage1/adopt.rs:316-328` runs on the descriptor stage 0 handed over. A real

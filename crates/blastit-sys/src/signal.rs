@@ -70,7 +70,7 @@ pub fn current_signal_mask() -> io::Result<SignalMask> {
 /// let events = SignalFd::new(&[Signal::CHILD, Signal::TERM, Signal::INT, Signal::HUP])?;
 /// let mask = events.previous_mask();
 /// // in the child, after the fork:
-/// restore_signal_mask_in_child(mask)?;      // or events.unblock_in_child()
+/// restore_signal_mask_in_child(mask)?;
 /// ```
 ///
 /// The mask is per-thread, so this only restores the calling thread — which is
@@ -110,8 +110,7 @@ impl SignalFd {
     /// Block `signals` and return a non-blocking, close-on-exec `signalfd` for them.
     ///
     /// The mask in effect before this call is remembered, so a child can put it
-    /// back with [`SignalFd::unblock_in_child`] or, without the descriptor,
-    /// [`restore_signal_mask_in_child`] — see [`SignalFd::previous_mask`]. A
+    /// back with [`restore_signal_mask_in_child`] — see [`SignalFd::previous_mask`]. A
     /// signal that is already pending when it is blocked becomes readable
     /// immediately.
     pub fn new(signals: &[Signal]) -> io::Result<Self> {
@@ -194,21 +193,6 @@ impl SignalFd {
         }
     }
 
-    /// Put the signal mask that was in effect before [`SignalFd::new`] back.
-    ///
-    /// This is what a freshly forked child calls: it inherited the blocked mask
-    /// — and, if it was not closed, the `signalfd` itself — but it is a new
-    /// program, and the descriptors it owns are the ones its parent chose for
-    /// it. The name says where it is meant to be called, not what it does:
-    /// the call itself is per-thread and does not care who the caller is.
-    ///
-    /// [`SignalFd::previous_mask`] plus [`restore_signal_mask_in_child`] is the
-    /// same thing when the child does not have — or should not have — the
-    /// `SignalFd` value in scope.
-    pub fn unblock_in_child(&self) -> io::Result<()> {
-        restore_signal_mask_in_child(self.previous_mask())
-    }
-
     /// The mask that was in effect before this call blocked `signals`.
     ///
     /// This is the value a forked child restores, and the one the documented
@@ -239,7 +223,7 @@ pub struct Reaped {
 /// `waitpid(-1, …, WNOHANG)` in a loop, which is what PID 1 does: it inherits
 /// orphans from the whole container, and gVisor gives it no init of its own
 /// (§2.1). Only ended children are reported; a child that was merely stopped is
-/// skipped. `ECHILD` ends the loop normally and sets [`Reaped::exhausted`] —
+/// skipped. `ECHILD` ends the loop normally and sets `Reaped::exhausted` —
 /// that is the only way a caller can tell "no children left" from "every child
 /// is still running", which `pid == 0` reports.
 ///
