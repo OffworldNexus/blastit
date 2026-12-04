@@ -25,8 +25,7 @@
 //!
 //! P4 is the postcondition, and it is not optional: [`apply`] re-parses and
 //! re-lowers the edited text and compares it with the model the edit intended
-//! ([`expected`], which is also what [`super::BlastfileEdits::apply_to`]
-//! returns) using [`Manifest::equivalent`]. A mismatch is
+//! ([`expected`]) using [`Manifest::equivalent`]. A mismatch is
 //! [`EditError::Verification`] and `apply` returns `Err`, so the caller writes
 //! nothing. The comparison covers every field — `static` mounts and the
 //! `entrypoint` included — so an edit that cannot reproduce a block refuses

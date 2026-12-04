@@ -35,23 +35,12 @@ pub enum StaticImmutable {
 }
 
 impl StaticImmutable {
-    /// True for bare `immutable`.
-    pub fn is_all(&self) -> bool {
-        matches!(self, Self::All)
-    }
-
     /// The compiled patterns, in written order: empty for `None` and `All`.
     pub fn patterns(&self) -> &[StaticPattern] {
         match self {
             Self::Patterns(patterns) => patterns,
             Self::None | Self::All => &[],
         }
-    }
-
-    /// The pattern texts, in written order — what `blastit fmt` prints, and
-    /// what a `--json` payload would carry.
-    pub fn texts(&self) -> impl Iterator<Item = &str> {
-        self.patterns().iter().map(StaticPattern::text)
     }
 
     /// Whether an **exact-file** answer whose path is `url_path` is cached for

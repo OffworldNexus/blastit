@@ -34,11 +34,6 @@ impl Manifest {
         validate::validate(self, base)
     }
 
-    /// [`Manifest::validate`] on [`crate::UidLayout::DEFAULT_BASE`].
-    pub fn validate_default(&self) -> Result<Vec<ManifestWarning>, ManifestErrors> {
-        self.validate(crate::UidLayout::DEFAULT_BASE)
-    }
-
     /// The manifest version; always `1` for a manifest that parsed.
     pub fn version(&self) -> u32 {
         self.version

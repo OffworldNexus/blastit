@@ -196,19 +196,6 @@ impl PgGrant {
         }
     }
 
-    /// The same grant, with the `unrestricted` flag of a manifest entry.
-    ///
-    /// Only the parser builds grants from a document; this is how it carries
-    /// the flag into a value [`PgGrant::new`] cannot produce.
-    ///
-    /// `#[doc(hidden)]`: the crate's integration tests build the expected model
-    /// of the §20 R8 parity oracle with it.
-    #[doc(hidden)]
-    pub fn with_unrestricted(mut self, unrestricted: bool) -> Self {
-        self.unrestricted = unrestricted;
-        self
-    }
-
     /// The statements the grant allows, in manifest order.
     ///
     /// Empty for an unrestricted grant, which allows by not listing.
@@ -301,13 +288,6 @@ impl Grant {
 
     /// The `postgresql` contents, when this is a grant on such a proxy.
     pub fn as_postgresql(&self) -> Option<&PgGrant> {
-        match self {
-            Self::Postgresql(grant) => Some(grant),
-        }
-    }
-
-    /// The `postgresql` contents, consumed.
-    pub fn into_postgresql(self) -> Option<PgGrant> {
         match self {
             Self::Postgresql(grant) => Some(grant),
         }

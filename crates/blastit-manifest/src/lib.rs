@@ -117,9 +117,7 @@ pub use model::{
     BodyOwner, Executor, Grant, Group, Manifest, PgGrant, PhpPolicy, Protocol, Proxy, ProxyName,
     QuerySite, Route, StaticMount, StaticPolicy,
 };
-pub use routing::{
-    Match, MountMatch, MountTable, REGEX_NEST_LIMIT, REGEX_SIZE_LIMIT, RoutingTable,
-};
+pub use routing::{Match, MountTable, RoutingTable};
 pub use uid::UidLayout;
 
 // A route's `[route.ingress]` is part of the manifest, so the policy type it
