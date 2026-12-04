@@ -788,9 +788,8 @@ fn the_installed_bundle_carries_the_gate_and_the_venv_wins() {
     // the bundle directory follows the caller's entry.
     let installed = installed_binary(&project);
     std::fs::remove_file(&marker).expect("clear the marker");
-    let output = check_cli::command(&installed, &project.dir, &["check", "--json"], &env)
-        .output()
-        .expect("run the installed binary");
+    let mut command = check_cli::command(&installed, &project.dir, &["check", "--json"], &env);
+    let output = output_retrying_busy(&mut command);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let record: Value =
         serde_json::from_str(&std::fs::read_to_string(&record_path).expect("the record"))
@@ -828,6 +827,24 @@ fn installed_binary(project: &Project) -> PathBuf {
     std::fs::write(package.join("_check_pytest.py"), "").expect("the gate marker");
     std::fs::write(package.join("__main__.py"), "").expect("the package marker");
     exe
+}
+
+/// Runs `command`, retrying only when the spawn fails with `ETXTBSY`. A sibling
+/// test thread that forks while the copy above is open leaves a child holding
+/// the copy's write descriptor until that child execs, so the copy cannot be
+/// executed until it does. The refused spawn ran nothing, so the retry is safe;
+/// any other spawn error fails at once, and the last attempt panics with its
+/// error.
+fn output_retrying_busy(command: &mut Command) -> std::process::Output {
+    for _ in 0..50 {
+        match command.output() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            outcome => return outcome.expect("run the installed binary"),
+        }
+    }
+    command.output().expect("run the installed binary")
 }
 
 // ---------------------------------------------------------------------------
