@@ -5,9 +5,18 @@ model: claude-agent/opus#high
 color: "#991b1b"
 steps: 120
 permissions:
-  - action: question
-    resource: "*"
-    effect: deny
+  - action: shell
+    resource: "gh pr create*"
+    effect: allow
+  - action: shell
+    resource: "gh pr edit*"
+    effect: allow
+  - action: shell
+    resource: "gh pr ready*"
+    effect: allow
+  - action: shell
+    resource: "gh pr comment*"
+    effect: allow
   - action: subagent
     resource: "*"
     effect: deny
