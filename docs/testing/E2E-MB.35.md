@@ -534,9 +534,9 @@ $ uv run --no-project scripts/platform_matrix.py --summary
 |---|---|---|
 | `blastit-lsp-x86_64-unknown-linux-gnu.tar.gz` | `ubuntu-24.04` | **PROVED** — §1–§5: built in the shipping manylinux image, floor measured 2.28, unpacked, driven through six LSP methods twice, `sha256sum -c` and `getcap` clean |
 | `blastit-lsp-aarch64-unknown-linux-gnu.tar.gz` | `ubuntu-24.04-arm` | `NOT RUN` — no aarch64 runner on this host, and no aarch64 C toolchain (`command -v aarch64-linux-gnu-gcc` prints nothing), so even a cross build of `libpg_query` is not possible here; `build-lsp.sh` refuses a foreign `--target` by design, because an artifact nothing executed is a claim, not a proof |
-| `blastit-lsp-aarch64-apple-darwin.tar.gz` | `macos-latest` | `NOT RUN` — no macOS host, no CI runner, and no network to dispatch the workflow from here. Only the first `.github/workflows/ci.yml` run after the Release PR can prove it |
+| `blastit-lsp-aarch64-apple-darwin.tar.gz` | `macos-26` | `NOT RUN` — no macOS host, no CI runner, and no network to dispatch the workflow from here. Only the first `.github/workflows/ci.yml` run after the Release PR can prove it |
 | `blastit-lsp-x86_64-apple-darwin.tar.gz` | `macos-15-intel` | `NOT RUN` — same blocker |
-| `blastit-lsp-x86_64-pc-windows-msvc.zip` | `windows-latest` | `NOT RUN` — same blocker, plus the `LIBCLANG_PATH` finding of `MB.35.1` §Q1 that only a Windows runner can confirm |
+| `blastit-lsp-x86_64-pc-windows-msvc.zip` | `windows-2025` | `NOT RUN` — same blocker, plus the `LIBCLANG_PATH` finding of `MB.35.1` §Q1 that only a Windows runner can confirm |
 
 The `lsp` job that will produce this evidence exists in `.github/workflows/ci.yml` (`MB.35.5`)
 and runs `scripts/build-lsp.sh` and `scripts/lsp_smoke.py` per leg. It has never run: a

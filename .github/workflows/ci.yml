@@ -12,6 +12,10 @@ name: CI
 # a runner that shares its kernel with the harness. `docs.yml` owns the page and
 # package-suite checks, so this file no longer duplicates them.
 
+# Runners are pinned, never `*-latest`. A runner-image bump is a deliberate PR
+# that re-checks every package pin in this file (the PHP 8.3 embed packages
+# exist on Ubuntu 24.04 only). See `docs/knowledge/LESSONS.md`.
+
 on:
   push:
     branches: [develop]
@@ -36,7 +40,7 @@ env:
 jobs:
   lint:
     name: 'lint: fmt, clippy -D warnings, rustdoc'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -100,7 +104,7 @@ jobs:
           done
       - name: Build the per-minor CPython shims (fails closed)
         run: make python-runtime
-      # Ubuntu 24.04+ (today's `ubuntu-latest`) ships
+      # Ubuntu 24.04+ (the pinned `ubuntu-24.04` image) ships
       # `kernel.apparmor_restrict_unprivileged_userns=1`, so an unprivileged
       # child cannot create a user namespace and
       # `critical_fanotify::an_overlay_parent_handle_is_the_at_handle_fid_handle`
@@ -130,7 +134,7 @@ jobs:
 
   msrv:
     name: MSRV 1.88 builds the workspace
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -148,7 +152,7 @@ jobs:
   # has to run on a pull request, not only at the release gate.
   critical-guard:
     name: 'R42: no skip construct in a protected critical test'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
@@ -162,9 +166,10 @@ jobs:
   # `BLASTIT_REQUIRE_ROOT_TESTS=1` turns that skip into a failure. The other
   # uid-0 legs (`e2e_prod_refusals`, `#[ignore]`d for `cargo test`) run in the
   # second half of this job through `make e2e-root`.
+  # Pinned like the `test` job: the PHP 8.3 embed packages exist on Ubuntu 24.04 only.
   root-only:
     name: 'root-only: uid-0 legs (foreign-owned binary, per-view uids, writable tree, socket table)'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -230,16 +235,79 @@ jobs:
       - name: Install the CPython minors and PHP embed SAPI the legs boot
         run: |
           set -euo pipefail
-          uv python install $(bash packaging/languages.sh --py-minors | tr '\n' ' ')
-          for minor in $(bash packaging/languages.sh --py-minors); do
-            sudo --non-interactive ln -sfn "$(uv python find --no-project "$minor")" "/usr/local/bin/python$minor"
-          done
+          # A production boot (stage 0, `blastit serve`) finds an interpreter only in
+          # /usr/local/bin, /usr/bin and /bin, and it refuses a `libpython` that another
+          # uid could replace: the file and every directory above it must have no group
+          # or other write bit. The runner's own `uv` install (setup-uv puts it under
+          # $RUNNER_TEMP) is uid 1001's, so every uid-0 leg would refuse to boot. So root
+          # installs the minors into a root-owned tree and links them from
+          # /usr/local/bin.
+          #
+          # The tree is not under /opt: the runner image leaves /opt writable by others
+          # (`chmod -R 777 /opt`), and a default ACL there gives every file created under
+          # it group and other write bits whatever the umask. This step clears both, and
+          # the checks below name the first path that is still writable.
+          install_dir=/usr/local/lib/uv-python
           sudo --non-interactive apt-get update
-          sudo --non-interactive apt-get install -y php8.3-dev libphp8.3-embed
+          sudo --non-interactive apt-get install -y acl php8.3-dev libphp8.3-embed
+          sudo --non-interactive mkdir -p "$install_dir"
+          sudo --non-interactive env "PATH=$PATH" \
+            UV_PYTHON_INSTALL_DIR="$install_dir" UV_PYTHON_BIN_DIR=/usr/local/bin \
+            uv python install $(bash packaging/languages.sh --py-minors | tr '\n' ' ')
+          sudo --non-interactive setfacl -R -b "$install_dir"
+          sudo --non-interactive chmod -R go-w "$install_dir"
+          offender=$(find "$install_dir" -not -type l \( -perm -020 -o -perm -002 \) -print -quit)
+          if [ -n "$offender" ]; then
+            echo "::error::$offender is group- or other-writable ($(stat -c %a "$offender")) under $install_dir"
+            exit 1
+          fi
+          # What the boot checks for each minor: the link lands in the tree; the
+          # interpreter, its installation and its libpython are root's; and none of them
+          # has a group or other write bit, nor does any directory above them.
+          refuse_if_replaceable() {
+            local path=$1 mode
+            [ "$(stat -c %u "$path")" = 0 ] || { echo "::error::$path is not owned by root"; return 1; }
+            while :; do
+              mode=$(stat -c %a "$path")
+              if [ $(( 8#$mode & 022 )) -ne 0 ]; then
+                echo "::error::$path is group- or other-writable (mode $mode): the boot refuses a libpython or interpreter another uid could replace"
+                return 1
+              fi
+              [ "$path" = / ] && break
+              path=$(dirname "$path")
+            done
+          }
+          for minor in $(bash packaging/languages.sh --py-minors); do
+            target=$(readlink -f "/usr/local/bin/python$minor")
+            case "$target" in
+              "$install_dir"/*) ;;
+              *)
+                echo "::error::/usr/local/bin/python$minor resolves to $target, not a root-owned $install_dir install"
+                exit 1
+                ;;
+            esac
+            home=$(dirname "$(dirname "$target")")
+            libpython=$(find "$home/lib" -maxdepth 1 -name "libpython$minor*" -not -type l)
+            if [ -z "$libpython" ]; then
+              echo "::error::no libpython$minor under $home/lib"
+              exit 1
+            fi
+            for path in "$target" "$home" $libpython; do
+              refuse_if_replaceable "$(readlink -f "$path")"
+            done
+          done
+          # The later steps' `uv python find` (Makefile PYO3_BIN) must read the same
+          # tree: GITHUB_ENV is read in order, so this overrides setup-uv's default.
+          echo "UV_PYTHON_INSTALL_DIR=$install_dir" >> "$GITHUB_ENV"
       - name: 'Run the uid-0 legs (make e2e-root: each must pass, none is skipped)'
         timeout-minutes: 15
         run: |
           set -o pipefail
+          # `make e2e-root` builds the CPython and PHP shims, and their `cp` and `cc -o`
+          # take this shell's umask. The runner's 0002 leaves each shim group-writable,
+          # and the boot refuses a shim another uid could replace (its test copies keep
+          # the mode). Build them under 0022: they are root's artifacts, as installed.
+          umask 0022
           make e2e-root 2>&1 | tee "$RUNNER_TEMP/e2e-root.log"
       - name: Upload the root-only log
         if: failure()
@@ -318,11 +386,11 @@ jobs:
   # This binary is built **on the runner** and executed in `debian:trixie-slim`,
   # which is allowed by the only arm of `MB.3.58`'s rule that permits it: the
   # image's glibc (2.41) is at least the runner's (2.39). Being newer is a
-  # property of today's runner, not a promise, so the step below reads both
+  # property of the pinned image, not a promise, so the step below reads both
   # numbers and fails with them named.
   standalone:
     name: '§3 standalone binary: no libpython, serves with no CPython in the image'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -354,7 +422,7 @@ jobs:
       # `MB.3.58`: this binary was built on the runner (glibc 2.39 today), and a
       # container only runs what it built itself or what needs no more than it
       # has. The check reads the floor out of the ELF and the version out of the
-      # image, so the day `ubuntu-latest` outgrows `debian:trixie-slim` this job
+      # image, so the day the pinned `ubuntu-24.04` outgrows `debian:trixie-slim` this job
       # says which two numbers disagree instead of failing at `execve` with
       # `weak version 'GLIBC_…' not found`.
       - name: The runtime image is not older than the builder
@@ -456,7 +524,7 @@ jobs:
           # linked into this archive.
           key: lsp-${{ matrix.target }}
       # `pg_query`'s build runs bindgen, which needs the clang C API by name, and
-      # `clang-sys` 1.9.1 has no registry fallback: `windows-latest` leaves
+      # `clang-sys` 1.9.1 has no registry fallback: `windows-2025` leaves
       # `LIBCLANG_PATH` unset and the search stops at clang-sys's own list, so the
       # `bin` directory that holds `libclang.dll` is pinned here
       # (`docs/research/2026-11-17-cross-platform-blastit-lsp.md` §Q1).

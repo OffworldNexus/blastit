@@ -36,6 +36,10 @@ name: Publish
 #
 # The one-time PyPI setup (trusted publisher, environments) is in RELEASING.md.
 
+# Runners are pinned, never `*-latest`. A runner-image bump is a deliberate PR
+# that re-checks every package pin in this file (the PHP 8.3 embed packages
+# exist on Ubuntu 24.04 only). See `docs/knowledge/LESSONS.md`.
+
 on:
   push:
     branches: [develop]
@@ -73,7 +77,7 @@ permissions:
 jobs:
   guard:
     name: release guard
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       should_build: ${{ steps.plan.outputs.should_build }}
       release: ${{ steps.plan.outputs.release }}
@@ -166,7 +170,7 @@ jobs:
 
   matrix:
     name: the legs (scripts/platform_matrix.py)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       wheels_gnu: ${{ steps.legs.outputs.wheels_gnu }}
       wheels_musl: ${{ steps.legs.outputs.wheels_musl }}
@@ -467,7 +471,7 @@ jobs:
           # Per target: one leg's `target/<triple>` must never be linked into
           # another OS's archive.
           key: lsp-${{ matrix.target }}
-      # `clang-sys` 1.9.1 has no registry fallback and `windows-latest` leaves
+      # `clang-sys` 1.9.1 has no registry fallback and `windows-2025` leaves
       # `LIBCLANG_PATH` unset, so the directory holding `libclang.dll` is pinned
       # (`docs/research/2026-11-17-cross-platform-blastit-lsp.md` §Q1).
       - name: Pin LIBCLANG_PATH (research §Q1)
@@ -714,7 +718,7 @@ jobs:
     name: description, as PyPI renders it
     needs: [guard, wheels_gnu, wheels_musl, sdist]
     if: needs.guard.outputs.should_build == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       # Only the two artifact families PyPI accepts. The standalone archives and
@@ -760,7 +764,7 @@ jobs:
     name: CI & Docs green on develop
     needs: guard
     if: needs.guard.outputs.release == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 65
     permissions:
       actions: read
@@ -860,7 +864,7 @@ jobs:
       needs.shims.result == 'success' &&
       needs.binaries_gnu.result == 'success' &&
       needs.binaries_musl.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment:
       name: testpypi
       url: https://test.pypi.org/p/blastit
@@ -904,7 +908,7 @@ jobs:
         (github.ref == 'refs/heads/develop' && needs.validate.result == 'success') ||
         (github.ref_type == 'tag' && needs.validate.result == 'skipped')
       )
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment:
       name: pypi
       url: https://pypi.org/p/blastit
@@ -949,7 +953,7 @@ jobs:
       needs.lsp.result == 'success' &&
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/develop' || github.ref_type == 'tag')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # `contents: write` creates the tag and the GitHub release; `actions: write`
     # is what allows the dispatch below — asking GitHub for a run of another
     # workflow is an Actions write, not a contents write.

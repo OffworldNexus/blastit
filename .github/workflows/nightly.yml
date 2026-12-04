@@ -39,6 +39,10 @@ name: Nightly
 # Every leg — the six distributions × two architectures, the four package legs,
 # the shim legs — comes from `scripts/platform_matrix.py`.
 
+# Runners are pinned, never `*-latest`. A runner-image bump is a deliberate PR
+# that re-checks every package pin in this file (the PHP 8.3 embed packages
+# exist on Ubuntu 24.04 only). See `docs/knowledge/LESSONS.md`.
+
 on:
   schedule:
     # 03:41 UTC: after the release window, before the European morning.

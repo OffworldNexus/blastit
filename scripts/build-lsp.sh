@@ -20,9 +20,9 @@
 #
 # **Native, never cross.** Every target is built on its own runner, and a
 # `--target` that is not this host's triple is refused by name: an artifact
-# nothing ever executed is a claim, not a proof (`MB.35.1`). The four
-# non-Linux legs are therefore built on `macos-latest`, `macos-15-intel` and
-# `windows-latest`.
+# nothing ever executed is a claim, not a proof (`MB.35.1`). The three
+# non-Linux legs are therefore built on `macos-26`, `macos-15-intel` and
+# `windows-2025`.
 #
 # **The Linux floor is measured and built, not inherited.** `--image IMAGE` runs
 # the build inside `quay.io/pypa/manylinux_2_28_<arch>` — the image whose glibc
@@ -476,7 +476,7 @@ fi
 # --- stage and archive ------------------------------------------------------
 
 # A staging directory under a temp base that exists **on this host**. Git Bash on
-# `windows-latest` has `/tmp` (and `$RUNNER_TEMP`) but no `/var/tmp`, so a
+# `windows-2025` has `/tmp` (and `$RUNNER_TEMP`) but no `/var/tmp`, so a
 # hardcoded `/var/tmp` makes the Windows leg die at `mktemp` with
 # `failed to create directory via template '/var/tmp/blastit-lsp-stage.XXXXXX':
 # No such file or directory` (PR #64). `$TMPDIR` wins when it is a directory,

@@ -30,6 +30,10 @@ run-name: "Rerun unstarted: ${{ github.event.workflow_run.name }} #${{ github.ev
 #   takes effect on the first run after it is merged to `develop`, not on the
 #   pull request that adds it.
 
+# Runners are pinned, never `*-latest`. A runner-image bump is a deliberate PR
+# that re-checks every package pin in this file (the PHP 8.3 embed packages
+# exist on Ubuntu 24.04 only). See `docs/knowledge/LESSONS.md`.
+
 on:
   workflow_run:
     workflows: [CI, Docs]
@@ -46,7 +50,7 @@ jobs:
   rerun:
     name: Rerun the failed jobs only if none of them ran
     if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       actions: write
