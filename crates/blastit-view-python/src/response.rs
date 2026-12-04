@@ -8,7 +8,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
 
 use crate::environ::latin1_bytes;
-use crate::request::RequestState;
+use crate::request::{AppContext, RequestState};
+use blastit_view::cost::{SendMeter, write_cost};
 use blastit_view::sync::lock;
 use blastit_view::wire::{WriteError, Writer};
 
@@ -69,16 +70,30 @@ pub(crate) struct Response {
     id: u32,
     state: Arc<RequestState>,
     head: Mutex<HeadState>,
+    /// The request's own CPU clock, read at each send for `COST` (ADR-0018).
+    ctx: Arc<AppContext>,
+    /// The clock reading at the request's last send.
+    meter: Mutex<SendMeter>,
 }
 
 impl Response {
-    /// The response of request `id`.
-    pub(crate) fn new(writer: Arc<Writer>, id: u32, state: Arc<RequestState>) -> Self {
+    /// The response of request `id`, whose CPU is measured from `py`'s thread
+    /// clock now: the work before the first send is the request's too.
+    pub(crate) fn new(
+        writer: Arc<Writer>,
+        id: u32,
+        state: Arc<RequestState>,
+        ctx: Arc<AppContext>,
+        py: Python<'_>,
+    ) -> Self {
+        let meter = SendMeter::new(ctx.cpu_ns(py));
         Self {
             writer,
             id,
             state,
             head: Mutex::new(HeadState::default()),
+            ctx,
+            meter: Mutex::new(meter),
         }
     }
 
@@ -241,19 +256,35 @@ impl Response {
         Ok(())
     }
 
-    /// One frame, written with the GIL released.
+    /// The CPU this request spent since its last send, taken now (ADR-0018).
+    fn cost(&self, py: Python<'_>) -> Option<u64> {
+        lock(&self.meter).take(self.ctx.cpu_ns(py))
+    }
+
+    /// One frame, written with the GIL released. The CPU spent since the last
+    /// send goes first, as `COST`, so the scheduler charges the flow for it at
+    /// this send.
     fn send_frame(&self, py: Python<'_>, frame: Frame) -> Result<(), RespError> {
-        py.detach(move || self.writer.write_frame(&frame, self.id))
-            .map_err(RespError::Channel)
+        let cost = self.cost(py);
+        py.detach(move || -> Result<(), WriteError> {
+            write_cost(&self.writer, self.id, cost)?;
+            self.writer.write_frame(&frame, self.id)
+        })
+        .map_err(RespError::Channel)
     }
 
     /// The body of one chunk, split into `RESP_BODY` frames and spent against
     /// the flow-control window, with the GIL released: neither a slow scheduler
-    /// nor a slow client holds up the rest of the process.
+    /// nor a slow client holds up the rest of the process. Its `COST` goes
+    /// before the first frame, because the frames after it spent no CPU.
     fn send_body(&self, py: Python<'_>, data: &[u8]) -> Result<(), RespError> {
+        let cost = self.cost(py);
         let flow = self.state.flow();
-        py.detach(|| self.writer.write_body(self.id, data, flow))
-            .map_err(RespError::Channel)
+        py.detach(|| -> Result<(), WriteError> {
+            write_cost(&self.writer, self.id, cost)?;
+            self.writer.write_body(self.id, data, flow)
+        })
+        .map_err(RespError::Channel)
     }
 }
 

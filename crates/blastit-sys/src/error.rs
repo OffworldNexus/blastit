@@ -143,6 +143,16 @@ pub enum Error {
         detail: &'static str,
     },
 
+    /// A process's CPU counters in `/proc/<pid>/stat` could not be read, so the
+    /// kernel's total for it is unknown (ADR-0018 point 7).
+    #[error("cannot read the CPU counters of process {pid}: {detail}")]
+    ProcCpu {
+        /// The process whose counters were asked for.
+        pid: u32,
+        /// What was wrong with the line.
+        detail: &'static str,
+    },
+
     /// A step of [`crate::install`] failed.
     #[error("the seccomp filter failed at `{stage}`: {source}")]
     Seccomp {

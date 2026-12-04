@@ -134,10 +134,9 @@ pub(super) struct Request {
     /// which is where `duration_ms` stops even though the event waits for the
     /// `DONE` that carries the cost report (D5).
     pub(super) finished_at: Option<Instant>,
-    /// When the view sent its first response frame (D5): the floor under what
-    /// this request may be charged, because it is the one part of the request
-    /// the view cannot shorten without making its own client wait.
-    pub(super) head_at: Option<Instant>,
+    /// The CPU the view has streamed in `COST` frames for this request, which is
+    /// already debited to its flow (ADR-0018).
+    pub(super) streamed_cpu_ns: u64,
     /// A `RESP_HEAD` was forwarded to http.
     pub(super) head_sent: bool,
     /// The `RESP_HEAD` http was sent came **from the view**, not from the
@@ -273,7 +272,7 @@ impl Scheduler {
             charged_ns: 0,
             charged: false,
             finished_at: None,
-            head_at: None,
+            streamed_cpu_ns: 0,
             head_sent: false,
             view_answered: false,
             bailed: false,

@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream as StdUnixStream;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -96,6 +97,34 @@ pub enum Script {
         cost: RequestCost,
         gate: Arc<Semaphore>,
     },
+    /// A spinner (ADR-0018): each request is held until `gate` grants a permit,
+    /// and it spends the time it was held as CPU, so it sends that as a `COST`
+    /// before its `200`. `extra` is added on top: a view that overclaims its CPU
+    /// is what the scheduler's wall-time cap is for.
+    Spin {
+        body: Vec<u8>,
+        gate: Arc<Semaphore>,
+        extra: Duration,
+    },
+    /// `READY`, then the given frames for every request, in order, with the
+    /// request's id: a view that says exactly what the test writes, for the
+    /// `COST` rules.
+    Raw { frames: Vec<Frame> },
+    /// `READY`, then each request is held until `gate` grants a permit. It then
+    /// sends `streamed` ns of CPU as a `COST` before its answer, and ends with a
+    /// `RESP_END_COST` reporting `end_cpu` ns as the request's total. This is a
+    /// view that streams its CPU and then reports the total at the end, the shape
+    /// the no-double-charge rule is about (ADR-0018).
+    CostThenEnd {
+        streamed: u64,
+        end_cpu: u64,
+        gate: Arc<Semaphore>,
+    },
+    /// `READY`, then each request is held until `gate` grants a permit. It then
+    /// streams, as a `COST`, the CPU its own process has spent as `/proc` reports
+    /// it at that moment, and ends with a `RESP_END_COST` reporting the same total:
+    /// a burning view that streams its whole kernel total (ADR-0018 point 7).
+    StreamsKernelTotal { gate: Arc<Semaphore> },
     /// `READY`, then a response with **any** status, and a `DONE` carrying a
     /// chosen outcome: the frames `MB.3.41` moved a completed `5xx`'s label and
     /// its `R19` charge onto.
@@ -240,6 +269,21 @@ pub struct Log {
     /// With [`Options::park_spawned`] set this trails [`Log::pids`], which is
     /// what makes "one `SPAWN` in flight" observable.
     pub spawned_sent: Vec<(usize, u32)>,
+    /// The real process each fake view stands for, by its pid. The scheduler
+    /// reads `/proc/<pid>/stat` for these, so they are what makes the kernel
+    /// floor real (ADR-0018 point 7). Killed by [`World::stop_view`] and when the
+    /// world drops.
+    pub processes: Vec<(u32, Child)>,
+}
+
+/// What the real process behind a fake view does (see [`Log::processes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewProcess {
+    /// Sleeps: a quiet view that spends no CPU.
+    Idle,
+    /// Spends CPU and exits, like a view that burned its request's time before
+    /// it bailed out. Its CPU total is what the kernel floor charges.
+    Burn,
 }
 
 impl Log {
@@ -669,6 +713,8 @@ pub struct Options {
     /// When set, the fake init parks every owed `SPAWNED` and delivers one per
     /// permit, so a test can say how many forks are in flight (§4.3, R3).
     pub park_spawned: Option<Arc<Semaphore>>,
+    /// What the real process behind each fake view does ([`ViewProcess`]).
+    pub view_process: ViewProcess,
 }
 
 impl Options {
@@ -691,6 +737,7 @@ impl Options {
             process_pools: HashMap::new(),
             scripts_by_spawn: BTreeMap::new(),
             park_spawned: None,
+            view_process: ViewProcess::Idle,
         }
     }
 
@@ -745,6 +792,30 @@ impl Options {
     }
 }
 
+/// Starts the real process a fake view stands for.
+fn spawn_process(kind: ViewProcess) -> Child {
+    let mut command = match kind {
+        ViewProcess::Idle => {
+            let mut command = Command::new("sleep");
+            command.arg("3600");
+            command
+        }
+        ViewProcess::Burn => {
+            // Dash's arithmetic and `[` are builtins, so this is pure CPU.
+            let mut command = Command::new("sh");
+            command
+                .arg("-c")
+                .arg("i=0; while [ $i -lt 400000 ]; do i=$((i+1)); done");
+            command
+        }
+    };
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command.spawn().expect("a process for the fake view")
+}
+
 impl Default for Options {
     fn default() -> Self {
         Self::new()
@@ -794,9 +865,9 @@ impl World {
         let memory_model = options.memory_model.clone();
         let scripts_by_spawn = options.scripts_by_spawn.clone();
         let park_spawned = options.park_spawned.clone();
+        let view_process = options.view_process;
         let init_log = log.clone();
         tokio::spawn(async move {
-            let mut pid = 1000u32;
             // How many `SPAWN`s each route has had, so a test can script one
             // particular fork of a route.
             let mut forks: BTreeMap<usize, usize> = BTreeMap::new();
@@ -826,7 +897,6 @@ impl World {
                 let Some(message) = message else { break };
                 match message {
                     Ctl::Spawn { route } => {
-                        pid += 1;
                         let route = route as usize;
                         let index = forks.entry(route).or_insert(0);
                         let script = scripts_by_spawn
@@ -837,6 +907,15 @@ impl World {
                                 body: b"hello".to_vec(),
                             });
                         *index += 1;
+                        // The view's pid is a real process's, so `/proc` answers
+                        // for it.
+                        let child = spawn_process(view_process);
+                        let pid = child.id();
+                        init_log
+                            .lock()
+                            .expect("log lock")
+                            .processes
+                            .push((pid, child));
                         // §9.2 #2: by the time init reports the fork, the copy
                         // it costs is part of the aggregate reading.
                         if let Some(model) = &memory_model {
@@ -1114,7 +1193,9 @@ async fn view_task(
     let (mut read, mut write) = stream.into_split();
     let mut decoder = Decoder::new(Limits::default());
     let mut buf = vec![0u8; 8192];
-    let mut pending: VecDeque<u32> = VecDeque::new();
+    // Each held request with the instant it arrived: a spinner's CPU is the time
+    // it was held.
+    let mut pending: VecDeque<(u32, tokio::time::Instant)> = VecDeque::new();
     if let Script::ReadyAfter { after } = script {
         tokio::time::sleep(after).await;
         send_frame(&mut write, 0, &Frame::Ready).await;
@@ -1153,7 +1234,9 @@ async fn view_task(
                                     close_view(&log, route, pid);
                                     return;
                                 }
-                                Step::Hold(id) => pending.push_back(id),
+                                Step::Hold(id) => {
+                                    pending.push_back((id, tokio::time::Instant::now()));
+                                }
                             }
                         }
                         Ok(None) => break,
@@ -1166,10 +1249,17 @@ async fn view_task(
             }
             permit = script.permit(), if !pending.is_empty() => {
                 let Some(permit) = permit else { break };
-                if let Some(id) = pending.pop_front() {
+                if let Some((id, since)) = pending.pop_front() {
                     permit.forget();
                     let body = script.hold_body();
-                    match script.hold_cost() {
+                    let kernel = script.kernel_total(pid);
+                    if let Some(cpu_ns) = kernel.or_else(|| script.hold_spin(since.elapsed())) {
+                        send_frame(&mut write, id, &Frame::Cost { cpu_ns }).await;
+                    }
+                    match kernel
+                        .map(|cpu| RequestCost::new(0, Some(cpu)))
+                        .or_else(|| script.hold_cost())
+                    {
                         Some(cost) => answer_with_cost(&mut write, id, &body, cost, true).await,
                         None => answer(&mut write, id, &body, true).await,
                     }
@@ -1191,9 +1281,26 @@ fn close_view(log: &Arc<Mutex<Log>>, route: usize, pid: u32) {
 /// Stops the fake view task of `pid`, which drops its end of `view.chan` — the
 /// ordered close a real killed process produces.
 fn stop_view(log: &Arc<Mutex<Log>>, pid: u32) {
-    let log = log.lock().expect("log lock");
+    let mut log = log.lock().expect("log lock");
     if let Some((_, _, handle)) = log.handles.iter().find(|(_, id, _)| *id == pid) {
         handle.abort();
+    }
+    // The real process goes too, and is reaped, so its pid is gone from `/proc`
+    // the way a crashed view's is.
+    if let Some(index) = log.processes.iter().position(|(seen, _)| *seen == pid) {
+        let (_, mut child) = log.processes.swap_remove(index);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let processes = std::mem::take(&mut self.log.lock().expect("log lock").processes);
+        for (_, mut child) in processes {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -1408,6 +1515,49 @@ impl Script {
                     answer_with_cost(write, id, body, *cost, true).await;
                 }
             }
+            Script::Spin { body, gate, extra } => {
+                if head {
+                    match gate.clone().try_acquire_owned() {
+                        Ok(permit) => {
+                            permit.forget();
+                            let cpu_ns = spin_cpu(Duration::ZERO, *extra);
+                            send_frame(write, id, &Frame::Cost { cpu_ns }).await;
+                            answer(write, id, body, true).await;
+                        }
+                        Err(_) => return Step::Hold(id),
+                    }
+                }
+            }
+            Script::StreamsKernelTotal { .. } => {
+                if head {
+                    return Step::Hold(id);
+                }
+            }
+            Script::CostThenEnd {
+                gate,
+                streamed,
+                end_cpu,
+            } => {
+                if head {
+                    match gate.clone().try_acquire_owned() {
+                        Ok(permit) => {
+                            permit.forget();
+                            let (streamed, end_cpu) = (*streamed, *end_cpu);
+                            send_frame(write, id, &Frame::Cost { cpu_ns: streamed }).await;
+                            let end = RequestCost::new(0, Some(end_cpu));
+                            answer_with_cost(write, id, &[], end, true).await;
+                        }
+                        Err(_) => return Step::Hold(id),
+                    }
+                }
+            }
+            Script::Raw { frames } => {
+                if head {
+                    for frame in frames.clone() {
+                        send_frame(write, id, &frame).await;
+                    }
+                }
+            }
             Script::HeldCost { body, cost, gate } => {
                 if head {
                     match gate.clone().try_acquire_owned() {
@@ -1490,18 +1640,42 @@ impl Script {
     /// Waits for a permit, for the scripts that hold requests.
     async fn permit(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
         match self {
-            Script::Hold { gate, .. } | Script::HeldCost { gate, .. } => {
-                gate.clone().acquire_owned().await.ok()
-            }
+            Script::Hold { gate, .. }
+            | Script::HeldCost { gate, .. }
+            | Script::Spin { gate, .. }
+            | Script::CostThenEnd { gate, .. }
+            | Script::StreamsKernelTotal { gate } => gate.clone().acquire_owned().await.ok(),
             _ => std::future::pending().await,
+        }
+    }
+
+    /// The CPU the process behind the view has spent, read from `/proc` now, for
+    /// the one script that streams its own kernel total.
+    fn kernel_total(&self, pid: u32) -> Option<u64> {
+        match self {
+            Script::StreamsKernelTotal { .. } => {
+                blastit_sys::process_cpu(pid).ok().map(|cpu| cpu.cpu_ns)
+            }
+            _ => None,
         }
     }
 
     /// The body a held request is answered with.
     fn hold_body(&self) -> Vec<u8> {
         match self {
-            Script::Hold { body, .. } | Script::HeldCost { body, .. } => body.clone(),
+            Script::Hold { body, .. }
+            | Script::HeldCost { body, .. }
+            | Script::Spin { body, .. } => body.clone(),
             _ => Vec::new(),
+        }
+    }
+
+    /// The CPU a spinner reports before a held request's answer, when it is one.
+    fn hold_spin(&self, held: Duration) -> Option<u64> {
+        match self {
+            Script::Spin { extra, .. } => Some(spin_cpu(held, *extra)),
+            Script::CostThenEnd { streamed, .. } => Some(*streamed),
+            _ => None,
         }
     }
 
@@ -1509,6 +1683,7 @@ impl Script {
     fn hold_cost(&self) -> Option<RequestCost> {
         match self {
             Script::HeldCost { cost, .. } => Some(*cost),
+            Script::CostThenEnd { end_cpu, .. } => Some(RequestCost::new(0, Some(*end_cpu))),
             _ => None,
         }
     }
@@ -1556,6 +1731,12 @@ async fn answer(write: &mut tokio::net::unix::OwnedWriteHalf, id: u32, body: &[u
         )
         .await;
     }
+}
+
+/// The CPU a spinner that was held for `held` reports, plus `extra`, in
+/// nanoseconds (saturating).
+fn spin_cpu(held: Duration, extra: Duration) -> u64 {
+    u64::try_from((held + extra).as_nanos()).unwrap_or(u64::MAX)
 }
 
 /// A `200` response head with a `Content-Length`.
