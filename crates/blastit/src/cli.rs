@@ -44,6 +44,8 @@ use crate::logs::Colour;
 use crate::stage0;
 use crate::stage1;
 
+mod busy;
+mod exec;
 mod handoff;
 mod help;
 mod parse;
