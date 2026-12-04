@@ -54,7 +54,10 @@ if [ -z "$expected" ]; then
     exit 1
 fi
 
-mkdir -p "$out"
+# The staged tree's modes are ours, not the caller's umask (`umask 0002` hosts
+# otherwise stage group-writable directories that production refuses).
+umask 022
+install -d -m 0755 "$out"
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/blastit-shim.XXXXXX")
 container=$(docker create "$image")
 trap 'docker rm -f "$container" >/dev/null 2>&1 || true; rm -rf "$scratch"' EXIT
