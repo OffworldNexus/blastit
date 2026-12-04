@@ -21,6 +21,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
   and creates nothing.
 - dbproxy fails closed when `/dev/urandom` is unreadable: it refuses the connection with `dbproxy could not start this session` and names `/dev/urandom` on stderr, instead of building a cancel secret or a CA-bundle name from the clock and pid.
 - `blastit check` no longer fails a suite that pauses for more than 5 seconds before or between its database control operations (a slow interpreter start, a slow request): dbproxy kept a 5 s idle timer on its control channel, so the suite's next write died with `BrokenPipeError`.
+- Nightly RPM builds package the Python 3.16 shim (`blastit-python-3.16`): the nightly job packaged the stable spec and failed on the unpackaged `libblastit_py316` file.
 
 ## 0.2.1 (2026-11-22)
 
