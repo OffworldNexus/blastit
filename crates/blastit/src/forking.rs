@@ -31,6 +31,7 @@
 use std::io;
 
 use blastit_sys::Fork;
+#[cfg(feature = "php")]
 use blastit_view::spawn::ForkProtocol;
 
 use crate::py::PyForkHooks;
@@ -51,9 +52,9 @@ use crate::py::PyForkHooks;
 /// [`io::ErrorKind::Other`] for a mismatched protocol, and whatever [`fork`]
 /// refuses with — in particular [`blastit_sys::Error::NotSingleThreaded`].
 ///
-/// A build without `python` forks no view at all, so its one caller (the WSGI
-/// arm of the supervisor) is compiled out and the function has no user there.
-#[cfg_attr(not(feature = "python"), allow(dead_code))]
+/// Only the PHP view fork calls this, so a build without `php` has no caller and
+/// compiles it out.
+#[cfg(feature = "php")]
 pub fn fork_for(protocol: ForkProtocol, hooks: Option<PyForkHooks<'_>>) -> io::Result<Fork> {
     agrees(protocol, hooks.is_some())?;
     fork(hooks)
@@ -63,6 +64,7 @@ pub fn fork_for(protocol: ForkProtocol, hooks: Option<PyForkHooks<'_>>) -> io::R
 ///
 /// The pure half of [`fork_for`], so both refusals are unit-tested without a
 /// fork (a case that forks would leave a child that never returns).
+#[cfg(feature = "php")]
 fn agrees(protocol: ForkProtocol, interpreter_live: bool) -> io::Result<()> {
     match protocol {
         ForkProtocol::InterpreterLive => {

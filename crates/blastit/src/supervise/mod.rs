@@ -58,6 +58,7 @@ use blastit_sys::{SignalFd, SignalMask};
 use crate::config::Config;
 use crate::dev_reload::Reload;
 use crate::logs::{Emitter, LineBuffer, Pipe};
+#[cfg(feature = "php")]
 use crate::py::PyForkHooks;
 #[cfg(feature = "python")]
 use crate::py::PyRuntime;
@@ -233,8 +234,8 @@ pub struct Supervisor<'a> {
     #[cfg(feature = "python")]
     runtime: Option<PyRuntime<'a>>,
     /// The live interpreter's fork protocol, injected by stage 1 (§1.2.1);
-    /// `None` for a PHP/static image.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
+    /// `None` for a PHP/static image. Only the PHP view fork reads it.
+    #[cfg(feature = "php")]
     hooks: Option<PyForkHooks<'a>>,
     emitter: &'a Emitter,
     ctl: Option<OwnedFd>,
@@ -397,9 +398,9 @@ impl<'a> Supervisor<'a> {
             runtime: parts.runtime,
             // One owner: the hooks are the runtime's own three pointers (§1.2.1).
             // A build with no interpreter loaded none, so it has none.
-            #[cfg(feature = "python")]
+            #[cfg(all(feature = "php", feature = "python"))]
             hooks: parts.runtime.map(|runtime| runtime.hooks),
-            #[cfg(not(feature = "python"))]
+            #[cfg(all(feature = "php", not(feature = "python")))]
             hooks: None,
             emitter,
             ctl: Some(parts.ctl),

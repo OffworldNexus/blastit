@@ -19,7 +19,10 @@
 // of a dead-code shell that `--no-default-features --all-targets` refuses.
 #![cfg(any(feature = "python", feature = "php", feature = "static"))]
 
-use std::io::{Read, Write};
+use std::io::Read;
+#[cfg(feature = "static")]
+use std::io::Write;
+#[cfg(feature = "static")]
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -40,7 +43,9 @@ mod php_host;
 #[path = "common/views.rs"]
 mod views;
 
-use views::{Client, Response};
+#[cfg(any(feature = "python", feature = "php"))]
+use views::Client;
+use views::Response;
 
 /// The static/SPA fixture and the two-backend seam the §2 static legs share.
 #[cfg(feature = "static")]
@@ -77,8 +82,10 @@ use reload::{RELOAD_APP, RELOAD_MANIFEST};
 #[cfg(feature = "static")]
 use static_assets::{MOUNTS_MANIFEST, SPA_INDEX, SPA_MANIFEST, write_mounts, write_spa};
 
+#[cfg(any(feature = "python", feature = "php", feature = "static"))]
+use views::assert_200;
 #[cfg(any(feature = "python", feature = "php"))]
-use views::{assert_200, burst};
+use views::burst;
 
 /// The binary cargo built for this suite.
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
@@ -96,6 +103,7 @@ const PORT_ATTEMPTS: u32 = 3;
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the port and the exit may take past [`STOP_TIMEOUT`].
+#[cfg(feature = "static")]
 const STOP_SLACK: Duration = Duration::from_secs(10);
 
 /// The default command line: no live reload, so a case that is not about the
@@ -109,6 +117,7 @@ fn python_shim_dir() -> Option<PathBuf> {
 }
 
 /// The documented `sql.denied` line for `route`, in either log format.
+#[cfg(any(feature = "python", feature = "php"))]
 fn denial_line<'a>(log: &'a str, needle: &str, route: &str) -> Option<&'a str> {
     let aligned = format!("  {route}  ");
     let json = format!("\"route\":\"{route}\"");
@@ -120,6 +129,7 @@ fn denial_line<'a>(log: &'a str, needle: &str, route: &str) -> Option<&'a str> {
 }
 
 /// Waits until the denial for `needle` on `route` is on stdout.
+#[cfg(any(feature = "python", feature = "php"))]
 fn wait_for_denial(dev: &Dev, needle: &str, route: &str) -> String {
     let deadline = Instant::now() + BOOT_TIMEOUT;
     loop {
@@ -461,12 +471,14 @@ enum Poll {
 }
 
 /// One parsed response with its head (`ETag`, `Cache-Control`, `Content-Length`).
+#[cfg(feature = "static")]
 struct Raw {
     status: u16,
     head: String,
     body: Vec<u8>,
 }
 
+#[cfg(feature = "static")]
 impl Raw {
     fn header(&self, name: &str) -> Option<&str> {
         self.head.lines().skip(1).find_map(|line| {
@@ -477,6 +489,7 @@ impl Raw {
 }
 
 /// One `GET`/`HEAD` with `headers`, or `None` while the boot does not answer.
+#[cfg(feature = "static")]
 fn raw_request(port: u16, method: &str, target: &str, headers: &[(&str, &str)]) -> Option<Raw> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     stream.set_read_timeout(Some(views::REQUEST_TIMEOUT)).ok()?;
@@ -523,6 +536,7 @@ struct Dev {
 
 impl Dev {
     /// Starts a boot in `project` with `extra` on top of an empty environment.
+    #[cfg(any(feature = "python", feature = "static"))]
     fn start(project: &Project, extra: &[(&str, &str)]) -> Self {
         Self::start_with(project, extra, NO_RELOAD)
     }
@@ -603,6 +617,7 @@ impl Dev {
     }
 
     /// Waits until init announces `name`, failing with the boot's transcript.
+    #[cfg(any(feature = "python", feature = "php"))]
     fn wait_event(&mut self, name: &str) {
         self.wait(&format!("announce {name}"), |dev| {
             if dev.events().iter().any(|event| event["event"] == name) {
@@ -703,6 +718,7 @@ impl Dev {
         self.request("GET", path)
     }
     /// One raw request whose head must be read (`ETag`, `304`, `HEAD`).
+    #[cfg(feature = "static")]
     fn raw(&self, method: &str, target: &str, headers: &[(&str, &str)]) -> Raw {
         raw_request(self.port, method, target, headers).unwrap_or_else(|| {
             panic!(
@@ -726,11 +742,13 @@ impl Dev {
     }
 
     /// The client half, for a request thread that cannot borrow the process.
+    #[cfg(any(feature = "python", feature = "php"))]
     fn client(&self) -> Client {
         Client { port: self.port }
     }
 
     /// Every stdout line parsed as an event.
+    #[cfg(any(feature = "python", feature = "php"))]
     fn events(&self) -> Vec<serde_json::Value> {
         self.stdout
             .lock()
@@ -741,6 +759,7 @@ impl Dev {
     }
 
     /// Every `name` event, in order.
+    #[cfg(any(feature = "python", feature = "php"))]
     fn events_named(&self, name: &str) -> Vec<serde_json::Value> {
         self.events()
             .into_iter()
@@ -750,6 +769,7 @@ impl Dev {
 
     /// Waits bounded for the first `name` event naming `needle` in its `files`,
     /// `path` or `message` field.
+    #[cfg(any(feature = "python", feature = "php"))]
     fn wait_event_mentioning(&self, name: &str, needle: &str) -> serde_json::Value {
         let deadline = Instant::now() + BOOT_TIMEOUT;
         loop {
@@ -775,6 +795,7 @@ impl Dev {
     }
 
     /// The pids init has announced for `route`, sorted and de-duplicated.
+    #[cfg(any(feature = "python", feature = "php"))]
     fn spawned_pids(&self, route: &str) -> Vec<u32> {
         let mut pids: Vec<u32> = self
             .events()
@@ -789,6 +810,7 @@ impl Dev {
     }
 
     /// The spawned pid set once init's event stream has stopped growing.
+    #[cfg(any(feature = "python", feature = "php"))]
     fn settled_spawned(&self, route: &str) -> Vec<u32> {
         let deadline = Instant::now() + Duration::from_secs(5);
         let quiet = Duration::from_millis(300);
@@ -812,6 +834,7 @@ impl Dev {
     }
 
     /// The pids of the views this boot considers live, from its own events.
+    #[cfg(feature = "php")]
     fn live_view_pids(&self) -> Vec<u32> {
         let mut live: Vec<u32> = Vec::new();
         for event in self.events() {
@@ -835,16 +858,19 @@ impl Dev {
     }
 
     /// The child's command line, from `/proc` (stage 1's, after the `execve`).
+    #[cfg(feature = "static")]
     fn cmdline(&self) -> String {
         proc::cmdline(self.child.id())
     }
 
     /// The `--dev-root` stage 1 was given.
+    #[cfg(feature = "static")]
     fn dev_root(&self) -> PathBuf {
         proc::dev_root(self.child.id())
     }
 
     /// Every process init forked, recursively, with its `starttime`.
+    #[cfg(feature = "static")]
     fn descendants(&self) -> Vec<(i32, u64)> {
         proc::descendants(self.child.id())
     }
@@ -2364,6 +2390,7 @@ fn both_static_backends_serve_the_same_bytes_and_the_same_refusals() {
 /// the errno and filesystem from that event, and the remedy for that errno, in
 /// the same shape as `php_host::require_host_php`. Callers wait for `ready`
 /// first, so the event is already on the stream.
+#[cfg(any(feature = "python", feature = "php"))]
 fn require_live_reload(dev: &Dev, what: &str) {
     let unavailable = dev.events_named("dev.reload.unavailable");
     let Some(unavailable) = unavailable.first() else {
@@ -2383,6 +2410,7 @@ fn require_live_reload(dev: &Dev, what: &str) {
 
 /// The remedy for one `dev.reload.unavailable` errno, one clause each. The words
 /// mirror `fix_for` in `blastit-sys`, which is private to that crate.
+#[cfg(any(feature = "python", feature = "php"))]
 fn reload_remedy(errno: &str) -> &'static str {
     match errno {
         "EPERM" => {

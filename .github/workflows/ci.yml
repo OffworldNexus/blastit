@@ -135,8 +135,10 @@ jobs:
   # `make rs-no-default` is part of the epic gate (`make check`): it compiles every
   # test target and clippy with `--no-default-features`, so a test that reaches a
   # feature-gated helper builds nowhere else and develop went red unnoticed (#244).
-  # None of these legs needs an interpreter. A further feature set is one more
-  # `include` entry naming its `make` target — nothing else in the job changes.
+  # `make rs-feature-sets` does the same, clippy only (it builds every target and
+  # runs none), once per feature set an archive can ship (#245): one leg each, so a
+  # red set names itself. None of these legs needs an interpreter. A further feature
+  # set is one more `include` entry naming its `make` invocation — nothing else changes.
   feature-sets:
     name: 'feature set: ${{ matrix.name }} (every target builds, clippy clean)'
     runs-on: ubuntu-24.04
@@ -146,7 +148,26 @@ jobs:
       matrix:
         include:
           - name: no default features
+            slug: no-default
             make: rs-no-default
+          - name: php
+            slug: php
+            make: rs-feature-sets FEATURE_SETS=php
+          - name: python
+            slug: python
+            make: rs-feature-sets FEATURE_SETS=python
+          - name: static
+            slug: static
+            make: rs-feature-sets FEATURE_SETS=static
+          - name: python,php
+            slug: python-php
+            make: rs-feature-sets FEATURE_SETS=python,php
+          - name: python,static
+            slug: python-static
+            make: rs-feature-sets FEATURE_SETS=python,static
+          - name: php,static
+            slug: php-static
+            make: rs-feature-sets FEATURE_SETS=php,static
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -154,7 +175,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          key: feature-sets-${{ matrix.make }}
+          key: feature-sets-${{ matrix.slug }}
       - run: make ${{ matrix.make }}
 
   msrv:

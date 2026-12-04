@@ -26,8 +26,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::ROOT_RUNNER;
 use crate::ports::free_port;
+use crate::{ROOT_RUNNER, require_root};
 
 /// How long a boot may take to announce `ready`.
 const READY: Duration = Duration::from_secs(30);
@@ -37,25 +37,6 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 /// A counter for unique fixture directories.
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-/// Whether this process can bind and drop to another uid — the one precondition
-/// a deployment boot has.
-pub fn is_root() -> bool {
-    // SAFETY: `getuid` takes no arguments and cannot fail.
-    unsafe { libc::getuid() == 0 }
-}
-
-/// A uid-0 leg's first line: it fails, instead of passing without proving
-/// anything, when it is run as another user. `leg` names the test.
-pub fn require_root(leg: &str) {
-    assert!(
-        is_root(),
-        "{leg} proves a promise only uid 0 can reach, and this process is uid {}: \
-         run it with `{ROOT_RUNNER}` (it runs the `#[ignore]`d uid-0 legs under sudo)",
-        // SAFETY: `getuid` takes no arguments and cannot fail.
-        unsafe { libc::getuid() }
-    );
-}
 
 /// A `0755` fixture tree in a directory other uids cannot write.
 struct Fixture {
