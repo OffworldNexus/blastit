@@ -19,7 +19,13 @@
 #[path = "common/ports.rs"]
 mod ports;
 
+/// The temporary directory each case runs in, removed when the case ends.
+#[allow(dead_code)]
+#[path = "common/project.rs"]
+mod project;
+
 use ports::free_port;
+use project::Project;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -103,14 +109,6 @@ fn namespace_mapping(bind_source: bool) -> &'static str {
 /// A bind the host refuses stops the boot with 97, never with the real source.
 const BIND_RANDOM_SOURCE_THEN_EXEC: &str =
     r#"if [ -n "$1" ]; then mount --bind "$1" /dev/urandom || exit 97; fi; shift; exec "$@""#;
-
-/// A fresh, empty scratch directory for one case.
-fn scratch_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("blastit-cancel-{}-{tag}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("a scratch directory");
-    dir
-}
 
 /// The listener a view connects to, with credentials passing on as init binds it.
 fn bind_listener(dir: &Path) -> (UnixListener, PathBuf) {
@@ -364,12 +362,13 @@ fn bundle_directories(tmp: &Path) -> Vec<String> {
 /// stderr, and the refusal event. `make_source` builds the unreadable node.
 fn refuses_the_connection_without_a_source(tag: &str, make_source: fn(&Path)) {
     require_mount_namespace();
-    let dir = scratch_dir(tag);
+    let project = Project::new(tag);
+    let dir = project.dir.as_path();
     let source = dir.join("urandom");
     make_source(&source);
     let tmp = dir.join("tmp");
     std::fs::create_dir_all(&tmp).expect("a temporary directory");
-    let (listener, path) = bind_listener(&dir);
+    let (listener, path) = bind_listener(dir);
     let plan = Plan {
         listener: &listener,
         upstream_port: free_port(),
@@ -432,12 +431,13 @@ fn dbproxy_refuses_the_connection_when_urandom_yields_no_bytes() {
 #[test]
 fn dbproxy_refuses_the_boot_when_the_ca_bundle_name_cannot_be_drawn() {
     require_mount_namespace();
-    let dir = scratch_dir("ca-bundle");
+    let project = Project::new("ca-bundle");
+    let dir = project.dir.as_path();
     let source = dir.join("urandom");
     socket_node(&source);
     let tmp = dir.join("tmp");
     std::fs::create_dir_all(&tmp).expect("a temporary directory");
-    let (listener, _path) = bind_listener(&dir);
+    let (listener, _path) = bind_listener(dir);
     let plan = Plan {
         listener: &listener,
         upstream_port: free_port(),
@@ -471,10 +471,11 @@ fn dbproxy_refuses_the_boot_when_the_ca_bundle_name_cannot_be_drawn() {
 #[test]
 fn dbproxy_issues_its_key_from_a_readable_urandom() {
     require_mount_namespace();
-    let dir = scratch_dir("readable");
+    let project = Project::new("readable");
+    let dir = project.dir.as_path();
     let tmp = dir.join("tmp");
     std::fs::create_dir_all(&tmp).expect("a temporary directory");
-    let (listener, path) = bind_listener(&dir);
+    let (listener, path) = bind_listener(dir);
     let plan = Plan {
         listener: &listener,
         upstream_port: free_port(),

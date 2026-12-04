@@ -228,29 +228,7 @@ fn run_bounded_as(
     for (name, value) in env {
         command.env(name, value);
     }
-    let mut child = command.spawn().expect("the blastit binary starts");
-    let deadline = Instant::now() + bound;
-    let mut code = None;
-    while Instant::now() < deadline {
-        if let Some(status) = child.try_wait().expect("the child's exit status") {
-            code = status.code();
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    if code.is_none() {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
-    let mut stdout = String::new();
-    if let Some(mut pipe) = child.stdout.take() {
-        let _ = pipe.read_to_string(&mut stdout);
-    }
-    let mut stderr = String::new();
-    if let Some(mut pipe) = child.stderr.take() {
-        let _ = pipe.read_to_string(&mut stderr);
-    }
-    (code, stdout, stderr)
+    run_spawned(command, bound)
 }
 
 /// The refusal a process printed, whichever stream its stage uses, with the
@@ -2736,7 +2714,6 @@ fn stage_one(dir: &Path, document: &[u8]) -> (Option<i32>, String, String) {
 }
 
 /// Runs a prepared command with the same bound `run_bounded` applies.
-#[cfg(feature = "python")]
 fn run_spawned(mut command: Command, bound: Duration) -> (Option<i32>, String, String) {
     let mut child = command.spawn().expect("the blastit binary starts");
     let deadline = Instant::now() + bound;
