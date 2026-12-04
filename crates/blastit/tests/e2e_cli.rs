@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Running and writing the fixture files (`ETXTBSY`-safe exec).
 #[path = "common/exec.rs"]
@@ -1026,9 +1026,7 @@ impl Churn {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let handle = std::thread::spawn(move || {
-            let mut round = 0_u32;
-            while !flag.load(Ordering::Relaxed) && round < 1_000_000 {
-                round += 1;
+            while !flag.load(Ordering::Relaxed) {
                 for (index, (contents, mode)) in entries.iter().enumerate() {
                     let next = scratch.join(format!("next-{index}"));
                     if fs::write(&next, contents).is_ok()
@@ -1055,6 +1053,14 @@ impl Drop for Churn {
     }
 }
 
+/// How many `blastit dev` runs every churn gets, whatever it has handed off.
+const CHURN_RUNS: u32 = 60;
+/// How long the runs may keep going past [`CHURN_RUNS`] while none has handed off
+/// to the verified ELF yet. A hit measured about 45 % per run on an idle host in
+/// the #200 investigation, so reaching this bound is not expected on a healthy
+/// host.
+const CHURN_DEADLINE: Duration = Duration::from_secs(60);
+
 /// §3: the ELF branch starts the **verified descriptor**, so a path swapped under
 /// it never runs a program verification refused.
 ///
@@ -1062,9 +1068,15 @@ impl Drop for Churn {
 /// the probe is a churn: a thread renames the candidate between a trusted ELF
 /// (`/bin/true`, `0755`) and a marker-writing script that the mode check must
 /// skip (`0777`, "another user could have written it"). Every run either hands
-/// off to the verified ELF or skips the script; a path re-open would run the
-/// unverified script and leave its marker. `handed_off > 0` proves the churn did
-/// reach the ELF branch, so the test cannot pass by skipping everything.
+/// off to the verified ELF or skips the script, and the marker is checked after
+/// **every** run: a path re-open would run the unverified script and leave its
+/// marker.
+///
+/// Which run happens to meet the ELF is scheduling, so the test never counts on
+/// a fixed number of runs landing on it: it runs at least [`CHURN_RUNS`] and then
+/// keeps going until the verified ELF is handed off, up to [`CHURN_DEADLINE`].
+/// `handed_off > 0` at the end still proves the churn reached the ELF branch, so
+/// the test cannot pass by skipping everything.
 #[test]
 fn a_swapped_path_never_runs_a_program_that_verification_skipped() {
     let project = project!("toctou");
@@ -1076,32 +1088,46 @@ fn a_swapped_path_never_runs_a_program_that_verification_skipped() {
     let marker = project.path("swapped-ran.txt");
     let good = fs::read("/bin/true").expect("/bin/true exists on a Linux host");
     let evil = format!("#!/bin/sh\n: > '{}'\n", marker.display()).into_bytes();
+    // The candidate is in place before the first run. A missing candidate is the
+    // global answer with no skip line, which says nothing about the swap, so the
+    // churn only ever swaps an existing path.
+    fs::write(&candidate, &evil).expect("write the first candidate");
+    fs::set_permissions(&candidate, fs::Permissions::from_mode(0o777))
+        .expect("make the first candidate world-writable");
     let churn = Churn::start(candidate, scratch, vec![(good, 0o755), (evil, 0o777)]);
 
-    let mut handed_off = 0;
-    for _ in 0..60 {
+    let started = Instant::now();
+    let mut runs = 0_u32;
+    let mut handed_off = 0_u32;
+    while runs < CHURN_RUNS || (handed_off == 0 && started.elapsed() < CHURN_DEADLINE) {
+        runs += 1;
         let output = project.run(&["dev"], &[]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             !marker.exists(),
-            "an unverified swapped program ran:\n{}",
-            String::from_utf8_lossy(&output.stderr)
+            "an unverified swapped program ran:\n{stderr}"
         );
         match output.status.code() {
             // The verified ELF ran (`/bin/true`, whatever its argv).
             Some(0) => handed_off += 1,
-            // The `0777` script was skipped, so the global `dev` answered for a
-            // directory that has no `Blastfile`.
-            Some(1) => {}
-            other => panic!(
-                "unexpected status {other:?}:\n{}",
-                String::from_utf8_lossy(&output.stderr)
+            // The `0777` script was refused by its mode and skipped with its
+            // line on stderr; the global `dev` then answered for a directory that
+            // has no `Blastfile`. Any other exit 1 (an ELF that could not start,
+            // for one) is a different failure and must not be read as a skip.
+            Some(1) => assert!(
+                stderr.contains("skipping local binary"),
+                "exit 1 without the skip line: the candidate was not refused by its mode:\n{stderr}"
             ),
+            other => panic!("unexpected status {other:?}:\n{stderr}"),
         }
     }
     drop(churn);
     assert!(
         handed_off > 0,
-        "no run reached the ELF branch, so the churn proved nothing"
+        "no run handed off to the verified ELF in {runs} runs over {:?} (bounds: {CHURN_RUNS} \
+         runs, then {CHURN_DEADLINE:?} while none had handed off); either the churn never \
+         presented the ELF in time or the ELF branch does not hand off.",
+        started.elapsed()
     );
 }
 

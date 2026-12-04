@@ -2,15 +2,16 @@
 //! dev`: live reload, `--learn`, loopback safety, clean shutdown) and §6
 //! (`body raw` fail-closed) — driven through the real binary.
 //!
-//! One harness for the whole file: a temporary project, a port from `28080+`, a
-//! boot whose whole stdout/stderr is collected, deadline-based waits. Every leg
-//! is a real `blastit dev` on loopback; the database legs dial a real PostgreSQL
-//! v3 peer (`tests/common/pg_upstream.rs`). Nothing is `#[ignore]`d. A host with
-//! no NTS `libphp` + shim fails its PHP legs with the command that installs it:
-//! they are never skipped. The one class of leg that still passes without
-//! running is the reload legs on a host that cannot watch for saves (Docker
-//! `overlayfs` answers `EPERM`): they print a `SKIP …` line, which cargo shows
-//! only with `--nocapture`, and they need a filesystem that can watch.
+//! One harness for the whole file: a temporary project, a port reserved by
+//! `common/ports.rs` (`28080+`), a boot whose whole stdout/stderr is collected,
+//! deadline-based waits. Every leg is a real `blastit dev` on loopback; the
+//! database legs dial a real PostgreSQL v3 peer (`tests/common/pg_upstream.rs`).
+//! Nothing is `#[ignore]`d. A host with no NTS `libphp` + shim fails its PHP legs
+//! with the command that installs it: they are never skipped. The one class of
+//! leg that still passes without running is the reload legs on a host that
+//! cannot watch for saves (Docker `overlayfs` answers `EPERM`): they print a
+//! `SKIP …` line, which cargo shows only with `--nocapture`, and they need a
+//! filesystem that can watch.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 // Every leg below needs at least one view runtime; a build with none has no
@@ -85,8 +86,10 @@ const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 /// How long a boot may take to answer, or to be refused.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How many times a boot is retried when another process took the port between
-/// [`free_port`]'s probe and the child's `bind` (`EADDRINUSE`).
+/// How many times a boot is retried when a process outside the test suites took
+/// the port between [`free_port`] and the child's `bind` (`EADDRINUSE`). Another
+/// test process of this user cannot: [`free_port`] reserves the port until this
+/// one exits.
 const PORT_ATTEMPTS: u32 = 3;
 
 /// How long a boot may take to leave after `SIGTERM`/`SIGINT`.
