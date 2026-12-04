@@ -1,5 +1,3 @@
-#![cfg_attr(not(feature = "python"), allow(unused_imports))]
-
 use std::os::fd::OwnedFd;
 use std::path::Path;
 
@@ -9,12 +7,14 @@ use crate::logs::{Emitter, output_event};
 use crate::mem_usage;
 use crate::py::PyForkHooks;
 use crate::roles::{HttpFds, SchedulerFds};
+use blastit_events::{Component, Level, Stream};
 #[cfg(feature = "php")]
-use blastit_events::Runtime;
-use blastit_events::{Component, Event, EventKind, Level, Stream};
+use blastit_events::{Event, EventKind, Runtime};
 use blastit_frame::Limits;
 use blastit_http::HttpConfig;
-use blastit_manifest::{Manifest, RoutingTable};
+#[cfg(feature = "php")]
+use blastit_manifest::Manifest;
+use blastit_manifest::RoutingTable;
 use blastit_scheduler::{MemoryProbe, SchedulerConfig};
 use blastit_sys::{
     Fork, Pid, SeccompRole, Signal, SignalMask, drop_privileges, harden_child, pipe,
