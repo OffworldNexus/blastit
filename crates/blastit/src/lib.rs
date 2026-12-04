@@ -85,6 +85,7 @@ mod py;
 #[cfg(feature = "python")]
 mod py_view;
 mod roles;
+mod sockpath;
 mod stage0;
 mod stage1;
 mod supervise;

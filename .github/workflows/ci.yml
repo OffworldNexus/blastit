@@ -129,11 +129,14 @@ jobs:
           sudo --non-interactive apt-get update
           sudo --non-interactive apt-get install -y php8.3-dev libphp8.3-embed
           make php-sapi
-      # The fixtures delete themselves on `Drop`, which runs on a panic too, so a red
-      # run keeps no scratch: the log is the evidence (the failing assertion and the
-      # stderr cargo printed for it). Do not set `TMPDIR` here: the dev-root tests
-      # look for the root in the test's own temp dir, while the child they spawn
-      # runs with `env_clear` (temp dir `/tmp`), so the two must not diverge.
+      # The fixtures keep their scratch when a case panics and remove it when the case
+      # passes (`tests/common/scratch.rs`). A red run's evidence is the log plus the tree
+      # the failing case left under `/dev/shm/e2e-<pid>` (or `/tmp/blastit-e2e-<pid>`).
+      # The `test` job's upload below collects those trees; the `root-only` job uploads
+      # its own (the uid-0 fixtures under /opt, /usr/local and /srv). In every kept tree,
+      # sockets and files over 16 MiB are removed first. Do not set `TMPDIR` here:
+      # the dev-root tests look for the root in the test's own temp dir, while the child
+      # they spawn runs with `env_clear` (temp dir `/tmp`), so the two must not diverge.
       - name: Run the workspace tests (log kept for flake evidence)
         run: |
           set -o pipefail
@@ -143,16 +146,24 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v6
         with:
+          # The archive keeps absolute paths: the trees land as `dev/shm/...` and
+          # `tmp/...`. The `[0-9]*` pins each root to its pid, so `ports.rs`'s
+          # `/tmp/blastit-e2e-ports-<uid>` (not evidence) is never collected.
           name: test-evidence
-          path: ${{ runner.temp }}/test.log
+          path: |
+            ${{ runner.temp }}/test.log
+            /dev/shm/e2e-[0-9]*
+            /tmp/blastit-e2e-[0-9]*
           if-no-files-found: ignore
           retention-days: 14
 
   # `make rs-no-default` is part of the epic gate (`make check`): it compiles every
   # test target and clippy with `--no-default-features`, so a test that reaches a
   # feature-gated helper builds nowhere else and develop went red unnoticed (#244).
-  # None of these legs needs an interpreter. A further feature set is one more
-  # `include` entry naming its `make` target — nothing else in the job changes.
+  # `make rs-feature-sets` does the same, clippy only (it builds every target and
+  # runs none), once per feature set an archive can ship (#245): one leg each, so a
+  # red set names itself. None of these legs needs an interpreter. A further feature
+  # set is one more `include` entry naming its `make` invocation — nothing else changes.
   feature-sets:
     name: 'feature set: ${{ matrix.name }} (every target builds, clippy clean)'
     runs-on: ubuntu-24.04
@@ -162,7 +173,26 @@ jobs:
       matrix:
         include:
           - name: no default features
+            slug: no-default
             make: rs-no-default
+          - name: php
+            slug: php
+            make: rs-feature-sets FEATURE_SETS=php
+          - name: python
+            slug: python
+            make: rs-feature-sets FEATURE_SETS=python
+          - name: static
+            slug: static
+            make: rs-feature-sets FEATURE_SETS=static
+          - name: python,php
+            slug: python-php
+            make: rs-feature-sets FEATURE_SETS=python,php
+          - name: python,static
+            slug: python-static
+            make: rs-feature-sets FEATURE_SETS=python,static
+          - name: php,static
+            slug: php-static
+            make: rs-feature-sets FEATURE_SETS=php,static
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -170,7 +200,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          key: feature-sets-${{ matrix.make }}
+          key: feature-sets-${{ matrix.slug }}
       - run: make ${{ matrix.make }}
 
   msrv:
@@ -355,9 +385,22 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: root-only-logs
+          # The kept trees of a red uid-0 leg: the per-run shm/tmp roots (the `test`
+          # job's `test-evidence` has the same globs) and the deployment fixtures a
+          # root boot keeps beside the binary it staged, under the first of /opt,
+          # /usr/local, /srv that the host's provenance probe accepts. The archive keeps
+          # absolute paths, so these land as `opt/...`, `usr/local/...`, `srv/...`.
           path: |
             ${{ runner.temp }}/root-only.log
             ${{ runner.temp }}/e2e-root.log
+            /dev/shm/e2e-[0-9]*
+            /tmp/blastit-e2e-[0-9]*
+            /opt/blastit-deploy-[0-9]*
+            /opt/blastit-bin-[0-9]*
+            /usr/local/blastit-deploy-[0-9]*
+            /usr/local/blastit-bin-[0-9]*
+            /srv/blastit-deploy-[0-9]*
+            /srv/blastit-bin-[0-9]*
           if-no-files-found: ignore
           retention-days: 14
 

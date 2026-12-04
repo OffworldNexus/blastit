@@ -2,7 +2,12 @@
 
 use std::path::PathBuf;
 
-/// A temporary project, removed when dropped.
+/// The keep-or-remove guard a case's scratch ends with (see `scratch.rs`).
+#[path = "scratch.rs"]
+pub mod scratch;
+
+/// A temporary project: removed when a case passes, kept (with its files) when
+/// the case panics, so the evidence outlives the run.
 pub struct Project {
     /// The directory `blastit dev` is started in.
     pub dir: PathBuf,
@@ -10,6 +15,11 @@ pub struct Project {
 
 impl Project {
     /// A fresh directory for one case, with no `Blastfile` yet.
+    ///
+    /// A directory a red case kept under the same tag (a recycled pid) is
+    /// replaced. Kept directories are memory on `/dev/shm`: `writable_shm` is
+    /// re-evaluated here for every case, so once kept cases eat the free space
+    /// the next case falls back to the temporary directory on its own.
     pub fn new(tag: &str) -> Self {
         let dir = scratch_root().join(tag);
         let _ = std::fs::remove_dir_all(&dir);
@@ -35,7 +45,8 @@ impl Project {
 
 impl Drop for Project {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        // The parent is this run's own root, so every sibling belongs to it.
+        scratch::release(&self.dir, "");
     }
 }
 

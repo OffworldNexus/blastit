@@ -12,7 +12,7 @@
 //! socket directory moves: it is a short private `0700` directory under `/tmp`
 //! that the run removes on exit, and the rest of the run stays under `TMPDIR`.
 //!
-//! `SUN_PATH_MAX` below duplicates the private constant in `check::session`:
+//! `SUN_PATH_MAX` below duplicates the crate-private constant in `sockpath`:
 //! an integration test cannot see a crate-private item, so the value is written
 //! out here and kept equal by hand.
 #![cfg(all(feature = "static", feature = "python"))]
