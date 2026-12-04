@@ -96,6 +96,29 @@ pub enum Script {
         cost: RequestCost,
         gate: Arc<Semaphore>,
     },
+    /// A spinner (ADR-0018): each request is held until `gate` grants a permit,
+    /// and it spends the time it was held as CPU, so it sends that as a `COST`
+    /// before its `200`. `extra` is added on top: a view that overclaims its CPU
+    /// is what the scheduler's wall-time cap is for.
+    Spin {
+        body: Vec<u8>,
+        gate: Arc<Semaphore>,
+        extra: Duration,
+    },
+    /// `READY`, then the given frames for every request, in order, with the
+    /// request's id: a view that says exactly what the test writes, for the
+    /// `COST` rules.
+    Raw { frames: Vec<Frame> },
+    /// `READY`, then each request is held until `gate` grants a permit. It then
+    /// sends `streamed` ns of CPU as a `COST` before its answer, and ends with a
+    /// `RESP_END_COST` reporting `end_cpu` ns as the request's total. This is a
+    /// view that streams its CPU and then reports the total at the end, the shape
+    /// the no-double-charge rule is about (ADR-0018).
+    CostThenEnd {
+        streamed: u64,
+        end_cpu: u64,
+        gate: Arc<Semaphore>,
+    },
     /// `READY`, then a response with **any** status, and a `DONE` carrying a
     /// chosen outcome: the frames `MB.3.41` moved a completed `5xx`'s label and
     /// its `R19` charge onto.
@@ -1114,7 +1137,9 @@ async fn view_task(
     let (mut read, mut write) = stream.into_split();
     let mut decoder = Decoder::new(Limits::default());
     let mut buf = vec![0u8; 8192];
-    let mut pending: VecDeque<u32> = VecDeque::new();
+    // Each held request with the instant it arrived: a spinner's CPU is the time
+    // it was held.
+    let mut pending: VecDeque<(u32, tokio::time::Instant)> = VecDeque::new();
     if let Script::ReadyAfter { after } = script {
         tokio::time::sleep(after).await;
         send_frame(&mut write, 0, &Frame::Ready).await;
@@ -1153,7 +1178,9 @@ async fn view_task(
                                     close_view(&log, route, pid);
                                     return;
                                 }
-                                Step::Hold(id) => pending.push_back(id),
+                                Step::Hold(id) => {
+                                    pending.push_back((id, tokio::time::Instant::now()));
+                                }
                             }
                         }
                         Ok(None) => break,
@@ -1166,9 +1193,12 @@ async fn view_task(
             }
             permit = script.permit(), if !pending.is_empty() => {
                 let Some(permit) = permit else { break };
-                if let Some(id) = pending.pop_front() {
+                if let Some((id, since)) = pending.pop_front() {
                     permit.forget();
                     let body = script.hold_body();
+                    if let Some(cpu_ns) = script.hold_spin(since.elapsed()) {
+                        send_frame(&mut write, id, &Frame::Cost { cpu_ns }).await;
+                    }
                     match script.hold_cost() {
                         Some(cost) => answer_with_cost(&mut write, id, &body, cost, true).await,
                         None => answer(&mut write, id, &body, true).await,
@@ -1408,6 +1438,44 @@ impl Script {
                     answer_with_cost(write, id, body, *cost, true).await;
                 }
             }
+            Script::Spin { body, gate, extra } => {
+                if head {
+                    match gate.clone().try_acquire_owned() {
+                        Ok(permit) => {
+                            permit.forget();
+                            let cpu_ns = spin_cpu(Duration::ZERO, *extra);
+                            send_frame(write, id, &Frame::Cost { cpu_ns }).await;
+                            answer(write, id, body, true).await;
+                        }
+                        Err(_) => return Step::Hold(id),
+                    }
+                }
+            }
+            Script::CostThenEnd {
+                gate,
+                streamed,
+                end_cpu,
+            } => {
+                if head {
+                    match gate.clone().try_acquire_owned() {
+                        Ok(permit) => {
+                            permit.forget();
+                            let (streamed, end_cpu) = (*streamed, *end_cpu);
+                            send_frame(write, id, &Frame::Cost { cpu_ns: streamed }).await;
+                            let end = RequestCost::new(0, Some(end_cpu));
+                            answer_with_cost(write, id, &[], end, true).await;
+                        }
+                        Err(_) => return Step::Hold(id),
+                    }
+                }
+            }
+            Script::Raw { frames } => {
+                if head {
+                    for frame in frames.clone() {
+                        send_frame(write, id, &frame).await;
+                    }
+                }
+            }
             Script::HeldCost { body, cost, gate } => {
                 if head {
                     match gate.clone().try_acquire_owned() {
@@ -1490,9 +1558,10 @@ impl Script {
     /// Waits for a permit, for the scripts that hold requests.
     async fn permit(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
         match self {
-            Script::Hold { gate, .. } | Script::HeldCost { gate, .. } => {
-                gate.clone().acquire_owned().await.ok()
-            }
+            Script::Hold { gate, .. }
+            | Script::HeldCost { gate, .. }
+            | Script::Spin { gate, .. }
+            | Script::CostThenEnd { gate, .. } => gate.clone().acquire_owned().await.ok(),
             _ => std::future::pending().await,
         }
     }
@@ -1500,8 +1569,19 @@ impl Script {
     /// The body a held request is answered with.
     fn hold_body(&self) -> Vec<u8> {
         match self {
-            Script::Hold { body, .. } | Script::HeldCost { body, .. } => body.clone(),
+            Script::Hold { body, .. }
+            | Script::HeldCost { body, .. }
+            | Script::Spin { body, .. } => body.clone(),
             _ => Vec::new(),
+        }
+    }
+
+    /// The CPU a spinner reports before a held request's answer, when it is one.
+    fn hold_spin(&self, held: Duration) -> Option<u64> {
+        match self {
+            Script::Spin { extra, .. } => Some(spin_cpu(held, *extra)),
+            Script::CostThenEnd { streamed, .. } => Some(*streamed),
+            _ => None,
         }
     }
 
@@ -1509,6 +1589,7 @@ impl Script {
     fn hold_cost(&self) -> Option<RequestCost> {
         match self {
             Script::HeldCost { cost, .. } => Some(*cost),
+            Script::CostThenEnd { end_cpu, .. } => Some(RequestCost::new(0, Some(*end_cpu))),
             _ => None,
         }
     }
@@ -1556,6 +1637,12 @@ async fn answer(write: &mut tokio::net::unix::OwnedWriteHalf, id: u32, body: &[u
         )
         .await;
     }
+}
+
+/// The CPU a spinner that was held for `held` reports, plus `extra`, in
+/// nanoseconds (saturating).
+fn spin_cpu(held: Duration, extra: Duration) -> u64 {
+    u64::try_from((held + extra).as_nanos()).unwrap_or(u64::MAX)
 }
 
 /// A `200` response head with a `Content-Length`.

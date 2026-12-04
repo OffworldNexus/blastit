@@ -325,20 +325,22 @@ http.
   a candidate, so it never holds up another route. A knob that is out of range
   is *clamped*, not refused — a prefix cannot be longer than the address it
   masks and a table cannot hold zero flows — and the `boot` stage says so.
-* **What a request costs.** The flow is charged the view process's own
-  measurement — the wall time of `serve_request` (the WSGI call, the iteration
-  of its iterable, the `close()` and the frames written back) and the thread's
-  CPU time over the same span — reported in the response's last frame
-  (`RESP_END_COST`). The report comes from a sandboxed process and is
-  untrusted, so it is **clamped between** the time from dispatch to the view's
-  first response frame — the one part of the request the view cannot hide
-  without delaying its own client — **and** the time the scheduler observed
-  between dispatch and the end of the response; a request whose end frame
-  carries no report — a view built before D5, a `504`, a cancellation, a client
-  that went away, a view that died — charges that observed time instead. The
-  `request` event keeps both numbers: `cost_ns` (what was charged) and `cpu_ns`
-  (what the worker reported, `null` when it reported nothing).
-* **A `5xx` says which failure it was, and only a crash pays the wall.** A
+* **What a request costs: CPU, never wall time (ADR-0018).** A flow is charged
+  the CPU its view spent on its request. Wall time is never a debit, so a
+  request that waits on I/O costs nothing. The view streams that CPU as `COST`
+  frames, one before each send (`RESP_HEAD`, `RESP_BODY`, `RESP_END`), and the
+  scheduler debits the flow at that moment. The end report (`RESP_END_COST`)
+  carries the request's total CPU, and the close debits what the `COST` frames
+  did not already: the total, **clamped** by the wall time the scheduler
+  observed between dispatch and the end of the response. A `COST` is capped the
+  same way when it arrives, by the wall time its stream has taken less what it
+  already debited. It is never forwarded to the client, and it is ignored once
+  the response has ended. A request with no end report (a `504`, a cancellation,
+  a client that went away, a view that died), and a view with no thread clock,
+  close with no further CPU. The `request` event keeps both numbers: `cost_ns`
+  (what was charged: the streamed CPU plus the close) and `cpu_ns` (what the
+  worker reported, `null` when it reported nothing).
+* **A `5xx` says which failure it was, and a bailout is never believed.** A
   status alone cannot tell an application's own server error from a handler
   that never returned, and both leave the same `RESP_HEAD`, so `DONE` carries
   the missing fact (`MB.3.41`): `bailed` means a contained `exit()`/`die()`/a
@@ -348,16 +350,15 @@ http.
     `outcome: "ok"` — the view answered — with that `status`, and `cost_ns`
     keeps the clamp above, exactly as a `200` does;
   * a **contained bailout** answers its `5xx` without returning: `outcome:
-    "bailed"`, and `cost_ns` is the request's own wall time (arrival to last
-    byte) — `R19`'s crash ceiling at the one live thread such a worker has —
-    so a crash loop can never cost less than the client waited, and the view's
-    report is not believed at all;
+    "bailed"`. Its end report is not believed at all, so `cost_ns` is only the
+    CPU its `COST` frames streamed: a crash loop pays for the CPU it sent, and
+    never for the wall time its client waited;
   * a `5xx` the **scheduler** wrote itself (the `502` of a view that never
     answered, the `504` of `BLASTIT_REQUEST_TIMEOUT`, a `503` refusal) keeps its
-    own outcome (`view_died`, `timeout`, `queue_full`/`queue_timeout`) and is
-    charged dispatch to completion, because no view answered it and it never
-    held the worker its arrival span covers. `view_died` therefore still means
-    only "the view process died mid-request".
+    own outcome (`view_died`, `timeout`, `queue_full`/`queue_timeout`). No view
+    reported CPU for it, so it closes with none: its wall time is never a
+    debit. `view_died` therefore still means only "the view process died
+    mid-request".
 
 #### The static responder
 
@@ -396,16 +397,17 @@ year-long `Cache-Control` is keyed on the **answering** file's path: a directory
   *appends* to a header the client already sent — App Platform does — the leftmost
   entry is the client's own invention, so blastit takes the rightmost: what the
   closest hop added is the one thing that hop cannot be lying about.
-* **A lying view is bounded on both sides.** The worker's report of what the
-  request cost is clamped **upwards** by the time the scheduler observed, and
-  **downwards** by the time up to the view's own first response frame, so a view
-  cannot report zero for a request it took real time to answer. It can only buy
-  itself the gap between its first frame and its last one — that is, exactly the
-  time its own client was waiting for it. A view that says nothing is charged what
-  the scheduler saw. The one exception is a view that **bails out** of a `5xx` it
-  had answered (`DONE`'s `bailed`): its report is not believed at all, and it is
-  charged its own wall time instead, because the one report that must never be
-  cheap is a crash loop's.
+* **A lying view is bounded by wall time.** Its CPU is capped **upwards** by
+  the wall time its request has been in flight: a `COST` frame is capped by the
+  wall time its stream has taken, less what it already debited, and the end
+  report by the wall time the scheduler observed. A single-threaded view cannot
+  debit more CPU than its request was in flight for; a multi-threaded one can,
+  until the process-group kernel total bounds it (not wired yet, ADR-0018). A
+  view can also under-report CPU, which is why that total is the authority. A view that says nothing is charged no
+  further CPU. The one exception is a view that **bails out** of a `5xx` it had
+  answered (`DONE`'s `bailed`): its end report is not believed at all, and it
+  closes with no further CPU, so a crash loop pays only for the `COST` frames it
+  sent.
 * **One lane per route, and one worker budget across routes.** The queue only
   ever serves the route a queued request belongs to, so the lanes are the routes;
   the best flow is compared across them because they all compete for
@@ -547,8 +549,9 @@ keeps every view rule and additionally refuses `execve`, `execveat`, `fork`,
 `php_request_startup`..`php_request_shutdown` outside PHP userland, so `cpu_ns`
 cannot be forged by a script; a zero reading is `null`, never "free". A
 contained `exit()`/`die()`/fatal trapped by `zend_first_try`/`zend_catch` ends
-the request as `DoneOutcome::Bailed` (§2.4): the scheduler charges its wall time,
-and `view_died` keeps meaning only that the process died.
+the request as `DoneOutcome::Bailed` (§2.4): the scheduler charges only the CPU its
+`COST` frames streamed, never its wall time, and `view_died` keeps meaning only
+that the process died.
 
 ### 2.7 The Rust workspace, crate by crate
 
@@ -681,8 +684,8 @@ the loaded-file datagram and the one request-target decoder are
 | Direction | Frames |
 |---|---|
 | towards the app | `REQ_HEAD {method, target, headers, remote_addr, peer_addr, scheme, server_name/port}`, `REQ_BODY {bytes}`, `REQ_END`, `CANCEL` |
-| towards the client | `RESP_HEAD {status, reason, headers}`, `RESP_BODY {bytes}`, `RESP_END` / `RESP_END_COST {cost_ns, cpu_present, cpu_ns}`, `RESP_ABORT {reason}` |
-| view → scheduler only | `DONE {req_id, outcome}`, which releases the worker slot; `READY` (id 0), once, when the view can take requests |
+| towards the client | `RESP_HEAD {status, reason, headers}`, `RESP_BODY {bytes}`, `RESP_END` / `RESP_END_COST {cost_ns (the view's wall time, never debited), cpu_present, cpu_ns}`, `RESP_ABORT {reason}` |
+| view → scheduler only | `COST {cpu_ns}` (`0x0D`): the thread CPU spent since the view's previous send, sent right before each `RESP_HEAD`, `RESP_BODY`, `RESP_END`/`RESP_END_COST` and `RESP_ABORT`. It is debited on arrival, capped by the stream's wall time, and never forwarded (ADR-0018); `DONE {req_id, outcome}`, which releases the worker slot; `READY` (id 0), once, when the view can take requests |
 | both ways | `WINDOW {bytes}`: flow-control credit for this stream's body (see below) |
 | `ctl.chan`, init → scheduler | `RELOAD` (`0x45`), empty payload, id 0: every view reloads together (§3) |
 
@@ -696,9 +699,10 @@ version does not know is still forwarded byte for byte by the raw layer.
 `RESP_END_COST`'s `cpu_ns` is optional and says whether it is there
 (`cpu_present` is 0 or 1): a view whose interpreter has no
 `time.thread_time_ns` reports the absence of a CPU measurement rather than a
-zero it did not take. The scheduler clamps `cost_ns` between the time up to
-this view's first response frame and the time it observed itself, and only
-reports `cpu_ns` — never schedules on it.
+zero it did not take. The scheduler caps `cpu_ns` at the wall time it observed
+itself, less what the view's `COST` frames already debited, and the close
+debits the rest (ADR-0018). The report's `cost_ns` is the view's wall time: the scheduler records it and
+never debits it.
 
 `DONE`'s `outcome` is `completed`, `aborted`, `errored` or — since `MB.3.41` —
 `bailed`: a contained `exit()`/`die()`/fatal the SAPI shim trapped, so the
@@ -1663,19 +1667,17 @@ A `remote_addr` field is the same address the app sees in `REMOTE_ADDR`: a
 bare IP, never `ip:port` (§2.5). A port is never a log field at all — it is a
 key of `environ`, not of an event, and it reaches the app and nothing else.
 
-`cost_ns` is what the request was charged for fair queuing: the view
-process's own measurement, clamped between the time from dispatch to the
-view's first response frame and the time the scheduler observed to the end
-of the response, or that observed time when no report arrived. It is always a
+`cost_ns` is the CPU charged to the request's flow for fair queuing: the `COST`
+frames it streamed plus the close, which is the view's end report capped at the
+wall time the scheduler observed. Wall time is never charged. It is always a
 number. Three shapes fall outside that clamp, and none of them is decided by
 the status alone: a `5xx` a view **bails out of** (`outcome: "bailed"`) is
-charged its own wall time, arrival to last byte, so a crash loop cannot cost
-less than the client waited; a `5xx` an app **answers** itself
-(`outcome: "ok"` with that status) is charged the clamp like any other answer;
-and a `5xx` the scheduler wrote itself (`502`/`503`/`504`, `outcome:
-"view_died"`/`"queue_full"`/`"timeout"`) is charged dispatch to completion, so
-a request the scheduler failed never pays the queue wait it spent before it
-reached a worker. `cpu_ns` is the thread CPU time the view measured over the
+charged only the CPU its `COST` frames streamed, since its end report is not
+believed, so a crash loop pays for the CPU it sent and never for the wall time
+its client waited; a `5xx` an app **answers** itself (`outcome: "ok"` with that
+status) is charged like any other answer; and a `5xx` the scheduler wrote itself
+(`502`/`503`/`504`, `outcome: "view_died"`/`"queue_full"`/`"timeout"`) is charged
+no CPU, since no view reported any for it. `cpu_ns` is the thread CPU time the view measured over the
 same span, and `null` when the view had none to report — no `RESP_END_COST`, or
 no thread clock on its interpreter — so a reader never has to guess which
 happened. `duration_ms` still ends at the last response byte, whether or not the

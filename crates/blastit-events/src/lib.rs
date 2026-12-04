@@ -195,7 +195,8 @@ pub enum Outcome {
     /// the SAPI shim contained — and it had already answered with a `5xx`.
     ///
     /// Distinct from [`Ok`](Self::Ok) because the handler never returned (the
-    /// request is a failed one, and `R19` bills it its wall time) and from
+    /// request is a failed one, and `R19` bills it only the CPU its `COST`
+    /// frames streamed) and from
     /// [`ViewDied`](Self::ViewDied) because it answered before it went away —
     /// not a death mid-request.
     Bailed,
@@ -398,7 +399,7 @@ pub struct RequestInfo {
     bytes_in: u64,
     bytes_out: u64,
     remote_addr: String,
-    /// What the request cost the view process, in nanoseconds (D5).
+    /// The CPU charged to the request's flow, in nanoseconds (D5).
     cost_ns: u64,
     /// The view's thread CPU time over the same span, when it reported one.
     cpu_ns: Option<u64>,
@@ -485,18 +486,16 @@ impl RequestInfo {
         &self.remote_addr
     }
 
-    /// What the request cost the view process, in nanoseconds (D5).
+    /// The CPU charged to the request's flow, in nanoseconds (D5).
     ///
-    /// This is what the scheduler charged for the request: the view's own
-    /// measurement, clamped between the time up to the view's first response
-    /// frame and the time the scheduler observed between dispatch and
-    /// completion, or that observed time when no report arrived. The exception
-    /// is a contained bailout ([`Outcome::Bailed`]): a view that answers a
-    /// `5xx` without returning has its report disbelieved and is charged the
-    /// request's wall time, `R19`'s crash ceiling. A `5xx` an app *answered*
-    /// is charged the clamp like any other answer, and a `5xx` the scheduler
-    /// wrote itself (`502`/`503`/`504`) is charged dispatch to completion, so
-    /// a request the scheduler failed never pays for the queue wait.
+    /// This is what the scheduler debited for the request: the CPU its `COST`
+    /// frames debited as it went, plus what the end report added at the close,
+    /// capped at the wall time the scheduler observed. Wall time is never
+    /// charged. A contained bailout ([`Outcome::Bailed`]) has its end report
+    /// disbelieved, so it pays only the CPU its `COST` frames streamed. A `5xx`
+    /// an app *answered* is charged like any other answer, and a `5xx` the
+    /// scheduler wrote itself (`502`/`503`/`504`) is charged no CPU, since no
+    /// view spent any on it.
     pub fn cost_ns(&self) -> u64 {
         self.cost_ns
     }

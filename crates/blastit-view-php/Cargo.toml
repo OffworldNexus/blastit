@@ -26,7 +26,7 @@ blastit-sys = { version = "0.2.1", path = "../blastit-sys" }
 # The `view.chan` transport: frames, credit windows, the loaded-file codec and
 # the fork seam. This crate is the PHP half of a view, never a second framing.
 blastit-view = { version = "0.2.1", path = "../blastit-view", default-features = false }
-rustix = { version = "1.1.5", features = ["event", "fs", "process", "pipe"] }
+rustix = { version = "1.1.5", features = ["event", "fs", "process", "pipe", "time"] }
 # The probe child's one report (`["8.4.27", <ini or null>]`): a JSON line keeps
 # a path with a newline from splitting it.
 serde_json = "1.0.154"

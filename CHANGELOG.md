@@ -7,6 +7,8 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- Fair queuing charges each flow the CPU its view spent, not wall time. A view streams that CPU as `COST` frames (`0x0D`) before each send, the scheduler debits it on arrival, and a request that waits on I/O costs its flow nothing (ADR-0018).
+- A contained bailout now pays only the CPU its `COST` frames streamed, not its wall time.
 - dbproxy fails closed when `/dev/urandom` is unreadable: it refuses the connection with `dbproxy could not start this session` and names `/dev/urandom` on stderr, instead of building a cancel secret or a CA-bundle name from the clock and pid.
 
 ## 0.2.1 (2026-11-22)

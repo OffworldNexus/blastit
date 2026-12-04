@@ -17,12 +17,12 @@ Fair queuing orders the admission queue by client instead of by arrival.
   positive, the flow sends one request; otherwise it waits for the next round.
   A route that cannot take a request yet takes no turn. A negative balance is
   *debt*.
-* **Charged its wall time.** The view reports how long its request took, and the
-  scheduler keeps that between its own bounds: no shorter than dispatch to the
-  view's first response, no longer than dispatch to finish. A request the view
-  bailed out of is charged its whole arrival-to-finish time; one the scheduler
-  answered itself is charged its dispatch-to-finish time, which is nothing if it
-  never reached a view.
+* **Charged its CPU.** A flow is debited the CPU its view spends on its request,
+  as the request goes: the view reports the CPU of each send just before it, and
+  the flow is debited for it then. Waiting on a database or a socket costs
+  nothing, because no CPU is spent while waiting. A request the view bailed out
+  of pays only the CPU it streamed before the bailout. One the scheduler
+  answered itself, such as a `503` or a `504`, pays no CPU at all.
 * **Debt is capped, then forgiven.** Debt never goes below `BLASTIT_FQ_MAX_DEBT`
   (`5s`): debt beyond the cap is forgiven, so a flow never owes more than `5s`.
   It is repaid one quantum per round, so a flow in debt by `1s` at the default

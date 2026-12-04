@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 mod config;
+pub mod cost;
 mod error;
 pub mod flow;
 // The dev-only loaded-file report (`ADR-0014`): one bounded,

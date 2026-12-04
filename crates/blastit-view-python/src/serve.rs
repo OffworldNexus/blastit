@@ -43,13 +43,14 @@
 //!   per `REQ_HEAD`, with the GIL released again — it is what releases the
 //!   scheduler's worker slot, and it must not wait for Python.
 //! * The request thread is the only place that can measure what a request
-//!   cost, so it does (D5): the wall time of `serve_request` for that request —
-//!   the WSGI call, the iteration of its iterable, the iterable's `close()` and
-//!   the frames written back — and its own `CLOCK_THREAD_CPUTIME_ID` over the
-//!   same span, both reported in the response's final frame
-//!   (`RESP_END_COST`; the CPU time is absent, not zero, when the interpreter
-//!   has no thread clock). The scheduler, not the view, decides what to do with
-//!   the numbers.
+//!   cost, so it does (D5, ADR-0018). Before each send it puts a `COST` frame on
+//!   the channel: its own `CLOCK_THREAD_CPUTIME_ID` since its previous send, which
+//!   the scheduler debits at once. The response's final frame (`RESP_END_COST`)
+//!   carries the request's total CPU and the wall time of `serve_request` (the
+//!   WSGI call, the iteration of its iterable, the iterable's `close()` and the
+//!   frames written back). The CPU is absent, not zero, when the interpreter has
+//!   no thread clock. The scheduler, not the view, decides what to do with the
+//!   numbers.
 //! * One writer owns the channel's write side, one frame at a time, so frames
 //!   from concurrent requests never interleave mid-frame and no sender waits
 //!   behind another stream's body.

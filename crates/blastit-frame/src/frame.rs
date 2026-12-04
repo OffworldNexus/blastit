@@ -22,6 +22,7 @@
 //! | `RESP_BODY` | `0x06` | the body bytes, raw |
 //! | `RESP_END` | `0x07` | empty |
 //! | `RESP_END_COST` | `0x0C` | `cost_ns u64`, `cpu_ns u64` |
+//! | `COST` | `0x0D` | `cpu_ns u64` |
 //! | `RESP_ABORT` | `0x08` | `reason string32` |
 //! | `DONE` | `0x09` | `outcome u8` |
 //! | `READY` | `0x0A` | empty |
@@ -35,6 +36,12 @@
 //! report, so the two ends are not lockstep and a lost report is a fallback
 //! rather than a protocol error. A code this crate does not know is still
 //! forwarded byte for byte by the raw layer.
+//!
+//! `COST` is the thread CPU a view spent since its previous send, and it comes
+//! right before each `RESP_HEAD`, `RESP_BODY` or `RESP_END` (and `RESP_ABORT`)
+//! the view sends (ADR-0018). The scheduler debits the flow at that moment and
+//! never forwards the frame to the client. A view that sends no `COST` is still
+//! accepted: its CPU is then charged at the close, from `RESP_END_COST`.
 //!
 //! `READY` is what a freshly forked view sends on `view.chan` before the
 //! scheduler may dispatch to it (§4); it is view-chan only.
@@ -120,6 +127,8 @@ pub enum TypeCode {
     /// The same frame kind as [`TypeCode::RespEnd`], with the cost the view
     /// measured attached: see [`Frame::RespEndCost`].
     RespEndCost = 0x0C,
+    /// CPU the view spent since its previous send, sent before that send.
+    Cost = 0x0D,
     /// A newly forked view is ready to serve (`view.chan`).
     Ready = 0x0A,
     /// Flow-control credit for one stream's body.
@@ -163,6 +172,7 @@ impl TypeCode {
             0x0A => Ok(Self::Ready),
             0x0B => Ok(Self::Window),
             0x0C => Ok(Self::RespEndCost),
+            0x0D => Ok(Self::Cost),
             0x40 => Ok(Self::Spawn),
             0x41 => Ok(Self::Spawned),
             0x42 => Ok(Self::Retire),
@@ -205,6 +215,7 @@ impl TypeCode {
             Self::RespAbort => "RESP_ABORT",
             Self::Done => "DONE",
             Self::RespEndCost => "RESP_END_COST",
+            Self::Cost => "COST",
             Self::Ready => "READY",
             Self::Window => "WINDOW",
             Self::Spawn => "SPAWN",
@@ -322,15 +333,20 @@ impl DoneOutcome {
 /// request was dispatched and when it ended, but not how much of that time the
 /// worker spent on it. Both numbers cover the same span — one call of the WSGI
 /// callable through `serve_request`, its iterable's `close()` included — and are
-/// **untrusted**: a view process is sandboxed and may be compromised, so the
-/// scheduler clamps `wall_ns` between the time to the view's first response
-/// frame and the time it observed itself.
+/// **untrusted**: a view process is sandboxed and may be compromised. The
+/// scheduler never debits `wall_ns`: it charges the CPU in `cpu_ns`, capped at
+/// the wall time it observed itself, less what the view's `COST` frames already
+/// debited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, PartialOrd, Ord, Hash)]
 pub struct RequestCost {
     /// Wall time of the request in the view process, in nanoseconds.
     pub wall_ns: u64,
-    /// `CLOCK_THREAD_CPUTIME_ID` over the same span, in nanoseconds, or `None`
-    /// when the interpreter had no thread clock to read.
+    /// The CPU the view runtime measured over the same span, in nanoseconds, or
+    /// `None` when it had no clock to read. The Python view reads
+    /// `CLOCK_THREAD_CPUTIME_ID`. The PHP view's total is the shim's
+    /// `CLOCK_PROCESS_CPUTIME_ID` delta, which equals the thread's for its
+    /// single-threaded worker, so this is not thread CPU for every runtime. The
+    /// scheduler does not assume which clock a runtime used.
     ///
     /// Absent is not the same as zero: a measurement of zero is a claim about
     /// the request, and an interpreter without `time.thread_time_ns` makes no
@@ -490,13 +506,23 @@ pub enum Frame {
     /// view that measured the request sends this, one that has nothing to
     /// report sends `RESP_END`. The scheduler accepts both. The report is
     /// **untrusted** — a view process is sandboxed and may be compromised — so
-    /// [`RequestCost::wall_ns`] is clamped between the time up to the view's
-    /// first response frame and the time the scheduler observed between
-    /// dispatch and completion, and [`RequestCost::cpu_ns`] is only ever
-    /// reported, never scheduled on.
+    /// [`RequestCost::wall_ns`] is never debited, and [`RequestCost::cpu_ns`]
+    /// is the request's total CPU: the close debits it, capped at the wall time
+    /// the scheduler observed, less what the `COST` frames already debited.
     RespEndCost {
         /// What the request cost the view process.
         cost: RequestCost,
+    },
+    /// The CPU the view spent since its previous send (`COST`, ADR-0018).
+    ///
+    /// Sent before each `RESP_HEAD`, `RESP_BODY`, `RESP_END` and `RESP_ABORT`,
+    /// and never on its own. The scheduler debits the flow by this much at that
+    /// moment and never forwards the frame. It is **untrusted**: the scheduler
+    /// debits at most the wall time the stream has been in flight, less what it
+    /// already debited.
+    Cost {
+        /// `CLOCK_THREAD_CPUTIME_ID` since the previous send, in nanoseconds.
+        cpu_ns: u64,
     },
     /// The response failed after its head was sent.
     RespAbort {
@@ -544,6 +570,7 @@ impl core::fmt::Debug for Frame {
             Self::RespEndCost { cost } => {
                 f.debug_struct("RespEndCost").field("cost", cost).finish()
             }
+            Self::Cost { cpu_ns } => f.debug_struct("Cost").field("cpu_ns", cpu_ns).finish(),
             Self::Ready => f.write_str("Ready"),
             Self::Window { bytes } => f.debug_struct("Window").field("bytes", bytes).finish(),
             Self::Ctl(msg) => f.debug_tuple("Ctl").field(msg).finish(),
@@ -606,6 +633,7 @@ impl Frame {
             Self::RespAbort { .. } => TypeCode::RespAbort.code(),
             Self::Done { .. } => TypeCode::Done.code(),
             Self::RespEndCost { .. } => TypeCode::RespEndCost.code(),
+            Self::Cost { .. } => TypeCode::Cost.code(),
             Self::Ready => TypeCode::Ready.code(),
             Self::Window { .. } => TypeCode::Window.code(),
             Self::Ctl(msg) => msg.code(),
@@ -671,6 +699,10 @@ impl Frame {
                     }
                     None => sink.put_u8(0),
                 }
+                Ok(())
+            }
+            Self::Cost { cpu_ns } => {
+                sink.put_u64(*cpu_ns);
                 Ok(())
             }
             Self::Window { bytes } => {
@@ -746,6 +778,9 @@ impl Frame {
                         }
                     },
                 },
+            },
+            TypeCode::Cost => Self::Cost {
+                cpu_ns: reader.u64("cpu_ns")?,
             },
             TypeCode::Ready => Self::Ready,
             TypeCode::Window => {

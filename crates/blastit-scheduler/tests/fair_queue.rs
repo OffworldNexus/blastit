@@ -46,11 +46,14 @@ const UNREADABLE: &str = "not-an-address";
 /// The options every case starts from: one worker, a queue deep enough for the
 /// case, and no timeout that a test's clock advance could trip.
 fn options(gate: &Arc<Semaphore>, fair: Option<FairConfig>) -> Options {
+    // A spinner: a held request spends its wall time as CPU (ADR-0018), so the
+    // debt these cases build is the time the test advanced, charged as CPU.
     let mut options = Options::new().blastfile(APP).script(
         0,
-        Script::Hold {
+        Script::Spin {
             body: b"ok".to_vec(),
             gate: gate.clone(),
+            extra: Duration::ZERO,
         },
     );
     options.cfg.max_workers = 1;

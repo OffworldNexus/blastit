@@ -1,6 +1,7 @@
 //! Responses the scheduler writes, what a request is charged, and the
 //! `request` / `process.retired` events.
 
+use super::cost::{Closing, closing_cpu_ns, in_flight_ns};
 use super::*;
 
 impl Scheduler {
@@ -231,69 +232,39 @@ impl Scheduler {
     }
 }
 impl Scheduler {
-    /// What this request cost, and what the flow is charged for it (D5, `R19`).
+    /// What this request's CPU costs its flow, and when (ADR-0018, D5, `R19`).
     ///
-    /// For a request a view answered, the cost is the view's own report when
-    /// there is one, **clamped** into `[floor, observed]`, where `observed` is
-    /// the time the scheduler saw between dispatch and completion and `floor`
-    /// the time up to the view's first response frame. Both bounds are the
-    /// scheduler's own measurements, and both are needed because a view process
-    /// is sandboxed and may be compromised: a report that claims more time than
-    /// the request could possibly have taken would let one client buy the whole
-    /// queue, and a report of nothing would let it keep its place at the front
-    /// for free — while the floor is exactly the time the view cannot hide,
-    /// because shortening it means delaying its own client's response.
+    /// A request is charged **CPU only**: a thread that waits on I/O spends none,
+    /// so a slow request is not a debit. The view streams what it spends as
+    /// `COST` frames, one before each send, and [`Scheduler::view_cost`] debits
+    /// each as it arrives. `charge` runs at the request's close and debits only
+    /// the rest: the end report's CPU, capped by the wall time the scheduler
+    /// observed between dispatch and completion, less what the `COST` frames
+    /// already debited ([`closing_cpu_ns`]).
     ///
-    /// With no report — the view crashed, timed out, was cancelled, the client
-    /// went away, or the view was built before D5 — the observed time is charged
-    /// instead.
-    ///
-    /// A request a view **bailed out of** (`view_answered`, `bailed` and
-    /// `status >= 500`: a `5xx` a contained `exit()`/`die()`/fatal answered —
-    /// `zend_bailout()` swallowed by the SAPI shim, reported by `DONE`) is
-    /// charged `R19`'s crash/`504` ceiling instead, and its report is not
-    /// believed at all. A failing view is exactly the one whose report must not
-    /// be believed: a script that dies 18 ms into a request but says it worked
-    /// for 3 ms would let a client crash-loop for a fifth of its cost.
-    /// `ceiling = observed_wall_ns * max_threads`, and the live thread count of
-    /// the single-threaded PHP worker `ADR-0010` forks is one; no kernel floor
-    /// can exceed one process's own wall time, so `ceiling.max(kernel_floor_ns)`
-    /// is that wall. The span charged is the one the `request` event reports as
-    /// `duration_ms` — arrival to the last byte — so a bailed request is always
-    /// charged at least the wall time its client waited.
-    ///
-    /// The requirement is both a view's own `RESP_HEAD` **and** a `DONE` that
-    /// says `bailed` ([`answered_a_bailout`]): a `5xx` an app answered itself
-    /// returned from its handler, so it keeps the clamp like any other answer,
-    /// and a `5xx` the scheduler wrote itself (the `502` of a view that never
-    /// answered, a `504` timeout, a `503` refusal) keeps the
-    /// dispatch→completion rule — the view never reported anything for it, so
-    /// there is nothing of its to distrust, and the crash bill's
-    /// arrival→last-byte span would charge a queue wait the request never spent
-    /// on a worker.
+    /// A request with no report (the view crashed, timed out, was cancelled, or
+    /// the client went away), and a view with no thread clock, closes with no
+    /// further CPU. So does a request a view **bailed out of** (`view_answered`,
+    /// `bailed` and `status >= 500`: a `5xx` a contained `exit()`/`die()`/fatal
+    /// answered, reported by `DONE`): its report is not believed at all, and a
+    /// crash must not be able to shorten its own bill. The scheduler holds no
+    /// kernel-measured floor for a view process yet, so a request that dies
+    /// before its `COST` frames pays for what they reported and nothing more.
     ///
     /// It is idempotent, and every path that concludes a request charges before
-    /// it emits that request's `request` event: the response end,
-    /// the scheduler's own answer, a cancellation, a refusal, a view failure.
-    /// [`Scheduler::release`] charges as the fallback for the requests no
-    /// earlier path could charge. Two of them are the deferred `5xx` a view
-    /// answered: the one whose `DONE` labels it, and the one whose
-    /// view's channel closes before that `DONE` ever arrives
-    /// ([`Scheduler::view_gone`] cannot charge it either, because it is already
-    /// complete). The third is a `DONE` that answers a response whose head is
-    /// out but whose `RESP_END` never came ([`Scheduler::view_done`]'s
-    /// `head_sent && !complete` arm). Every other request is charged by the
-    /// path that concluded it, and the second call is a no-op.
+    /// it emits that request's `request` event: the response end, the scheduler's
+    /// own answer, a cancellation, a refusal, a view failure.
+    /// [`Scheduler::release`] charges as the fallback for the requests no earlier
+    /// path could charge: the deferred `5xx` a view answered (its `DONE` labels it,
+    /// or its channel closes first), and a `DONE` for a response whose head is out
+    /// but whose `RESP_END` never came. The event's `cost_ns` is the whole charge:
+    /// the streamed CPU plus the close.
     ///
-    /// The fair-queue debit therefore lands at the first of those charges, not
-    /// at the release that frees the slot: when the request already has a view,
-    /// a client cancellation and a refused body both leave the slot held to
-    /// that view's `DONE`, so the flow is debited when the response ends and
-    /// its release comes later; a view-less request releases in the
-    /// same turn, so its debit and its release coincide. That endpoint is
-    /// deliberate: the span billed is the request's own, and splitting the
-    /// debit from the charge would need a residual carried to release while the
-    /// event must already report the charge.
+    /// The fair-queue debit for the close lands at the first of those charges,
+    /// not at the release that frees the slot: when the request already has a
+    /// view, a client cancellation and a refused body both leave the slot held
+    /// to that view's `DONE`, so the close is debited when the response ends. That
+    /// endpoint is deliberate: the event must already report the charge.
     pub(super) fn charge(&mut self, stream_id: u32) {
         let Some(request) = self.requests.get(&stream_id) else {
             return;
@@ -302,40 +273,21 @@ impl Scheduler {
             return;
         }
         let now = Instant::now();
-        let observed = request
-            .dispatched_at
-            .map(|since| now.duration_since(since))
-            .map(nanos)
-            .unwrap_or(0);
-        let floor = match (request.dispatched_at, request.head_at) {
-            // Dispatch to the view's first frame: the view's own work on the
-            // request, which it cannot hide without delaying its client.
-            (Some(dispatched), Some(head)) => head.duration_since(dispatched),
-            _ => Duration::ZERO,
-        };
-        let floor = nanos(floor)
-            // A clock that cannot go backwards still cannot make the floor the
-            // ceiling: `clamp` would panic on `floor > observed`.
-            .min(observed);
-        // The event's own `duration_ms` span (`arrival` to the last byte), which
-        // is what `R19`'s ceiling is taken from when a view failed the request;
-        // `finished_at` is set before every charge, and `now` is the same
-        // instant the event would fall back to.
-        let finished = request.finished_at.unwrap_or(now);
-        let charged = charge_ns(Charge {
-            reported: request.report.map(|report| report.wall_ns),
-            floor,
+        let observed = in_flight_ns(request, now);
+        let closing = closing_cpu_ns(&Closing {
+            reported: request.report.and_then(|report| report.cpu_ns),
             observed,
-            wall: nanos(finished.saturating_duration_since(request.arrived)),
+            streamed: request.streamed_cpu_ns,
             failed: answered_a_bailout(request.view_answered, request.status, request.bailed),
         });
+        let charged = request.streamed_cpu_ns.saturating_add(closing);
         let flow = request.flow;
         if let Some(request) = self.requests.get_mut(&stream_id) {
             request.charged_ns = charged;
             request.charged = true;
         }
         if let Some(flow) = flow {
-            self.queue.debit(&flow, charged, Instant::now());
+            self.queue.debit(&flow, closing, now);
         }
     }
 
@@ -581,10 +533,6 @@ impl Scheduler {
             // view itself, which is a different fact from "a head went out":
             // the scheduler's own `5xx` must not become `bailed`.
             request.view_answered = true;
-            // D5: the first frame the view produced is the floor of what its
-            // request may be charged — the view cannot shorten that without
-            // delaying its own response.
-            request.head_at = Some(Instant::now());
         }
         self.http_push(stream_id, Frame::RespHead(head))
     }
@@ -623,11 +571,12 @@ impl Scheduler {
 
     /// `RESP_END` from a view: the response is complete, the slot is not.
     ///
-    /// `cost` is the view's report for this request (D5) when it sent one: the
-    /// wall time of `serve_request` — the WSGI call, through the iterable's
-    /// `close()`, and the frames written back — and the thread's CPU time over
-    /// the same span. It is untrusted, so [`Scheduler::charge`] clamps it
-    /// between the view's first frame and the time the scheduler observed.
+    /// `cost` is the view's end report for this request (D5) when it sent one.
+    /// Its `cpu_ns` is the view's total CPU for the request, `COST` frames
+    /// included, and its `wall_ns` is the view's wall time, which is never
+    /// debited. It is untrusted, so [`Scheduler::charge`] caps the CPU at the
+    /// wall time the scheduler observed and debits only the part its `COST`
+    /// frames did not already.
     ///
     /// A response that streams is charged here, when its stream ends, which is
     /// exactly when the report arrives — **unless** the view answered a `5xx`
@@ -674,16 +623,15 @@ impl Scheduler {
             }
         }
         self.mark_finished(stream_id);
-        // D5: the response's last byte is where a request's cost is fixed —
-        // with the view's report when it sent one, with the time the scheduler
-        // observed itself when it did not — so the event carries what was
-        // actually charged, and the flow is behind the others before its thread
-        // even exits. Every path that concludes a request charges before it
-        // emits, so [`Scheduler::release`] only charges a request
-        // that reaches it uncharged — this deferred `5xx` once its `DONE`
-        // labels it or its view's channel closes first, and a `DONE` for a
-        // response whose head is out but whose `RESP_END` never came
-        // ([`Scheduler::view_done`]).
+        // D5: the response's last byte is where a request's cost is fixed. The
+        // view's CPU report, when it sent one, is what the close debits; when
+        // it did not, nothing further is debited. The event then carries what
+        // was actually charged, and the flow is behind the others before its
+        // thread even exits. Every path that concludes a request charges before
+        // it emits. [`Scheduler::release`] only charges a request that reaches
+        // it uncharged: a deferred `5xx` once its `DONE` labels it or its view's
+        // channel closes first, and a `DONE` for a response whose head is out
+        // but whose `RESP_END` never came ([`Scheduler::view_done`]).
         if let Some(cost) = cost
             && let Some(request) = self.requests.get_mut(&stream_id)
         {
@@ -847,47 +795,6 @@ pub(super) const fn a_done_may_relabel_a_completed_5xx(
     status: u16,
 ) -> bool {
     !cancelled && view_answered && status >= 500
-}
-
-/// The facts one request's charge is decided from (D5, `R19`).
-pub(super) struct Charge {
-    /// What the view reported (`RESP_END_COST`'s wall time), when it sent one.
-    pub(super) reported: Option<u64>,
-    /// Dispatch to the view's first response frame.
-    pub(super) floor: u64,
-    /// Dispatch to completion: the scheduler's own upper bound.
-    pub(super) observed: u64,
-    /// Arrival to the last byte: the event's `duration_ms`, in nanoseconds.
-    pub(super) wall: u64,
-    /// A view answered this request by **bailing out of a `5xx`**
-    /// ([`answered_a_bailout`]).
-    pub(super) failed: bool,
-}
-
-/// What one request is charged, in nanoseconds.
-///
-/// A request a view **bailed out of** is charged its **wall** time — `R19`'s
-/// `ceiling.max(kernel_floor_ns)`, which is that wall at the one live thread
-/// such a worker has, and which no kernel floor can exceed for one process —
-/// and its report is not believed at all. A failing view is exactly the one
-/// whose report must not be believed: a script that dies 18 ms into a request
-/// but says it worked for 3 ms would let a client crash-loop for a fifth of its
-/// cost. Everything else keeps the documented clamp: the report between the
-/// view's first frame and the scheduler's own observation, or the observation
-/// when there was no report — including an app's own `500`, whose handler
-/// returned and whose report is therefore as good as a `200`'s, and a `502` or
-/// `504` the scheduler wrote itself: the view never reported for it, and the
-/// crash bill's arrival→last-byte span would charge a queue wait the request
-/// never spent on a worker. The two are decided by [`answered_a_bailout`], never
-/// by the status alone.
-pub(super) fn charge_ns(charge: Charge) -> u64 {
-    if charge.failed {
-        return charge.wall;
-    }
-    match charge.reported {
-        Some(reported) => reported.clamp(charge.floor, charge.observed),
-        None => charge.observed,
-    }
 }
 
 /// The reason phrase and body of a status the scheduler writes itself.
