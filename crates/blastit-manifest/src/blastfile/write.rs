@@ -144,7 +144,9 @@ pub(crate) fn expected(edits: &BlastfileEdits, manifest: &Manifest) -> Manifest 
                 if fresh.is_empty() && merged.tables() == &before {
                     continue;
                 }
-                *route = with_grant(route, store.clone(), Grant::Postgresql(merged));
+                *route = route
+                    .clone()
+                    .with_grant(store.clone(), Grant::Postgresql(merged));
             }
         }
     }
@@ -252,27 +254,6 @@ fn view_groups(manifest: &Manifest) -> Vec<Vec<Route>> {
         }
     }
     groups
-}
-
-/// The same route with one grant replaced, carrying every other field.
-///
-/// A rebuild that forgets one of these chains answers a different question than
-/// the writer asked: `Route::new` starts `ingress` at `None`, so a route with an
-/// ingress policy would compare unequal to the parsed one and refuse every edit.
-fn with_grant(route: &Route, store: ProxyName, grant: Grant) -> Route {
-    let mut grants = route.grants().clone();
-    grants.insert(store, grant);
-    Route::new(
-        route.name().to_owned(),
-        route.path().to_vec(),
-        route.methods().map(<[String]>::to_vec),
-        route.groups().to_vec(),
-        route.egress(),
-        route.prefork(),
-        grants,
-    )
-    .with_ingress(route.ingress())
-    .with_sandbox(route.sandbox())
 }
 
 /// Which section of the model moved, for the postcondition's message.

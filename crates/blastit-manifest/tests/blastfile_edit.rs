@@ -6,7 +6,7 @@ mod common;
 
 use blastit_manifest::blastfile::{BlastfileEdits, ProposedGrant, ProposedView, apply_edits};
 use blastit_manifest::edit::EditError;
-use blastit_manifest::{Columns, Manifest, ProxyName, TableGrant};
+use blastit_manifest::{BodyOwner, Columns, Manifest, ProxyName, TableGrant};
 
 use common::{BASE, route};
 
@@ -228,6 +228,75 @@ fn a_grant_lands_in_the_view_and_store_it_was_proposed_for() {
         .find("select products(id, name)")
         .expect("the table scope");
     assert!(id_at < analytics_at, "{edited}");
+}
+
+/// `view upload POST body json { ... }`: an endpoint's own `body` lowers to
+/// `BodyOwner::Endpoint`, and a grant inserted into that view must not be
+/// refused because the rebuilt expected route forgot who owns the `body`.
+#[test]
+fn a_grant_lands_in_a_view_whose_endpoint_declares_the_body() {
+    let source = "\
+# Uploads are validated per endpoint.
+postgres $DATABASE_URL
+
+view upload {
+    # Only this endpoint takes a body.
+    POST \"/upload/\" {
+        body json
+    }
+    GET \"/upload/\"
+}
+";
+    let expected = "\
+# Uploads are validated per endpoint.
+postgres $DATABASE_URL
+
+view upload {
+    # Only this endpoint takes a body.
+    POST \"/upload/\" {
+        body json
+    }
+    GET \"/upload/\"
+    postgres {
+        query 'SELECT \"shop_upload\".\"id\" FROM \"shop_upload\" WHERE \"shop_upload\".\"id\" = $?'
+    }
+}
+";
+    let edits = BlastfileEdits {
+        views: Vec::new(),
+        grants: vec![ProposedGrant {
+            view: "upload".to_string(),
+            store: Some("db".to_string()),
+            queries: vec![
+                "SELECT \"shop_upload\".\"id\" FROM \"shop_upload\" WHERE \"shop_upload\".\"id\" = $1"
+                    .to_string(),
+            ],
+            tables: Default::default(),
+            functions: Default::default(),
+        }],
+    };
+    let edited = apply_edits(source, &edits).expect("a correct insertion is not refused");
+    assert_eq!(edited, expected);
+
+    let (manifest, warnings) = Manifest::parse_blastfile(&edited, BASE).expect("it boots");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let owners: Vec<_> = manifest
+        .routes()
+        .iter()
+        .map(|route| (route.methods().map(<[String]>::to_vec), route.body_owner()))
+        .collect();
+    // `GET` implies `HEAD` (lowering adds it), so the view's methods read both.
+    assert_eq!(
+        owners,
+        [
+            (Some(vec!["POST".to_string()]), BodyOwner::Endpoint),
+            (
+                Some(vec!["GET".to_string(), "HEAD".to_string()]),
+                BodyOwner::View
+            ),
+        ]
+    );
+    assert_eq!(apply_edits(&edited, &edits).expect("idempotent"), edited);
 }
 
 #[test]

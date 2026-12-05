@@ -9,12 +9,22 @@ use super::client_ip::client_ip_settings;
 use super::manifest_io::{manifest_dir, manifest_path, manifest_wiring};
 use super::parse::{
     parse_bool, parse_duration, parse_i32, parse_immortalize, parse_percent, parse_size,
-    parse_size_usize, parse_u8, parse_u16, parse_u32, parse_u64, parse_usize, split_list,
+    parse_size_usize, parse_u16, parse_u32, parse_u64, parse_usize, split_list,
 };
 use super::preset::{PresetChoice, PresetPolicy, Settings, preset_choice};
 use super::settings::Config;
 use super::types::{LogFormat, SpawnMode, Warning};
 use super::{ConfigError, invalid};
+
+/// Which command is reading the configuration (`ADR-0005`, `R2`, `R3`, `R8`,
+/// `R10`). It decides the log default, whether `BLASTIT_PRESET` is read, and
+/// whether the development-only `BLASTIT_PHP_SHIM_DIR` is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BootMode {
+    Production,
+    Dev,
+    Check,
+}
 
 impl Config {
     /// Production `blastit`: the process environment's configuration, with the
@@ -23,33 +33,52 @@ impl Config {
     /// # Errors
     ///
     /// [`ConfigError`] for a variable that does not parse, a manifest name this
-    /// build does not know, and a `BLASTIT_SECCOMP=0` that a preset forbids.
+    /// build does not know, a `BLASTIT_SECCOMP=0` that a preset forbids, and a
+    /// `BLASTIT_TRUST_FORWARDED` that is set at all.
     pub fn from_env(preset: Option<&str>) -> Result<Self, ConfigError> {
-        Self::from_env_with_format(preset, LogFormat::Json, PresetPolicy::Env)
+        Self::from_boot(preset, BootMode::Production)
     }
 
-    /// The same, with the per-command `BLASTIT_LOG_FORMAT` default and an
-    /// explicit [`PresetPolicy`] (`R2`, `R3`, `R10`).
+    /// `blastit dev`: the configuration for the unprivileged single-UID
+    /// simulation (`R2`).
     ///
-    /// `blastit` defaults to `json`, while `blastit dev` and `blastit check`
-    /// default to `pretty`. An explicit `BLASTIT_LOG_FORMAT` wins in all three,
-    /// which is why the default is a parameter rather than a table in here. The
-    /// policy is a parameter for the same reason: whether a command may read
-    /// `BLASTIT_PRESET` is a decision of the command, not of the environment
-    /// (`ADR-0005`), and a caller cannot leave it out.
+    /// Identical to a production read except in the ways `dev` promises:
+    /// `BLASTIT_LOG_FORMAT` defaults to `pretty`, `BLASTIT_PRESET` is never read
+    /// (no preset, no override warnings, and no `BLASTIT_SECCOMP=0`-under-a-preset
+    /// abort, `ADR-0005`), and `BLASTIT_PHP_SHIM_DIR` is honoured (`R8`).
     ///
     /// # Errors
     ///
-    /// [`ConfigError`] for a variable that does not parse, a manifest name this
-    /// build does not know, and a `BLASTIT_SECCOMP=0` that a preset forbids.
+    /// The [`ConfigError`]s [`Config::from_env`] reports, except for
+    /// `BLASTIT_PRESET`.
+    pub fn for_dev() -> Result<Self, ConfigError> {
+        Self::from_boot(None, BootMode::Dev)
+    }
+
+    /// `blastit check` and its exact alias `blastit test` (`R3`).
+    ///
+    /// The same contract as [`Config::for_dev`]: `pretty` by default, an exported
+    /// `BLASTIT_PRESET` is ignored so a CI run audits the manifest in front of it
+    /// rather than a deployment preset (`ADR-0005`), and `BLASTIT_PHP_SHIM_DIR` is
+    /// honoured.
+    ///
+    /// # Errors
+    ///
+    /// The [`ConfigError`]s [`Config::from_env`] reports, except for
+    /// `BLASTIT_PRESET`.
+    pub fn for_check() -> Result<Self, ConfigError> {
+        Self::from_boot(None, BootMode::Check)
+    }
+
     // Each field is read from its own variable and may fail on its own, so a
     // single struct literal would have to nest every error path inside it.
     #[allow(clippy::field_reassign_with_default)]
-    pub fn from_env_with_format(
-        preset: Option<&str>,
-        default_log_format: LogFormat,
-        policy: PresetPolicy,
-    ) -> Result<Self, ConfigError> {
+    fn from_boot(preset: Option<&str>, mode: BootMode) -> Result<Self, ConfigError> {
+        refuse_retired_trust_forwarded()?;
+        let (default_log_format, policy) = match mode {
+            BootMode::Production => (LogFormat::Json, PresetPolicy::Env),
+            BootMode::Dev | BootMode::Check => (LogFormat::Pretty, PresetPolicy::IgnoreEnv),
+        };
         let (chosen, preset_warnings) = preset_choice(preset, policy)?;
         let settings = Settings { preset: chosen };
         let mut config = Self::default();
@@ -98,10 +127,16 @@ impl Config {
             .get("BLASTIT_LIBPHP")?
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
-        config.php_shim_dir = settings
-            .get("BLASTIT_PHP_SHIM_DIR")?
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from);
+        // `BLASTIT_PHP_SHIM_DIR` is a development setting (`R8`): production
+        // discovery never searches it, so a production boot neither reads nor
+        // refuses it, and its stage-1 document carries nothing for it.
+        config.php_shim_dir = match mode {
+            BootMode::Production => None,
+            BootMode::Dev | BootMode::Check => settings
+                .get("BLASTIT_PHP_SHIM_DIR")?
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
+        };
         config.script_name = settings
             .get("BLASTIT_SCRIPT_NAME")?
             .filter(|value| !value.is_empty());
@@ -231,42 +266,14 @@ impl Config {
             config.keepalive_timeout,
             parse_duration,
         )?;
-        // D5: fair queuing, and the knobs of the queue it turns on.
+        // D5: fair queuing, and the two knobs of its queue that remain. Every
+        // other `BLASTIT_FQ_*` setting is gone: a boot that still sets one is
+        // ignored, and the built-in values apply (`Config::fair_config`).
         config.fair_queuing = defaulted(
             settings.get("BLASTIT_FAIR_QUEUING")?,
             "BLASTIT_FAIR_QUEUING",
             config.fair_queuing,
             parse_bool,
-        )?;
-        config.fq_outer_prefix_v4 = defaulted(
-            settings.get("BLASTIT_FQ_OUTER_PREFIX_V4")?,
-            "BLASTIT_FQ_OUTER_PREFIX_V4",
-            config.fq_outer_prefix_v4,
-            parse_u8,
-        )?;
-        config.fq_outer_prefix_v6 = defaulted(
-            settings.get("BLASTIT_FQ_OUTER_PREFIX_V6")?,
-            "BLASTIT_FQ_OUTER_PREFIX_V6",
-            config.fq_outer_prefix_v6,
-            parse_u8,
-        )?;
-        config.fq_outer_max = defaulted(
-            settings.get("BLASTIT_FQ_OUTER_MAX")?,
-            "BLASTIT_FQ_OUTER_MAX",
-            config.fq_outer_max,
-            parse_usize,
-        )?;
-        config.fq_inner_max_per_outer = defaulted(
-            settings.get("BLASTIT_FQ_INNER_MAX_PER_OUTER")?,
-            "BLASTIT_FQ_INNER_MAX_PER_OUTER",
-            config.fq_inner_max_per_outer,
-            parse_usize,
-        )?;
-        config.fq_inner_max = defaulted(
-            settings.get("BLASTIT_FQ_INNER_MAX")?,
-            "BLASTIT_FQ_INNER_MAX",
-            config.fq_inner_max,
-            parse_usize,
         )?;
         config.fq_quantum = defaulted(
             settings.get("BLASTIT_FQ_QUANTUM")?,
@@ -286,42 +293,15 @@ impl Config {
             config.fq_debt_ttl,
             parse_duration,
         )?;
-        // An empty list is a list: `BLASTIT_FQ_INNER_HEADERS=` hashes no
-        // header, which is a different queue from the default one.
-        if let Some(value) = settings.get("BLASTIT_FQ_INNER_HEADERS")? {
-            config.fq_inner_headers = split_list(&value);
-        }
-        if let Some(value) = settings.get("BLASTIT_FQ_INNER_COOKIES")? {
-            config.fq_inner_cookies = split_list(&value);
-        }
-        config.fq_inner_include_ip = defaulted(
-            settings.get("BLASTIT_FQ_INNER_INCLUDE_IP")?,
-            "BLASTIT_FQ_INNER_INCLUDE_IP",
-            config.fq_inner_include_ip,
-            parse_bool,
-        )?;
-        let (client_ip_header, trusted_proxies, warnings) = client_ip_settings(
+        let (client_ip_header, trusted_proxies) = client_ip_settings(
             settings.get("BLASTIT_CLIENT_IP_HEADER")?,
             settings.get("BLASTIT_TRUSTED_PROXIES")?,
-            settings.get("BLASTIT_TRUST_FORWARDED")?,
             &config.client_ip_header,
             &config.trusted_proxies,
         )?;
         config.client_ip_header = client_ip_header;
         config.trusted_proxies = trusted_proxies;
-        // The preset's own notices come first: they are about the boot's shape,
-        // the client-IP ones about the variables underneath it.
         config.warnings = preset_warnings;
-        config.warnings.extend(warnings);
-        // `BLASTIT_FQ_BURST` is not read any more: a boot that still sets it is
-        // told once, and the value is dropped (D5).
-        if settings
-            .get("BLASTIT_FQ_BURST")?
-            .filter(|value| !value.is_empty())
-            .is_some()
-        {
-            config.warnings.push(Warning::FqBurstIgnored);
-        }
         if let Some(value) = settings
             .get("BLASTIT_HEALTH_PATH")?
             .filter(|value| !value.is_empty())
@@ -386,36 +366,6 @@ impl Config {
         config.preset = chosen.map(PresetChoice::resolve);
         Ok(config)
     }
-
-    /// `blastit dev`: the configuration for the unprivileged single-UID
-    /// simulation (`R2`).
-    ///
-    /// Identical to a production read except in the two ways `dev` promises:
-    /// `BLASTIT_LOG_FORMAT` defaults to `pretty`, and `BLASTIT_PRESET` is never
-    /// read — no preset, no override warnings, and no
-    /// `BLASTIT_SECCOMP=0`-under-a-preset abort (`ADR-0005`).
-    ///
-    /// # Errors
-    ///
-    /// The [`ConfigError`]s [`Config::from_env`] reports, except for
-    /// `BLASTIT_PRESET`.
-    pub fn for_dev() -> Result<Self, ConfigError> {
-        Self::from_env_with_format(None, LogFormat::Pretty, PresetPolicy::IgnoreEnv)
-    }
-
-    /// `blastit check` and its exact alias `blastit test` (`R3`).
-    ///
-    /// The same contract as [`Config::for_dev`]: `pretty` by default, and an
-    /// exported `BLASTIT_PRESET` is ignored, so a CI run audits the manifest in
-    /// front of it rather than a deployment preset (`ADR-0005`).
-    ///
-    /// # Errors
-    ///
-    /// The [`ConfigError`]s [`Config::from_env`] reports, except for
-    /// `BLASTIT_PRESET`.
-    pub fn for_check() -> Result<Self, ConfigError> {
-        Self::from_env_with_format(None, LogFormat::Pretty, PresetPolicy::IgnoreEnv)
-    }
 }
 
 /// The map key of a proxy name: lower-cased, with `-` folded to `_`, because
@@ -443,6 +393,23 @@ fn proxy_max_connections() -> Result<BTreeMap<String, u32>, ConfigError> {
         map.insert(proxy_key(name), value);
     }
     Ok(map)
+}
+
+/// `BLASTIT_TRUST_FORWARDED` was replaced by `BLASTIT_TRUSTED_PROXIES` (D5).
+///
+/// Set at all, in every boot mode, it refuses the boot before anything else is
+/// read. The value is not named: a refusal says what to use instead, and never
+/// echoes what the operator wrote.
+fn refuse_retired_trust_forwarded() -> Result<(), ConfigError> {
+    if std::env::var_os("BLASTIT_TRUST_FORWARDED").is_some() {
+        return Err(invalid(
+            "BLASTIT_TRUST_FORWARDED",
+            "retired; use BLASTIT_TRUSTED_PROXIES instead (1 meant *, which trusts every \
+             peer; 0 meant an empty list)"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Reads one environment variable, or `None` when it is unset.

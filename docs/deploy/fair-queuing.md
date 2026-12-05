@@ -51,10 +51,13 @@ flowchart TB
 
 - [ ] **The client IP is right.** See the warning above and the
   [deployments overview](index.md#measure-your-ingress).
-- [ ] **One office or NAT shares a `/24`.** They share a queue — usually fine.
-  Tune `BLASTIT_FQ_OUTER_PREFIX_V4` / `_V6` if it is not.
-- [ ] **Split your logged-in users.** Put your session cookie in
-  `BLASTIT_FQ_INNER_COOKIES` so they do not queue as one person.
+- [ ] **One office or NAT shares a `/24`.** They share a queue, which is usually
+  fine: outer flows key on `/24` for IPv4 and `/56` for IPv6.
+- [ ] **Your session cookie is one the queue splits on.** Inner flows are keyed
+  by the client address, the request headers `user-agent`, `accept-language`,
+  `sec-ch-ua`, `sec-ch-ua-platform`, `sec-ch-ua-mobile` and `authorization`, and
+  the cookies `sessionid` and `session`. There is no setting to change that list,
+  so a session cookie under another name does not split a user from their network.
 - [ ] **Turn it on:** `BLASTIT_FAIR_QUEUING=on`. Both presets already do.
 - [ ] **Watch it:** `cost_ns` is what each request was charged. `cpu_ns` is the
   view's CPU time, shown for information only, in the [`request`
@@ -64,11 +67,9 @@ flowchart TB
 | Setting | Default | What it does |
 |---|---|---|
 | `BLASTIT_FAIR_QUEUING` | `off` | fair order instead of FIFO; `1` or `on` enables it |
-| `BLASTIT_FQ_OUTER_PREFIX_V4` / `_V6` | `24` / `56` | how much of an address an outer flow keeps |
 | `BLASTIT_FQ_QUANTUM` | `20ms` | what a flow gains at each turn, the most it may spend before it waits |
 | `BLASTIT_FQ_MAX_DEBT` | `5s` | how far below zero a balance may go; debt beyond it is forgiven |
 | `BLASTIT_FQ_DEBT_TTL` | `30s` | how long an idle flow in debt is remembered |
-| `BLASTIT_FQ_INNER_COOKIES` | `sessionid,session` | the cookies that split one network |
 
 The queue's depth and wait are `BLASTIT_QUEUE_SIZE` (`256`) and
 `BLASTIT_QUEUE_TIMEOUT` (`10s`); every other knob is in

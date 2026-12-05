@@ -55,6 +55,11 @@ mod ports;
 #[allow(dead_code)]
 mod exec;
 
+/// The settings this release retired, shared with `e2e_config_removed.rs`.
+#[path = "common/retired.rs"]
+#[allow(dead_code)]
+mod retired;
+
 use ports::free_port;
 use std::fs;
 #[cfg(any(feature = "python", feature = "php"))]
@@ -646,6 +651,137 @@ fn production_never_serves_without_isolation_privileges() {
     assert!(
         !refusal.contains(r#""privilege":"unprivileged-dev""#),
         "production never becomes dev: {refusal}"
+    );
+}
+
+// ------------------------------------------------- retired settings in production
+// A production boot gets past its capability gate only as uid 0, so these legs
+// are `#[ignore]`d and run by `make e2e-root`. The same reader runs unprivileged
+// under `blastit dev` in `e2e_config_removed.rs`.
+
+/// The static-only Blastfile the retired-settings legs boot.
+#[cfg(feature = "python")]
+const STATIC_ONLY: &str = "static \"/\" {\n  root \"public\"\n}\n";
+
+/// Starts a production `blastit` in `dir` as root, waits until it answers or
+/// exits, kills it, and returns whether it answered with what it wrote.
+#[cfg(feature = "python")]
+fn production_answers(dir: &Path, env: &[(&str, &str)]) -> (bool, String, String) {
+    let port = free_port();
+    let port_text = port.to_string();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
+    command
+        .env_clear()
+        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
+        .env("PORT", &port_text)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    runtime_env(&mut command);
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    let mut child = command.spawn().expect("the blastit binary starts");
+    let deadline = Instant::now() + BOOT;
+    let mut answered = false;
+    while Instant::now() < deadline {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            answered = true;
+            break;
+        }
+        if child.try_wait().expect("the child's state").is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let mut stdout = String::new();
+    if let Some(mut pipe) = child.stdout.take() {
+        let _ = pipe.read_to_string(&mut stdout);
+    }
+    let mut stderr = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = pipe.read_to_string(&mut stderr);
+    }
+    (answered, stdout, stderr)
+}
+
+/// `BLASTIT_TRUST_FORWARDED` in production (D5): refused before the listener
+/// binds, on the one line that names its replacement.
+#[cfg(feature = "python")]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_boot_that_sets_trust_forwarded_is_refused_before_it_binds() {
+    assert_eq!(
+        effective_uid(),
+        0,
+        "this leg runs a production boot as root: run it with `{ROOT_RUNNER}`"
+    );
+    let dir = Scratch::new_in(&deployment::fixture_root(), "trust-forwarded", STATIC_ONLY);
+    let port = free_port();
+    let port_text = port.to_string();
+    let (code, stdout, stderr) = run_bounded(
+        dir.path(),
+        &[],
+        &[("PORT", &port_text), ("BLASTIT_TRUST_FORWARDED", "1")],
+        BOOT,
+    );
+    assert_eq!(code, Some(1), "stdout={stdout} stderr={stderr}");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert!(
+        refusal.contains(retired::TRUST_FORWARDED_REFUSAL),
+        "the refusal names the replacement: {refusal}"
+    );
+    assert!(!announced_ready(&stdout), "nothing is served: {stdout}");
+    assert_port_closed(port, "the trust-forwarded refusal");
+}
+
+/// `BLASTIT_PHP_SHIM_DIR` is a development setting (`R8`): a production boot
+/// neither reads nor refuses a relative one, and serves.
+#[cfg(feature = "python")]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_relative_php_shim_dir_does_not_stop_a_production_boot() {
+    assert_eq!(
+        effective_uid(),
+        0,
+        "this leg runs a production boot as root: run it with `{ROOT_RUNNER}`"
+    );
+    let dir = Scratch::new_in(&deployment::fixture_root(), "shim-relative", STATIC_ONLY);
+    dir.write("public/index.html", "ok\n");
+    let (answered, stdout, stderr) =
+        production_answers(dir.path(), &[("BLASTIT_PHP_SHIM_DIR", "shims")]);
+    let text = format!("{stdout}{stderr}");
+    assert!(answered, "a production boot must serve: {text}");
+    assert!(
+        !text.contains("BLASTIT_PHP_SHIM_DIR"),
+        "production never names the development shim directory: {text}"
+    );
+}
+
+/// The removed `BLASTIT_FQ_*` knobs and the retired `BLASTIT_FQ_BURST` are
+/// ignored in production: the boot serves and names none of them.
+#[cfg(feature = "python")]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn the_retired_fq_knobs_do_not_stop_a_production_boot() {
+    assert_eq!(
+        effective_uid(),
+        0,
+        "this leg runs a production boot as root: run it with `{ROOT_RUNNER}`"
+    );
+    let dir = Scratch::new_in(&deployment::fixture_root(), "fq-retired", STATIC_ONLY);
+    dir.write("public/index.html", "ok\n");
+    let mut env = vec![("BLASTIT_FAIR_QUEUING", "on")];
+    env.extend_from_slice(retired::RETIRED_FQ);
+    let (answered, stdout, stderr) = production_answers(dir.path(), &env);
+    let text = format!("{stdout}{stderr}");
+    assert!(answered, "a production boot must serve: {text}");
+    assert!(
+        !text.contains("BLASTIT_FQ_"),
+        "a retired knob is ignored with no warning: {text}"
     );
 }
 

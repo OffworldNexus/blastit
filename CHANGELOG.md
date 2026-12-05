@@ -8,6 +8,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 ## Unreleased
 
 - `blastit dev` names the cause of a live-reload `EPERM` (seccomp filter, or a missing capability on kernels < 5.13), and only the errno otherwise; `dev.reload.unavailable` gains an optional `cause`.
+- `blastit dev --learn` and `blastit check --learn` (including `--dry-run`) no longer refuse a correct grant insertion into a view whose endpoint declares its own `body` (`POST "/upload/" { body json }`): the edit's postcondition now keeps who declared the `body`.
 - `blastit dev` no longer stops with `File name too long` when `TMPDIR` is deep and `XDG_RUNTIME_DIR` is unset: its private runtime root moves to `/tmp` when a postgres socket below `TMPDIR` would not fit a Unix socket path, and is removed on exit.
 - `blastit check` no longer stops with `path must be shorter than SUN_LEN` when `TMPDIR` is deep: only its postgres socket directory moves to a short private `0700` directory under `/tmp`, removed on exit; everything else stays under `TMPDIR`.
 - Building from source on a `umask 0002` host (the Debian, Ubuntu and Fedora default) no longer produces group-writable shims that a production boot refuses: `make php-sapi`, `make py-sapi`, `make install` and the packaging scripts give the same `0755`/`0644` modes whatever the caller's umask.
@@ -23,6 +24,9 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
   and creates nothing.
 - dbproxy fails closed when `/dev/urandom` is unreadable: it refuses the connection with `dbproxy could not start this session` and names `/dev/urandom` on stderr, instead of building a cancel secret or a CA-bundle name from the clock and pid.
 - `blastit check` no longer fails a suite that pauses for more than 5 seconds before or between its database control operations (a slow interpreter start, a slow request): dbproxy kept a 5 s idle timer on its control channel, so the suite's next write died with `BrokenPipeError`.
+- **Retired `BLASTIT_TRUST_FORWARDED`:** refused at boot in every mode (production, `dev` and `check`) with one line naming `BLASTIT_TRUSTED_PROXIES` as the replacement. Migrate by setting `BLASTIT_TRUSTED_PROXIES` (`1` meant `*`, which trusts every peer; `0` meant an empty list).
+- **Removed fair-queuing knobs:** `BLASTIT_FQ_OUTER_PREFIX_V4`, `BLASTIT_FQ_OUTER_PREFIX_V6`, `BLASTIT_FQ_OUTER_MAX`, `BLASTIT_FQ_INNER_MAX_PER_OUTER`, `BLASTIT_FQ_INNER_MAX`, `BLASTIT_FQ_INNER_HEADERS`, `BLASTIT_FQ_INNER_COOKIES` and `BLASTIT_FQ_INNER_INCLUDE_IP`, and the retired `BLASTIT_FQ_BURST`, are ignored: a boot that sets them starts normally on the built-in values, with no warning and no replacement setting. `BLASTIT_FAIR_QUEUING`, `BLASTIT_FQ_QUANTUM`, `BLASTIT_FQ_MAX_DEBT` and `BLASTIT_FQ_DEBT_TTL` stay.
+- **`BLASTIT_PHP_SHIM_DIR`:** read by `blastit dev` and `blastit check` only. A production boot no longer reads or refuses it, so a relative value no longer stops a production boot.
 - Nightly RPM builds package the Python 3.16 shim (`blastit-python-3.16`): the nightly job packaged the stable spec and failed on the unpackaged `libblastit_py316` file.
 
 ## 0.2.1 (2026-11-22)

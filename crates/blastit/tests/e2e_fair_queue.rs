@@ -1,9 +1,10 @@
 //! The fair-queuing settings through the real `blastit dev` binary (S4).
 //!
-//! `BLASTIT_FQ_BURST` is retired: a boot that still sets it ignores it and says
-//! so once. `BLASTIT_FQ_QUANTUM` is the knob that replaces it. A value below a
-//! millisecond is read as one millisecond, and a quantum too small for the debt
-//! ceiling is raised, each with a warning at boot.
+//! `BLASTIT_FQ_BURST` is retired: a boot that still sets it ignores it silently
+//! (`e2e_config_removed.rs` pins that for every retired knob). `BLASTIT_FQ_QUANTUM`
+//! is the knob that replaces it. A value below a millisecond is read as one
+//! millisecond, and a quantum too small for the debt ceiling is raised, each
+//! with a warning at boot.
 //!
 //! Each case boots a static-only project, waits until the port answers, and
 //! reads what the boot wrote. The boot is a configuration check, so it is killed
@@ -93,14 +94,10 @@ fn read(path: &std::path::Path) -> String {
 }
 
 #[test]
-fn a_retired_fq_burst_and_a_zero_quantum_are_both_warned_about_in_one_boot() {
+fn a_zero_quantum_is_still_floored_with_a_retired_fq_burst_set() {
     let text = boot(
         "fq-retired-and-floor",
         &[("BLASTIT_FQ_BURST", "50ms"), ("BLASTIT_FQ_QUANTUM", "0ms")],
-    );
-    assert!(
-        text.contains("BLASTIT_FQ_BURST is ignored"),
-        "a boot that sets the retired knob must say it is ignored:\n{text}"
     );
     assert!(
         text.contains("BLASTIT_FQ_QUANTUM is shorter than 1ms"),

@@ -108,7 +108,6 @@ macro_rules! narrower {
 
 narrower!(WireU16, u16, "must be a port number");
 narrower!(WireU32, u32, "does not fit in 32 bits");
-narrower!(WireU8, u8, "does not fit in a byte");
 narrower!(WireUsize, usize, "does not fit this platform");
 
 /// A whole number that may be `null`, but must be there.
