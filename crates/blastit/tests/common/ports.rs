@@ -147,9 +147,15 @@ pub const PORT_ATTEMPTS: u32 = 3;
 
 /// Whether a boot's output says it lost its port to another process: the one
 /// refusal a fresh port cures.
+///
+/// `EADDRINUSE` (errno 98) has a different text per C library: glibc's
+/// `strerror` says "Address already in use", musl's says "Address in use" (the
+/// CI's Alpine image prints `binding 127.0.0.1:28102: Address in use (os error
+/// 98)`). Both spellings are the same errno, so both are matched; a predicate on
+/// one spelling only retried on glibc hosts and failed on musl.
 #[allow(dead_code)] // not every suite that includes this module matches boot output
 pub fn lost_the_port(text: &str) -> bool {
-    text.contains("Address already in use")
+    text.contains("Address already in use") || text.contains("Address in use")
 }
 
 /// [`lost_the_port`] for a finished boot's stdout and stderr.

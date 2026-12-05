@@ -1770,7 +1770,7 @@ fn a_dev_boot_on_an_occupied_port_names_the_bind_failure() {
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     let all = format!("{stdout}\n{stderr}");
     assert!(
-        all.contains(&format!(":{port}:")) && all.contains("Address already in use"),
+        all.contains(&format!(":{port}:")) && lost_the_port(&all),
         "the refusal names the port and the reason: {all}"
     );
     assert!(!announced_ready(&stdout), "nothing is served: {stdout}");
