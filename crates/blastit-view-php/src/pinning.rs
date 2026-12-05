@@ -35,7 +35,5 @@ mod boot;
 mod entry;
 
 pub use self::binding::{EntryPin, PhpBinding, PhpBootLimits, PhpSlot};
-#[cfg(debug_assertions)]
-pub use self::boot::await_test_swap;
 pub use self::boot::boot_bindings;
 pub(crate) use self::entry::verify_entry;

@@ -4,6 +4,7 @@ use std::io::Read;
 #[cfg(feature = "python")]
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::fd::{FromRawFd, RawFd};
+#[cfg(feature = "python")]
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -18,15 +19,13 @@ use crate::mem_usage;
 use super::fail;
 mod document;
 
-/// Reads the configuration document stage 0 wrote into the pipe (§4), the
-/// `entrypoint php` probe timeout that travelled with it (`ADR-0010` §3), and —
-/// in a debug build — the test-only swap point.
+/// Reads the configuration document stage 0 wrote into the pipe (§4) and the
+/// `entrypoint php` probe timeout that travelled with it (`ADR-0010` §3).
 ///
 /// The timeout is a **stage-0 decision**: `BLASTIT_PROBE_TIMEOUT_MS` is read
 /// before the `execve` that swaps this process's environment, because
 /// `blastit-env` strips every `BLASTIT_*` variable (`R12`), so stage 1 finds it
-/// in the document and nowhere else. The swap point crosses the same barrier for
-/// the same reason, and only a `debug_assertions` build has the member at all.
+/// in the document and nowhere else.
 /// What stage 0 handed this image on the configuration pipe.
 #[derive(Debug)]
 pub(super) struct BootConfig {
@@ -34,15 +33,11 @@ pub(super) struct BootConfig {
     pub(super) config: Config,
     /// The `entrypoint php` probe's patience (`ADR-0010` §3).
     pub(super) probe_timeout: Duration,
-    /// The debug-only `BLASTIT_TEST_SWAP_POINT` rendezvous.
-    pub(super) swap_point: Option<PathBuf>,
     /// The exact document bytes, re-supplied through a fresh pipe by a reload
     /// cycle (§4.6 step 6).
     pub(super) bytes: Vec<u8>,
     /// Stage 0's stage-1 program prefix, for the cycle.
     pub(super) restart: Option<Vec<String>>,
-    /// The debug-only reload fault seam.
-    pub(super) reload_fault: Option<String>,
 }
 
 pub(super) fn read_config(
@@ -66,13 +61,6 @@ pub(super) fn read_config(
         .get(crate::stage0::PROBE_TIMEOUT_MEMBER)
         .and_then(serde_json::Value::as_u64)
         .map_or(crate::stage0::PROBE_TIMEOUT_DEFAULT, Duration::from_millis);
-    #[cfg(debug_assertions)]
-    let swap_point = value
-        .get(crate::stage0::TEST_SWAP_POINT_MEMBER)
-        .and_then(serde_json::Value::as_str)
-        .map(PathBuf::from);
-    #[cfg(not(debug_assertions))]
-    let swap_point: Option<PathBuf> = None;
     // Stage 0's handover of the stage-1 program prefix (§4.6 step 6). Kept in
     // the configuration document, never in the environment: a `BLASTIT_*`
     // variable would be inherited by views, and this token must not be.
@@ -86,23 +74,12 @@ pub(super) fn read_config(
                 .collect::<Vec<String>>()
         })
         .filter(|argv| !argv.is_empty());
-    // The debug-only reload fault seam, read back where the swap
-    // point is. A release build has neither the member's name nor this read.
-    #[cfg(debug_assertions)]
-    let reload_fault = value
-        .get(crate::stage0::TEST_RELOAD_FAULT_MEMBER)
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_string);
-    #[cfg(not(debug_assertions))]
-    let reload_fault: Option<String> = None;
     match Config::from_json(&value) {
         Ok(config) => BootConfig {
             config,
             probe_timeout,
-            swap_point,
             bytes,
             restart,
-            reload_fault,
         },
         Err(err) => fail(emitter, dev, &err.to_string()),
     }
@@ -285,39 +262,6 @@ pub(super) fn dev_root_from_cmdline() -> Result<std::path::PathBuf, String> {
         .ok_or_else(|| "reload: this image has no `--dev-root` in its argv".to_string())
 }
 
-/// Pauses stage 1 at the test-only rendezvous, when — and only when —
-/// a `debug_assertions` build with the `php` capability was handed one.
-///
-/// Stage 0 read `BLASTIT_TEST_SWAP_POINT` before the barrier and carried the
-/// path in the configuration document; the wait itself
-/// ([`blastit_view_php::pinning::await_test_swap`]) sits between stage 0's inode record
-/// and the re-open `boot_bindings` performs, so a rename the test makes while
-/// the boot is paused is *in* the window by construction.
-///
-/// A failure to create the rendezvous, or to be released from it, is this boot's
-/// refusal through [`fail`] (`exit 1`, before any listener) — never a hang.
-#[cfg(all(debug_assertions, feature = "php"))]
-pub(super) fn test_swap_pause(
-    emitter: &Emitter,
-    dev: Option<&crate::dev_learn::Dev>,
-    point: Option<&Path>,
-) {
-    if let Some(point) = point
-        && let Err(message) = blastit_view_php::pinning::await_test_swap(point)
-    {
-        fail(emitter, dev, &message);
-    }
-}
-
-/// The other two configurations — a release build, or one without the `php`
-/// capability — have no seam to pause at: their whole body is this.
-#[cfg(not(all(debug_assertions, feature = "php")))]
-pub(super) fn test_swap_pause(
-    _emitter: &Emitter,
-    _dev: Option<&crate::dev_learn::Dev>,
-    _point: Option<&Path>,
-) {
-}
 /// §9.2 #7's pass as the shim reported it through `preload`.
 ///
 /// The pass itself runs inside `blastit_py_abi_v1`'s `preload` (design §1.2);
