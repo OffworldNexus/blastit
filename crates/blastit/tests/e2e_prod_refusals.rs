@@ -324,12 +324,30 @@ struct Boot {
 
 #[cfg(any(feature = "python", feature = "php"))]
 impl Boot {
+    /// Starts `blastit dev` on a free port and waits for its first outcome, on a
+    /// fresh port while the boot lost that port to another process.
     fn start(dir: &Path, env: &[(&str, &str)]) -> Self {
-        Self::launch(dir, env)
+        let (boot, _) = boot_on_free_port(
+            |port| {
+                let mut boot = Self::spawn_on(dir, env, port);
+                let lost = match boot.await_boot() {
+                    Some(_) => {
+                        // An exit is seen before its output is read: the lost-port
+                        // line is only in the buffers once the readers have drained.
+                        boot.join_readers();
+                        lost_the_port(&boot.all_text())
+                    }
+                    None => false,
+                };
+                (boot, lost)
+            },
+            |(_, lost): &(Self, bool)| *lost,
+        );
+        boot
     }
 
-    fn launch(dir: &Path, env: &[(&str, &str)]) -> Self {
-        let port = free_port();
+    /// Spawns `blastit dev` on `port` in `dir` and returns without waiting.
+    fn spawn_on(dir: &Path, env: &[(&str, &str)], port: u16) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
         command
             .args(["dev", "--port", &port.to_string(), "--no-reload"])
@@ -374,8 +392,8 @@ impl Boot {
     /// re-opens the object is a race: a boot that wins it serves, and the caller
     /// retries.
     #[cfg(feature = "php")]
-    fn start_racing_swap(dir: &Path, env: &[(&str, &str)], swap: Swap) -> Self {
-        let mut boot = Self::launch(dir, env);
+    fn start_racing_swap(dir: &Path, env: &[(&str, &str)], swap: Swap, port: u16) -> Self {
+        let mut boot = Self::spawn_on(dir, env, port);
         let pid = boot.pid();
         let done = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&done);
@@ -481,6 +499,14 @@ impl Boot {
     /// Everything a refusal case reads, either stream.
     fn all_text(&self) -> String {
         format!("{}\n{}", self.stdout_text(), self.stderr_text())
+    }
+
+    /// Waits for both reader threads to reach end of file, so the buffers hold
+    /// everything the boot wrote.
+    fn join_readers(&mut self) {
+        for reader in self.readers.drain(..) {
+            let _ = reader.join();
+        }
     }
 
     fn stop(&mut self) {
@@ -681,7 +707,17 @@ const STATIC_ONLY: &str = "static \"/\" {\n  root \"public\"\n}\n";
 /// exits, kills it, and returns whether it answered with what it wrote.
 #[cfg(feature = "python")]
 fn production_answers(dir: &Path, env: &[(&str, &str)]) -> (bool, String, String) {
-    let port = free_port();
+    boot_on_free_port(
+        |port| production_answers_on(dir, env, port),
+        |(answered, stdout, stderr): &(bool, String, String)| {
+            !*answered && (lost_the_port(stdout) || lost_the_port(stderr))
+        },
+    )
+}
+
+/// One [`production_answers`] boot on `port`.
+#[cfg(feature = "python")]
+fn production_answers_on(dir: &Path, env: &[(&str, &str)], port: u16) -> (bool, String, String) {
     let port_text = port.to_string();
     let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
     command
@@ -1292,12 +1328,18 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
         "def application(environ, start_response):\n    pass\n",
     );
     let run = |value: &str| {
-        let port = free_port().to_string();
-        run_bounded(
-            dir.path(),
-            &["dev", "--no-reload", "--port", &port],
-            &[("BLASTIT_PYTHON", value)],
-            BOOT,
+        boot_on_free_port(
+            |port| {
+                run_bounded(
+                    dir.path(),
+                    &["dev", "--no-reload", "--port", &port.to_string()],
+                    &[("BLASTIT_PYTHON", value)],
+                    BOOT,
+                )
+            },
+            |(_, stdout, stderr): &(Option<i32>, String, String)| {
+                lost_the_port(stdout) || lost_the_port(stderr)
+            },
         )
     };
 
@@ -1728,7 +1770,7 @@ fn a_dev_boot_on_an_occupied_port_names_the_bind_failure() {
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     let all = format!("{stdout}\n{stderr}");
     assert!(
-        all.contains(&format!(":{port}:")) && all.contains("Address already in use"),
+        all.contains(&format!(":{port}:")) && lost_the_port(&all),
         "the refusal names the port and the reason: {all}"
     );
     assert!(!announced_ready(&stdout), "nothing is served: {stdout}");
@@ -2446,6 +2488,17 @@ struct ProbeLimits {
 /// the environment, so only a document that states it can shorten it.
 #[cfg(feature = "php")]
 fn php_stage_one(dir: &Path, limits: &ProbeLimits, bound: Duration) -> PhpStageOne {
+    boot_on_free_port(
+        |port| php_stage_one_on(dir, limits, bound, port),
+        |run: &PhpStageOne| {
+            run.code.is_some() && (lost_the_port(&run.stdout) || lost_the_port(&run.stderr))
+        },
+    )
+}
+
+/// One [`php_stage_one`] run whose document names `port`.
+#[cfg(feature = "php")]
+fn php_stage_one_on(dir: &Path, limits: &ProbeLimits, bound: Duration, port: u16) -> PhpStageOne {
     use blastit_view_php::{PhpRuntime, PhpVersion};
     use std::os::fd::AsRawFd;
 
@@ -2460,7 +2513,6 @@ fn php_stage_one(dir: &Path, limits: &ProbeLimits, bound: Duration) -> PhpStageO
         fs::metadata(&libphp).expect("the libphp stub"),
         fs::metadata(&shim).expect("the shim stub"),
     );
-    let port = free_port();
     let config = blastit::config::Config {
         manifest: dir.join("Blastfile"),
         manifest_dir: dir.to_path_buf(),
@@ -2821,6 +2873,7 @@ fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
                     from: from.clone(),
                     to: recorded.clone(),
                 },
+                free_port(),
             );
             let code = boot.await_boot();
             boot.stop();
@@ -2832,6 +2885,11 @@ fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
                 "{what}: the rename never ran, so stage 1's argv was never seen or the spare \
                  could not be moved:\n{all}"
             );
+            // A boot that lost its port to another process is not this attempt's
+            // verdict: the next attempt copies a fresh spare and takes a fresh port.
+            if code.is_some() && lost_the_port(&all) {
+                continue;
+            }
             if code.is_none() {
                 served += 1;
                 continue;
