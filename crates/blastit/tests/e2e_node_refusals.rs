@@ -576,3 +576,26 @@ fn dev_never_checks_the_prebuilt_entry_because_vite_builds_it() {
         "dev does not run the build check: {text}"
     );
 }
+
+#[test]
+fn a_symlinked_entry_is_admitted_by_check_as_its_target_is() {
+    // `#394`: the link is this uid's and names a fresh file, so the owner rule admits
+    // it, and the freshness check follows it as it follows any entry.
+    let fixture = Fixture::new("symlinked-entry");
+    fixture.file(
+        "package.json",
+        "{ \"scripts\": { \"build\": \"vite build\" } }",
+        120,
+    );
+    fixture.file("pnpm-lock.yaml", "lock\n", 120);
+    fixture.file("src/routes/+page.ts", "export {};\n", 120);
+    fixture.file("dist/server/real.mjs", "export const handler = 1;\n", 0);
+    symlink("real.mjs", fixture.dir.join("dist/server/handler.mjs")).expect("link the entry");
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
+    assert_gate_passed(&check);
+    assert!(
+        !stderr(&check).contains("symbolic link"),
+        "{}",
+        stderr(&check)
+    );
+}
