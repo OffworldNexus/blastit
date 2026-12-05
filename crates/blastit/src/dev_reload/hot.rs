@@ -13,7 +13,8 @@ use std::path::PathBuf;
 /// What [`super::ReportTable::notify_hot`] reached.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Notified {
-    /// The views that were sent a notice naming at least one of the files.
+    /// The sources that were sent a notice naming at least one of the files, each
+    /// once, sorted: a route's several workers are one view to the scheduler.
     pub sources: Vec<super::Source>,
     /// A write was refused: some view may not have heard of a change.
     pub failed: bool,

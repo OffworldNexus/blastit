@@ -113,17 +113,30 @@ pub struct Absorbed {
     pub dropped: Vec<Drop>,
 }
 
-/// One source's report end and set, and the union they derive (§4.4).
+/// The identity of one registered report end (§4.4).
 ///
-/// The ends are keyed by the descriptor itself, never a number that could be
-/// reused: a socketpair that recycles a reaped view's number must not inherit
-/// its source. A path is in the union once and stays for the boot's life (a
-/// mark is never unmapped), so revoking a source drops its *set* without
-/// un-tracking files another view may still serve.
+/// A route owns a pool of workers and each worker has its own end, so the
+/// source alone cannot name one. The table hands ids out once and never reuses
+/// them: the kernel reuses a closed descriptor's number at once, so an id must
+/// never name whichever end later took that number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EndId(u64);
+
+/// The report ends and the union they derive (§4.4).
+///
+/// Each end belongs to one worker (or the `preload` phase) and holds that
+/// worker's own set. Several ends may name the same source — a route's pool —
+/// and each keeps its files. The ends are keyed by the descriptor the poll set
+/// returns; callers hold the [`EndId`]. A path is in the union once and stays
+/// for the boot's life (a mark is never unmapped), so revoking an end drops its
+/// *set* without un-tracking files another worker may still serve.
 #[derive(Debug, Default)]
 pub struct ReportTable {
     ends: HashMap<RawFd, End>,
-    by_source: HashMap<Source, RawFd>,
+    /// The descriptor each live end is polled on, by id: kept in step with
+    /// `ends` (inserted by `register`, removed by `revoke`).
+    fds: HashMap<EndId, RawFd>,
+    next_end: u64,
     union: BTreeMap<PathBuf, Entry>,
     truncated: bool,
 }
@@ -131,6 +144,7 @@ pub struct ReportTable {
 /// One registered report end.
 #[derive(Debug)]
 struct End {
+    id: EndId,
     fd: OwnedFd,
     source: Source,
     class: Class,
@@ -146,25 +160,28 @@ impl ReportTable {
         Self::default()
     }
 
-    /// Registers the supervisor's end of one view's (or the preload phase's)
-    /// reporting socket.
+    /// Registers one report end — a view worker's, or the `preload` phase's —
+    /// and returns the id that names it.
     ///
     /// Called by the supervisor at `spawn_now`, before the fork, and once at
-    /// boot for `PRELOAD_SOURCE`. A source that already has an end — a
-    /// route's stale worker replaced by a fresh one that has not been reaped
-    /// yet — gives its previous end back here: the table keys ends by
-    /// descriptor, so leaving both would keep a dead peer in the poll set and
-    /// leak its read end for the boot's life.
-    pub fn register(&mut self, end: OwnedFd, source: Source, class: Class, pre_fork: bool) {
+    /// boot for `PRELOAD_SOURCE`. Every worker keeps its own end: a second
+    /// worker of a route must not close the first one's, because that end
+    /// would lose its queued datagram and its files with it. Each end is
+    /// revoked by its own id when its process is reaped.
+    pub fn register(
+        &mut self,
+        end: OwnedFd,
+        source: Source,
+        class: Class,
+        pre_fork: bool,
+    ) -> EndId {
+        let id = EndId(self.next_end);
+        self.next_end = self.next_end.saturating_add(1);
         let raw = end.as_raw_fd();
-        if let Some(previous) = self.by_source.insert(source, raw)
-            && previous != raw
-        {
-            self.ends.remove(&previous);
-        }
         self.ends.insert(
             raw,
             End {
+                id,
                 fd: end,
                 source,
                 class,
@@ -173,24 +190,30 @@ impl ReportTable {
                 paths: BTreeSet::new(),
             },
         );
+        self.fds.insert(id, raw);
+        id
     }
 
-    /// Closes a source's end and forgets its set (§4.4).
+    /// Closes exactly one report end and forgets its set (§4.4).
     ///
-    /// A closed report end is revoked in the same wakeup that noticed
-    /// `POLLHUP`, so the poll set never spins on a dead peer.
-    pub fn revoke(&mut self, source: Source) {
-        if let Some(raw) = self.by_source.remove(&source)
-            && let Some(end) = self.ends.remove(&raw)
-        {
-            drop(end);
+    /// An id whose end is already closed names nothing and does nothing. A
+    /// closed report end is revoked in the same wakeup that noticed `POLLHUP`,
+    /// so the poll set never spins on a dead peer.
+    pub fn revoke(&mut self, end: EndId) {
+        if let Some(fd) = self.fds.remove(&end) {
+            self.ends.remove(&fd);
         }
     }
 
-    /// The source a report end belongs to.
+    /// The descriptor an end is polled on, while it is registered.
+    fn fd_of(&self, end: EndId) -> Option<RawFd> {
+        self.fds.get(&end).copied()
+    }
+
+    /// The id of the end a descriptor is registered as.
     #[must_use]
-    pub fn source_of(&self, fd: RawFd) -> Option<Source> {
-        self.ends.get(&fd).map(|end| end.source)
+    pub fn end_of(&self, fd: RawFd) -> Option<EndId> {
+        self.ends.get(&fd).map(|end| end.id)
     }
 
     /// Writes a hot notice to every view whose set holds one of `files`, naming
@@ -222,7 +245,9 @@ impl ReportTable {
             }
             notified.sources.push(end.source);
         }
+        // Several workers of one route may hold the file: the route is named once.
         notified.sources.sort_unstable();
+        notified.sources.dedup();
         notified
     }
 
@@ -255,13 +280,12 @@ impl ReportTable {
         &self.union
     }
 
-    /// One source's whole set after the last applied batch.
+    /// One end's whole set after the last applied batch.
     #[must_use]
-    pub fn set_of(&self, source: Source) -> Vec<PathBuf> {
-        self.by_source
-            .get(&source)
-            .and_then(|raw| self.ends.get(raw))
-            .map(|end| end.paths.iter().cloned().collect())
+    pub fn set_of(&self, end: EndId) -> Vec<PathBuf> {
+        self.fd_of(end)
+            .and_then(|fd| self.ends.get(&fd))
+            .map(|held| held.paths.iter().cloned().collect())
             .unwrap_or_default()
     }
 
@@ -296,13 +320,14 @@ impl ReportTable {
 
     /// Applies one datagram, keyed by the descriptor it arrived on.
     ///
-    /// The descriptor decides the source; the batch's own `source` is a
-    /// self-check, and a mismatch drops the datagram, so a view can only ever
-    /// speak as itself (§4.4, `S2`).
+    /// The descriptor decides the end; the batch's own `source` is a self-check
+    /// against that end's source, and a mismatch drops the datagram, so a view
+    /// can only ever speak as itself (§4.4, `S2`).
     pub fn on_datagram(&mut self, fd: RawFd, bytes: &[u8], max_paths: usize) -> Report {
         let Some(end) = self.ends.get(&fd) else {
             return Report::Dropped(Drop::Mismatch);
         };
+        let id = end.id;
         let source = end.source;
         let pre_fork = end.pre_fork;
         let batch = match decode(bytes) {
@@ -320,7 +345,7 @@ impl ReportTable {
             None => return Report::Dropped(Drop::Mismatch),
         };
         let paths: Vec<PathBuf> = batch.paths.iter().map(PathBuf::from).collect();
-        let absorbed = self.absorb(source, class, pre_fork, &paths, step.rebuilds(), max_paths);
+        let absorbed = self.absorb(id, class, pre_fork, &paths, step.rebuilds(), max_paths);
         Report::Applied {
             boot: step.boot,
             resync: step.resync,
@@ -328,14 +353,14 @@ impl ReportTable {
         }
     }
 
-    /// Adds `paths` to `source`'s set (replacing it when `replace`) and to the
+    /// Adds `paths` to one end's set (replacing it when `replace`) and to the
     /// union.
     ///
     /// A path that is relative, non-UTF-8, too long, missing, or past the
     /// union's cap is refused once and never marked (`T11`, `T32`).
     pub fn absorb(
         &mut self,
-        source: Source,
+        end: EndId,
         class: Class,
         pre_fork: bool,
         paths: &[PathBuf],
@@ -343,7 +368,7 @@ impl ReportTable {
         max_paths: usize,
     ) -> Absorbed {
         let mut absorbed = Absorbed::default();
-        let Some(raw) = self.by_source.get(&source).copied() else {
+        let Some(raw) = self.fd_of(end) else {
             absorbed.dropped.push(Drop::Mismatch);
             return absorbed;
         };

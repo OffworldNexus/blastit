@@ -53,5 +53,5 @@ pub use config::{
 };
 pub use hot::{Notified, encode_hot_notice};
 pub use reload::{Effect, MarkOutcome, Reload, Unavailable};
-pub use report::{Class, Drop, Entry, Report, ReportTable, Source, report_socket};
+pub use report::{Class, Drop, EndId, Entry, Report, ReportTable, Source, report_socket};
 pub use watch::{Clock, Fire, Policy, ReloadWatcher, SystemClock, open};

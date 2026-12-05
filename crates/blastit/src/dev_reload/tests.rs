@@ -1,20 +1,22 @@
 //! The dev reload policy, tested on real report sockets and real files. Nothing
-//! here is a mock: a view's end is a socket the test keeps open or closes.
+//! here is a mock: a view's end is a socket the test keeps open or closes, and
+//! its batches are written by the view's own [`Reporter`].
 //!
 //! The hot rule (`ADR-0018` point 6) is the policy's: a window of hot files refreshes
 //! the views that hold them, and anything else reloads every view. The skip rule is
 //! the path classifiers': names apply below the app root, and only the environment
 //! names apply outside it.
 
-use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixDatagram;
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+use blastit_view::loaded::{MAX_BATCH_BYTES, Reporter};
 
 use super::config::{ReloadConfig, is_cached, is_skipped};
 use super::reload::Effect;
 use super::watch::Policy;
-use super::{Class, report_socket};
+use super::{Class, EndId, report_socket};
 
 /// Two real files of this crate, absolute and different.
 const LIB: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs");
@@ -26,22 +28,36 @@ fn policy() -> Policy {
     Policy::new(ReloadConfig::new(root, manifest, "ext4".to_owned()))
 }
 
-/// Registers one source with a real report socket. The view's end is returned, and
-/// the caller keeps it alive: dropping it is a view that is gone.
-fn view(policy: &mut Policy, index: u16) -> UnixDatagram {
+/// Registers one worker's report end as `source`, and returns the view's own
+/// writer with the end's id and descriptor. The caller keeps the writer alive:
+/// dropping it is a view that is gone.
+fn view(policy: &mut Policy, source: u16) -> (Reporter, EndId, RawFd) {
     let (read, write) = report_socket().expect("a report socket pair");
-    policy
+    let fd = read.as_raw_fd();
+    let end = policy
         .reports()
-        .register(OwnedFd::from(read), index, Class::Loaded, false);
-    write
+        .register(OwnedFd::from(read), source, Class::Loaded, false);
+    let reporter = Reporter::new(write, source).expect("a non-blocking writer");
+    (reporter, end, fd)
 }
 
-/// The source holds `path` as `class`, as an absorbed batch would make it.
-fn hold(policy: &mut Policy, index: u16, class: Class, path: &str) {
+/// The end holds `path` as `class`, as an absorbed batch would make it.
+fn hold(policy: &mut Policy, end: EndId, class: Class, path: &str) {
     let absorbed = policy
         .reports()
-        .absorb(index, class, false, &[PathBuf::from(path)], false, 64);
+        .absorb(end, class, false, &[PathBuf::from(path)], false, 64);
     assert!(absorbed.dropped.is_empty(), "{absorbed:?}");
+}
+
+/// Reads the one datagram queued on `fd` and applies it, as the supervisor's
+/// poll loop does.
+fn deliver(policy: &mut Policy, fd: RawFd) {
+    let mut buffer = [0u8; MAX_BATCH_BYTES];
+    let read = policy
+        .reports()
+        .recv(fd, &mut buffer)
+        .expect("a queued datagram");
+    policy.on_datagram(fd, &buffer[..read], Instant::now());
 }
 
 /// A save to `path` at `now`.
@@ -58,8 +74,8 @@ fn due(policy: &mut Policy, now: Instant) -> Vec<Effect> {
 fn a_window_of_hot_files_only_refreshes_the_views_that_hold_them() {
     let mut policy = policy();
     let now = Instant::now();
-    let _view = view(&mut policy, 0);
-    hold(&mut policy, 0, Class::Hot, LIB);
+    let (_view, end, _) = view(&mut policy, 0);
+    hold(&mut policy, end, Class::Hot, LIB);
     save(&mut policy, LIB, now);
     let effects = due(&mut policy, now);
     assert!(
@@ -73,10 +89,10 @@ fn a_window_of_hot_files_only_refreshes_the_views_that_hold_them() {
 fn a_cold_file_in_the_same_window_fires_the_all_views_reload() {
     let mut policy = policy();
     let now = Instant::now();
-    let _hot = view(&mut policy, 0);
-    let _cold = view(&mut policy, 1);
-    hold(&mut policy, 0, Class::Hot, LIB);
-    hold(&mut policy, 1, Class::Loaded, MANIFEST);
+    let (_hot, hot, _) = view(&mut policy, 0);
+    let (_cold, cold, _) = view(&mut policy, 1);
+    hold(&mut policy, hot, Class::Hot, LIB);
+    hold(&mut policy, cold, Class::Loaded, MANIFEST);
     save(&mut policy, LIB, now);
     save(&mut policy, MANIFEST, now);
     let effects = due(&mut policy, now);
@@ -90,10 +106,10 @@ fn a_cold_file_in_the_same_window_fires_the_all_views_reload() {
 fn a_path_held_hot_by_one_view_and_loaded_by_another_reloads_every_view() {
     let mut policy = policy();
     let now = Instant::now();
-    let _hot = view(&mut policy, 0);
-    let _loaded = view(&mut policy, 1);
-    hold(&mut policy, 0, Class::Hot, LIB);
-    hold(&mut policy, 1, Class::Loaded, LIB);
+    let (_hot, hot, _) = view(&mut policy, 0);
+    let (_loaded, loaded, _) = view(&mut policy, 1);
+    hold(&mut policy, hot, Class::Hot, LIB);
+    hold(&mut policy, loaded, Class::Loaded, LIB);
     save(&mut policy, LIB, now);
     let effects = due(&mut policy, now);
     assert!(
@@ -106,8 +122,8 @@ fn a_path_held_hot_by_one_view_and_loaded_by_another_reloads_every_view() {
 fn a_hot_view_whose_end_is_gone_turns_its_window_into_the_all_views_reload() {
     let mut policy = policy();
     let now = Instant::now();
-    let gone = view(&mut policy, 0);
-    hold(&mut policy, 0, Class::Hot, LIB);
+    let (gone, end, _) = view(&mut policy, 0);
+    hold(&mut policy, end, Class::Hot, LIB);
     drop(gone);
     // The notice cannot be delivered, and the write says so.
     let notified = policy.reports().notify_hot(&[PathBuf::from(LIB)]);
@@ -118,6 +134,109 @@ fn a_hot_view_whose_end_is_gone_turns_its_window_into_the_all_views_reload() {
         matches!(effects.as_slice(), [Effect::Reload(reload)] if reload.files == [PathBuf::from(LIB)]),
         "{effects:?}"
     );
+}
+
+/// Two workers of one route (one source) each report a file: both files are in
+/// the union and in their own worker's set, and a save of the second worker's
+/// file fires a reload. Before per-worker ends, the second registration closed
+/// the first worker's end, so its file was never tracked (bug #325).
+#[test]
+fn two_workers_of_one_route_each_keep_their_own_files() {
+    let mut policy = policy();
+    let now = Instant::now();
+    let (mut first, first_end, first_fd) = view(&mut policy, 3);
+    let (mut second, second_end, second_fd) = view(&mut policy, 3);
+    assert_ne!(first_end, second_end);
+    first.send(true, &[LIB.to_owned()]);
+    second.send(true, &[MANIFEST.to_owned()]);
+    deliver(&mut policy, first_fd);
+    deliver(&mut policy, second_fd);
+    assert_eq!(policy.reports().set_of(first_end), vec![PathBuf::from(LIB)]);
+    assert_eq!(
+        policy.reports().set_of(second_end),
+        vec![PathBuf::from(MANIFEST)]
+    );
+    assert!(policy.union().contains_key(Path::new(LIB)));
+    assert!(policy.union().contains_key(Path::new(MANIFEST)));
+    save(&mut policy, MANIFEST, now);
+    let effects = due(&mut policy, now);
+    assert!(
+        matches!(effects.as_slice(), [Effect::Reload(reload)] if reload.files == [PathBuf::from(MANIFEST)]),
+        "{effects:?}"
+    );
+}
+
+/// Revoking one worker's end removes that end and its set, and nothing of its
+/// sibling's: the sibling keeps its descriptor, its set and its reload.
+#[test]
+fn revoking_one_worker_leaves_its_siblings_end_and_set_intact() {
+    let mut policy = policy();
+    let now = Instant::now();
+    let (mut first, first_end, first_fd) = view(&mut policy, 3);
+    let (mut second, second_end, second_fd) = view(&mut policy, 3);
+    first.send(true, &[LIB.to_owned()]);
+    second.send(true, &[MANIFEST.to_owned()]);
+    deliver(&mut policy, first_fd);
+    deliver(&mut policy, second_fd);
+    policy.reports().revoke(first_end);
+    assert!(policy.reports().set_of(first_end).is_empty());
+    assert_eq!(
+        policy.reports().set_of(second_end),
+        vec![PathBuf::from(MANIFEST)]
+    );
+    assert_eq!(
+        policy.reports().sources().collect::<Vec<_>>(),
+        vec![second_fd]
+    );
+    save(&mut policy, MANIFEST, now);
+    let effects = due(&mut policy, now);
+    assert!(
+        matches!(effects.as_slice(), [Effect::Reload(reload)] if reload.files == [PathBuf::from(MANIFEST)]),
+        "{effects:?}"
+    );
+}
+
+/// An id is never reused: once its end is closed, revoking it again must not
+/// remove a later end, whatever descriptor number that end got.
+///
+/// The kernel may hand the closed end's number to the next socket, and the
+/// table is keyed by descriptor, so the id is what keeps a stale revoke from
+/// reaching that later end. Forcing the number to come back is not possible
+/// here: this test binary runs in parallel, and the only way to choose a
+/// descriptor number is to close or `dup2` over one another test may own.
+#[test]
+fn a_stale_end_id_never_removes_a_later_end() {
+    let mut policy = policy();
+    let (first, first_end, _first_fd) = view(&mut policy, 3);
+    policy.reports().revoke(first_end);
+    drop(first);
+    let (mut second, second_end, second_fd) = view(&mut policy, 3);
+    policy.reports().revoke(first_end);
+    assert_ne!(first_end, second_end);
+    assert_eq!(
+        policy.reports().sources().collect::<Vec<_>>(),
+        vec![second_fd]
+    );
+    second.send(true, &[MANIFEST.to_owned()]);
+    deliver(&mut policy, second_fd);
+    assert_eq!(
+        policy.reports().set_of(second_end),
+        vec![PathBuf::from(MANIFEST)]
+    );
+}
+
+/// A route with two workers that both hold one hot file is notified as one
+/// source, not once per worker.
+#[test]
+fn a_route_with_two_workers_holding_one_hot_file_is_notified_once() {
+    let mut policy = policy();
+    let (_first, first_end, _) = view(&mut policy, 3);
+    let (_second, second_end, _) = view(&mut policy, 3);
+    hold(&mut policy, first_end, Class::Hot, LIB);
+    hold(&mut policy, second_end, Class::Hot, LIB);
+    let notified = policy.reports().notify_hot(&[PathBuf::from(LIB)]);
+    assert!(!notified.failed, "{notified:?}");
+    assert_eq!(notified.sources, vec![3]);
 }
 
 #[test]

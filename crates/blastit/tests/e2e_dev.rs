@@ -2970,6 +2970,147 @@ fn a_php_save_reloads_and_the_next_request_serves_the_new_source() {
     println!("reload: a `.php` save reloaded the route and the new source is served");
 }
 
+/// The front controller of the two-worker leg. `/hold-<name>` loads
+/// `lib-<name>.php`, writes `started-<name>` (the test reads it: the request is
+/// in flight on its worker), and blocks until the test writes `release-<name>`.
+/// `/<name>` loads the same file and answers at once.
+#[cfg(feature = "php")]
+const PHP_TWO_WORKER_APP: &str = r#"<?php
+$segment = basename((string) ($_SERVER['PATH_INFO'] ?? '/'));
+$hold = str_starts_with($segment, 'hold-');
+$name = $hold ? substr($segment, 5) : $segment;
+if ($name !== 'a' && $name !== 'b') {
+    echo "idle\n";
+} else {
+    require __DIR__ . '/lib-' . $name . '.php';
+    if ($hold) {
+        $started = fopen(__DIR__ . '/../started-' . $name, 'w');
+        fwrite($started, "in-flight\n");
+        fclose($started);
+        $release = fopen(__DIR__ . '/../release-' . $name, 'r');
+        fgets($release);
+        fclose($release);
+    }
+    echo 'marker-' . $name . ':' . constant('MARKER_' . strtoupper($name)) . "\n";
+}
+"#;
+
+/// Runs `work` on its own thread, and returns the channel its result comes back on.
+#[cfg(feature = "php")]
+fn background<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::sync::mpsc::Receiver<T> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(work());
+    });
+    receiver
+}
+
+/// The result of a [`background`] call, waited for at most [`BOOT_TIMEOUT`]. The
+/// wait is a channel receive, never a sleep, and a hang is a failure.
+#[cfg(feature = "php")]
+fn answer<T>(receiver: &std::sync::mpsc::Receiver<T>, what: &str) -> T {
+    receiver
+        .recv_timeout(BOOT_TIMEOUT)
+        .unwrap_or_else(|_| panic!("{what} did not finish within {BOOT_TIMEOUT:?}"))
+}
+
+/// Two requests in flight on a route with two workers: each worker loads a file
+/// only it loaded, the test saves the first worker's file, and that save must
+/// reload the route. Before per-worker report ends, the second worker's spawn
+/// closed the first worker's end, so its file was never tracked and the save
+/// was dropped (bug #325).
+#[cfg(feature = "php")]
+#[test]
+fn a_save_of_a_file_only_the_first_of_two_workers_loaded_reloads_the_route() {
+    let host = php_host::require_host_php("PHP two-worker live reload");
+    let project = Project::new("reload-php-workers");
+    project.write(
+        "Blastfile",
+        "entrypoint php \"public/index.php\"\n\nview app regex '.*' {}\n",
+    );
+    project.write("public/index.php", PHP_TWO_WORKER_APP);
+    project.write("public/lib-a.php", "<?php const MARKER_A = 1;\n");
+    project.write("public/lib-b.php", "<?php const MARKER_B = 1;\n");
+    for fifo in ["started-a", "started-b", "release-a", "release-b"] {
+        let made = Command::new("mkfifo")
+            .arg(project.path(fifo))
+            .status()
+            .expect("run mkfifo");
+        assert!(made.success(), "mkfifo {fifo}: {made}");
+    }
+    let mut dev = start_php(&project, &host, &[("BLASTIT_MAX_WORKERS", "2")], &[]);
+    let dev = StopOnDrop(&mut dev);
+    dev.0.wait_ready("/");
+    dev.0.wait_event("ready");
+    require_live_reload(dev.0, "live reload of a `.php` save");
+    let port = dev.0.port;
+
+    // The first request takes the boot's idle worker; the test does not
+    // continue until that worker has the file in hand.
+    let held_a = background(move || views::request(port, "GET", "/hold-a"));
+    let started_a = background({
+        let fifo = project.path("started-a");
+        move || std::fs::read_to_string(fifo)
+    });
+    let started_a =
+        answer(&started_a, "/hold-a reaching its worker").expect("read the started-a FIFO");
+    assert_eq!(started_a, "in-flight\n", "{}", dev.0.text());
+
+    // The second request finds that worker busy, so the pool forks another.
+    let held_b = background(move || views::request(port, "GET", "/hold-b"));
+    let started_b = background({
+        let fifo = project.path("started-b");
+        move || std::fs::read_to_string(fifo)
+    });
+    let started_b =
+        answer(&started_b, "/hold-b reaching a second worker").expect("read the started-b FIFO");
+    assert_eq!(started_b, "in-flight\n", "{}", dev.0.text());
+
+    // Release both. Each response is answered, and each worker sends its
+    // report after its response and before it is idle again.
+    for (name, held) in [("a", &held_a), ("b", &held_b)] {
+        let release = background({
+            let fifo = project.path(&format!("release-{name}"));
+            move || std::fs::write(fifo, "go\n")
+        });
+        answer(&release, "release the held request").expect("write the release FIFO");
+        let response =
+            answer(held, &format!("/hold-{name}'s answer")).expect("the held request was answered");
+        assert_eq!(response.status, 200, "{}", dev.0.text());
+        assert!(
+            response.body.contains(&format!("marker-{name}:1")),
+            "{}",
+            dev.0.text()
+        );
+    }
+    // The scheduler announces a request once its worker is done with it, which
+    // is after that worker's report. A save made after both lines are out
+    // finds both files reported, whichever worker loaded them.
+    dev.0.wait_event_mentioning("request", "/hold-a");
+    dev.0.wait_event_mentioning("request", "/hold-b");
+
+    std::fs::write(
+        project.path("public/lib-a.php"),
+        "<?php const MARKER_A = 2;\n",
+    )
+    .expect("the save");
+    dev.0.wait_event_mentioning("dev.reload", "lib-a.php");
+    let deadline = Instant::now() + BOOT_TIMEOUT;
+    loop {
+        if dev.0.get("/a").body.contains("marker-a:2") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the route never served the first worker's new source:\n{}",
+            dev.0.text()
+        );
+    }
+    println!("reload: a save of the first of two workers' files reloaded the route");
+}
+
 // ---------------------------------------------------------------------------
 // §4: `blastit dev --learn` and loopback safety.
 // ---------------------------------------------------------------------------

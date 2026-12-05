@@ -12,7 +12,7 @@ use rustix::event::PollFlags;
 
 use super::cause::{Facts, decide};
 use super::config::ReloadConfig;
-use super::report::Source;
+use super::report::EndId;
 use super::watch::{Clock, Fire, Policy, ReloadWatcher};
 
 /// Why live reload cannot run here, in the terms the ladder and the event use
@@ -111,6 +111,21 @@ pub enum Effect {
     Unavailable(Unavailable),
     /// A running watcher died: one warning, and no retry (§4.7).
     Stopped(Unavailable),
+}
+
+/// How many datagrams one wakeup absorbs from one report end before the
+/// watcher's events are read (see [`Reload::drain_reports`]).
+const DRAIN_BATCHES: usize = 64;
+
+/// What reading one report end found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Read {
+    /// A datagram was consumed.
+    Batch,
+    /// Nothing is queued.
+    Empty,
+    /// The end is gone.
+    Gone,
 }
 
 /// What marking the pending directories did (§4.5).
@@ -245,21 +260,9 @@ impl Reload {
             return self.on_watcher(now);
         }
         let hung_up = flags.intersects(PollFlags::HUP | PollFlags::ERR);
-        let source = self.policy.reports.source_of(fd);
-        let mut buffer = [0u8; blastit_view::loaded::MAX_BATCH_BYTES];
-        let mut gone = hung_up;
-        let mut effects = match self.policy.reports.recv(fd, &mut buffer) {
-            Ok(0) => Vec::new(),
-            Ok(read) => self.policy.on_datagram(fd, &buffer[..read], now),
-            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => Vec::new(),
-            Err(_) => {
-                // A read that fails outright is the descriptor going away.
-                gone = true;
-                Vec::new()
-            }
-        };
-        if gone {
-            self.revoke(source);
+        let (mut effects, read) = self.read_report(fd, now);
+        if read == Read::Gone || hung_up {
+            self.revoke(self.policy.reports.end_of(fd));
         }
         // A batch may have added paths, and a new union path needs its parent
         // marked before any event for it could matter (§4.4).
@@ -267,29 +270,91 @@ impl Reload {
         effects
     }
 
-    /// Closes one source's end after its peer went away (§4.4).
-    fn revoke(&mut self, source: Option<Source>) {
-        if let Some(source) = source {
-            self.policy.reports().revoke(source);
+    /// Reads one datagram from a report end: the window's effects, and what the
+    /// read says about the end.
+    fn read_report(&mut self, fd: RawFd, now: Instant) -> (Vec<Effect>, Read) {
+        let mut buffer = [0u8; blastit_view::loaded::MAX_BATCH_BYTES];
+        match self.policy.reports.recv(fd, &mut buffer) {
+            // A zero-length datagram is an empty batch, and it was consumed.
+            Ok(0) => (Vec::new(), Read::Batch),
+            Ok(read) => (
+                self.policy.on_datagram(fd, &buffer[..read], now),
+                Read::Batch,
+            ),
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => (Vec::new(), Read::Empty),
+            // A read that fails outright is the descriptor going away.
+            Err(_) => (Vec::new(), Read::Gone),
+        }
+    }
+
+    /// Absorbs every report already queued into the union.
+    ///
+    /// [`Reload::on_watcher`] calls this **after** it has read the watcher's
+    /// events and **before** it judges them. A report datagram sent before a
+    /// save was queued before that save's event, so it is queued by the time
+    /// the watcher was read and this drain absorbs it first: the save then
+    /// finds its file in the union (bug #325). This guarantees a report sent
+    /// before the save is judged first. It does not cover a save that lands in
+    /// the gap after a worker's response is on the wire and before that worker
+    /// sends its report, which the next wakeup's events cannot undo.
+    fn drain_reports(&mut self, now: Instant) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        let ends: Vec<RawFd> = self.policy.reports.sources().collect();
+        for fd in ends {
+            // The bound keeps a view that floods its end from holding the loop.
+            for _ in 0..DRAIN_BATCHES {
+                let (more, read) = self.read_report(fd, now);
+                effects.extend(more);
+                match read {
+                    Read::Batch => {}
+                    Read::Empty => break,
+                    Read::Gone => {
+                        self.revoke(self.policy.reports.end_of(fd));
+                        break;
+                    }
+                }
+            }
+        }
+        self.fold_marks(&mut effects);
+        effects
+    }
+
+    /// Closes one report end after its peer went away, and only that end (§4.4).
+    fn revoke(&mut self, end: Option<EndId>) {
+        if let Some(end) = end {
+            self.policy.reports().revoke(end);
         }
     }
 
     /// Drains the kernel's queue once (§4.5).
+    ///
+    /// The order is the guarantee: read the watcher into a snapshot, drain the
+    /// reports, then judge the snapshot (see [`Reload::drain_reports`]). A read
+    /// failure still drains first and then reports `Stopped`, keeping the
+    /// drain's effects. If the drain's marking pass latched the watcher dead,
+    /// its `Stopped` is the only one and the snapshot is not judged.
     fn on_watcher(&mut self, now: Instant) -> Vec<Effect> {
         if self.policy.is_dead() {
             return Vec::new();
         }
         let mut events = Vec::new();
-        let readout = match self.watcher.read(&mut events) {
-            Ok(readout) => readout,
+        let readout = self.watcher.read(&mut events);
+        let mut effects = self.drain_reports(now);
+        if self.policy.is_dead() {
+            return effects;
+        }
+        match readout {
+            Ok(readout) => {
+                let mut observed = self.policy.observe(&events, readout, now);
+                self.fold_marks(&mut observed);
+                effects.extend(observed);
+            }
             Err(err) => {
                 let why = Unavailable::of(&err, &self.policy.config().filesystem);
                 self.policy.kill(why.clone());
-                return vec![Effect::Stopped(why)];
+                effects.push(Effect::Stopped(why));
             }
-        };
-        let mut effects = self.policy.observe(&events, readout, now);
-        self.fold_marks(&mut effects);
+        }
         effects
     }
 
