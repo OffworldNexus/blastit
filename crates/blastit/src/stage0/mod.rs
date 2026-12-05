@@ -339,7 +339,7 @@ pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
     // than its sources, refused before any listener binds. Ahead of `app_rule`,
     // whose "set BLASTIT_APP" advice does not apply to a Node view.
     match node_refusal(&config, &manifest, NodeScope::Deployment) {
-        Ok(handoff) => config.node_handoff = handoff,
+        Ok(gate) => config.node_handoff = gate.handoff,
         Err(message) => fail(&emitter, &message),
     }
     if let Err(message) = app_rule(&config, &manifest) {

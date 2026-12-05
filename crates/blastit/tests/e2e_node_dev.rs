@@ -956,6 +956,72 @@ fn the_quick_start_blastfile_and_handler_serve_from_a_fresh_project() {
     }
 }
 
+/// `R7` in `dev`: a `node` another uid could write is accepted and served, and the
+/// boot says so once, naming the file, its mode and the fix. A reload restarts the
+/// view but never repeats the advisory: it is stage 0's, once per boot. The `node`
+/// is a copy this test owns; the host's binary is never chmodded.
+#[test]
+fn dev_serves_a_group_writable_node_and_warns_once_across_a_reload() {
+    let node = nodes_under_test().remove(0);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("node-dev-group-writable");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("the project directory");
+    let copy = dir.join("node");
+    fs::copy(&node.path, &copy).expect("copy node");
+    fs::set_permissions(&copy, fs::Permissions::from_mode(0o775)).expect("chmod the copy");
+    fs::write(
+        dir.join("Blastfile"),
+        "app \"site\"\n\nentrypoint node \"handler.mjs\"\n\nview site \"/*\" {}\n",
+    )
+    .expect("the Blastfile");
+    fs::write(
+        dir.join("handler.mjs"),
+        "export default {\n  fetch: () => new Response(\"hello from your handler\", { headers: { \"content-type\": \"text/plain\" } }),\n};\n",
+    )
+    .expect("the handler");
+    for name in ["Blastfile", "handler.mjs"] {
+        fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o644))
+            .expect("the project mode");
+    }
+
+    let boot = Boot::start(&dir, &copy, "group-writable");
+    let reply = boot.get("/");
+    assert_eq!(reply.status, 200, "{}", boot.log());
+    assert_eq!(reply.text(), "hello from your handler");
+
+    let advisories = |boot: &Boot| -> Vec<String> {
+        boot.log()
+            .lines()
+            .filter(|line| line.contains("group- or other-writable"))
+            .map(str::to_owned)
+            .collect()
+    };
+    let once = advisories(&boot);
+    assert_eq!(once.len(), 1, "one advisory per boot:\n{}", boot.log());
+    let line = &once[0];
+    let shown = copy.display().to_string();
+    assert!(line.contains(&shown), "names the file: {line}");
+    assert!(line.contains("mode 775"), "names the mode: {line}");
+    assert!(
+        line.contains(&format!("chmod go-w {shown}")),
+        "names the fix: {line}"
+    );
+
+    settle();
+    let entry = dir.join("handler.mjs");
+    let mut edited = fs::read_to_string(&entry).expect("handler.mjs");
+    edited.push_str("\n// edited by the test\n");
+    fs::write(&entry, edited).expect("edit handler.mjs");
+    await_reload(&boot, "handler.mjs", "group-writable");
+    sleep(Duration::from_millis(400));
+    assert_eq!(
+        advisories(&boot).len(),
+        1,
+        "a reload does not repeat the advisory:\n{}",
+        boot.log()
+    );
+}
+
 /// The supervisor absorbs a view's loaded-file report and marks its directory a
 /// moment after the request that made it; a save before that is not watched yet.
 fn settle() {

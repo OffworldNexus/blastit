@@ -12,9 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use blastit_manifest::Manifest;
+use blastit_view_node::group_or_other_writable;
 
-use super::NodeScope;
 use super::provenance::{object_is_protected, tree_is_protected};
+use super::{NodeGate, NodeScope};
 use crate::config::{Config, NodeHandoff};
 use crate::stage0::current_uid;
 
@@ -27,9 +28,9 @@ const MIN_MAJOR: u32 = 22;
 /// The fixed directories a production boot looks in for `node` (`ADR-0018` §4).
 const FIXED_DIRS: [&str; 2] = ["/usr/local/bin", "/usr/bin"];
 
-/// The gate for `entrypoint node`: `Ok(None)` when the file declares no Node
-/// view, `Ok(Some(handoff))` with the binary and the shim it resolved, or the one
-/// sentence that says what to fix.
+/// The gate for `entrypoint node`: a [`NodeGate`] with no handoff when the file
+/// declares no Node view, the binary and the shim it resolved, or the one sentence
+/// that says what to fix.
 ///
 /// The order is the order an operator can act on: the binary (`BLASTIT_NODE`, or
 /// the candidate the scope searches), the deployment's provenance of it, of the
@@ -40,9 +41,9 @@ pub(crate) fn node_refusal(
     config: &Config,
     manifest: &Manifest,
     scope: NodeScope,
-) -> Result<Option<NodeHandoff>, String> {
+) -> Result<NodeGate, String> {
     let Some(node) = manifest.node() else {
-        return Ok(None);
+        return Ok(NodeGate::default());
     };
     let binary = resolve(config.node.as_deref(), scope)?;
     let shim = locate_shim(scope)?;
@@ -54,7 +55,59 @@ pub(crate) fn node_refusal(
     if scope != NodeScope::Development {
         build::check(&config.manifest_dir, &node.entry)?;
     }
-    Ok(Some(NodeHandoff { binary, shim }))
+    let advisory = advisory(
+        scope,
+        &config.manifest_dir.join(&node.entry),
+        &binary,
+        &shim,
+    );
+    Ok(NodeGate {
+        handoff: Some(NodeHandoff { binary, shim }),
+        advisory,
+    })
+}
+
+/// The advisory `dev` and `check` print for each pinned file production would
+/// refuse on its mode alone (`R7`): one `node:` line, in the style of the other
+/// dev warnings, naming every such file, its mode and the `chmod go-w` that fixes
+/// it. `None` in a deployment, which refuses them, and when no pinned file is
+/// group- or other-writable.
+fn advisory(scope: NodeScope, entry: &Path, binary: &Path, shim: &Path) -> Option<String> {
+    if scope == NodeScope::Deployment {
+        return None;
+    }
+    let mut pinned = vec![("binary", binary), ("shim", shim)];
+    if entry.is_file() {
+        pinned.push(("entry", entry));
+    }
+    let writable: Vec<(&str, &Path, u32)> = pinned
+        .into_iter()
+        .filter_map(|(what, path)| {
+            let mode = std::fs::metadata(path).ok()?.permissions().mode() & 0o7777;
+            group_or_other_writable(mode).then_some((what, path, mode))
+        })
+        .collect();
+    if writable.is_empty() {
+        return None;
+    }
+    let items: Vec<String> = writable
+        .iter()
+        .map(|(what, path, mode)| format!("the {what} {} (mode {mode:o})", path.display()))
+        .collect();
+    let paths: Vec<String> = writable
+        .iter()
+        .map(|(_, path, _)| path.display().to_string())
+        .collect();
+    let (verb, pronoun) = if writable.len() == 1 {
+        ("is", "it")
+    } else {
+        ("are", "them")
+    };
+    Some(format!(
+        "node: {} {verb} group- or other-writable; production refuses {pronoun}, so run chmod go-w {}",
+        items.join(", "),
+        paths.join(" ")
+    ))
 }
 
 /// The file name of the addon for this build's target: `ADR-0018` §4 ships one

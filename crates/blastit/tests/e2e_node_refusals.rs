@@ -512,6 +512,33 @@ fn a_fresh_build_is_not_refused_by_the_build_check() {
 }
 
 #[test]
+fn check_says_once_that_a_group_writable_node_passes_and_names_the_fix() {
+    // `R7`: `check` runs the production gate, minus the refusal for the mode, so a
+    // node another uid could write passes with one advisory line naming the file.
+    let fixture = Fixture::new("group-writable");
+    fixture.built_project(Some("pnpm-lock.yaml"));
+    let node = fixture.stub("writable", "v22.1.0");
+    fs::set_permissions(&node, fs::Permissions::from_mode(0o775)).expect("chmod the stub");
+    let shown = node.display().to_string();
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &shown)]);
+    assert_gate_passed(&check);
+    let text = stderr(&check);
+    let advisories: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("group- or other-writable"))
+        .collect();
+    assert_eq!(advisories.len(), 1, "one advisory: {text}");
+    let line = advisories[0];
+    assert!(line.starts_with("node: the binary "), "{line}");
+    assert!(line.contains(&shown), "names the file: {line}");
+    assert!(line.contains("mode 775"), "names the mode: {line}");
+    assert!(
+        line.contains(&format!("chmod go-w {shown}")),
+        "names the fix: {line}"
+    );
+}
+
+#[test]
 fn dev_never_checks_the_prebuilt_entry_because_vite_builds_it() {
     // `dev` skips the freshness check, but not the pin: with no entry at all the
     // boot is refused by stage 1 when it pins the entry (`ADR-0018` §4), and the

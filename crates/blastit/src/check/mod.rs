@@ -210,7 +210,10 @@ fn execute(host: &Host, options: &CheckOptions, colour: Colour) -> Result<u8, St
     }
     // `ADR-0018` §4, §6: the Node binary and the prebuilt entry, the same gate
     // `blastit` runs, so `check` fails with the sentence the server would print.
-    node_refusal(&config, &manifest, NodeScope::Check)?;
+    let node_gate = node_refusal(&config, &manifest, NodeScope::Check)?;
+    if let Some(advisory) = node_gate.advisory {
+        eprintln!("{advisory}");
+    }
     manifest
         .check_static_roots(&config.manifest_dir)
         .map_err(|errors| {

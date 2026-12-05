@@ -180,10 +180,11 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
     }
     // `ADR-0018` §4: the Node binary, the same gate production runs, minus the
     // prebuilt-entry check (`dev` will build the entry with Vite, not refuse it).
-    match node_refusal(&config, &manifest, NodeScope::Development) {
-        Ok(handoff) => config.node_handoff = handoff,
+    let node_gate = match node_refusal(&config, &manifest, NodeScope::Development) {
+        Ok(gate) => gate,
         Err(message) => dev_fail(&message),
-    }
+    };
+    config.node_handoff = node_gate.handoff;
     if let Err(message) = app_rule(&config, &manifest) {
         dev_fail(&message);
     }
@@ -333,6 +334,13 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
             Component::Init,
             EventKind::ManifestWarning(WarningEvent::new(warning.to_string())),
         ));
+    }
+    // `R7`: a pinned file another uid could write is accepted here and said so
+    // once, in the same warning channel; production refuses it.
+    if let Some(advisory) = node_gate.advisory {
+        emitter.emit(
+            &output_event(Component::Init, None, Stream::Stderr, &advisory).with_level(Level::Warn),
+        );
     }
     // §8.1: one `runtime` line saying what this boot will run, now that the boot
     // is known-good (the banner and `boot` are already on stdout). PHP's line

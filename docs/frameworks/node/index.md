@@ -41,7 +41,7 @@ A save to `vite.config.*` or a file it imports, a `.env*` file, `svelte.config.*
 
     Every view shares your uid here, so any process can read `.env`; use a throwaway database, and `--host` needs `BLASTIT_DEV_EXPOSE=1`.
 
-The Node view starts from a secret-free environment: a `DATABASE_URL` names the proxy socket and carries no password.
+The Node view starts from a secret-free environment: a `DATABASE_URL` names the proxy socket and carries no password. `blastit dev` also starts with a `node` that another uid could write (nvm and asdf trees often are): it prints one `node:` line naming the file and `chmod go-w`, where a deployment refuses the same file.
 
 ## A fuller Blastfile
 

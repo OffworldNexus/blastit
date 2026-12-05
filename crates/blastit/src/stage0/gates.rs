@@ -36,6 +36,17 @@ pub(crate) enum NodeScope {
     Check,
 }
 
+/// What the Node gate resolved for a boot or a `check`: the handoff stage 0 keeps,
+/// and the one advisory line `dev` and `check` print for a pinned file that
+/// production would refuse on its mode alone (`R7`).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct NodeGate {
+    /// The binary and the shim; `None` for a manifest with no Node view.
+    pub(crate) handoff: Option<crate::config::NodeHandoff>,
+    /// Names each such file, its mode and the `chmod go-w` that fixes it.
+    pub(crate) advisory: Option<String>,
+}
+
 /// `ADR-0018` §4, §6: the gate a build without the `node` feature answers with.
 ///
 /// One sentence, naming the build that has the backend, so a `--no-default-features`
@@ -45,9 +56,9 @@ pub(crate) fn node_refusal(
     _config: &Config,
     manifest: &Manifest,
     _scope: NodeScope,
-) -> Result<Option<crate::config::NodeHandoff>, String> {
+) -> Result<NodeGate, String> {
     match manifest.node() {
-        None => Ok(None),
+        None => Ok(NodeGate::default()),
         Some(node) => Err(format!(
             "entrypoint node {:?}: this build has no Node support (built without feature \
              \"node\"), so it cannot run a Node view; build with the node feature, or remove \

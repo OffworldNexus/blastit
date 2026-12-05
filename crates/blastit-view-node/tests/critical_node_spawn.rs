@@ -30,6 +30,14 @@ const CASES: &[(&str, Case)] = &[
         a_view_uid_that_owns_a_pinned_file_is_refused,
     ),
     (
+        "a_group_writable_node_is_admitted_shared_and_refused_by_drop_to",
+        a_group_writable_node_is_admitted_shared_and_refused_by_drop_to,
+    ),
+    (
+        "shared_still_refuses_a_directory_and_a_foreign_owner",
+        shared_still_refuses_a_directory_and_a_foreign_owner,
+    ),
+    (
         "pins_refuse_a_replaced_node_shim_bootstrap_or_entry",
         pins_refuse_a_replaced_node_shim_bootstrap_or_entry,
     ),
@@ -131,7 +139,90 @@ fn ownership_and_entry_names_refuse_before_boot(host: &Host) -> Result<(), Strin
     expect_refused(prepare(Path::new("app/entry.mjs")), "absolute")?;
     fs::set_permissions(&entry, fs::Permissions::from_mode(0o664))
         .map_err(|err| err.to_string())?;
-    expect_refused(prepare(&entry), "group- or other-writable")
+    // `Shared` admits a group-writable entry (the stage-0 advisory names it); a
+    // deployment's `DropTo` refuses it, so the refusal is asserted under that mode.
+    expect_refused(
+        NodeRuntime::prepare(
+            &boot,
+            &host.node,
+            &host.shim,
+            &entry,
+            blastit_sys::child::Privileges::DropTo(other_uid()),
+        ),
+        "group- or other-writable",
+    )
+}
+
+/// A uid that is not this boot's: the owner rule is never what refuses here.
+fn other_uid() -> u32 {
+    rustix::process::getuid().as_raw().wrapping_add(1)
+}
+
+/// R7 under the two modes (`ADR-0018` §4). `dev` runs every view as this boot's
+/// uid, so `Shared` admits a group-writable `node` and a deployment's `DropTo`
+/// refuses the same file with the production sentence, unchanged.
+fn a_group_writable_node_is_admitted_shared_and_refused_by_drop_to(
+    host: &Host,
+) -> Result<(), String> {
+    let (root, entry) = fresh("group-node", OK_ENTRY)?;
+    let node = root.join("node-775");
+    fs::copy(&host.node, &node).map_err(|err| err.to_string())?;
+    fs::set_permissions(&node, fs::Permissions::from_mode(0o775)).map_err(|err| err.to_string())?;
+    let shared = root.join("boot-shared");
+    fs::create_dir_all(&shared).map_err(|err| err.to_string())?;
+    let runtime = NodeRuntime::prepare(
+        &shared,
+        &node,
+        &host.shim,
+        &entry,
+        blastit_sys::child::Privileges::Shared,
+    )
+    .map_err(|err| format!("Shared refused a group-writable node: {err}"))?;
+    runtime.verify_pins().map_err(|err| err.to_string())?;
+    let drop = root.join("boot-drop");
+    fs::create_dir_all(&drop).map_err(|err| err.to_string())?;
+    expect_refused(
+        NodeRuntime::prepare(
+            &drop,
+            &node,
+            &host.shim,
+            &entry,
+            blastit_sys::child::Privileges::DropTo(other_uid()),
+        ),
+        "is group- or other-writable (mode 775); run chmod go-w",
+    )
+}
+
+/// What `Shared` still refuses on its own: a directory, and a file another uid
+/// owns (`/proc/version` is root's and world-readable, so only the owner rule
+/// can refuse it). Skipped as root, which owns nothing another uid does.
+fn shared_still_refuses_a_directory_and_a_foreign_owner(host: &Host) -> Result<(), String> {
+    let (root, entry) = fresh("shared-refusals", OK_ENTRY)?;
+    let boot = root.join("boot");
+    fs::create_dir_all(&boot).map_err(|err| err.to_string())?;
+    expect_refused(
+        NodeRuntime::prepare(
+            &boot,
+            &root,
+            &host.shim,
+            &entry,
+            blastit_sys::child::Privileges::Shared,
+        ),
+        "is not a regular file",
+    )?;
+    if rustix::process::geteuid().as_raw() == 0 {
+        return Ok(());
+    }
+    expect_refused(
+        NodeRuntime::prepare(
+            &boot,
+            Path::new("/proc/version"),
+            &host.shim,
+            &entry,
+            blastit_sys::child::Privileges::Shared,
+        ),
+        "is owned by uid",
+    )
 }
 
 /// The owner rule for `DropTo(uid)` (`ADR-0018` §4): a view must not own what it

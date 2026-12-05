@@ -86,13 +86,23 @@ fn read(what: &'static str, path: &Path) -> Result<Stat, NodeError> {
     })
 }
 
+/// Whether a mode lets a group or other write the file: the mode half of the R7
+/// rule. Production refuses such a file; `dev` and `check` only advise (see
+/// `admit`).
+#[must_use]
+pub const fn group_or_other_writable(mode: u32) -> bool {
+    mode & 0o022 != 0
+}
+
 /// The ownership and mode rule (R7): a regular file, not writable by a group or
 /// other, and owned by a uid other than the view's.
 ///
 /// Under [`Privileges::Shared`] the view runs as this boot's own uid, so the
 /// owner that the rule allows is that uid. The single-uid simulation of `dev` is
 /// the one place the two uids are the same, and the rule says so instead of
-/// refusing every file.
+/// refusing every file. `Shared` also admits a group- or other-writable file:
+/// the stage-0 gate prints that as one advisory line, and the owner and identity
+/// rules still refuse. Production (`DropTo`) refuses it as before.
 ///
 /// # Errors
 ///
@@ -111,7 +121,7 @@ pub fn admit(
     if !FileType::from_raw_mode(recorded.st_mode).is_file() {
         return Err(refuse("is not a regular file".to_owned()));
     }
-    if recorded.st_mode & 0o022 != 0 {
+    if group_or_other_writable(recorded.st_mode) && privileges != Privileges::Shared {
         return Err(refuse(format!(
             "is group- or other-writable (mode {:o}); run chmod go-w",
             recorded.st_mode & 0o7777
