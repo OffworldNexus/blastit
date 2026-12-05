@@ -425,6 +425,9 @@ pub struct Options {
     pub exit_on_retire: bool,
     /// What the real process behind each fake view does ([`ViewProcess`]).
     pub view_process: ViewProcess,
+    /// How long each fake view waits before it sends `READY`: the app's own
+    /// start-up, which the scheduler must not mistake for a dead view.
+    pub ready_after: Duration,
 }
 
 impl Options {
@@ -443,7 +446,15 @@ impl Options {
             scripts: Arc::new(Mutex::new(HashMap::new())),
             exit_on_retire: true,
             view_process: ViewProcess::Idle,
+            ready_after: Duration::ZERO,
         }
+    }
+
+    /// Holds every fake view's `READY` back by `delay` (see
+    /// [`Options::ready_after`]).
+    pub fn ready_after(mut self, delay: Duration) -> Self {
+        self.ready_after = delay;
+        self
     }
 
     /// Replaces the manifest with a `Blastfile`, read by the product's one
@@ -555,6 +566,7 @@ impl World {
         let scripts = options.scripts.clone();
         let exit_on_retire = options.exit_on_retire;
         let view_process = options.view_process;
+        let ready_after = options.ready_after;
         let init_log = log.clone();
         tokio::spawn(async move {
             loop {
@@ -584,8 +596,14 @@ impl World {
                             UnixStream::pair().expect("view socketpair");
                         init_log.lock().expect("log lock").spawns.push(route);
                         init_log.lock().expect("log lock").pids.push((route, pid));
-                        let handle =
-                            tokio::spawn(view_task(route, pid, for_view, script, init_log.clone()));
+                        let handle = tokio::spawn(view_task(
+                            route,
+                            pid,
+                            for_view,
+                            script,
+                            init_log.clone(),
+                            ready_after,
+                        ));
                         init_log
                             .lock()
                             .expect("log lock")
@@ -806,6 +824,7 @@ async fn view_task(
     stream: UnixStream,
     mut script: Script,
     log: Arc<Mutex<Log>>,
+    ready_after: Duration,
 ) {
     let (mut read, mut write) = stream.into_split();
     let mut decoder = Decoder::new(Limits::default());
@@ -813,6 +832,10 @@ async fn view_task(
     // Each held request with the instant it arrived: a spinner's CPU is the time
     // it was held.
     let mut pending: VecDeque<(u32, tokio::time::Instant)> = VecDeque::new();
+    // The app's own start-up: the view is not `READY` until it has run.
+    if !ready_after.is_zero() {
+        tokio::time::sleep(ready_after).await;
+    }
     send_frame(&mut write, 0, &Frame::Ready).await;
     loop {
         tokio::select! {

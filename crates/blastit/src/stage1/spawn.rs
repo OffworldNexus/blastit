@@ -62,6 +62,7 @@ pub(super) fn scheduler_config(
         view_max_workers: config.view_max_workers,
         queue_size: config.queue_size,
         queue_timeout: config.queue_timeout,
+        first_view_bound: config.first_view_bound,
         fair_queuing: config.fair_queuing,
         fair: config.fair_config(),
         request_timeout: config.request_timeout,

@@ -207,6 +207,24 @@ pub(crate) fn nanos(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
+/// Whether a route's first view may take as long as its app needs to start
+/// (`blastit dev`), or is bounded like every other wait (production).
+///
+/// A queued request for a route with no ready view is waiting on a view that
+/// is still starting: its `SPAWN` was answered or is in flight, and its `READY`
+/// has not come. Production bounds that wait by the larger of
+/// [`SchedulerConfig::queue_timeout`] and [`SchedulerConfig::request_timeout`].
+/// `blastit dev` does not, because there the start-up can be a compile that
+/// takes minutes, and refusing it `503` would refuse a correct answer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FirstViewBound {
+    /// The larger of the queue and request timeouts, as production always has it.
+    #[default]
+    Bounded,
+    /// No bound: the request waits for the view's `READY` however long it takes.
+    Unbounded,
+}
+
 /// Everything the scheduler needs to know about its budgets and timers.
 #[derive(Debug, Clone)]
 pub struct SchedulerConfig {
@@ -219,8 +237,13 @@ pub struct SchedulerConfig {
     pub queue_size: usize,
     /// `BLASTIT_QUEUE_TIMEOUT`: how long one of them may wait for a worker. A
     /// route's first view still starting is bounded by the larger of this and
-    /// `BLASTIT_REQUEST_TIMEOUT`.
+    /// `BLASTIT_REQUEST_TIMEOUT`, unless `first_view_bound` is
+    /// [`FirstViewBound::Unbounded`] (`blastit dev`).
     pub queue_timeout: Duration,
+    /// Whether a route's first view may take as long as its app needs to start
+    /// (see [`FirstViewBound`]). `Bounded` unless a `blastit dev` boot asks for
+    /// `Unbounded`.
+    pub first_view_bound: FirstViewBound,
     /// `blastit dev --learn`: serve an unrouted request with the app instead of
     /// answering `404`, one at a time, so its SQL can be attributed to
     /// `ObsTarget::Unrouted` (`R26`, design §4.2 D.2).
@@ -244,7 +267,8 @@ pub struct SchedulerConfig {
     pub fair: FairConfig,
     /// `BLASTIT_REQUEST_TIMEOUT`: time until the client gets a `504`. It also
     /// feeds the wait of a queued request while its route's first view starts:
-    /// the larger of this and `BLASTIT_QUEUE_TIMEOUT`.
+    /// the larger of this and `BLASTIT_QUEUE_TIMEOUT`, unless `first_view_bound`
+    /// is [`FirstViewBound::Unbounded`].
     pub request_timeout: Duration,
     /// `BLASTIT_STUCK_THREADS`: overdue threads before a view is recycled.
     pub stuck_threads: u32,
@@ -314,6 +338,7 @@ impl Default for SchedulerConfig {
             view_max_workers: None,
             queue_size: 256,
             queue_timeout: Duration::from_secs(10),
+            first_view_bound: FirstViewBound::Bounded,
             learn_mode: false,
             max_body_bytes: 100 * 1024 * 1024,
             fair_queuing: false,

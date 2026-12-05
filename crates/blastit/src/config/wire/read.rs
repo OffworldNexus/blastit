@@ -10,6 +10,7 @@ use std::marker::PhantomData;
 use std::time::Duration;
 
 use blastit_events::Level;
+use blastit_scheduler::FirstViewBound;
 use serde::Deserialize;
 use serde::de::{Deserializer, Error as _};
 use serde_json::Value;
@@ -412,6 +413,26 @@ impl<'de, F: JsonField> Deserialize<'de> for Spawn<F> {
             "eager" => Ok(Self(SpawnMode::Eager, PhantomData)),
             other => Err(D::Error::custom(named::<F>(format!(
                 "unknown mode `{other}`"
+            )))),
+        }
+    }
+}
+
+/// The scheduler's first-view bound, as `bounded` or `unbounded`.
+pub(super) struct FirstView<F: JsonField>(pub FirstViewBound, PhantomData<F>);
+
+impl<'de, F: JsonField> Deserialize<'de> for FirstView<F> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let text = String::deserialize(deserializer)
+            .map_err(|_| D::Error::custom(named::<F>("must be a string")))?;
+        match text.as_str() {
+            "bounded" => Ok(Self(FirstViewBound::Bounded, PhantomData)),
+            "unbounded" => Ok(Self(FirstViewBound::Unbounded, PhantomData)),
+            other => Err(D::Error::custom(named::<F>(format!(
+                "unknown bound `{other}`"
             )))),
         }
     }

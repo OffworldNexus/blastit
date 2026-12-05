@@ -1138,6 +1138,28 @@ fn a_slow_starting_view_answers_its_first_request_from_the_app() {
     assert_eq!(first.text(), "hello from hono", "{}", node.version);
 }
 
+/// `blastit dev` has no first-request bound. With both timeouts at `1s` the
+/// production bound for a cold route is `1s`, below the view's three-second
+/// start, so production would refuse this request `503`; `dev` waits for the
+/// view and the app answers.
+#[test]
+fn dev_waits_for_a_first_view_that_starts_past_the_production_bound() {
+    let node = nodes_under_test().remove(0);
+    let project = slowed_hono_project("hono-slow-start-unbounded", &node, SLOW_START);
+    let (boot, first) = Boot::start_with(
+        &project,
+        &node.path,
+        "hono-slow-start-unbounded",
+        "/hello",
+        &[
+            ("BLASTIT_QUEUE_TIMEOUT", "1s"),
+            ("BLASTIT_REQUEST_TIMEOUT", "1s"),
+        ],
+    );
+    assert_eq!(first.status, 200, "{}: {}", node.version, boot.log());
+    assert_eq!(first.text(), "hello from hono", "{}", node.version);
+}
+
 /// The supervisor absorbs a view's loaded-file report and marks its directory a
 /// moment after the request that made it; a save before that is not watched yet.
 fn settle() {

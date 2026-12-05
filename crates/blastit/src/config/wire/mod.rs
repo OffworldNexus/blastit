@@ -74,6 +74,7 @@ struct WireConfig {
     request_timeout_ms: Ms<RequestTimeoutMsField>,
     stuck_threads: WireU32<StuckThreadsField>,
     view_spawn: Spawn<ViewSpawnField>,
+    first_view_bound: FirstView<FirstViewBoundField>,
     view_idle_timeout_ms: Ms<ViewIdleTimeoutMsField>,
     view_max_requests: WireU64<ViewMaxRequestsField>,
     max_view_processes: OptU32<MaxViewProcessesField>,
@@ -168,6 +169,7 @@ impl WireConfig {
         config.request_timeout = self.request_timeout_ms.0;
         config.stuck_threads = self.stuck_threads.0;
         config.view_spawn = self.view_spawn.0;
+        config.first_view_bound = self.first_view_bound.0;
         config.view_idle_timeout = self.view_idle_timeout_ms.0;
         config.view_max_requests = self.view_max_requests.0;
         config.max_view_processes = self.max_view_processes.0;

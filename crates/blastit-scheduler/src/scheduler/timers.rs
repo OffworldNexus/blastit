@@ -13,11 +13,15 @@ impl Scheduler {
             });
         };
         for stream_id in self.queue.ids() {
+            // No limit (`FirstViewBound::Unbounded`) means no wake-up either.
             let due = self
                 .requests
                 .get(&stream_id)
                 .and_then(|request| request.queued_since)
-                .and_then(|since| since.checked_add(self.queue_limit(stream_id)));
+                .and_then(|since| {
+                    self.queue_limit(stream_id)
+                        .and_then(|limit| since.checked_add(limit))
+                });
             if let Some(at) = due {
                 take(at);
             }

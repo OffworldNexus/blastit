@@ -32,6 +32,8 @@ mod manifest_io;
 mod parse;
 mod preset;
 mod settings;
+#[cfg(test)]
+mod tests;
 mod types;
 mod validate;
 mod wire;

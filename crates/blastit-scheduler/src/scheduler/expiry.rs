@@ -5,14 +5,16 @@ use super::response::retry_after_seconds;
 use super::*;
 
 impl Scheduler {
-    /// How long a queued request may wait before it is answered `503`.
+    /// How long a queued request may wait before it is answered `503`, or `None`
+    /// when it may wait for ever.
     ///
     /// `BLASTIT_QUEUE_TIMEOUT` bounds the wait for a worker. A request whose route
     /// has no ready view, but has one still starting (a `SPAWN` in flight, or a
     /// forked worker not yet `READY`), is waiting for the app's own start-up
     /// rather than for capacity, so it is bounded by the larger of
-    /// `BLASTIT_QUEUE_TIMEOUT` and `BLASTIT_REQUEST_TIMEOUT` instead.
-    pub(super) fn queue_limit(&self, stream_id: u32) -> Duration {
+    /// `BLASTIT_QUEUE_TIMEOUT` and `BLASTIT_REQUEST_TIMEOUT` instead — or, under
+    /// [`FirstViewBound::Unbounded`] (`blastit dev`), not at all.
+    pub(super) fn queue_limit(&self, stream_id: u32) -> Option<Duration> {
         let cold_start = self
             .requests
             .get(&stream_id)
@@ -22,10 +24,12 @@ impl Scheduler {
                 !pool.views.values().any(|view| view.ready)
                     && (pool.spawning.is_some() || pool.pending_ready > 0)
             });
-        if cold_start {
-            self.cfg.request_timeout.max(self.cfg.queue_timeout)
-        } else {
-            self.cfg.queue_timeout
+        match (cold_start, self.cfg.first_view_bound) {
+            (false, _) => Some(self.cfg.queue_timeout),
+            (true, FirstViewBound::Bounded) => {
+                Some(self.cfg.request_timeout.max(self.cfg.queue_timeout))
+            }
+            (true, FirstViewBound::Unbounded) => None,
         }
     }
 
@@ -33,19 +37,21 @@ impl Scheduler {
     pub(super) fn expire_queue(&mut self) -> Result<(), SchedulerError> {
         let now = Instant::now();
         let timeout = self.cfg.queue_timeout;
-        let expired: Vec<u32> = self
+        let expired: Vec<(u32, Duration)> = self
             .queue
             .ids()
             .into_iter()
-            .filter(|stream_id| {
-                self.requests
-                    .get(stream_id)
-                    .and_then(|request| request.queued_since)
-                    .is_some_and(|since| now.duration_since(since) >= self.queue_limit(*stream_id))
+            .filter_map(|stream_id| {
+                let since = self
+                    .requests
+                    .get(&stream_id)
+                    .and_then(|request| request.queued_since)?;
+                let limit = self.queue_limit(stream_id)?;
+                (now.duration_since(since) >= limit).then_some((stream_id, limit))
             })
             .collect();
-        for stream_id in expired {
-            let retry_after = retry_after_seconds(self.queue_limit(stream_id));
+        for (stream_id, limit) in expired {
+            let retry_after = retry_after_seconds(limit);
             self.queue.remove(stream_id);
             self.reject(
                 stream_id,

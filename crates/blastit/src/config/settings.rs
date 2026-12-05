@@ -9,6 +9,7 @@ use blastit_events::Level;
 use blastit_frame::{ClientIpConfig, Limits, TrustedProxies};
 use blastit_scheduler::{
     FQ_DEBT_TTL_DEFAULT, FQ_MAX_DEBT_DEFAULT, FQ_QUANTUM_DEFAULT, FQ_QUANTUM_FLOOR, FairConfig,
+    FirstViewBound,
 };
 #[cfg(feature = "php")]
 use blastit_view_php::discovery::PhpRuntime;
@@ -90,6 +91,10 @@ pub struct Config {
     pub queue_size: usize,
     /// `BLASTIT_QUEUE_TIMEOUT`.
     pub queue_timeout: Duration,
+    /// Whether a route's first view may take as long as its app needs to start:
+    /// `Unbounded` for `blastit dev` alone (see [`FirstViewBound`]). Set from the
+    /// boot mode, never from the environment, and carried in the stage-1 document.
+    pub first_view_bound: FirstViewBound,
     /// `BLASTIT_REQUEST_TIMEOUT`.
     pub request_timeout: Duration,
     /// `BLASTIT_STUCK_THREADS`.
@@ -294,6 +299,7 @@ impl Default for Config {
             view_max_workers: None,
             queue_size: 256,
             queue_timeout: Duration::from_secs(10),
+            first_view_bound: FirstViewBound::Bounded,
             request_timeout: Duration::from_secs(30),
             stuck_threads: 4,
             view_spawn: SpawnMode::Lazy,

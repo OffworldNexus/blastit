@@ -47,8 +47,9 @@ pub(super) struct Request {
     /// `expire_queue` answers it with `503 queue timeout` once it has waited
     /// [`SchedulerConfig::queue_timeout`]: a queued request whose route's first
     /// view is still starting waits the larger of that and
-    /// [`SchedulerConfig::request_timeout`] (see `Scheduler::queue_limit`), and
-    /// the clock restarts whenever the route goes from no ready view to a ready one.
+    /// [`SchedulerConfig::request_timeout`] (see `Scheduler::queue_limit`), or
+    /// for ever under [`FirstViewBound::Unbounded`], and the clock restarts
+    /// whenever the route goes from no ready view to a ready one.
     pub(super) queued_since: Option<Instant>,
     /// Set when the request was handed to a view; the timeout runs from here.
     pub(super) dispatched_at: Option<Instant>,
