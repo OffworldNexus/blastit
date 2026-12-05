@@ -34,6 +34,8 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 - **Removed fair-queuing knobs:** `BLASTIT_FQ_OUTER_PREFIX_V4`, `BLASTIT_FQ_OUTER_PREFIX_V6`, `BLASTIT_FQ_OUTER_MAX`, `BLASTIT_FQ_INNER_MAX_PER_OUTER`, `BLASTIT_FQ_INNER_MAX`, `BLASTIT_FQ_INNER_HEADERS`, `BLASTIT_FQ_INNER_COOKIES` and `BLASTIT_FQ_INNER_INCLUDE_IP`, and the retired `BLASTIT_FQ_BURST`, are ignored: a boot that sets them starts normally on the built-in values, with no warning and no replacement setting. `BLASTIT_FAIR_QUEUING`, `BLASTIT_FQ_QUANTUM`, `BLASTIT_FQ_MAX_DEBT` and `BLASTIT_FQ_DEBT_TTL` stay.
 - **`BLASTIT_PHP_SHIM_DIR`:** read by `blastit dev` and `blastit check` only. A production boot no longer reads or refuses it, so a relative value no longer stops a production boot.
 - Nightly RPM builds package the Python 3.16 shim (`blastit-python-3.16`): the nightly job packaged the stable spec and failed on the unpackaged `libblastit_py316` file.
+- `blastit dev`: a request that was waiting for a worker when a save restarted the scheduler is answered with `503` and `Retry-After` at once, instead of hanging until its client timed out.
+- On `SIGTERM`, a request queued for a route with no worker left is answered `503` with `Retry-After` at once, instead of waiting out `BLASTIT_QUEUE_TIMEOUT`.
 
 ## 0.2.1 (2026-11-22)
 

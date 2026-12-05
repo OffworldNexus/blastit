@@ -66,7 +66,13 @@ impl Scheduler {
             move |id, frame| ViewIn::Frame { key, id, frame },
             move |_| ViewIn::Closed { key },
         ));
-        tokio::spawn(write_peer(write, limits, outgoing, pending));
+        tokio::spawn(write_peer(
+            write,
+            limits,
+            outgoing,
+            pending,
+            WriterEnd::Shutdown,
+        ));
         let pool = self.pools.entry(route).or_default();
         pool.views.insert(
             pid,

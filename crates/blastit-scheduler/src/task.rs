@@ -15,10 +15,14 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use blastit_frame::{Ctl, Decoder, Frame, FrameError, HEADER_LEN, Limits, RawFrame};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
+
+/// How long a finished scheduler waits for `http` to take its last frames.
+const FLUSH_BUDGET: Duration = Duration::from_secs(1);
 
 /// One framed message for a peer.
 pub(crate) enum OutFrame {
@@ -203,17 +207,35 @@ fn append_frame(item: &OutFrame, limits: &Limits, wire: &mut Vec<u8>) -> bool {
     }
 }
 
+/// What a peer's writer does with its side of the socket once its queue closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WriterEnd {
+    /// Shut the write side down, so the peer reads end-of-file. A retired view
+    /// exits on it.
+    Shutdown,
+    /// Leave the write side open, so the scheduler's exit is not an explicit
+    /// end-of-file for `http`. A dev boot with reload on stops the scheduler for
+    /// a reload, and init keeps its own copy of `http.chan` then, so `http` keeps
+    /// serving and adopts the next scheduler. Dropping a `split` half does not
+    /// shut the socket down, which is what makes this honest. Without reload init
+    /// keeps no copy, and `http` sees end-of-file when the process exits, as it
+    /// always has.
+    Keep,
+}
+
 /// Writes frames to one peer until its queue closes.
 ///
 /// This is the only place a peer can block the scheduler, and it blocks only
 /// the writer for that peer. One frame waits for the queue, and everything
 /// already queued behind it is drained into the same buffer, so a burst costs
-/// one syscall rather than one per frame.
+/// one syscall rather than one per frame. `end` decides what the peer sees when
+/// the queue closes.
 pub(crate) async fn write_peer<W: AsyncWrite + Unpin>(
     mut write: W,
     limits: Limits,
     mut rx: mpsc::UnboundedReceiver<OutFrame>,
     pending: Arc<AtomicUsize>,
+    end: WriterEnd,
 ) {
     let mut wire = Vec::new();
     'batching: loop {
@@ -243,7 +265,24 @@ pub(crate) async fn write_peer<W: AsyncWrite + Unpin>(
     // Whatever is still queued is never coming back; make the accounting
     // honest so a later push does not see phantom bytes.
     pending.store(0, Ordering::Release);
-    let _ = write.shutdown().await;
+    if end == WriterEnd::Shutdown {
+        let _ = write.shutdown().await;
+    }
+}
+
+/// Waits, bounded, until the `http` writer has put every queued byte on the wire.
+///
+/// `run` returns once the scheduler is done, and the runtime that drives the
+/// writer task is torn down right after it. A frame still queued then, such as
+/// the `503` a drain answers a queued request with, would never reach its
+/// client. The writer releases each batch only after its write completes, so a
+/// zero count means every queued byte has left. A peer that stopped reading is
+/// given up on after [`FLUSH_BUDGET`].
+pub(crate) async fn flush_pending(pending: &AtomicUsize) {
+    let deadline = tokio::time::Instant::now() + FLUSH_BUDGET;
+    while pending.load(Ordering::Acquire) > 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
 }
 
 /// Reads frames until the channel closes, a frame does not decode, or the
