@@ -485,5 +485,52 @@ class TheCheckBites(unittest.TestCase):
                             )
 
 
+class UnknownChannelIsAUsageError(unittest.TestCase):
+    """#277: an unknown `--channel` is a usage error (exit 2), not a runtime failure.
+
+    The values are the ones a caller can really pass: a typo, the empty string, a
+    valid list read as one word (`stable nightly`) and a valid name with a trailing
+    space. Only a whole-word match is accepted, so each of them must be refused.
+    """
+
+    BAD_CHANNELS = ("bogus", "", "stable nightly", "stable ")
+
+    def test_an_unknown_channel_exits_2_and_names_every_valid_channel(self) -> None:
+        for script in (BUILD_RPM, BUILD_DEB):
+            for channel in self.BAD_CHANNELS:
+                for extra in ([], ["--print-set"]):
+                    argv = ["bash", str(script), "--channel", channel, *extra]
+                    with self.subTest(script=script.name, channel=channel, extra=extra):
+                        result = subprocess.run(
+                            argv, capture_output=True, text=True, check=False, cwd=REPO
+                        )
+                        self.assertEqual(
+                            result.returncode,
+                            2,
+                            f"{script.name} exited {result.returncode} for --channel "
+                            f"{channel!r}, not the usage error 2: "
+                            f"{result.stderr.strip()}",
+                        )
+                        self.assertEqual(
+                            result.stdout,
+                            "",
+                            f"{script.name} printed to stdout on a usage error",
+                        )
+                        if channel:
+                            self.assertIn(
+                                channel,
+                                result.stderr,
+                                f"{script.name} does not echo the bad channel "
+                                f"{channel!r}: {result.stderr.strip()}",
+                            )
+                        for valid in CHANNELS:
+                            self.assertIn(
+                                valid,
+                                result.stderr,
+                                f"{script.name} does not name the valid channel "
+                                f"{valid}: {result.stderr.strip()}",
+                            )
+
+
 if __name__ == "__main__":
     unittest.main()
