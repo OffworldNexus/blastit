@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- `blastit dev --learn` and `blastit check --learn` (including `--dry-run`) no longer refuse a correct grant insertion into a view whose endpoint declares its own `body` (`POST "/upload/" { body json }`): the edit's postcondition now keeps who declared the `body`.
 - `blastit dev` no longer stops with `File name too long` when `TMPDIR` is deep and `XDG_RUNTIME_DIR` is unset: its private runtime root moves to `/tmp` when a postgres socket below `TMPDIR` would not fit a Unix socket path, and is removed on exit.
 - `blastit check` no longer stops with `path must be shorter than SUN_LEN` when `TMPDIR` is deep: only its postgres socket directory moves to a short private `0700` directory under `/tmp`, removed on exit; everything else stays under `TMPDIR`.
 - Building from source on a `umask 0002` host (the Debian, Ubuntu and Fedora default) no longer produces group-writable shims that a production boot refuses: `make php-sapi`, `make py-sapi`, `make install` and the packaging scripts give the same `0755`/`0644` modes whatever the caller's umask.

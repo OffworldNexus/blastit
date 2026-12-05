@@ -140,6 +140,21 @@ impl Route {
         self
     }
 
+    /// The same route with its inline grant on `store` replaced.
+    ///
+    /// A grant swap must not rebuild through [`Route::new`]: `new` defaults
+    /// every field it does not take (`ingress`, `body_owner`, `sandbox`), so a
+    /// rebuilt route answers a different question than the one asked. Chaining
+    /// this method on the existing route carries every other field unchanged.
+    ///
+    /// `#[doc(hidden)]`: the edit's postcondition oracle (`blastfile::write`)
+    /// is its one caller.
+    #[doc(hidden)]
+    pub fn with_grant(mut self, store: ProxyName, grant: Grant) -> Self {
+        self.grants.insert(store, grant);
+        self
+    }
+
     /// The same route with its `[route.ingress]` policy, if it declared one
     /// (§4.2 A, `ADR-0006`).
     ///
