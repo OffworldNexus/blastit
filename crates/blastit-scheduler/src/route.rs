@@ -40,6 +40,11 @@ pub struct RouteInfo {
     /// Boot data, never inferred from a value: with
     /// `BLASTIT_VIEW_MAX_WORKERS=1` a threaded route still owns one process.
     pub process_pool: bool,
+    /// Whether this route's view takes websocket upgrades (ADR-0018 point 8): a
+    /// Node view does, and a WSGI or PHP view answers an upgrade `501`.
+    ///
+    /// Boot data from the file's `entrypoint`, never a per-route declaration.
+    pub upgrades: bool,
 }
 
 impl RouteInfo {
@@ -55,12 +60,19 @@ impl RouteInfo {
             ingress: None,
             per_process_cap: None,
             process_pool: false,
+            upgrades: false,
         }
     }
 
     /// This route with the `body` policy the manifest declared (§4.2 A).
     pub fn with_ingress(mut self, ingress: Option<IngressPolicy>) -> Self {
         self.ingress = ingress;
+        self
+    }
+
+    /// This route, taking websocket upgrades when `upgrades` is set.
+    pub fn with_upgrades(mut self, upgrades: bool) -> Self {
+        self.upgrades = upgrades;
         self
     }
 }
@@ -87,6 +99,7 @@ pub fn routes_from_manifest(manifest: &Manifest, layout: &UidLayout) -> Vec<Rout
         .map(|(index, route)| {
             RouteInfo::new(route.name(), route.prefork(), layout.view(index))
                 .with_ingress(route.ingress())
+                .with_upgrades(manifest.node().is_some())
         })
         .collect()
 }

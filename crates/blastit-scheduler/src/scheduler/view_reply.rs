@@ -77,6 +77,15 @@ impl Scheduler {
         if outcome == DoneOutcome::Bailed && !timed_out && !cancelled {
             self.view_retiring(key);
         }
+        if matches!(
+            self.ws_phase(stream_id),
+            Some(WsPhase::Closed | WsPhase::Disconnected | WsPhase::Ended)
+        ) {
+            // A websocket that closed or disconnected has nothing left to answer:
+            // its `DONE` only frees the slot (ADR-0018 point 8).
+            self.release(stream_id);
+            return Ok(());
+        }
         let bailed = outcome == DoneOutcome::Bailed;
         if !complete {
             match outcome {

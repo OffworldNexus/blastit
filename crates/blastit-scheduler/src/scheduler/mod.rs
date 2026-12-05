@@ -321,12 +321,14 @@ mod static_dispatch;
 mod timers;
 mod view_reply;
 mod views;
+mod websocket;
 
 use admission::{Admission, ViewSet};
 use http_in::HttpReader;
 use memory::MemSample;
 use request::Request;
 pub use run::run;
+use websocket::{WS_KEY, WsPhase, WsStream};
 
 struct Scheduler {
     cfg: SchedulerConfig,

@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use blastit_events::Event;
 use blastit_frame::{
-    Ctl, Decoder, DoneOutcome, ExitStatus, Frame, INITIAL_WINDOW, Limits, ReqHead, RequestCost,
-    RespHead, Scheme,
+    Ctl, Decoder, DoneOutcome, ExitStatus, Frame, INITIAL_WINDOW, Limits, RawFrame, ReqHead,
+    RequestCost, RespHead, Scheme,
 };
 use blastit_manifest::{Manifest, RoutingTable, UidLayout};
 use blastit_scheduler::{
@@ -79,6 +79,35 @@ pub enum Script {
     /// it at that moment, and ends with a `RESP_END_COST` reporting the same total:
     /// a burning view that streams its whole kernel total (ADR-0018 point 7).
     StreamsKernelTotal { gate: Arc<Semaphore> },
+    /// A websocket view (ADR-0018 point 8): on `WS_CONNECT` it sends
+    /// `on_connect`, on each `WS_RECV` it sends `on_recv`, and on `WS_DISCONNECT`
+    /// it sends `on_disconnect` and then `DONE`.
+    Ws {
+        /// Frames sent after `WS_CONNECT`.
+        on_connect: Vec<Frame>,
+        /// Frames sent after `WS_CONNECT`, encoded as `(type code, payload)` so a
+        /// test can send bytes the codec itself refuses to encode.
+        raw_on_connect: Vec<(u8, Vec<u8>)>,
+        /// Frames sent for each `WS_RECV`.
+        on_recv: Vec<Frame>,
+        /// Frames sent for `WS_DISCONNECT`, before its `DONE` if `done_on_disconnect`.
+        on_disconnect: Vec<Frame>,
+        /// Whether `WS_DISCONNECT` is answered with `DONE` (set `false` to keep
+        /// the stream open on the scheduler's side).
+        done_on_disconnect: bool,
+        /// A gate the view waits on: each permit sends `on_gate` on the stream
+        /// with the given id, which is how a test makes the view close on its own.
+        gate: Option<(Arc<Semaphore>, u32)>,
+        /// Frames sent when the gate opens.
+        on_gate: Vec<Frame>,
+    },
+}
+
+impl Script {
+    /// Whether the view waits on a gate that is not a held request.
+    fn gated(&self) -> bool {
+        matches!(self, Script::Ws { gate: Some(_), .. })
+    }
 }
 
 /// What a script wants the view task to do after handling a frame.
@@ -325,6 +354,26 @@ impl Http {
         }
         self.inbox = rest;
         Some(frames)
+    }
+
+    /// The next frame the scheduler sent on stream `id`, once it arrives.
+    pub async fn next_frame(&mut self, id: u32) -> Frame {
+        for _ in 0..SPIN_BUDGET {
+            self.poll();
+            if let Some(index) = self.inbox.iter().position(|(stream, _)| *stream == id) {
+                let (_, frame) = self.inbox.remove(index).expect("the index is in range");
+                return frame;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("no frame for stream {id}; inbox holds {:?}", self.inbox);
+    }
+
+    /// Whether the scheduler has sent anything else on stream `id` that is still
+    /// waiting to be read.
+    pub fn has_frame(&mut self, id: u32) -> bool {
+        self.poll();
+        self.inbox.iter().any(|(stream, _)| *stream == id)
     }
 
     /// Waits for a complete response for `id`, spinning so time stands still.
@@ -751,9 +800,15 @@ async fn view_task(
                     }
                 }
             }
-            permit = script.permit(), if !pending.is_empty() => {
+            permit = script.permit(), if !pending.is_empty() || script.gated() => {
                 let Some(permit) = permit else { break };
-                if let Some((id, since)) = pending.pop_front() {
+                // A websocket gate that opens with no held request sends its frames.
+                if let (true, Script::Ws { gate: Some((_, id)), on_gate, .. }) = (pending.is_empty(), &script) {
+                    permit.forget();
+                    for frame in on_gate.clone() {
+                        send_frame(&mut write, *id, &frame).await;
+                    }
+                } else if let Some((id, since)) = pending.pop_front() {
                     permit.forget();
                     let body = script.hold_body();
                     let kernel = script.kernel_total(pid);
@@ -900,6 +955,40 @@ impl Script {
                     }
                 }
             }
+            Script::Ws {
+                on_connect,
+                raw_on_connect,
+                on_recv,
+                on_disconnect,
+                done_on_disconnect,
+                ..
+            } => match frame {
+                Frame::WsConnect { .. } => {
+                    for frame in on_connect.clone() {
+                        send_frame(write, id, &frame).await;
+                    }
+                    for (ty, payload) in raw_on_connect.clone() {
+                        send_raw(write, id, ty, payload).await;
+                    }
+                }
+                Frame::WsRecv(_) => {
+                    for frame in on_recv.clone() {
+                        send_frame(write, id, &frame).await;
+                    }
+                }
+                Frame::WsDisconnect { .. } => {
+                    for frame in on_disconnect.clone() {
+                        send_frame(write, id, &frame).await;
+                    }
+                    if *done_on_disconnect {
+                        let done = Frame::Done {
+                            outcome: DoneOutcome::Completed,
+                        };
+                        send_frame(write, id, &done).await;
+                    }
+                }
+                _ => {}
+            },
             Script::Raw { frames } => {
                 if head {
                     for frame in frames.clone() {
@@ -918,6 +1007,10 @@ impl Script {
             | Script::Spin { gate, .. }
             | Script::CostThenEnd { gate, .. }
             | Script::StreamsKernelTotal { gate } => gate.clone().acquire_owned().await.ok(),
+            Script::Ws {
+                gate: Some((gate, _)),
+                ..
+            } => gate.clone().acquire_owned().await.ok(),
             _ => std::future::pending().await,
         }
     }
@@ -1019,9 +1112,33 @@ pub fn resp_head(status: u16, length: usize) -> Frame {
 }
 
 /// Writes one frame, ignoring a peer that has gone away.
+///
+/// A view may encode a frame larger than the scheduler reads (the limit is the
+/// scheduler's, not the view's), so the view side encodes against a larger
+/// limit: an oversized frame then reaches the scheduler and is refused there.
 async fn send_frame(write: &mut tokio::net::unix::OwnedWriteHalf, id: u32, frame: &Frame) {
     let mut wire = Vec::new();
-    if Limits::default().encode(frame, id, &mut wire).is_err() {
+    let Ok(limits) = Limits::new(4 << 20) else {
+        return;
+    };
+    if limits.encode(frame, id, &mut wire).is_err() {
+        return;
+    }
+    let _ = write.write_all(&wire).await;
+}
+
+/// Writes one frame of any type code and payload, encoded as the view would
+/// send it. The codec's own checks are not run, so a test can send bytes the
+/// scheduler must refuse.
+async fn send_raw(write: &mut tokio::net::unix::OwnedWriteHalf, id: u32, ty: u8, payload: Vec<u8>) {
+    let mut wire = Vec::new();
+    let Ok(limits) = Limits::new(4 << 20) else {
+        return;
+    };
+    if RawFrame::new(ty, id, payload)
+        .encode(&limits, &mut wire)
+        .is_err()
+    {
         return;
     }
     let _ = write.write_all(&wire).await;

@@ -1,5 +1,6 @@
 //! Requests: the record each one keeps, and the client's cancel, window and credit events.
 
+use super::websocket::WsStream;
 use super::*;
 
 /// The parts of a request head the scheduler itself reads.
@@ -167,6 +168,75 @@ pub(super) struct Request {
     pub(super) upload_credit: u32,
     /// Response-body bytes the view may still send before http grants more.
     pub(super) download_credit: u32,
+    /// The websocket state of an upgrade (ADR-0018 point 8); `None` for every
+    /// other request.
+    pub(super) ws: Option<WsStream>,
+}
+
+impl Request {
+    /// A request that has just arrived: routed and admitted later, and holding
+    /// only the raw frame it is forwarded with (see [`Scheduler::begin_raw`]).
+    pub(super) fn new(
+        stream_id: u32,
+        request_id: String,
+        head: RequestHead,
+        raw: RawFrame,
+        arrived: Instant,
+    ) -> Self {
+        Self {
+            stream_id,
+            request_id,
+            head,
+            raw: Some(raw),
+            route: None,
+            rule: None,
+            path_info: None,
+            arrived,
+            queued_since: None,
+            dispatched_at: None,
+            deadline: None,
+            status: 0,
+            outcome: Outcome::Ok,
+            bytes_in: 0,
+            bytes_out: 0,
+            body: Vec::new(),
+            body_plan: BodyPlan::AllowEmptyOnly,
+            #[cfg(feature = "static")]
+            body_plan_error: None,
+            body_ready: true,
+            static_pending: false,
+            #[cfg(feature = "static")]
+            static_mount: None,
+            static_parts: None,
+            #[cfg(feature = "static")]
+            static_has_body: false,
+            #[cfg(feature = "static")]
+            static_if_none_match: None,
+            #[cfg(feature = "static")]
+            static_body: None,
+            pumping: false,
+            learn_fallback: false,
+            end_seen: false,
+            cancelled: false,
+            view: None,
+            flow: None,
+            report: None,
+            charged_ns: 0,
+            charged: false,
+            finished_at: None,
+            streamed_cpu_ns: 0,
+            head_sent: false,
+            view_answered: false,
+            bailed: false,
+            complete: false,
+            emitted: false,
+            timed_out: false,
+            slots: false,
+            upload_credit: INITIAL_WINDOW,
+            download_credit: INITIAL_WINDOW,
+            ws: None,
+        }
+    }
 }
 
 impl Scheduler {

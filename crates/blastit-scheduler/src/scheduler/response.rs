@@ -174,6 +174,9 @@ impl Scheduler {
         if complete {
             return Ok(());
         }
+        if self.ws_accepted(stream_id) {
+            return self.ws_abandon(stream_id, outcome);
+        }
         if head_sent {
             self.http_push(
                 stream_id,
