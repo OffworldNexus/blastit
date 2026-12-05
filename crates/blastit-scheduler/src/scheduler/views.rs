@@ -117,6 +117,11 @@ impl Scheduler {
         if birth_stale {
             return self.retire(key, RetireReason::Reload);
         }
+        // Whether the route had no ready view before this one: the cold start ends here.
+        let first_ready = self
+            .pools
+            .get(&key.route)
+            .is_some_and(|pool| !pool.views.values().any(|view| view.ready));
         let mut marked = false;
         if let Some(view) = self.view_mut(key) {
             let pending = !view.ready;
@@ -133,6 +138,18 @@ impl Scheduler {
             marked = true;
         }
         if marked {
+            if first_ready {
+                // The queue's capacity clock restarts: a request that waited out
+                // the cold start is not refused the moment the view is up (see
+                // `queue_limit`). A route that already had a ready view does not.
+                let now = Instant::now();
+                let waiting: Vec<u32> = self.queued_for_streams(key.route).collect();
+                for stream_id in waiting {
+                    if let Some(request) = self.requests.get_mut(&stream_id) {
+                        request.queued_since = Some(now);
+                    }
+                }
+            }
             // The identity the kernel floor is trusted by (ADR-0018 point 7).
             self.remember_view_identity(key);
             // §8 Sizing: this is the first moment the view's share of the
