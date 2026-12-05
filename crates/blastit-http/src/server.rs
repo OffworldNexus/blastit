@@ -15,8 +15,8 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::Emit;
 use crate::chan::Chan;
-use crate::config::HttpConfig;
-use crate::conn::{Conn, emit_rejected};
+use crate::config::{BUFFERED_BODY_BUDGET_BYTES, HttpConfig};
+use crate::conn::{BufferBudget, Conn, emit_rejected};
 use crate::error::HttpError;
 use crate::response;
 
@@ -68,15 +68,37 @@ pub struct Server {
     emit: Emit,
     /// Connections currently being served, for `max_connections`.
     live: Arc<AtomicUsize>,
+    /// The bytes every connection's chunked bodies share (see [`BufferBudget`]).
+    budget: Arc<BufferBudget>,
 }
 
 impl Server {
-    /// Build a front end talking over `channel`.
+    /// Build a front end talking over `channel`, with the per-worker buffer
+    /// budget of [`BUFFERED_BODY_BUDGET_BYTES`].
     ///
     /// `channel` is the front end's end of the `http.chan` socketpair; the
     /// scheduler holds the other end. Must be called from inside a Tokio
     /// runtime, because the channel reader and writer are tasks.
     pub fn new<C>(channel: C, cfg: HttpConfig, emit: Emit) -> Self
+    where
+        C: AsyncRead + AsyncWrite + Send + 'static,
+    {
+        Self::with_budget(
+            channel,
+            cfg,
+            emit,
+            BufferBudget::new(BUFFERED_BODY_BUDGET_BYTES),
+        )
+    }
+
+    /// [`Server::new`] with the buffer budget given: the composition root's
+    /// hand-over. Every connection of this server draws on `budget`.
+    pub fn with_budget<C>(
+        channel: C,
+        cfg: HttpConfig,
+        emit: Emit,
+        budget: Arc<BufferBudget>,
+    ) -> Self
     where
         C: AsyncRead + AsyncWrite + Send + 'static,
     {
@@ -86,6 +108,7 @@ impl Server {
             cfg,
             emit,
             live: Arc::new(AtomicUsize::new(0)),
+            budget,
         }
     }
 
@@ -102,9 +125,16 @@ impl Server {
     where
         IO: AsyncRead + AsyncWrite + Unpin,
     {
-        Conn::new(io, remote_addr.into(), &self.cfg, &self.emit, &self.chan)
-            .run()
-            .await
+        Conn::new(
+            io,
+            remote_addr.into(),
+            &self.cfg,
+            &self.emit,
+            &self.chan,
+            Arc::clone(&self.budget),
+        )
+        .run()
+        .await
     }
 
     /// Accept connections forever, serving each one on its own task.
@@ -136,8 +166,9 @@ impl Server {
                     let emit = self.emit.clone();
                     let chan = self.chan.clone();
                     let live = Arc::clone(&self.live);
+                    let budget = Arc::clone(&self.budget);
                     tokio::spawn(async move {
-                        let conn = Conn::new(io, peer, &cfg, &emit, &chan);
+                        let conn = Conn::new(io, peer, &cfg, &emit, &chan, budget);
                         let _ = conn.run().await;
                         live.fetch_sub(1, Ordering::AcqRel);
                     });

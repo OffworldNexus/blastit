@@ -149,7 +149,7 @@ impl PhpEmbedRuntime {
         let req = io.head().clone();
         let mut worker = lock(&self.worker);
         worker.served = worker.served.saturating_add(1);
-        let prepared = match Prepared::new(&self.cfg, &req) {
+        let mut prepared = match Prepared::new(&self.cfg, &req) {
             Ok(prepared) => prepared,
             Err(message) => {
                 io.output(OutputStream::Stderr, &message);
@@ -183,6 +183,7 @@ impl PhpEmbedRuntime {
             }
         };
 
+        prepared.set_body_length(body.len());
         let entries = prepared.entries();
         // The shim's snapshot is per request; this drops the last one. The cell
         // is the loader's, so this is the same address the shim was handed —

@@ -71,8 +71,9 @@ Symptom → fix. Read the [`boot` and `sql.denied` events](reference/log-events.
 | the health check fails | `PORT` (default `8080`) or `BLASTIT_HEALTH_PATH` changed |
 | nothing answers from another machine | `blastit dev` binds loopback: add `--host 0.0.0.0` **and** `BLASTIT_DEV_EXPOSE=1` |
 | `--host` is refused | set `BLASTIT_DEV_EXPOSE=1` as the second acknowledgement; the boot line then names the address and your uid |
-| `413` on a view you expect to take a body | it has no `body`: declare `body json`, `form` or `none`, or `body raw unvalidated` |
-| `413` on a large upload | the `Content-Length` is over `BLASTIT_MAX_BODY_BYTES` (`100 MiB` default); size it so the largest body × concurrent uploads fits memory |
+| `413` on an upload | the view has no `body` (declare `body json`, `form`, `none` or `raw unvalidated`), or the body is over `BLASTIT_MAX_BODY_BYTES` (`100 MiB` default): size the limit for the largest body × concurrent uploads |
+| `503` (`Retry-After: 5`) on an upload | over 256 MiB of chunked bodies are in flight in this `blastit` process (not configurable): retry later. A `Content-Length` body to a `body raw` view is not counted |
+| `408`, or no status at all | `408`: the body missed the 600 s body timeout (not configurable). No status: the body was silent for `BLASTIT_KEEPALIVE_TIMEOUT` (`75s`), and the connection is closed |
 | `404`, and `"route": null` | no view matched: a quoted pattern matches the whole `PATH_INFO` |
 | `404`, and the path looks right | an earlier view matched first; `rule` is the winner |
 | `503` | the queue was full, or the wait timed out (`BLASTIT_QUEUE_SIZE`, `BLASTIT_QUEUE_TIMEOUT`) |

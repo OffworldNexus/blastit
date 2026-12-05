@@ -43,8 +43,17 @@
 //!   anything but exactly `chunked`, `Upgrade`, any other `Expect`, a version
 //!   that is not HTTP/1.0 or 1.1, and a body over `max_body_bytes`. Every
 //!   refusal writes an `http.rejected` event (§8.1) and closes the connection.
-//! * **Normalise.** Hop-by-hop fields never cross a hop in either direction;
-//!   the client address comes from `BLASTIT_CLIENT_IP_HEADER` and the scheme
+//! * **Normalise.** Hop-by-hop fields never cross a hop in either direction.
+//!   A chunked request body is read whole, de-chunked and held in memory up to
+//!   [`HttpConfig::max_body_bytes`] before its head is forwarded, and the view
+//!   receives it with an exact `Content-Length` and no `Transfer-Encoding`; a
+//!   chunk that would take the body past the limit is refused with `413` at its
+//!   size line, before its data is read. A `Content-Length` body still streams.
+//!   Every chunked body a front end holds is charged to one budget of
+//!   [`BUFFERED_BODY_BUDGET_BYTES`] shared by all its connections; a body that
+//!   would take the total past it is refused with `503` and `Retry-After`, and
+//!   the bytes it held come back as its refusal is sent.
+//!   The client address comes from `BLASTIT_CLIENT_IP_HEADER` and the scheme
 //!   from `X-Forwarded-Proto`, each only when the socket peer is one of
 //!   [`HttpConfig::client_ip`]'s trusted proxies (D5: one resolver, shared with
 //!   the scheduler); `server_name` is `Host` without its port.
@@ -119,7 +128,8 @@ mod response;
 mod server;
 
 pub use crate::chan::{Chan, Stream, UploadWait};
-pub use crate::config::HttpConfig;
+pub use crate::config::{BUFFERED_BODY_BUDGET_BYTES, HttpConfig};
+pub use crate::conn::BufferBudget;
 pub use crate::error::HttpError;
 pub use crate::head::{BodyFraming, Reject, RequestHead, Version};
 pub use crate::reason::canonical_reason;

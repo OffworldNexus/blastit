@@ -12,6 +12,16 @@ use blastit_frame::{ClientIpConfig, INITIAL_WINDOW, Limits, MAX_FRAME_DEFAULT};
 const KIB: usize = 1024;
 const MIB: u64 = 1024 * 1024;
 
+/// The most chunked request-body bytes that all connections of one front end
+/// may hold at once (ARCHITECTURE.md §2.3).
+///
+/// A chunked body is read whole before the scheduler sees it, so the sum over
+/// every open upload is bounded here, per `blastit` process. A constant rather than a
+/// setting: no environment variable or manifest key moves it. Uploads that would
+/// take the total past it wait for no one: they are answered `503` with
+/// `Retry-After`. A `Content-Length` body is never counted, because it streams.
+pub const BUFFERED_BODY_BUDGET_BYTES: usize = 256 * 1024 * 1024;
+
 /// What the HTTP front end needs to know.
 ///
 /// The [`Default`] is the §8.2 column: `BLASTIT_MAX_HEADER_BYTES=64 KiB`,
