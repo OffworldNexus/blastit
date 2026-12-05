@@ -154,8 +154,12 @@ fn shim_path() -> PathBuf {
     file
 }
 
-/// One app's project for one test: a fresh copy of its sources, with its
-/// dependencies installed once. Nothing is built: dev serves from source.
+/// One app's project for one test: its sources copied in, with its dependencies
+/// installed for this run. A plain app's directory is removed and rebuilt from the
+/// fixture every time: a leftover from an earlier run (CI's cache restores `target/`)
+/// is never reused, and a failing install panics with npm's own output. React
+/// Router's scaffold is kept only while its marker file and `node_modules` are both
+/// present. Nothing is built: dev serves from source.
 fn prepared_project(app: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
     let dest = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("node-dev-apps")
@@ -170,10 +174,15 @@ fn prepared_project(app: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
     if app == "react-router" {
         scaffold_react_router(&dest, &source, &path);
     } else {
-        copy_tree(&source, &dest);
-        if !dest.join("node_modules").is_dir() {
-            npm(&dest, &path, &["ci", "--no-audit", "--no-fund"]);
+        if let Err(err) = fs::remove_dir_all(&dest) {
+            assert!(
+                err.kind() == std::io::ErrorKind::NotFound,
+                "remove {}: {err}",
+                dest.display()
+            );
         }
+        copy_tree(&source, &dest);
+        npm(&dest, &path, &["ci", "--no-audit", "--no-fund"]);
     }
     // The dotenv file a Vite project's `.env*` deny list must keep off every page.
     fs::write(dest.join(".env"), format!("SECRET={CREDENTIAL}\n")).expect("write .env");
@@ -183,7 +192,8 @@ fn prepared_project(app: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
 /// The official scaffold, its own dependencies, and this fixture's routes and
 /// handler copied over it. No build: `blastit dev` does not need one.
 fn scaffold_react_router(dest: &Path, source: &Path, path: &str) {
-    if !dest.join("app/routes/home.tsx").is_file() {
+    let ready = dest.join("app/routes/home.tsx").is_file() && dest.join("node_modules").is_dir();
+    if !ready {
         let _ = fs::remove_dir_all(dest);
         let parent = dest.parent().expect("a parent directory");
         fs::create_dir_all(parent).expect("create the app directory");
