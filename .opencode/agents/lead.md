@@ -65,6 +65,12 @@ yourself. Load skills `issue-tracker`, `dispatch` and `git-workflow` first.
    contradictory `MINOR` style opinions. Do not churn working code.
 3. **Gate split:** each task verifies with `make fast-check` (or `make docs-check`); the full
    `make check` runs **once**, at the epic gate.
+4. **Never end a turn while a check you started is still running.** A background check wakes nobody. Run it in
+   the foreground with a bound in seconds, e.g. `timeout 1500 make fast-check`, and give the shell call a
+   `timeout` in **milliseconds** above that bound (`1560000`). A call that outruns its shell timeout moves to the
+   background and its result is lost. After any check moved to the background, confirm with
+   `pgrep -a -f '(^|/)(cargo|rustc|make)( |$)'` that nothing is still running in your worktree before you rerun
+   anything: one writer only.
 
 ## Start
 
