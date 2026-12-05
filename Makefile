@@ -851,10 +851,12 @@ php-sapi-e2e: ## Docker: build one shim and prove it with the real-load probe (n
 		$(if $(PHP_SAPI_KEEP),--keep)
 
 # Real-pair PHP legs (`--nocapture` preserves the `served:` / `retired pid …
-# respawned pid` evidence lines CI greps). One suite carries them now:
-# `e2e_dev.rs`'s PHP half, built without the WSGI legs so this target needs no
-# CPython shim on the host (`--no-default-features --features php,static`).
-PHP_SUITE_ARGS := --test e2e_dev --no-default-features --features php,static
+# respawned pid` evidence lines CI greps). Two suites carry them now:
+# `e2e_dev.rs`'s PHP half, and `e2e_body_framing.rs`'s PHP leg (a PHP view sees
+# the forwarded body and its `CONTENT_LENGTH`), built without the WSGI legs so
+# this target needs no CPython shim on the host
+# (`--no-default-features --features php,static`).
+PHP_SUITE_ARGS := --test e2e_dev --test e2e_body_framing --no-default-features --features php,static
 PHP_SAPI_IMAGE ?= blastit-php-sapi-e2e:local
 PHP_SAPI_IMAGE_MINOR ?= 8.4
 PHP_SAPI_IMAGE_LIBPHP ?= /usr/lib/libphp$(PHP_SAPI_IMAGE_MINOR).so

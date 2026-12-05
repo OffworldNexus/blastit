@@ -268,9 +268,19 @@ and its channel to the scheduler.
 * Enforces limits on header size, body size, header read timeout (slowloris)
   and keep-alive idle time.
 * Normalises the request: strips hop-by-hop headers and rejects any request
-  that has both `Content-Length` and `Transfer-Encoding`. It derives the
-  client address and scheme with one resolver: the header
-  `BLASTIT_CLIENT_IP_HEADER` is believed only from a socket peer in
+  that has both `Content-Length` and `Transfer-Encoding`. A chunked body is
+  read whole, up to `max_body_bytes`, before the scheduler sees the request,
+  and is forwarded with exactly one `Content-Length` and no
+  `Transfer-Encoding`. The bytes of every chunked body held by one blastit
+  process are charged to one 256 MiB budget (`BUFFERED_BODY_BUDGET_BYTES`, not
+  configurable). A body larger than the whole budget is refused with `413`; a
+  chunk that does not fit beside the bytes already held is refused with `503`
+  and `Retry-After`. Bytes come back as each frame is handed to the channel
+  writer, so up to one 64 KiB frame per connection sits outside the budget. A
+  slow sender can hold the shared budget until `body_timeout`, with no
+  per-connection fairness: an accepted trade-off. It derives the client address
+  and scheme with one resolver:
+  the header `BLASTIT_CLIENT_IP_HEADER` is believed only from a socket peer in
   `BLASTIT_TRUSTED_PROXIES` (§8.2). The address it derives is bare: no port, an
   IPv4-mapped IPv6 address normalised to IPv4, an IPv6 zone dropped. The app is
   told the address in `REMOTE_ADDR` and the connection's port in `REMOTE_PORT`

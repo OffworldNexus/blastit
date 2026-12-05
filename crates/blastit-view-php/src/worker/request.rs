@@ -19,6 +19,10 @@ pub(super) struct Prepared {
     method: CString,
     content_type: Option<CString>,
     cookie: Option<CString>,
+    /// Whether the request carries a body, which the head states as a
+    /// `Content-Length` (a chunked body is forwarded with its exact length):
+    /// the case in which `CONTENT_LENGTH` is registered.
+    framed: bool,
     vars: ServerVars,
 }
 
@@ -79,6 +83,12 @@ impl Prepared {
                 "off"
             },
         )?;
+        // CGI names the body's type unprefixed. `push_header` only makes `HTTP_*`
+        // names, so `CONTENT_TYPE` is registered here; a value the list cannot
+        // hold is dropped, as a header the list refuses is.
+        if let Some(value) = header(head, b"content-type") {
+            let _ = vars.insert("CONTENT_TYPE", &String::from_utf8_lossy(value));
+        }
         for (name, value) in &head.headers {
             // `push_header` drops `Proxy:` (httpoxy) and anything that would
             // derive a reserved name; it can never make the boot fail.
@@ -102,8 +112,23 @@ impl Prepared {
             cookie: header(head, b"cookie")
                 .map(|value| c_string(&String::from_utf8_lossy(value), "cookie"))
                 .transpose()?,
+            framed: header(head, b"content-length").is_some(),
             vars,
         })
+    }
+
+    /// Registers `CONTENT_LENGTH` from the buffered body, once it is read.
+    ///
+    /// The body is buffered before PHP runs, so its length is the one a view can
+    /// trust: the declared length, or for a chunked body the de-chunked byte
+    /// count, which is also the length of `php://input`. A request that carries a
+    /// body gets the value even when it is empty (`"0"`). A request with no body
+    /// (a `GET`) gets no `CONTENT_LENGTH`, which is this worker's convention, not
+    /// a claim about any other server's.
+    pub(super) fn set_body_length(&mut self, len: usize) {
+        if self.framed {
+            let _ = self.vars.insert("CONTENT_LENGTH", &len.to_string());
+        }
     }
 
     /// The `blastit_php_server_var_v1` array, borrowing `vars`'s strings.

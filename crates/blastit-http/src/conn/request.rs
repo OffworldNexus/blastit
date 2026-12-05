@@ -8,11 +8,10 @@ use tokio::time::Instant;
 
 use super::Conn;
 use super::credit::{Credit, CreditWait};
-use super::reject::{refuse_body, too_large};
+use super::reject::too_large;
 use super::relay::Relay;
 use super::wire::{BodyFill, Filled};
 use crate::chan::Stream;
-use crate::chunked::{ChunkError, Dechunker, Step};
 use crate::error::HttpError;
 use crate::head::{BodyFraming, Parsed, Reject, RequestHead};
 use crate::response;
@@ -28,7 +27,7 @@ pub(super) enum HeadOutcome {
 }
 
 /// What ended the body-reading phase.
-enum BodyOutcome {
+pub(super) enum BodyOutcome {
     /// `REQ_END` was sent.
     Sent,
     /// The scheduler answered from the head while the body was still arriving:
@@ -36,9 +35,6 @@ enum BodyOutcome {
     Early,
     /// The client stopped sending; `CANCEL` is due.
     ClientGone,
-    /// The body was refused; the request may already have reached the
-    /// scheduler, so `CANCEL` is due as well.
-    Refused(Reject),
     /// The body took longer than `body_timeout`; `CANCEL` is due.
     TimedOut,
     /// The scheduler channel failed while the body was still arriving.
@@ -111,12 +107,34 @@ where
     /// Forward one request and relay its response.
     ///
     /// Returns whether the connection may carry another request.
+    ///
+    /// A chunked body is read whole first, and the stream opens only once it is
+    /// complete: the scheduler then gets an exact `Content-Length` and never a
+    /// stream it has to cancel for a client that went away mid-upload.
     pub(super) async fn serve(&mut self, head: RequestHead) -> Result<bool, HttpError> {
+        // The body's deadline is `body_timeout` from the end of the head, and it
+        // bounds the whole body: buffering, and the credit waits after it.
+        let body_deadline = Instant::now() + self.cfg.body_timeout;
+        let mut buffered = match head.body {
+            BodyFraming::Chunked => match self.buffer_chunked(&head, body_deadline).await {
+                Ok(buffered) => Some(buffered),
+                Err(end) => {
+                    self.answer_buffer_end(end, &head).await;
+                    return Ok(false);
+                }
+            },
+            BodyFraming::None | BodyFraming::ContentLength(_) => None,
+        };
+        let length = match (&buffered, head.body) {
+            (Some(body), _) => Some(body.length()),
+            (None, BodyFraming::ContentLength(len)) => Some(len),
+            (None, _) => None,
+        };
         let Some(mut stream) = self.chan.open() else {
             // Every stream id is in flight: nothing can be forwarded until one
             // finishes, which a front end that is serving at all will do soon.
             self.refuse(
-                &head.remote_addr.clone(),
+                &head.remote_addr,
                 503,
                 RejectReason::Other("stream_ids_exhausted".into()),
             )
@@ -126,7 +144,7 @@ where
         let request = ReqHead {
             method: head.method.clone(),
             target: head.target.clone(),
-            headers: head.headers.clone(),
+            headers: with_length(head.headers.clone(), length),
             remote_addr: head.remote_addr.clone(),
             scheme: head.scheme,
             server_name: head.server_name.clone(),
@@ -145,7 +163,7 @@ where
             .encoded_len(&frame, stream.id())
             .is_err()
         {
-            self.refuse(&head.remote_addr.clone(), 431, RejectReason::HeaderTooLarge)
+            self.refuse(&head.remote_addr, 431, RejectReason::HeaderTooLarge)
                 .await;
             return Ok(false);
         }
@@ -160,15 +178,11 @@ where
             }
         }
 
-        // The body has to be in by `body_timeout` after the head, whatever
-        // else happens, because nothing will answer a request whose upload is
-        // still trickling when the client gives up.
-        let body_deadline = Instant::now() + self.cfg.body_timeout;
-
         // `100 Continue` goes out as soon as the head is on its way, and not
         // one step earlier: a client is allowed to wait for it before sending
-        // a single body byte.
-        if head.expect_continue
+        // a single body byte. A chunked body was answered before it was read.
+        if buffered.is_none()
+            && head.expect_continue
             && head.body.wants_body()
             && self.io.write_all(response::CONTINUE).await.is_err()
         {
@@ -177,10 +191,26 @@ where
         }
 
         let mut credit = Credit::new(&stream);
-        match self
-            .stream_body(&mut stream, &head, body_deadline, &mut credit)
-            .await
-        {
+        let outcome = match (&mut buffered, head.body) {
+            (Some(body), _) => {
+                self.forward_buffered(&mut stream, body, body_deadline, &mut credit)
+                    .await
+            }
+            (None, BodyFraming::ContentLength(len)) if len > 0 => {
+                self.stream_fixed_body(&mut stream, len, body_deadline, &mut credit)
+                    .await
+            }
+            // No body, or a declared length of zero: `REQ_END` alone proves it.
+            (None, _) => match stream.send_end().await {
+                Ok(()) => BodyOutcome::Sent,
+                Err(_) => BodyOutcome::ChannelClosed,
+            },
+        };
+        // Whatever of a buffered body is still held goes back to the budget now,
+        // before any response is relayed: a slow download must not pin the shared
+        // budget for as long as the client takes to read it.
+        drop(buffered);
+        match outcome {
             BodyOutcome::Sent => {}
             // The scheduler answered from the head while the upload was still
             // arriving: stop reading the client socket, relay the answer with
@@ -198,21 +228,19 @@ where
                 let _ = stream.send_cancel().await;
                 return Ok(false);
             }
-            BodyOutcome::Refused(reject) => {
-                let _ = stream.send_cancel().await;
-                self.reject(reject).await;
-                return Ok(false);
-            }
             // The body took too long: the request is cancelled, and since
             // nothing of a response has been written, the client gets a 408.
             BodyOutcome::TimedOut => {
                 let _ = stream.send_cancel().await;
                 self.refuse(
-                    &head.remote_addr.clone(),
+                    &head.remote_addr,
                     408,
                     RejectReason::Other("body_timeout".into()),
                 )
                 .await;
+                // The client may still be mid-upload: linger so the 408 is not
+                // lost to a reset.
+                self.linger().await;
                 return Ok(false);
             }
             // The scheduler went away while the body was still arriving.
@@ -228,30 +256,6 @@ where
             Relay::Abort => {
                 let _ = stream.send_cancel().await;
                 Ok(false)
-            }
-        }
-    }
-
-    /// Stream the request body to the scheduler, framed as it arrived, and no
-    /// faster than its credit allows.
-    async fn stream_body(
-        &mut self,
-        stream: &mut Stream,
-        head: &RequestHead,
-        deadline: Instant,
-        credit: &mut Credit,
-    ) -> BodyOutcome {
-        match head.body {
-            BodyFraming::None | BodyFraming::ContentLength(0) => match stream.send_end().await {
-                Ok(()) => BodyOutcome::Sent,
-                Err(_) => BodyOutcome::ChannelClosed,
-            },
-            BodyFraming::ContentLength(len) => {
-                self.stream_fixed_body(stream, len, deadline, credit).await
-            }
-            BodyFraming::Chunked => {
-                self.stream_chunked_body(stream, head, deadline, credit)
-                    .await
             }
         }
     }
@@ -309,86 +313,37 @@ where
             Err(_) => BodyOutcome::ChannelClosed,
         }
     }
+}
 
-    /// De-chunk a body as it arrives and stream it on, no faster than its
-    /// credit allows.
-    async fn stream_chunked_body(
-        &mut self,
-        stream: &mut Stream,
-        head: &RequestHead,
-        deadline: Instant,
-        credit: &mut Credit,
-    ) -> BodyOutcome {
-        let mut dechunker = Dechunker::new(self.cfg.max_body_bytes);
-        self.scratch.clear();
-        self.pending.clear();
-        let mut done = false;
-        loop {
-            // An early answer from the scheduler ends the upload here, exactly
-            // as for a fixed-length body (`R13`).
-            if stream.try_peek_response() {
-                return BodyOutcome::Early;
+/// The headers the scheduler is forwarded, with exactly one `Content-Length`
+/// when the body has a length and none when it does not.
+///
+/// The length comes from the framing, never from the client's header alone: a
+/// `Content-Length` named in a `Connection` header was stripped as hop-by-hop,
+/// so the framing puts it back. The first `Content-Length` keeps its place and
+/// spelling; any others are dropped, so a duplicate cannot be forwarded.
+fn with_length(headers: Vec<(Vec<u8>, Vec<u8>)>, length: Option<u64>) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let Some(length) = length else {
+        return headers
+            .into_iter()
+            .filter(|(name, _)| !name.eq_ignore_ascii_case(b"content-length"))
+            .collect();
+    };
+    let value = length.to_string().into_bytes();
+    let mut out = Vec::with_capacity(headers.len() + 1);
+    let mut placed = false;
+    for (name, held) in headers {
+        if name.eq_ignore_ascii_case(b"content-length") {
+            if !placed {
+                out.push((name, value.clone()));
+                placed = true;
             }
-            // 1. Hand over what is decoded and already paid for.
-            if credit.available() > 0 && !self.pending.is_empty() {
-                let take = (self.pending.len() as u64).min(credit.available()) as usize;
-                let body: Vec<u8> = self.pending.drain(..take).collect();
-                credit.spend(take as u64);
-                if stream.send_body(body).await.is_err() {
-                    return BodyOutcome::ChannelClosed;
-                }
-                continue;
-            }
-            // 2. The body is over and everything decoded has been sent.
-            if done && self.pending.is_empty() {
-                return match stream.send_end().await {
-                    Ok(()) => BodyOutcome::Sent,
-                    Err(_) => BodyOutcome::ChannelClosed,
-                };
-            }
-            // 3. Out of credit: stop reading this client's socket until the app
-            //    has consumed some of what it already has.
-            if credit.available() == 0 {
-                match self.wait_for_credit(stream, deadline, credit).await {
-                    CreditWait::Granted => continue,
-                    CreditWait::Responded => return BodyOutcome::Early,
-                    CreditWait::Expired => return BodyOutcome::TimedOut,
-                    CreditWait::ChannelClosed => return BodyOutcome::ChannelClosed,
-                }
-            }
-            // 4. Decode more, reading from the client only when there is
-            //    nothing buffered to work on.
-            let pushed = dechunker.push(&self.buf[self.pos..], &mut self.scratch);
-            let (used, step) = match pushed {
-                Ok((0, _)) => {
-                    // Not even half a chunk line: read more and try again.
-                    match self.fill_body(stream, deadline).await {
-                        BodyFill::Bytes => continue,
-                        BodyFill::Responded => return BodyOutcome::Early,
-                        BodyFill::Idle | BodyFill::Closed => return BodyOutcome::ClientGone,
-                        BodyFill::Expired => return BodyOutcome::TimedOut,
-                        BodyFill::ChannelClosed => return BodyOutcome::ChannelClosed,
-                    }
-                }
-                Ok(progress) => progress,
-                Err(ChunkError::TooLarge) => {
-                    return BodyOutcome::Refused(refuse_body(
-                        head,
-                        413,
-                        RejectReason::BodyTooLarge,
-                    ));
-                }
-                Err(ChunkError::Malformed) => {
-                    return BodyOutcome::Refused(refuse_body(
-                        head,
-                        400,
-                        RejectReason::MalformedRequest,
-                    ));
-                }
-            };
-            self.pos += used;
-            self.pending.append(&mut self.scratch);
-            done = step == Step::Done;
+            continue;
         }
+        out.push((name, held));
     }
+    if !placed {
+        out.push((b"Content-Length".to_vec(), value));
+    }
+    out
 }

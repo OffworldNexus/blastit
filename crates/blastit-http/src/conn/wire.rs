@@ -11,6 +11,9 @@ use crate::chan::Stream;
 /// Most bytes read from the client in one go.
 const READ_CHUNK: usize = 16 * 1024;
 
+/// How long a refused client may keep sending after its refusal is written.
+const LINGER: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Consumed bytes below this mark are not worth moving to the front of the
 /// buffer; above it, the buffer is compacted once the read cursor is past
 /// halfway.
@@ -100,6 +103,30 @@ where
         }
     }
 
+    /// Read more of a request body that has no stream yet, the way
+    /// [`Conn::fill_body`] does, minus the response race: nothing can be
+    /// answered mid-upload while nothing has been forwarded. `deadline` is the
+    /// whole body's (`body_timeout`), so a sender that keeps each read under
+    /// `keepalive_timeout` is still cut off when it runs out.
+    pub(super) async fn fill_upload(&mut self, deadline: Instant) -> BodyFill {
+        let idle_deadline = Instant::now() + self.cfg.keepalive_timeout;
+        let chan = self.chan;
+        let (filled, expired) = if idle_deadline < deadline {
+            (self.fill_until(idle_deadline), false)
+        } else {
+            (self.fill_until(deadline), true)
+        };
+        tokio::select! {
+            filled = filled => match (filled, expired) {
+                (Filled::Bytes, _) => BodyFill::Bytes,
+                (Filled::Closed, _) => BodyFill::Closed,
+                (Filled::Idle, false) => BodyFill::Idle,
+                (Filled::Idle, true) => BodyFill::Expired,
+            },
+            () = chan.closed() => BodyFill::ChannelClosed,
+        }
+    }
+
     /// One read into the buffer, compacting it first when that pays off.
     async fn fill(&mut self) -> io::Result<usize> {
         if self.pos == self.buf.len() {
@@ -114,6 +141,23 @@ where
         let read = self.io.read(&mut chunk).await?;
         self.buf.extend_from_slice(&chunk[..read]);
         Ok(read)
+    }
+
+    /// Half-close the client socket, then read and discard what the client is
+    /// still sending, for at most [`LINGER`].
+    ///
+    /// A refusal sent while the client is mid-upload must not close the socket
+    /// with unread data in it: the kernel answers that with a reset, and a reset
+    /// can throw away the refusal before the client has read it.
+    pub(super) async fn linger(&mut self) {
+        let _ = self.io.shutdown().await;
+        let deadline = Instant::now() + LINGER;
+        let mut sink = [0u8; READ_CHUNK];
+        while let Ok(Ok(read)) = timeout_at(deadline, self.io.read(&mut sink)).await {
+            if read == 0 {
+                break;
+            }
+        }
     }
 
     /// Write bytes to the client, giving up as soon as the stream fails.

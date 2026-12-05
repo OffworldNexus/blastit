@@ -15,11 +15,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use blastit_events::{Event, EventKind, encode_json};
 use blastit_frame::{Decoder, Frame, Limits, RespHead};
-use blastit_http::{Emit, HttpConfig, HttpError, Server, TcpAcceptor};
+use blastit_http::{
+    BUFFERED_BODY_BUDGET_BYTES, BufferBudget, Emit, HttpConfig, HttpError, Server, TcpAcceptor,
+};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixStream};
 use tokio::task::JoinHandle;
@@ -322,9 +324,14 @@ struct Harness {
 
 impl Harness {
     fn start(cfg: HttpConfig) -> Self {
+        Self::start_budgeted(cfg, BufferBudget::new(BUFFERED_BODY_BUDGET_BYTES))
+    }
+
+    /// [`Harness::start`] with the buffer budget handed in, so a test can read it.
+    fn start_budgeted(cfg: HttpConfig, budget: Arc<BufferBudget>) -> Self {
         let (http_chan, scheduler_chan) = UnixStream::pair().expect("socketpair");
         let events = Events::default();
-        let server = Arc::new(Server::new(http_chan, cfg, events.emit()));
+        let server = Arc::new(Server::with_budget(http_chan, cfg, events.emit(), budget));
         let (server_side, client_side) = tokio::io::duplex(1 << 20);
         let task = tokio::spawn(async move { server.serve_connection(server_side, PEER).await });
         Self {
@@ -383,17 +390,124 @@ async fn a_chunked_body_is_dechunked_and_its_hop_headers_dropped() {
         head.remote_addr, PEER_IP,
         "the peer's address, without its port (CGI)"
     );
+    assert_eq!(
+        values_of(&head.headers, "content-length"),
+        [b"11".to_vec()],
+        "the buffered body's exact length, stated once"
+    );
     assert!(
-        !head
-            .headers
-            .iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case(b"transfer-encoding")),
-        "the chunked framing is hop-by-hop: extensions and trailers are dropped"
+        values_of(&head.headers, "transfer-encoding").is_empty(),
+        "the chunked framing never reaches the view; extensions and trailers are dropped"
     );
     assert_eq!(h.scheduler.whole_body(id).await, b"hello world");
     h.scheduler.respond(id, 200, &[], b"done").await;
     let _ = h.client.read_response().await;
     assert!(h.events.rejections().is_empty());
+}
+
+/// The value of every header called `name` in a forwarded head, in order.
+fn values_of(headers: &[(Vec<u8>, Vec<u8>)], name: &str) -> Vec<Vec<u8>> {
+    headers
+        .iter()
+        .filter(|(field, _)| field.eq_ignore_ascii_case(name.as_bytes()))
+        .map(|(_, value)| value.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_chunked_body_is_forwarded_as_a_fixed_length_request() {
+    // The body is read whole before the scheduler sees anything, so its exact
+    // length is stated and no framing is forwarded: the client's spelling
+    // (`Chunked`) and its `TE` hop field do not reach the view.
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: Chunked\r\nTE: trailers\r\n\r\n3\r\nabc\r\n0\r\n\r\n")
+        .await;
+    let (id, head) = h.scheduler.head().await;
+    assert_eq!(
+        values_of(&head.headers, "content-length"),
+        [b"3".to_vec()],
+        "the head states the exact length, once: {:?}",
+        head.headers
+    );
+    assert!(
+        values_of(&head.headers, "transfer-encoding").is_empty(),
+        "no Transfer-Encoding is forwarded: {:?}",
+        head.headers
+    );
+    assert!(
+        values_of(&head.headers, "te").is_empty(),
+        "`TE` is hop-by-hop: {:?}",
+        head.headers
+    );
+    assert_eq!(h.scheduler.whole_body(id).await, b"abc");
+    h.scheduler.respond(id, 200, &[], b"done").await;
+    let _ = h.client.read_response().await;
+}
+
+#[tokio::test]
+async fn a_chunked_upload_with_expect_100_continue_is_answered_before_its_body_is_read() {
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"POST /up HTTP/1.1\r\nHost: h\r\nExpect: 100-continue\r\nTransfer-Encoding: chunked\r\n\r\n")
+        .await;
+    // No body byte has been sent, and the answer is already there.
+    assert_eq!(h.client.read_head().await, b"HTTP/1.1 100 Continue\r\n\r\n");
+    h.client.write(b"3\r\nabc\r\n0\r\n\r\n").await;
+    let (id, head) = h.scheduler.head().await;
+    assert_eq!(values_of(&head.headers, "content-length"), [b"3".to_vec()]);
+    assert_eq!(h.scheduler.whole_body(id).await, b"abc");
+    h.scheduler.respond(id, 200, &[], b"thanks").await;
+    let _ = h.client.read_response().await;
+}
+
+#[tokio::test]
+async fn a_content_length_head_is_forwarded_exactly_as_it_arrived() {
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"POST /l HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nX-A: 1\r\n\r\nabc")
+        .await;
+    let (id, head) = h.scheduler.head().await;
+    assert_eq!(
+        head.headers,
+        [
+            (b"Host".to_vec(), b"h".to_vec()),
+            (b"Content-Length".to_vec(), b"3".to_vec()),
+            (b"X-A".to_vec(), b"1".to_vec()),
+        ],
+        "no `Transfer-Encoding` is invented for a length-framed body"
+    );
+    assert_eq!(h.scheduler.whole_body(id).await, b"abc");
+    h.scheduler.respond(id, 200, &[], b"ok").await;
+    let _ = h.client.read_response().await;
+}
+
+#[tokio::test]
+async fn a_malformed_chunk_is_refused_with_400_before_the_scheduler_sees_a_head() {
+    // A size line that is not hexadecimal, and a chunk whose data is not closed
+    // by CRLF: both are framing errors. The body is read before the stream
+    // opens, so a refusal leaves the scheduler with nothing to cancel.
+    for body in [&b"zz\r\nabc\r\n0\r\n\r\n"[..], b"3\r\nabcXY0\r\n\r\n"] {
+        let mut h = Harness::start(HttpConfig::default());
+        h.client
+            .write(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n")
+            .await;
+        h.client.write(body).await;
+        assert_eq!(
+            h.client.read_to_end().await,
+            refusal(400, "Bad Request"),
+            "body {body:?}"
+        );
+        assert!(
+            h.scheduler.next_within(QUIET).await.is_none(),
+            "a malformed body never reaches the scheduler: {body:?}"
+        );
+        assert_eq!(
+            h.events.rejections(),
+            [(400, "malformed_request".to_string())],
+            "body {body:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -535,23 +649,122 @@ async fn a_declared_or_chunked_body_over_the_limit_is_413() {
     )
     .await;
 
-    // A chunked body is limited chunk by chunk, and the stream is cancelled
-    // after the bytes already forwarded.
+    // A chunked body is limited as it arrives. The chunk whose size line would
+    // take the body past the limit is refused right there: the client never
+    // sends its data, and the answer comes back while the rest is still pending.
+    // The scheduler never sees a head, so there is nothing to cancel.
     let mut h = Harness::start(HttpConfig {
         max_body_bytes: 8,
         ..HttpConfig::default()
     });
     h.client
-        .write(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n")
+        .write(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n10\r\n")
         .await;
-    let (id, _) = h.scheduler.head().await;
-    h.client.write(b"10\r\n0123456789abcdef\r\n0\r\n\r\n").await;
     assert_eq!(
         h.client.read_to_end().await,
         refusal(413, "Content Too Large")
     );
-    assert_eq!(h.scheduler.until_cancelled().await, id);
+    assert!(
+        h.scheduler.next_within(QUIET).await.is_none(),
+        "an over-limit body never reaches the scheduler"
+    );
     assert_eq!(h.events.rejections(), [(413, "body_too_large".to_string())]);
+
+    // The running total is what counts: the first chunk fits, and the second,
+    // declared at 600 bytes, would take the body to 1200 of a 1024-byte limit.
+    let mut h = Harness::start(HttpConfig {
+        max_body_bytes: 1024,
+        ..HttpConfig::default()
+    });
+    h.client
+        .write(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n258\r\n")
+        .await;
+    h.client.write(&[b'a'; 600]).await;
+    h.client.write(b"\r\n258\r\n").await;
+    assert_eq!(
+        h.client.read_to_end().await,
+        refusal(413, "Content Too Large"),
+        "refused at the second size line, before its data"
+    );
+    assert!(h.scheduler.next_within(QUIET).await.is_none());
+
+    // A declared size no body can meet is refused at once, however small the
+    // data that follows it would be.
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFFFFFF\r\n")
+        .await;
+    assert_eq!(
+        h.client.read_to_end().await,
+        refusal(413, "Content Too Large")
+    );
+    assert!(h.scheduler.next_within(QUIET).await.is_none());
+}
+
+#[tokio::test]
+async fn a_slow_chunked_sender_is_cut_off_at_body_timeout_measured_from_the_head() {
+    // Every chunk arrives well inside `keepalive_timeout`, so only the body's
+    // total deadline can end the upload. It must end it, counted from the head:
+    // a deadline reset by each chunk would let the trickle run on.
+    let mut h = Harness::start(HttpConfig {
+        body_timeout: Duration::from_millis(300),
+        keepalive_timeout: Duration::from_secs(5),
+        ..HttpConfig::default()
+    });
+    h.client
+        .write(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n")
+        .await;
+    let started = Instant::now();
+    let mut closed = false;
+    for _ in 0..200 {
+        if h.client.io.write_all(b"1\r\nx\r\n").await.is_err() {
+            closed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    assert!(closed, "the server stopped reading the trickle");
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "the deadline is body_timeout, not the trickle: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        h.client.read_to_end().await,
+        refusal(408, "Request Timeout")
+    );
+    assert!(h.scheduler.next_within(QUIET).await.is_none());
+    assert_eq!(h.events.rejections(), [(408, "body_timeout".to_string())]);
+}
+
+#[tokio::test]
+async fn a_client_that_goes_away_or_goes_quiet_mid_chunked_body_sends_nothing_to_the_scheduler() {
+    // Nothing was forwarded, so there is no stream to cancel and no answer to send.
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n")
+        .await;
+    drop(h.client);
+    assert!(
+        h.scheduler.next_within(QUIET).await.is_none(),
+        "a client that vanished mid-body reaches no scheduler"
+    );
+    assert!(h.events.rejections().is_empty());
+
+    // The same when it goes quiet for `keepalive_timeout`: closed, not answered.
+    let mut h = Harness::start(HttpConfig {
+        keepalive_timeout: Duration::from_millis(60),
+        ..HttpConfig::default()
+    });
+    h.client
+        .write(b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n")
+        .await;
+    assert_eq!(
+        h.client.read_within(Duration::from_secs(2)).await,
+        Some(Vec::new())
+    );
+    assert!(h.scheduler.next_within(QUIET).await.is_none());
+    assert!(h.events.rejections().is_empty());
 }
 
 //
@@ -711,6 +924,26 @@ async fn request_framing_headers_are_refused() {
 }
 
 #[tokio::test]
+async fn an_obsolete_line_fold_in_the_head_is_refused() {
+    // RFC 9112 §5.2 retires obs-fold. A continuation line is a second way to
+    // hide a framing header from the peer in front of us, so it is refused
+    // rather than joined: a folded `Transfer-Encoding` must not reach a view.
+    for request in [
+        &b"POST / HTTP/1.1\r\nHost: h\r\nX-Folded: one\r\n two\r\nContent-Length: 0\r\n\r\n"[..],
+        b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nTransfer-Encoding:\r\n chunked\r\n\r\n",
+    ] {
+        refusal_for(
+            HttpConfig::default(),
+            request,
+            400,
+            "Bad Request",
+            "malformed_request",
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
 async fn an_upgrade_a_connect_or_a_non_origin_target_is_refused() {
     for value in ["websocket", "h2c"] {
         let request =
@@ -861,6 +1094,56 @@ async fn connections_over_the_cap_are_answered_with_503() {
 }
 
 #[tokio::test]
+async fn a_chunked_upload_still_being_buffered_counts_against_the_connection_cap() {
+    // A connection holding a half-read chunked body is a live connection: the
+    // cap counts it, so the next one is answered `503` while it is buffering.
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("address");
+    let (http_chan, scheduler_chan) = UnixStream::pair().expect("socketpair");
+    let events = Events::default();
+    let server = Arc::new(Server::new(
+        http_chan,
+        HttpConfig {
+            max_connections: 1,
+            ..HttpConfig::default()
+        },
+        events.emit(),
+    ));
+    let serving = Arc::clone(&server);
+    let task = tokio::spawn(async move { serving.run(TcpAcceptor::new(listener)).await });
+    let mut scheduler = Scheduler::new(scheduler_chan);
+
+    let mut first = Client::new(TcpStream::connect(addr).await.expect("connect"));
+    first
+        .write(b"POST /up HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nab")
+        .await;
+    assert!(
+        scheduler.next_within(QUIET).await.is_none(),
+        "nothing reaches the scheduler while the body is buffered"
+    );
+
+    let mut second = Client::new(TcpStream::connect(addr).await.expect("connect"));
+    second.write(b"GET / HTTP/1.1\r\nHost: h\r\n\r\n").await;
+    assert_eq!(
+        second.read_to_end().await,
+        b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    assert_eq!(
+        events.rejections(),
+        [(503, "too_many_connections".to_string())]
+    );
+
+    // The buffering upload completes, and the scheduler gets it whole.
+    first.write(b"c\r\n0\r\n\r\n").await;
+    let (id, head) = scheduler.head().await;
+    assert_eq!(values_of(&head.headers, "content-length"), [b"3".to_vec()]);
+    assert_eq!(scheduler.whole_body(id).await, b"abc");
+    scheduler.respond(id, 204, &[], b"").await;
+    let _ = first.read_head().await;
+    task.abort();
+}
+
+#[tokio::test]
 async fn a_rejection_event_carries_no_header_a_target_or_a_body() {
     let mut h = Harness::start(HttpConfig::default());
     h.client
@@ -886,4 +1169,510 @@ async fn a_rejection_event_carries_no_header_a_target_or_a_body() {
     }
     assert!(encoded.contains("\"http.rejected\""), "{encoded}");
     assert!(encoded.contains("400"), "{encoded}");
+}
+
+//
+// Chunked bodies: the forwarded length, what follows a body, and the budget.
+//
+
+/// A chunked `POST` head, to be followed by its chunks.
+const CHUNKED_HEAD: &[u8] = b"POST /up HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n";
+
+/// One chunk of `data`, its size line and terminator included.
+fn one_chunk(data: &[u8]) -> Vec<u8> {
+    let mut out = format!("{:x}\r\n", data.len()).into_bytes();
+    out.extend_from_slice(data);
+    out.extend_from_slice(b"\r\n");
+    out
+}
+
+/// Writes `bytes`, ignoring a failed write: a refused upload may close while the
+/// client is still sending its body.
+async fn send_all<IO: AsyncWrite + Unpin>(client: &mut Client<IO>, bytes: &[u8]) {
+    let _ = client.io.write_all(bytes).await;
+}
+
+/// Whether the budget reaches `bytes` held within two seconds.
+async fn settles_at(budget: &BufferBudget, bytes: usize) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while budget.held() != bytes {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    true
+}
+
+/// A front end on a real loopback socket, its buffer budget injected by the test.
+struct Loopback {
+    addr: std::net::SocketAddr,
+    scheduler: Scheduler,
+    budget: Arc<BufferBudget>,
+    task: JoinHandle<Result<(), HttpError>>,
+}
+
+impl Loopback {
+    async fn start(cfg: HttpConfig, capacity: usize) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("address");
+        let (http_chan, scheduler_chan) = UnixStream::pair().expect("socketpair");
+        let budget = BufferBudget::new(capacity);
+        let server = Arc::new(Server::with_budget(
+            http_chan,
+            cfg,
+            Events::default().emit(),
+            Arc::clone(&budget),
+        ));
+        let task = tokio::spawn(async move { server.run(TcpAcceptor::new(listener)).await });
+        Self {
+            addr,
+            scheduler: Scheduler::new(scheduler_chan),
+            budget,
+            task,
+        }
+    }
+
+    async fn connect(&self) -> Client<TcpStream> {
+        Client::new(TcpStream::connect(self.addr).await.expect("connect"))
+    }
+}
+
+impl Drop for Loopback {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_content_length_named_in_connection_is_forwarded_exactly_once() {
+    // `Connection` may name any field, `Content-Length` included. The length is
+    // still the body's, so it is stated exactly once: not lost, not repeated.
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"POST /c HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\nConnection: Content-Length\r\n\r\nhello")
+        .await;
+    let (id, head) = h.scheduler.head().await;
+    assert_eq!(
+        values_of(&head.headers, "content-length"),
+        [b"5".to_vec()],
+        "{:?}",
+        head.headers
+    );
+    assert_eq!(h.scheduler.whole_body(id).await, b"hello");
+    h.scheduler.respond(id, 200, &[], b"ok").await;
+    let _ = h.client.read_response().await;
+
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nConnection: Content-Length\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+        .await;
+    let (id, head) = h.scheduler.head().await;
+    assert_eq!(
+        values_of(&head.headers, "content-length"),
+        [b"5".to_vec()],
+        "{:?}",
+        head.headers
+    );
+    assert!(values_of(&head.headers, "transfer-encoding").is_empty());
+    assert_eq!(h.scheduler.whole_body(id).await, b"hello");
+    h.scheduler.respond(id, 200, &[], b"ok").await;
+    let _ = h.client.read_response().await;
+}
+
+#[tokio::test]
+async fn the_request_after_a_chunked_body_in_the_same_write_is_its_own_ordered_stream() {
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"POST /first HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\nGET /second HTTP/1.1\r\nHost: h\r\n\r\n")
+        .await;
+    let (first, head) = h.scheduler.head().await;
+    assert_eq!(head.target, b"/first");
+    assert_eq!(h.scheduler.whole_body(first).await, b"abc");
+    assert!(
+        h.scheduler.next_within(QUIET).await.is_none(),
+        "the second request waits for the first response"
+    );
+    h.scheduler
+        .respond(first, 200, &[("Content-Length", "2")], b"ok")
+        .await;
+    let (second, head) = h.scheduler.head().await;
+    assert_eq!(head.target, b"/second");
+    assert_ne!(first, second);
+    assert_eq!(h.scheduler.end().await, second);
+    h.scheduler.respond(second, 204, &[], b"").await;
+
+    let mut all = h.client.read_response().await;
+    all.extend_from_slice(&h.client.read_head().await);
+    assert_eq!(
+        all,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 204 No Content\r\n\r\n"
+    );
+}
+
+#[tokio::test]
+async fn a_connection_carries_a_request_after_a_chunked_body() {
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"POST /a HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n")
+        .await;
+    let (id, _) = h.scheduler.head().await;
+    assert_eq!(h.scheduler.whole_body(id).await, b"abc");
+    h.scheduler
+        .respond(id, 200, &[("Content-Length", "2")], b"ok")
+        .await;
+    assert_eq!(
+        h.client.read_response().await,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+    );
+
+    h.client.write(b"GET /b HTTP/1.1\r\nHost: h\r\n\r\n").await;
+    let (id, head) = h.scheduler.head().await;
+    assert_eq!(head.target, b"/b");
+    assert_eq!(h.scheduler.end().await, id);
+    h.scheduler.respond(id, 204, &[], b"").await;
+    assert_eq!(
+        h.client.read_head().await,
+        b"HTTP/1.1 204 No Content\r\n\r\n"
+    );
+}
+
+#[tokio::test]
+async fn sixteen_slow_chunked_senders_never_hold_more_than_the_budget() {
+    // Each sender needs a whole 16 KiB chunk before it can be kept, and the budget
+    // holds four of them. Every sender sends its chunk and then goes quiet, so
+    // what the budget holds stays held: the rest must be refused, not queued.
+    const CAPACITY: usize = 64 * 1024;
+    const CHUNK: usize = 16 * 1024;
+    let mut lb = Loopback::start(HttpConfig::default(), CAPACITY).await;
+    let data = vec![b'a'; CHUNK];
+    let mut senders = Vec::new();
+    for _ in 0..16 {
+        let mut client = lb.connect().await;
+        let mut upload = CHUNKED_HEAD.to_vec();
+        upload.extend(one_chunk(&data));
+        send_all(&mut client, &upload).await;
+        senders.push(client);
+    }
+
+    let (mut stalled, mut refused) = (0, 0);
+    for client in &mut senders {
+        match client.read_within(Duration::from_millis(300)).await {
+            None => stalled += 1,
+            Some(answer) => {
+                assert!(
+                    answer.starts_with(b"HTTP/1.1 503 "),
+                    "{}",
+                    String::from_utf8_lossy(&answer)
+                );
+                assert!(
+                    answer
+                        .windows(b"Retry-After: 5\r\n".len())
+                        .any(|window| window == b"Retry-After: 5\r\n"),
+                    "the refusal says when to come back: {}",
+                    String::from_utf8_lossy(&answer)
+                );
+                refused += 1;
+            }
+        }
+    }
+    assert_eq!(stalled + refused, 16);
+    assert!(
+        stalled <= CAPACITY / CHUNK,
+        "{stalled} uploads hold more than the budget allows"
+    );
+    assert!(refused >= 16 - CAPACITY / CHUNK, "refused {refused}");
+    assert!(lb.budget.held() <= CAPACITY);
+    assert!(
+        settles_at(&lb.budget, stalled * CHUNK).await,
+        "the budget holds exactly the chunks still in flight: {}",
+        lb.budget.held()
+    );
+
+    // Nothing was forwarded, and hanging up gives every byte back.
+    assert!(lb.scheduler.next_within(QUIET).await.is_none());
+    drop(senders);
+    assert!(
+        settles_at(&lb.budget, 0).await,
+        "released when the uploads go"
+    );
+}
+
+#[tokio::test]
+async fn a_mid_body_disconnect_gives_its_bytes_back_to_the_budget() {
+    const CAPACITY: usize = 64 * 1024;
+    let mut lb = Loopback::start(HttpConfig::default(), CAPACITY).await;
+    let mut stalled = lb.connect().await;
+    let mut upload = CHUNKED_HEAD.to_vec();
+    upload.extend(one_chunk(&vec![b'a'; 32 * 1024]));
+    send_all(&mut stalled, &upload).await;
+    assert!(
+        settles_at(&lb.budget, 32 * 1024).await,
+        "{}",
+        lb.budget.held()
+    );
+
+    // A full-budget upload cannot fit beside the first one.
+    let mut needy = lb.connect().await;
+    let mut whole = CHUNKED_HEAD.to_vec();
+    whole.extend(one_chunk(&vec![b'b'; CAPACITY]));
+    whole.extend_from_slice(b"0\r\n\r\n");
+    send_all(&mut needy, &whole).await;
+    let answer = needy
+        .read_within(Duration::from_secs(2))
+        .await
+        .unwrap_or_default();
+    assert!(
+        answer.starts_with(b"HTTP/1.1 503 "),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+
+    // The client hangs up mid-body: its bytes come back, and the full-budget
+    // upload now completes and reaches the scheduler whole.
+    drop(stalled);
+    assert!(settles_at(&lb.budget, 0).await, "{}", lb.budget.held());
+    let mut retry = lb.connect().await;
+    send_all(&mut retry, &whole).await;
+    let (id, head) = lb.scheduler.head().await;
+    assert_eq!(
+        values_of(&head.headers, "content-length"),
+        [CAPACITY.to_string().into_bytes()]
+    );
+    assert_eq!(lb.scheduler.whole_body(id).await.len(), CAPACITY);
+    assert!(settles_at(&lb.budget, 0).await);
+}
+
+#[tokio::test]
+async fn a_body_that_times_out_gives_its_bytes_back_to_the_budget() {
+    const CAPACITY: usize = 64 * 1024;
+    let cfg = HttpConfig {
+        body_timeout: Duration::from_millis(250),
+        keepalive_timeout: Duration::from_secs(5),
+        ..HttpConfig::default()
+    };
+    let mut lb = Loopback::start(cfg, CAPACITY).await;
+    let mut stalled = lb.connect().await;
+    let mut upload = CHUNKED_HEAD.to_vec();
+    upload.extend(one_chunk(&vec![b'a'; 32 * 1024]));
+    send_all(&mut stalled, &upload).await;
+    let answer = stalled
+        .read_within(Duration::from_secs(2))
+        .await
+        .unwrap_or_default();
+    assert!(
+        answer.starts_with(b"HTTP/1.1 408 "),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    assert!(settles_at(&lb.budget, 0).await, "{}", lb.budget.held());
+
+    let mut whole = lb.connect().await;
+    let mut upload = CHUNKED_HEAD.to_vec();
+    upload.extend(one_chunk(&vec![b'b'; CAPACITY]));
+    upload.extend_from_slice(b"0\r\n\r\n");
+    send_all(&mut whole, &upload).await;
+    let (id, _) = lb.scheduler.head().await;
+    assert_eq!(lb.scheduler.whole_body(id).await.len(), CAPACITY);
+}
+
+#[tokio::test]
+async fn a_refused_body_gives_its_bytes_back_to_the_budget() {
+    const CAPACITY: usize = 64 * 1024;
+    // A malformed chunk after 32 KiB of valid body: a `400`, and the 32 KiB return.
+    let lb = Loopback::start(HttpConfig::default(), CAPACITY).await;
+    let mut bad = lb.connect().await;
+    let mut upload = CHUNKED_HEAD.to_vec();
+    upload.extend(one_chunk(&vec![b'a'; 32 * 1024]));
+    upload.extend_from_slice(b"zz\r\n");
+    send_all(&mut bad, &upload).await;
+    let answer = bad
+        .read_within(Duration::from_secs(2))
+        .await
+        .unwrap_or_default();
+    assert!(
+        answer.starts_with(b"HTTP/1.1 400 "),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    assert!(settles_at(&lb.budget, 0).await, "{}", lb.budget.held());
+
+    // A body past `max_body_bytes`: the chunk that would take it there is refused
+    // at its size line, and the 32 KiB already held come back.
+    let cfg = HttpConfig {
+        max_body_bytes: 48 * 1024,
+        ..HttpConfig::default()
+    };
+    let mut lb = Loopback::start(cfg, CAPACITY).await;
+    let mut over = lb.connect().await;
+    let mut upload = CHUNKED_HEAD.to_vec();
+    upload.extend(one_chunk(&vec![b'a'; 32 * 1024]));
+    upload.extend_from_slice(b"8000\r\n");
+    send_all(&mut over, &upload).await;
+    let answer = over
+        .read_within(Duration::from_secs(2))
+        .await
+        .unwrap_or_default();
+    assert!(
+        answer.starts_with(b"HTTP/1.1 413 "),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    assert!(settles_at(&lb.budget, 0).await, "{}", lb.budget.held());
+
+    let mut fits = lb.connect().await;
+    let mut upload = CHUNKED_HEAD.to_vec();
+    upload.extend(one_chunk(&vec![b'c'; 40 * 1024]));
+    upload.extend_from_slice(b"0\r\n\r\n");
+    send_all(&mut fits, &upload).await;
+    let (id, _) = lb.scheduler.head().await;
+    assert_eq!(lb.scheduler.whole_body(id).await.len(), 40 * 1024);
+}
+
+#[tokio::test]
+async fn ordinary_uploads_are_unaffected_by_a_small_budget() {
+    // A fixed-length body never touches the budget, however large it is; and an
+    // ordinary chunked body of three chunks is forwarded whole, then given back.
+    const CAPACITY: usize = 64 * 1024;
+    let mut lb = Loopback::start(HttpConfig::default(), CAPACITY).await;
+    let body = vec![b's'; 200 * 1024];
+    let mut sized = lb.connect().await;
+    let mut upload = format!(
+        "POST /s HTTP/1.1\r\nHost: h\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    upload.extend_from_slice(&body);
+    send_all(&mut sized, &upload).await;
+    let (id, head) = lb.scheduler.head().await;
+    assert_eq!(
+        values_of(&head.headers, "content-length"),
+        [body.len().to_string().into_bytes()]
+    );
+    assert_eq!(lb.scheduler.whole_body(id).await.len(), body.len());
+    assert_eq!(lb.budget.held(), 0);
+
+    let mut small = lb.connect().await;
+    let mut upload = CHUNKED_HEAD.to_vec();
+    upload.extend(one_chunk(b"abc"));
+    upload.extend(one_chunk(b"defg"));
+    upload.extend_from_slice(b"0\r\n\r\n");
+    send_all(&mut small, &upload).await;
+    let (id, head) = lb.scheduler.head().await;
+    assert_eq!(values_of(&head.headers, "content-length"), [b"7".to_vec()]);
+    assert_eq!(lb.scheduler.whole_body(id).await, b"abcdefg");
+    assert!(settles_at(&lb.budget, 0).await);
+}
+
+#[tokio::test]
+async fn an_early_answer_gives_the_budget_back_before_the_response_is_relayed() {
+    // A 1.5 MiB chunked body. The front end forwards the initial 1 MiB of credit
+    // and then waits for more; the scheduler answers instead. The rest of the body
+    // must leave the budget then, not when the client has read the response, which
+    // this client does not start to do until the budget is checked.
+    const CAPACITY: usize = 2 * 1024 * 1024;
+    const BODY: usize = 1536 * 1024;
+    const WINDOW: usize = 1024 * 1024;
+    let budget = BufferBudget::new(CAPACITY);
+    let mut h = Harness::start_budgeted(HttpConfig::default(), Arc::clone(&budget));
+    let mut upload = CHUNKED_HEAD.to_vec();
+    upload.extend(one_chunk(&vec![b'a'; BODY]));
+    upload.extend_from_slice(b"0\r\n\r\n");
+    h.client.write(&upload).await;
+
+    let (id, head) = h.scheduler.head().await;
+    assert_eq!(
+        values_of(&head.headers, "content-length"),
+        [BODY.to_string().into_bytes()]
+    );
+    let mut received = 0;
+    while received < WINDOW {
+        received += h.scheduler.body().await.len();
+    }
+    assert_eq!(received, WINDOW, "exactly the initial credit is forwarded");
+    assert!(
+        settles_at(&budget, BODY - WINDOW).await,
+        "the rest of the body is held while the upload waits: {}",
+        budget.held()
+    );
+
+    // The answer comes now: a 2 MB response in two frames, which this client
+    // will not read until the budget has been checked.
+    let head_frame = RespHead {
+        status: 200,
+        reason: Vec::new(),
+        headers: vec![(b"Content-Length".to_vec(), b"2000000".to_vec())],
+    };
+    h.scheduler.send(id, &Frame::RespHead(head_frame)).await;
+    h.scheduler
+        .send(id, &Frame::RespBody(vec![b'r'; 1_000_000]))
+        .await;
+    h.scheduler
+        .send(id, &Frame::RespBody(vec![b'r'; 1_000_000]))
+        .await;
+    h.scheduler.send(id, &Frame::RespEnd).await;
+
+    assert!(
+        settles_at(&budget, 0).await,
+        "relaying a response the client has not read yet holds no budget: {}",
+        budget.held()
+    );
+    let answer = h.client.read_to_end().await;
+    assert!(answer.starts_with(b"HTTP/1.1 200 OK\r\n"));
+    assert!(answer.len() >= 2_000_000, "the whole response arrives");
+}
+
+#[tokio::test]
+async fn a_body_larger_than_the_whole_budget_is_413_not_a_retryable_503() {
+    // No amount of waiting makes a 128 KiB body fit a 64 KiB budget: it is refused
+    // as too large, so the client does not come back for it.
+    let lb = Loopback::start(HttpConfig::default(), 64 * 1024).await;
+    let mut client = lb.connect().await;
+    let mut upload = CHUNKED_HEAD.to_vec();
+    upload.extend(one_chunk(&vec![b'a'; 128 * 1024]));
+    upload.extend_from_slice(b"0\r\n\r\n");
+    send_all(&mut client, &upload).await;
+    let answer = client
+        .read_within(Duration::from_secs(2))
+        .await
+        .unwrap_or_default();
+    assert!(
+        answer.starts_with(b"HTTP/1.1 413 "),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+}
+
+#[tokio::test]
+async fn a_refused_upload_still_delivers_its_status_while_the_client_is_mid_body() {
+    // The chunk size line is refused at once, but the client has a megabyte of
+    // data behind it. Closing with that unread would reset the connection and
+    // could lose the 413; lingering reads it out first, so the status arrives.
+    let cfg = HttpConfig {
+        max_body_bytes: 8,
+        ..HttpConfig::default()
+    };
+    let lb = Loopback::start(cfg, 64 * 1024).await;
+    let mut client = lb.connect().await;
+    let mut upload = CHUNKED_HEAD.to_vec();
+    upload.extend_from_slice(b"10\r\n");
+    upload.extend(vec![b'x'; 32 * 1024 * 1024]);
+    // Far more than the socket buffers hold, so the client is still writing when
+    // the refusal goes out: the megabytes are read out, not reset, and the write
+    // completes. Without the lingering close the server resets the connection
+    // mid-write, and this write fails.
+    let written = client.io.write_all(&upload).await;
+    assert!(
+        written.is_ok(),
+        "the upload was read to its end: {written:?}"
+    );
+    let answer = client
+        .read_within(Duration::from_secs(2))
+        .await
+        .unwrap_or_default();
+    assert!(
+        answer.starts_with(b"HTTP/1.1 413 "),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
 }
