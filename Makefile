@@ -22,7 +22,7 @@
 #   make packages-test    # the deb/rpm legs of `make e2e-packaging` for the packages under PACKAGES_OUT
 #   make php-sapi         # build the per-minor C SAPI shims this host has headers for
 #   make php-sapi-e2e     # Docker: build one shim and prove it with the real-load probe
-#   make rs-test-php      # real-pair PHP suites against host libphp + shim
+#   make rs-test-php      # real-pair PHP suites (PHP_SUITES) against host libphp + shim
 #   make rs-test-php-image # real-pair PHP suites inside the php-sapi-e2e image
 
 UV ?= uv
@@ -108,7 +108,7 @@ CRITICAL_SKIP_PATTERN := \#\[[[:space:]]*ignore|\bneeds_root[[:space:]]*\(|pytes
         universal-smoke py-format py-lint test-critical docs-check docs-blocks-check docs-unit e2e e2e-prod e2e-root e2e-packaging \
         e2e-universal \
         docs-serve docs-serve-stage docs-serve-check install uninstall php-sapi php-sapi-e2e py-sapi \
-        rs-test-php rs-test-php-image python-runtime standalone standalone-glibc \
+        rs-test-php rs-test-php-image php-suites python-runtime standalone standalone-glibc \
         zed-check \
         packages packages-test
 
@@ -848,31 +848,45 @@ php-sapi-e2e: ## Docker: build one shim and prove it with the real-load probe (n
 		$(if $(PHP_MINOR),--minor $(PHP_MINOR)) \
 		$(if $(PHP_SAPI_LIBC),--libc $(PHP_SAPI_LIBC)) \
 		--image "$(PHP_SAPI_IMAGE)" \
+		--suites "$(PHP_SUITES)" \
 		$(if $(PHP_SAPI_KEEP),--keep)
 
 # Real-pair PHP legs (`--nocapture` preserves the `served:` / `retired pid …
-# respawned pid` evidence lines CI greps). Two suites carry them now:
-# `e2e_dev.rs`'s PHP half, and `e2e_body_framing.rs`'s PHP leg (a PHP view sees
-# the forwarded body and its `CONTENT_LENGTH`), built without the WSGI legs so
-# this target needs no CPython shim on the host
+# respawned pid` evidence lines CI greps). `PHP_SUITES` is the ONE list of test
+# targets that carry them: `e2e_dev.rs`'s PHP half, and `e2e_body_framing.rs`'s
+# PHP leg (a PHP view sees the forwarded body and its `CONTENT_LENGTH`). Every
+# target that compiles under `--no-default-features --features php,static` and
+# runs a PHP leg belongs here (`e2e_prod_refusals`' PHP legs are uid-0 `make
+# e2e-root` legs and `e2e_check_fmt` needs `python`, so the image cannot run
+# them). Add a new PHP-leg test target here and nowhere else: `rs-test-php` compiles it, the
+# image build (`e2e/php-sapi/Dockerfile`, via `e2e/php_sapi_probe.py --suites`)
+# records its executable, `rs-test-php-image` runs it and refuses an image that
+# lacks one, and `php-sapi.yml` reports the list. They are built without the WSGI
+# legs so this target needs no CPython shim on the host
 # (`--no-default-features --features php,static`).
-PHP_SUITE_ARGS := --test e2e_dev --test e2e_body_framing --no-default-features --features php,static
+PHP_SUITES := e2e_dev e2e_body_framing
+PHP_SUITE_ARGS := $(addprefix --test ,$(PHP_SUITES)) --no-default-features --features php,static
 PHP_SAPI_IMAGE ?= blastit-php-sapi-e2e:local
 PHP_SAPI_IMAGE_MINOR ?= 8.4
 PHP_SAPI_IMAGE_LIBPHP ?= /usr/lib/libphp$(PHP_SAPI_IMAGE_MINOR).so
 PHP_SAPI_IMAGE_SHIM_DIR ?= /src/target/php-sapi
 
-rs-test-php: php-sapi ## Real-pair PHP legs: e2e_dev's PHP half (per-view grants, faults, php2shell, pin)
+rs-test-php: php-sapi ## Real-pair PHP legs of every PHP_SUITES target (grants, faults, php2shell, pin, body framing)
 	@echo "BLASTIT_PHP_SHIM_DIR=$(PHP_SAPI_OUT) cargo test -p blastit $(PHP_SUITE_ARGS) -- --nocapture"
 	BLASTIT_PHP_SHIM_DIR="$(PHP_SAPI_OUT)" \
 		$(RUST_ENV) $(CARGO) test -p blastit --locked $(PHP_SUITE_ARGS) -- --nocapture
 
-# Run the image-built `e2e_dev` PHP legs twice: as the image's root and as the
-# caller's uid, so a served leg is proved for an ordinary user too. Both runs
+# Print the one list of PHP-leg test targets (workflows read it from here).
+php-suites:
+	@echo "$(PHP_SUITES)"
+
+# Run the image-built PHP legs (every `PHP_SUITES` executable) twice: as the image's
+# root and as the caller's uid, so a served leg is proved for an ordinary user
+# too. The image must record exactly one executable per listed suite. Both runs
 # must print the `served:` line and the crash-recovery line, and neither may
 # print a `SKIP` line: a skipped leg is not a witness, and this image is the only
 # boot-level proof of the documented PHP support (packaging/languages.tsv).
-rs-test-php-image: ## Docker: run the image-built e2e_dev PHP legs (root + unprivileged)
+rs-test-php-image: ## Docker: run the image-built PHP legs of every PHP_SUITES target (root + unprivileged)
 	@docker image inspect "$(PHP_SAPI_IMAGE)" >/dev/null 2>&1 || { \
 		echo "rs-test-php-image: no image '$(PHP_SAPI_IMAGE)'; build it first:" >&2; \
 		echo "  make php-sapi-e2e PHP_SAPI_KEEP=1" >&2; \
@@ -884,7 +898,7 @@ rs-test-php-image: ## Docker: run the image-built e2e_dev PHP legs (root + unpri
 	@set -eu; \
 	for run in "root:" "unprivileged:--user $$(id -u):$$(id -g)"; do \
 		label=$${run%%:*}; userarg=$${run#*:}; \
-		echo "docker run $$userarg $(PHP_SAPI_IMAGE)  # e2e_dev PHP legs ($$label)"; \
+		echo "docker run $$userarg $(PHP_SAPI_IMAGE)  # PHP legs: $(PHP_SUITES) ($$label)"; \
 		out=$$(docker run --rm $$userarg --security-opt seccomp=unconfined \
 			-e BLASTIT_LIBPHP="$(PHP_SAPI_IMAGE_LIBPHP)" \
 			-e BLASTIT_PHP_SHIM_DIR="$(PHP_SAPI_IMAGE_SHIM_DIR)" \
@@ -893,11 +907,26 @@ rs-test-php-image: ## Docker: run the image-built e2e_dev PHP legs (root + unpri
 				set --; \
 				while IFS= read -r binary; do set -- "$$@" "$$binary"; done \
 					< /src/target/php-suite-executables; \
-				if [ "$$#" -ne 1 ]; then \
-					echo "rs-test-php-image: the image records $$# suite executable(s), expected 1 (e2e_dev)" >&2; \
+				if [ "$$#" -ne $(words $(PHP_SUITES)) ]; then \
+					echo "rs-test-php-image: the image records $$# suite executable(s), expected $(words $(PHP_SUITES)) ($(PHP_SUITES))" >&2; \
 					exit 1; \
 				fi; \
-				exec "$$1" --nocapture' 2>&1) && rc=0 || rc=$$?; \
+				for suite in $(PHP_SUITES); do \
+					found=0; \
+					for binary in "$$@"; do \
+						case "$$binary" in */"$$suite"-*) found=$$((found + 1));; esac; \
+					done; \
+					if [ "$$found" -ne 1 ]; then \
+						echo "rs-test-php-image: the image records $$found executable(s) for suite $$suite, expected 1" >&2; \
+						exit 1; \
+					fi; \
+				done; \
+				status=0; \
+				for binary in "$$@"; do \
+					echo "== $$binary"; \
+					"$$binary" --nocapture || status=1; \
+				done; \
+				exit "$$status"' 2>&1) && rc=0 || rc=$$?; \
 		printf '%s\n' "$$out"; \
 		[ "$$rc" -eq 0 ] || { echo "rs-test-php-image: the $$label run failed (exit $$rc)" >&2; exit 1; }; \
 		if skipped=$$(printf '%s\n' "$$out" | grep '^SKIP '); then \
