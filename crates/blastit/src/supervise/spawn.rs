@@ -9,7 +9,7 @@ use blastit_frame::{Ctl, Frame};
 use blastit_scheduler::RouteInfo;
 use blastit_sys::{Pid, Signal, kill};
 
-use crate::dev_reload::{self, Class};
+use crate::dev_reload::{self, Class, EndId};
 use crate::logs::{LineBuffer, Pipe};
 
 use super::Source;
@@ -185,7 +185,7 @@ impl<'a> Supervisor<'a> {
         // The view's report socket, created **before** the fork so its read end
         // is in the supervisor's poll set before the child could send its boot
         // batch, and a fresh reporter per boot (§4.4).
-        let (report, source) = match self.open_report(index) {
+        let (report, end) = match self.open_report(index) {
             Ok(pair) => pair,
             Err(err) => {
                 self.emitter.emit(&Event::now(
@@ -219,22 +219,26 @@ impl<'a> Supervisor<'a> {
                         info.name
                     ))),
                 ));
+                // The end was registered for a worker that never existed: it
+                // goes now, or it would sit in the poll set for the boot's life.
+                self.revoke_report(end);
                 self.send_spawn_refused(index as u32);
                 return;
             }
         };
-        self.record_view(index, info, child, source);
+        self.record_view(index, info, child, end);
     }
 
-    /// Registers this view's report end with the reload policy, or returns
-    /// `None` when there is nothing to report to.
+    /// Registers this worker's own report end with the reload policy, or
+    /// returns `None` when there is nothing to report to.
     ///
     /// `None` is every production boot, `check` and a dev boot with reload off.
     /// Both backends report — a WSGI view's loader and a PHP worker's file sink
-    /// are the same wire — so a slot gets its socket whatever
-    /// runtime serves it, and a fresh reporter is created **per boot** (this
-    /// call) because a source's first batch is its `boot` set (`loaded.rs`).
-    fn open_report(&mut self, index: usize) -> std::io::Result<(ViewReport, Option<u16>)> {
+    /// are the same wire — so a slot gets its socket whatever runtime serves it.
+    /// Each fork gets a fresh socket and a fresh end: a route's pool is several
+    /// ends of one source, and the end is the one thing this pid's exit may
+    /// revoke.
+    fn open_report(&mut self, index: usize) -> std::io::Result<(ViewReport, Option<EndId>)> {
         let Some(source) = u16::try_from(index).ok() else {
             return Ok((None, None));
         };
@@ -242,11 +246,7 @@ impl<'a> Supervisor<'a> {
             return Ok((None, None));
         };
         let (read, write) = dev_reload::report_socket()?;
-        // A route can fork a fresh view while a stale busy one still serves:
-        // the table keys the source, so the newest end wins and the stale pid
-        // must not revoke it later.
-        self.children.forget_source(index);
-        reload
+        let end = reload
             .policy()
             .reports()
             .register(read.into(), source, Class::Loaded, false);
@@ -255,7 +255,7 @@ impl<'a> Supervisor<'a> {
                 socket: write,
                 source,
             }),
-            Some(source),
+            Some(end),
         ))
     }
 
@@ -440,7 +440,7 @@ impl<'a> Supervisor<'a> {
 
     /// Tells the scheduler where the new view is, then records the process and
     /// its two log pipes (§3, §4).
-    fn record_view(&mut self, index: usize, info: &RouteInfo, child: Forked, source: Option<u16>) {
+    fn record_view(&mut self, index: usize, info: &RouteInfo, child: Forked, end: Option<EndId>) {
         let route = index as u32;
         // The scheduler's end of `view.chan` travels next to `SPAWNED` (§3).
         let mut bytes = Vec::new();
@@ -479,7 +479,7 @@ impl<'a> Supervisor<'a> {
             ViewChild {
                 route: index,
                 uid: info.uid,
-                source,
+                end,
             },
         );
 

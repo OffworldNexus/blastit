@@ -11,6 +11,7 @@ use blastit_frame::Ctl;
 use blastit_sys::{ExitStatus, Pid, Signal, kill, reap};
 
 use crate::child::Deadline;
+use crate::dev_reload::EndId;
 
 use super::Supervisor;
 
@@ -19,14 +20,13 @@ use super::Supervisor;
 pub(super) struct ViewChild {
     pub(super) route: usize,
     pub(super) uid: u32,
-    /// The live-reload source this pid reports as, when it has one (`dev` with
-    /// reload on, and a WSGI slot).
+    /// The report end this pid owns, when it has one (`dev` with reload on, and
+    /// a slot that reports).
     ///
-    /// The report end is registered by `spawn_now` and revoked by
-    /// `reap_children` — but only by the pid that still owns it: a route can
-    /// fork a fresh view while a stale busy one is still serving, and the
-    /// second registration replaces the first end for the same source (§4.4).
-    pub(super) source: Option<u16>,
+    /// `spawn_now` registers it and reaping revokes exactly this end. A route's
+    /// other workers hold their own ends, so reaping one never touches them
+    /// (§4.4).
+    pub(super) end: Option<EndId>,
 }
 
 /// Every supervised view child, by pid.
@@ -81,19 +81,6 @@ impl ChildTable {
     /// Whether init currently supervises no view at all.
     pub(super) fn is_empty(&self) -> bool {
         self.by_pid.is_empty()
-    }
-
-    /// Gives up the report source of every live child of `route`.
-    ///
-    /// A fresh view's `spawn_now` registers a new end for the route's source
-    /// ([`crate::dev_reload::ReportTable::register`] keys the source, so the old end is gone); the
-    /// stale pid must then not revoke the new one when it is reaped.
-    pub(super) fn forget_source(&mut self, route: usize) {
-        for child in self.by_pid.values_mut() {
-            if child.route == route {
-                child.source = None;
-            }
-        }
     }
 }
 
@@ -166,12 +153,17 @@ impl<'a> Supervisor<'a> {
             };
             // The view's report end goes with the process: a closed end is
             // revoked in the same wakeup that reaped it, so the poll set never
-            // spins on a dead peer (§4.4). Only the pid that still owns the
-            // source may revoke it — a route's replacement end outlives it.
-            if let (Some(source), Some(reload)) = (view.source, self.reload.as_mut()) {
-                reload.policy().reports().revoke(source);
-            }
+            // spins on a dead peer (§4.4). Only this pid's own end goes; the
+            // route's other workers keep theirs.
+            self.revoke_report(view.end);
             self.view_exit(view, pid, status);
+        }
+    }
+
+    /// Closes one view's report end, if it has one, and its set with it (§4.4).
+    pub(super) fn revoke_report(&mut self, end: Option<EndId>) {
+        if let (Some(end), Some(reload)) = (end, self.reload.as_mut()) {
+            reload.policy().reports().revoke(end);
         }
     }
 

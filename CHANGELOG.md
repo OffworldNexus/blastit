@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- `blastit dev` live reload no longer misses a save of a file that only one of a route's several workers loaded: a second worker forked under load used to close the first worker's loaded-file report, so that worker's files were never watched and their saves never reloaded. Every worker now reports on its own, and queued reports are absorbed before a save is judged.
 - `BLASTIT_PROBE_TIMEOUT_MS` now bounds the CPU time of the `entrypoint php` boot probe (default `5000` CPU ms; a healthy probe needs about 30), not its wall time, so a busy host or a cold page cache no longer refuses a pair that loads. A probe that spins is killed at the budget; one that sleeps forever is killed at a wall backstop of `max(6 x BLASTIT_PROBE_TIMEOUT_MS, 30 s)`. The refusal now says which limit tripped.
 - **Fixed:** a route's first request no longer answers `503 queue timeout` while its first view is still starting. While a route starts, its wait is the larger of `BLASTIT_QUEUE_TIMEOUT` and `BLASTIT_REQUEST_TIMEOUT`, and the wait restarts whenever a route goes from no ready view to a ready one.
 - `blastit dev` and `blastit check` accept a Node binary, shim or entry that another uid could write, and print one `node:` line naming the file, its mode and the `chmod go-w` fix; a production boot still refuses that file, and the owner and identity rules are unchanged.
