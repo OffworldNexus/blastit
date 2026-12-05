@@ -182,6 +182,19 @@ impl<'de, F: JsonField> Deserialize<'de> for Ms<F> {
     }
 }
 
+/// The error a `bool` member reports when `serde` refuses it.
+///
+/// A member the document lacks reaches the reader as `serde`'s own "missing
+/// field" error, which passes through unchanged so the document names it as
+/// absent. A member that is there but is not a boolean gets the field's sentence.
+fn bool_error<F: JsonField, E: serde::de::Error>(error: E) -> E {
+    if error.to_string().starts_with("missing field `") {
+        error
+    } else {
+        E::custom(named::<F>("must be true or false"))
+    }
+}
+
 /// `true` or `false`.
 pub(super) struct Bool<F: JsonField>(pub bool, PhantomData<F>);
 
@@ -192,7 +205,7 @@ impl<'de, F: JsonField> Deserialize<'de> for Bool<F> {
     {
         bool::deserialize(deserializer)
             .map(|value| Self(value, PhantomData))
-            .map_err(|_| D::Error::custom(named::<F>("must be true or false")))
+            .map_err(bool_error::<F, D::Error>)
     }
 }
 
@@ -212,7 +225,7 @@ impl<'de, F: JsonField> Deserialize<'de> for OptBool<F> {
     {
         Option::<bool>::deserialize(deserializer)
             .map(|value| Self(value, PhantomData))
-            .map_err(|_| D::Error::custom(named::<F>("must be true or false")))
+            .map_err(bool_error::<F, D::Error>)
     }
 }
 
