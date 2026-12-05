@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use blastit_events::Event;
 use blastit_frame::{
-    Ctl, Decoder, DoneOutcome, ExitStatus, Frame, INITIAL_WINDOW, Limits, ReqHead, RequestCost,
-    RespHead, Scheme,
+    Ctl, Decoder, DoneOutcome, ExitStatus, Frame, INITIAL_WINDOW, Limits, RawFrame, ReqHead,
+    RequestCost, RespHead, Scheme,
 };
 use blastit_manifest::{Manifest, RoutingTable, UidLayout};
 use blastit_scheduler::{
@@ -79,6 +79,47 @@ pub enum Script {
     /// it at that moment, and ends with a `RESP_END_COST` reporting the same total:
     /// a burning view that streams its whole kernel total (ADR-0018 point 7).
     StreamsKernelTotal { gate: Arc<Semaphore> },
+    /// A websocket view (ADR-0018 point 8): on `WS_CONNECT` it sends
+    /// `on_connect`, on each `WS_RECV` it sends `on_recv`, and on `WS_DISCONNECT`
+    /// it sends `on_disconnect` and then `DONE`.
+    Ws {
+        /// Frames sent after `WS_CONNECT`.
+        on_connect: Vec<Frame>,
+        /// Frames sent after `WS_CONNECT`, encoded as `(type code, payload)` so a
+        /// test can send bytes the codec itself refuses to encode.
+        raw_on_connect: Vec<(u8, Vec<u8>)>,
+        /// Frames sent for each `WS_RECV`.
+        on_recv: Vec<Frame>,
+        /// Frames sent for `WS_DISCONNECT`, before its `DONE` if `done_on_disconnect`.
+        on_disconnect: Vec<Frame>,
+        /// Whether `WS_DISCONNECT` is answered with `DONE` (set `false` to keep
+        /// the stream open on the scheduler's side).
+        done_on_disconnect: bool,
+        /// A gate the view waits on: each permit sends `on_gate` on the stream
+        /// with the given id, which is how a test makes the view close on its own.
+        gate: Option<(Arc<Semaphore>, u32)>,
+        /// Frames sent when the gate opens.
+        on_gate: Vec<Frame>,
+    },
+    /// A websocket view that also answers plain requests (ADR-0018 points 6 and
+    /// 8): it accepts each upgrade, sends `on_recv` for each `WS_RECV`, answers
+    /// `DONE` to `WS_DISCONNECT`, and answers every request with `200` and `body`.
+    /// `on_disconnect` is sent before that `DONE`.
+    WsAndHttp {
+        /// Frames sent for each `WS_RECV`.
+        on_recv: Vec<Frame>,
+        /// Frames sent for `WS_DISCONNECT`, before its `DONE`.
+        on_disconnect: Vec<Frame>,
+        /// The body every request is answered with.
+        body: Vec<u8>,
+    },
+}
+
+impl Script {
+    /// Whether the view waits on a gate that is not a held request.
+    fn gated(&self) -> bool {
+        matches!(self, Script::Ws { gate: Some(_), .. })
+    }
 }
 
 /// What a script wants the view task to do after handling a frame.
@@ -134,6 +175,10 @@ pub enum ViewProcess {
     /// Spends CPU and exits, like a view that burned its request's time before
     /// it bailed out. Its CPU total is what the kernel floor charges.
     Burn,
+    /// Sleeps until a line arrives on its stdin, then spends CPU and exits: a
+    /// view that burns while idle, after its last request closed (ADR-0018
+    /// point 7's unowned CPU). See [`World::tell_to_burn`].
+    BurnWhenTold,
 }
 
 /// The fake client's end of `http.chan`.
@@ -327,6 +372,26 @@ impl Http {
         Some(frames)
     }
 
+    /// The next frame the scheduler sent on stream `id`, once it arrives.
+    pub async fn next_frame(&mut self, id: u32) -> Frame {
+        for _ in 0..SPIN_BUDGET {
+            self.poll();
+            if let Some(index) = self.inbox.iter().position(|(stream, _)| *stream == id) {
+                let (_, frame) = self.inbox.remove(index).expect("the index is in range");
+                return frame;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("no frame for stream {id}; inbox holds {:?}", self.inbox);
+    }
+
+    /// Whether the scheduler has sent anything else on stream `id` that is still
+    /// waiting to be read.
+    pub fn has_frame(&mut self, id: u32) -> bool {
+        self.poll();
+        self.inbox.iter().any(|(stream, _)| *stream == id)
+    }
+
     /// Waits for a complete response for `id`, spinning so time stands still.
     pub async fn response(&mut self, id: u32) -> Vec<Frame> {
         for _ in 0..SPIN_BUDGET {
@@ -436,9 +501,21 @@ pub fn spawn_process(kind: ViewProcess) -> Child {
                 .arg("i=0; while [ $i -lt 400000 ]; do i=$((i+1)); done");
             command
         }
+        ViewProcess::BurnWhenTold => {
+            let mut command = Command::new("sh");
+            command
+                .arg("-c")
+                .arg("read go; i=0; while [ $i -lt 3000000 ]; do i=$((i+1)); done");
+            command
+        }
+    };
+    let stdin = if kind == ViewProcess::BurnWhenTold {
+        Stdio::piped()
+    } else {
+        Stdio::null()
     };
     command
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     command.spawn().expect("a process for the fake view")
@@ -600,6 +677,24 @@ impl World {
         let _ = self.to_scheduler.send((message, None));
     }
 
+    /// Makes the [`ViewProcess::BurnWhenTold`] process `pid` spend its CPU, by
+    /// writing the line its script reads from stdin.
+    pub fn tell_to_burn(&self, pid: u32) {
+        use std::io::Write as _;
+        let mut log = self.log.lock().expect("log lock");
+        let (_, child) = log
+            .processes
+            .iter_mut()
+            .find(|(seen, _)| *seen == pid)
+            .expect("the view's process");
+        child
+            .stdin
+            .as_mut()
+            .expect("a piped stdin")
+            .write_all(b"go\n")
+            .expect("the process reads its stdin");
+    }
+
     /// Moves the paused clock forward, then lets the scheduler settle.
     ///
     /// This parks, so tokio's auto-advance can move the clock to whichever
@@ -751,9 +846,15 @@ async fn view_task(
                     }
                 }
             }
-            permit = script.permit(), if !pending.is_empty() => {
+            permit = script.permit(), if !pending.is_empty() || script.gated() => {
                 let Some(permit) = permit else { break };
-                if let Some((id, since)) = pending.pop_front() {
+                // A websocket gate that opens with no held request sends its frames.
+                if let (true, Script::Ws { gate: Some((_, id)), on_gate, .. }) = (pending.is_empty(), &script) {
+                    permit.forget();
+                    for frame in on_gate.clone() {
+                        send_frame(&mut write, *id, &frame).await;
+                    }
+                } else if let Some((id, since)) = pending.pop_front() {
                     permit.forget();
                     let body = script.hold_body();
                     let kernel = script.kernel_total(pid);
@@ -780,6 +881,29 @@ fn close_view(log: &Arc<Mutex<Log>>, route: usize, pid: u32) {
     let mut log = log.lock().expect("log lock");
     log.closed.push(route);
     log.closed_by_process.push((route, pid));
+}
+
+/// Whether `pid` has exited and is not yet reaped: a zombie keeps its counters
+/// in `/proc`, and nothing else changes them.
+fn is_zombie(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let Some(end) = stat.rfind(')') else {
+        return false;
+    };
+    stat[end + 1..].trim_start().starts_with('Z')
+}
+
+/// Waits in real time until the process `pid` has finished spending CPU.
+pub fn wait_until_finished(pid: u32) {
+    for _ in 0..4_000 {
+        if is_zombie(pid) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("process {pid} never finished");
 }
 
 /// Stops the fake view task of `pid`, which drops its end of `view.chan` — the
@@ -900,6 +1024,40 @@ impl Script {
                     }
                 }
             }
+            Script::Ws {
+                on_connect,
+                raw_on_connect,
+                on_recv,
+                on_disconnect,
+                done_on_disconnect,
+                ..
+            } => match frame {
+                Frame::WsConnect { .. } => {
+                    for frame in on_connect.clone() {
+                        send_frame(write, id, &frame).await;
+                    }
+                    for (ty, payload) in raw_on_connect.clone() {
+                        send_raw(write, id, ty, payload).await;
+                    }
+                }
+                Frame::WsRecv(_) => {
+                    for frame in on_recv.clone() {
+                        send_frame(write, id, &frame).await;
+                    }
+                }
+                Frame::WsDisconnect { .. } => {
+                    for frame in on_disconnect.clone() {
+                        send_frame(write, id, &frame).await;
+                    }
+                    if *done_on_disconnect {
+                        let done = Frame::Done {
+                            outcome: DoneOutcome::Completed,
+                        };
+                        send_frame(write, id, &done).await;
+                    }
+                }
+                _ => {}
+            },
             Script::Raw { frames } => {
                 if head {
                     for frame in frames.clone() {
@@ -907,6 +1065,35 @@ impl Script {
                     }
                 }
             }
+            Script::WsAndHttp {
+                on_recv,
+                on_disconnect,
+                body,
+            } => match frame {
+                Frame::WsConnect { .. } => {
+                    let accept = Frame::WsAccept {
+                        subprotocol: String::new(),
+                        headers: Vec::new(),
+                    };
+                    send_frame(write, id, &accept).await;
+                }
+                Frame::WsRecv(_) => {
+                    for frame in on_recv.clone() {
+                        send_frame(write, id, &frame).await;
+                    }
+                }
+                Frame::WsDisconnect { .. } => {
+                    for frame in on_disconnect.clone() {
+                        send_frame(write, id, &frame).await;
+                    }
+                    let done = Frame::Done {
+                        outcome: DoneOutcome::Completed,
+                    };
+                    send_frame(write, id, &done).await;
+                }
+                Frame::ReqHead(_) => answer(write, id, body, true).await,
+                _ => {}
+            },
         }
         Step::Continue
     }
@@ -918,6 +1105,10 @@ impl Script {
             | Script::Spin { gate, .. }
             | Script::CostThenEnd { gate, .. }
             | Script::StreamsKernelTotal { gate } => gate.clone().acquire_owned().await.ok(),
+            Script::Ws {
+                gate: Some((gate, _)),
+                ..
+            } => gate.clone().acquire_owned().await.ok(),
             _ => std::future::pending().await,
         }
     }
@@ -1019,9 +1210,33 @@ pub fn resp_head(status: u16, length: usize) -> Frame {
 }
 
 /// Writes one frame, ignoring a peer that has gone away.
+///
+/// A view may encode a frame larger than the scheduler reads (the limit is the
+/// scheduler's, not the view's), so the view side encodes against a larger
+/// limit: an oversized frame then reaches the scheduler and is refused there.
 async fn send_frame(write: &mut tokio::net::unix::OwnedWriteHalf, id: u32, frame: &Frame) {
     let mut wire = Vec::new();
-    if Limits::default().encode(frame, id, &mut wire).is_err() {
+    let Ok(limits) = Limits::new(4 << 20) else {
+        return;
+    };
+    if limits.encode(frame, id, &mut wire).is_err() {
+        return;
+    }
+    let _ = write.write_all(&wire).await;
+}
+
+/// Writes one frame of any type code and payload, encoded as the view would
+/// send it. The codec's own checks are not run, so a test can send bytes the
+/// scheduler must refuse.
+async fn send_raw(write: &mut tokio::net::unix::OwnedWriteHalf, id: u32, ty: u8, payload: Vec<u8>) {
+    let mut wire = Vec::new();
+    let Ok(limits) = Limits::new(4 << 20) else {
+        return;
+    };
+    if RawFrame::new(ty, id, payload)
+        .encode(&limits, &mut wire)
+        .is_err()
+    {
         return;
     }
     let _ = write.write_all(&wire).await;

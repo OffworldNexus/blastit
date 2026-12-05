@@ -40,6 +40,17 @@ pub enum TypeCode {
     Ready = 0x0A,
     /// Flow-control credit for one stream's body.
     Window = 0x0B,
+    /// A websocket upgrade routed to a view: the request head and the offered
+    /// subprotocols (`view.chan`, ADR-0018 point 8).
+    WsConnect = 0x0E,
+    /// The view accepts the websocket, with its subprotocol and headers.
+    WsAccept = 0x0F,
+    /// One inbound websocket message, for the view.
+    WsRecv = 0x10,
+    /// One outbound websocket message or close, from the view.
+    WsSend = 0x11,
+    /// The websocket is over, with the close code the scheduler settled on.
+    WsDisconnect = 0x12,
     /// Ask init to fork a view process.
     Spawn = 0x40,
     /// Answer to `Spawn`, carrying the new pid.
@@ -80,6 +91,11 @@ impl TypeCode {
             0x0B => Ok(Self::Window),
             0x0C => Ok(Self::RespEndCost),
             0x0D => Ok(Self::Cost),
+            0x0E => Ok(Self::WsConnect),
+            0x0F => Ok(Self::WsAccept),
+            0x10 => Ok(Self::WsRecv),
+            0x11 => Ok(Self::WsSend),
+            0x12 => Ok(Self::WsDisconnect),
             0x40 => Ok(Self::Spawn),
             0x41 => Ok(Self::Spawned),
             0x42 => Ok(Self::Retire),
@@ -125,6 +141,11 @@ impl TypeCode {
             Self::Cost => "COST",
             Self::Ready => "READY",
             Self::Window => "WINDOW",
+            Self::WsConnect => "WS_CONNECT",
+            Self::WsAccept => "WS_ACCEPT",
+            Self::WsRecv => "WS_RECV",
+            Self::WsSend => "WS_SEND",
+            Self::WsDisconnect => "WS_DISCONNECT",
             Self::Spawn => "SPAWN",
             Self::Spawned => "SPAWNED",
             Self::Retire => "RETIRE",

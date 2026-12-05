@@ -57,6 +57,8 @@ mod runtime;
 mod source;
 mod split;
 mod sql;
+#[cfg(test)]
+mod tests;
 
 pub use app::AppOutput;
 pub use dev::{DevReload, DevReloadUnavailable, PermissionCause, ReloadBoot, ReloadReason};
@@ -65,7 +67,8 @@ pub use level::Level;
 pub use lifecycle::{Lifecycle, ManifestWarning};
 pub use pretty::{encode_pretty, escape_inline};
 pub use process::{
-    ExitKind, ProcessCap, ProcessExited, ProcessRetired, ProcessSpawned, RetireReason,
+    ExitKind, ProcessCap, ProcessExited, ProcessRetired, ProcessSpawned, ProcessUnowned,
+    RetireReason, UnownedAction,
 };
 pub use refusal::{HttpRejected, PgRefuseReason, PgRefused, RejectReason};
 pub use request::{Outcome, RequestInfo};
@@ -101,6 +104,8 @@ pub enum EventKind {
     ProcessRetired(ProcessRetired),
     /// The live view process cap and the measured cost per view.
     ProcessCap(ProcessCap),
+    /// A view process held CPU no flow was charged for, past its cap (ADR-0018 point 7).
+    ProcessUnowned(ProcessUnowned),
     /// A child process printed a line.
     AppOutput(AppOutput),
     /// The server started a phase of its startup.
@@ -135,6 +140,7 @@ impl EventKind {
             Self::ProcessExited(_) => "process.exited",
             Self::ProcessRetired(_) => "process.retired",
             Self::ProcessCap(_) => "process.cap",
+            Self::ProcessUnowned(_) => "process.unowned",
             Self::AppOutput(_) => "app.output",
             Self::Boot(_) => "boot",
             Self::Ready(_) => "ready",
@@ -173,6 +179,7 @@ impl EventKind {
                     Level::Info
                 }
             }
+            Self::ProcessUnowned(_) => Level::Warn,
             Self::HttpRejected(_)
             | Self::ProcessSpawned(_)
             | Self::ProcessRetired(_)

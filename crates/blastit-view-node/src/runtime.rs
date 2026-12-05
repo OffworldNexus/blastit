@@ -24,6 +24,10 @@ use crate::pin::Pin;
 /// application's tree.
 pub const BOOTSTRAP_SOURCE: &str = include_str!("../bootstrap/view.mjs");
 
+/// The websocket facade the bootstrap imports beside itself (ADR-0018 point 8). It
+/// is written and pinned with the bootstrap, in the same sealed directory.
+pub const UPGRADE_SOURCE: &str = include_str!("../bootstrap/upgrade.mjs");
+
 /// The lowest `node` major a view may run on (ADR-0018 point 4). The tested lines
 /// are 22, 24 and 26; an older `node` is refused before a view is spawned.
 pub const MIN_NODE_MAJOR: u32 = 22;
@@ -54,6 +58,7 @@ impl NodeMode {
 
 const BOOTSTRAP_DIR: &str = "bootstrap";
 const BOOTSTRAP_FILE: &str = "view.mjs";
+const UPGRADE_FILE: &str = "upgrade.mjs";
 
 /// The major of a `node --version` line (`v22.23.5` gives `22`), or `None` for
 /// anything else.
@@ -74,6 +79,7 @@ pub struct NodeRuntime {
     node_pin: Pin,
     shim_pin: Pin,
     bootstrap_pin: Pin,
+    upgrade_pin: Pin,
     /// `None` in [`NodeMode::Vite`]: Vite loads the entry, and its edits are the
     /// developer's to make.
     entry_pin: Option<Pin>,
@@ -139,13 +145,15 @@ impl NodeRuntime {
             NodeMode::Serve => Some(Pin::record("entry", entry, privileges)?),
             NodeMode::Vite => None,
         };
-        let bootstrap = write_bootstrap(scratch)?;
+        let (bootstrap, upgrade) = write_bootstrap(scratch)?;
         let bootstrap_pin = Pin::record("bootstrap", &bootstrap, privileges)?;
+        let upgrade_pin = Pin::record("upgrade", &upgrade, privileges)?;
         Ok(Self {
             node: node_object,
             node_pin,
             shim_pin,
             bootstrap_pin,
+            upgrade_pin,
             entry_pin,
             entry: entry.to_path_buf(),
             mode,
@@ -178,6 +186,7 @@ impl NodeRuntime {
         self.node_pin.verify()?;
         self.shim_pin.verify()?;
         self.bootstrap_pin.verify()?;
+        self.upgrade_pin.verify()?;
         match &self.entry_pin {
             Some(pin) => pin.verify(),
             None => Ok(()),
@@ -220,10 +229,10 @@ impl NodeRuntime {
     }
 }
 
-/// Writes `scratch/bootstrap/view.mjs` as `0444` and seals the directory `0555`.
-fn write_bootstrap(scratch: &Path) -> Result<PathBuf, NodeError> {
+/// Writes `scratch/bootstrap/view.mjs` and `upgrade.mjs` as `0444`, seals the
+/// directory `0555`, and returns the two paths.
+fn write_bootstrap(scratch: &Path) -> Result<(PathBuf, PathBuf), NodeError> {
     let dir = scratch.join(BOOTSTRAP_DIR);
-    let file = dir.join(BOOTSTRAP_FILE);
     let io_error = |what: &'static str, path: &Path| {
         let path = path.to_path_buf();
         move |source: std::io::Error| NodeError::Io { what, path, source }
@@ -243,19 +252,39 @@ fn write_bootstrap(scratch: &Path) -> Result<PathBuf, NodeError> {
             }
         }
     })?;
+    let file = dir.join(BOOTSTRAP_FILE);
+    let upgrade = dir.join(UPGRADE_FILE);
+    write_readonly(&file, BOOTSTRAP_SOURCE)?;
+    write_readonly(&upgrade, UPGRADE_SOURCE)?;
+    fs::set_permissions(&dir, Permissions::from_mode(0o555)).map_err(io_error("chmod", &dir))?;
+    Ok((file, upgrade))
+}
+
+/// Creates `path` as a new `0444` file holding `source`.
+fn write_readonly(path: &Path, source: &str) -> Result<(), NodeError> {
     let mut handle = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o444)
-        .open(&file)
-        .map_err(io_error("create", &file))?;
+        .open(path)
+        .map_err(|source| NodeError::Io {
+            what: "create",
+            path: path.to_path_buf(),
+            source,
+        })?;
     handle
-        .write_all(BOOTSTRAP_SOURCE.as_bytes())
-        .map_err(io_error("write", &file))?;
+        .write_all(source.as_bytes())
+        .map_err(|source| NodeError::Io {
+            what: "write",
+            path: path.to_path_buf(),
+            source,
+        })?;
     drop(handle);
-    fs::set_permissions(&file, Permissions::from_mode(0o444)).map_err(io_error("chmod", &file))?;
-    fs::set_permissions(&dir, Permissions::from_mode(0o555)).map_err(io_error("chmod", &dir))?;
-    Ok(file)
+    fs::set_permissions(path, Permissions::from_mode(0o444)).map_err(|source| NodeError::Io {
+        what: "chmod",
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 fn require_absolute(what: &'static str, path: &Path) -> Result<(), NodeError> {

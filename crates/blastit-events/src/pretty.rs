@@ -115,6 +115,26 @@ fn summary(event: &Event, color: bool) -> String {
         EventKind::ProcessCap(info) => {
             format!("estimate_bytes={}  cap={}", info.estimate_bytes, info.cap)
         }
+        EventKind::ProcessUnowned(info) => {
+            let ms = |ns: u64| {
+                format!(
+                    "{:.1}ms",
+                    std::time::Duration::from_nanos(ns).as_secs_f64() * 1000.0
+                )
+            };
+            let verdict = match info.action {
+                crate::UnownedAction::Recycled => "recycled: the next request starts a new process",
+                crate::UnownedAction::Warned => "warned: blastit dev keeps this view running",
+            };
+            format!(
+                "{}  pid={}  {} CPU with no request open (limit {})  {}",
+                route(),
+                info.pid,
+                ms(info.unowned_ns),
+                ms(info.cap_ns),
+                verdict
+            )
+        }
         EventKind::AppOutput(output) => {
             let mut out = escape_inline(output.stream.as_str());
             if output.parts > 1 {

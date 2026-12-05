@@ -83,5 +83,5 @@ pub use crate::config::{
 };
 pub use crate::ctl::{CtlChannel, UnixCtl};
 pub use crate::error::SchedulerError;
-pub use crate::route::{RouteInfo, routes_from_manifest};
+pub use crate::route::{RouteInfo, routes_from_manifest, routes_with_uids};
 pub use crate::scheduler::{Emit, run};

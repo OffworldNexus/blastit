@@ -105,7 +105,10 @@ fn string_slots(event: &mut Event) -> Vec<(&'static str, &mut String)> {
         }
         // The boot line carries one integer and no string that can grow.
         EventKind::Reload(_) => {}
-        EventKind::ProcessSpawned(_) | EventKind::ProcessExited(_) | EventKind::ProcessCap(_) => {}
+        EventKind::ProcessSpawned(_)
+        | EventKind::ProcessExited(_)
+        | EventKind::ProcessCap(_)
+        | EventKind::ProcessUnowned(_) => {}
     }
     slots
 }

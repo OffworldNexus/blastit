@@ -1,0 +1,199 @@
+//! Websocket streams: the phases a stream moves through, and the faults that
+//! end one (ADR-0018 point 8).
+//!
+//! An upgrade arrives as `WS_CONNECT` and is admitted like any request
+//! ([`Scheduler::admit_raw`]), taking a worker slot to reach its view. The
+//! accept gives that slot back, and the stream keeps its view's request id until
+//! the view's `DONE`. Each inbound `WS_RECV` is a queue item under the route's
+//! websocket key ([`ws_route_key`]): it never takes a worker slot, and it waits
+//! only for a live view.
+//!
+//! A frame out of order is a fault ([`Scheduler::ws_fault`]): an accepted socket
+//! is closed `1011`, a stream that never accepted is answered `502`, and the
+//! view is recycled. Submodules: `begin` routes an upgrade, `admit` takes the
+//! http side and the queue, and `view` takes the view's frames.
+
+mod admit;
+mod begin;
+mod expire;
+mod view;
+
+use blastit_frame::{WsMessage, WsOutput};
+
+use super::*;
+
+/// The queue key bit that marks a websocket item. A route index never sets it,
+/// so a route's requests and its websocket messages never share a key.
+pub(super) const WS_KEY: u32 = 1 << 31;
+
+/// The `reason` a view is recycled with when it breaks the websocket order.
+pub(super) const WS_FAULT: &str = "websocket_fault";
+
+/// The close code of a socket the scheduler ends because it cannot serve it now:
+/// the client's `1013`, "try again later" (RFC 6455 §7.4.1, ADR-0018 point 8).
+pub(super) const TRY_AGAIN_LATER: u16 = 1013;
+
+/// The reason a `1013` close carries. It is at most 123 UTF-8 bytes (RFC 6455
+/// §5.5.1 limits a control frame to 125 bytes, and the close code takes two).
+pub(super) const TRY_AGAIN_REASON: &str = "blastit: view busy, try again";
+
+/// Where a websocket stream is in its life (ADR-0018 point 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WsPhase {
+    /// `WS_CONNECT` went to the view, which has not accepted yet.
+    Connecting,
+    /// The view refused the upgrade with a `3xx`–`5xx` head, or a close: the
+    /// refusal is the answer, and no accept can follow it.
+    Refused,
+    /// The view accepted, and `WS_ACCEPT` reached http.
+    Open,
+    /// The view sent its close, and that close reached http.
+    Closed,
+    /// `WS_DISCONNECT` went to the view. Nothing more is sent to it.
+    Disconnected,
+    /// The scheduler ended the stream itself (a fault). What the view or http
+    /// still sends is dropped.
+    Ended,
+}
+
+/// The websocket state of a stream, kept beside its request.
+pub(super) struct WsStream {
+    /// Where the stream is.
+    pub(super) phase: WsPhase,
+    /// The subprotocols the client offered, byte for byte.
+    pub(super) offered: Vec<String>,
+    /// Inbound messages waiting for admission, oldest first.
+    pub(super) inbound: VecDeque<WsMessage>,
+}
+
+impl WsStream {
+    /// The state of an upgrade that has just been routed.
+    pub(super) fn connecting(offered: Vec<String>) -> Self {
+        Self {
+            phase: WsPhase::Connecting,
+            offered,
+            inbound: VecDeque::new(),
+        }
+    }
+}
+
+/// The queue key of a route's websocket items.
+pub(super) fn ws_route_key(route: usize) -> u32 {
+    u32::try_from(route).unwrap_or(u32::MAX >> 1) | WS_KEY
+}
+
+/// The credit a message costs, which is what `WINDOW` grants back: its length,
+/// and never less than one byte (see [`WsMessage::credit`]).
+pub(super) fn message_len(message: &WsMessage) -> u32 {
+    message.credit()
+}
+
+impl Scheduler {
+    /// Whether `route`'s view takes websocket upgrades.
+    pub(super) fn upgrades(&self, route: usize) -> bool {
+        self.routes.get(route).is_some_and(|info| info.upgrades)
+    }
+
+    /// Where `stream_id` is, when it is a websocket at all.
+    pub(super) fn ws_phase(&self, stream_id: u32) -> Option<WsPhase> {
+        self.requests
+            .get(&stream_id)?
+            .ws
+            .as_ref()
+            .map(|ws| ws.phase)
+    }
+
+    /// Whether `stream_id` was accepted, so it is a websocket that is or was open.
+    pub(super) fn ws_accepted(&self, stream_id: u32) -> bool {
+        matches!(
+            self.ws_phase(stream_id),
+            Some(WsPhase::Open | WsPhase::Closed | WsPhase::Disconnected | WsPhase::Ended)
+        )
+    }
+
+    /// Where the stream a view request belongs to is, if it is a websocket.
+    pub(super) fn view_ws_phase(&self, key: ViewKey, id: u32) -> Option<WsPhase> {
+        let &stream_id = self.dispatch.get(&(key, id))?;
+        self.ws_phase(stream_id)
+    }
+
+    /// Whether a websocket queue key has a view to take its message.
+    pub(super) fn ws_key_ready(&self, key: u32) -> bool {
+        let route = (key & !WS_KEY) as usize;
+        self.pools
+            .get(&route)
+            .is_some_and(|pool| !pool.views.is_empty())
+    }
+
+    /// Moves a stream to `phase`, if it is a websocket.
+    pub(super) fn set_ws_phase(&mut self, stream_id: u32, phase: WsPhase) {
+        if let Some(ws) = self
+            .requests
+            .get_mut(&stream_id)
+            .and_then(|request| request.ws.as_mut())
+        {
+            ws.phase = phase;
+        }
+    }
+
+    /// Stops a stream taking any more messages: the waiting ones are dropped,
+    /// and their queue entry goes with them.
+    pub(super) fn close_intake(&mut self, stream_id: u32) {
+        if let Some(ws) = self
+            .requests
+            .get_mut(&stream_id)
+            .and_then(|request| request.ws.as_mut())
+        {
+            ws.inbound.clear();
+        }
+        self.queue.remove(stream_id);
+    }
+
+    /// Ends an accepted stream the scheduler can no longer serve. An open socket,
+    /// or one whose client has disconnected, is closed `1011`; one the view
+    /// closed is only finished, because its close already reached http.
+    pub(super) fn ws_abandon(
+        &mut self,
+        stream_id: u32,
+        outcome: Outcome,
+    ) -> Result<(), SchedulerError> {
+        if matches!(
+            self.ws_phase(stream_id),
+            Some(WsPhase::Open | WsPhase::Disconnected)
+        ) {
+            let close = WsOutput::Close {
+                code: 1011,
+                reason: String::new(),
+            };
+            self.http_push(stream_id, Frame::WsSend(close))?;
+        }
+        self.set_ws_phase(stream_id, WsPhase::Ended);
+        self.close_intake(stream_id);
+        if let Some(request) = self.requests.get_mut(&stream_id) {
+            request.complete = true;
+            request.outcome = outcome;
+        }
+        self.mark_finished(stream_id);
+        self.charge(stream_id);
+        self.emit_request(stream_id);
+        Ok(())
+    }
+
+    /// A frame out of order on a stream: the stream fails and its view is
+    /// recycled (ADR-0018 point 8). Before the handshake the client gets `502`;
+    /// after it, the socket is closed `1011` by [`Scheduler::ws_abandon`].
+    pub(super) fn ws_fault(&mut self, stream_id: u32) -> Result<(), SchedulerError> {
+        let view = self
+            .requests
+            .get(&stream_id)
+            .and_then(|request| request.view);
+        self.fail_request(stream_id, Outcome::ViewDied, 502)?;
+        // Whatever comes after a fault is dropped, not judged again.
+        self.set_ws_phase(stream_id, WsPhase::Ended);
+        self.close_intake(stream_id);
+        if let Some((key, _)) = view {
+            self.retire(key, RetireReason::Other(WS_FAULT.to_string()))?;
+        }
+        Ok(())
+    }
+}

@@ -34,6 +34,7 @@ node = ["dep:napi", "dep:napi-derive"]
 
 [dependencies]
 blastit-frame = { version = "0.2.1", path = "../blastit-frame" }
+blastit-ws = { version = "0.2.1", path = "../blastit-ws" }
 napi = { version = "3", default-features = false, features = ["napi9"], optional = true }
 napi-derive = { version = "3", optional = true }
 

@@ -2,13 +2,13 @@
 // points 1-5). `blastit-view-node` embeds this file, writes it 0444 into a 0555
 // directory at spawn, and pins it, so the application's tree never supplies it.
 //
-// Run as: node --disable-proto=delete <bootstrap>/view.mjs --view-fd=N --shim=<.node> --entry=<module> --mode=serve|vite
+// Run as: node --disable-proto=delete <bootstrap>/view.mjs --view-fd=N --shim=<.node> --entry=<module> --mode=serve|vite --frame-max=<bytes>
 // The flags come from the spawn, never from the environment.
 //
 // It reads view.chan through net.Socket({ fd }) and hands the bytes to the
 // sans-IO shim. Each stream gets an IncomingMessage/ServerResponse pair (or a
-// fetch Request/Response bridge). Every websocket upgrade is answered 403 (#174).
-// There is no per-flow accounting in this file (#220).
+// fetch Request/Response bridge). A websocket gets the facade in upgrade.mjs
+// (ADR-0018 point 8). There is no per-flow accounting in this file (#220).
 //
 // `--mode=vite` (blastit dev, ADR-0018 point 6) runs Vite in middleware mode in
 // this process: every request passes through `vite.middlewares` first, and the
@@ -20,8 +20,9 @@ import { EventEmitter, once } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import { createRequire } from 'node:module';
 import { existsSync, readdirSync, readFileSync, readSync, writeSync } from 'node:fs';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Upgrades } from './upgrade.mjs';
 
 // blastit-frame's INITIAL_WINDOW: the body credit each stream starts with.
 const INITIAL_WINDOW = 1024 * 1024;
@@ -53,10 +54,16 @@ function parseFlags(args) {
 
 const flags = parseFlags(process.argv.slice(2));
 if (flags.mode !== 'serve' && flags.mode !== 'vite') fatal('--mode must be serve or vite');
+// BLASTIT_FRAME_MAX, from the spawn (the one source of the limit, never the environment).
+const frameMax = Number(flags['frame-max']);
+if (!Number.isInteger(frameMax) || frameMax <= 0) fatal('--frame-max must be the frame limit in bytes');
 const require = createRequire(import.meta.url);
 const shim = require(flags.shim);
 const { Codec, encodeReady, encodeRespHead, encodeRespBody, encodeRespEnd, encodeRespAbort, encodeDone, encodeWindow } = shim;
 
+// Vite's HMR socket rides this emitter (ADR-0018 point 6): the upgrade facade emits
+// `upgrade` for a `vite-hmr` request, and Vite's own WebSocketServer answers it.
+const hmrServer = new EventEmitter();
 // The entry is imported before READY, so its startup code runs first.
 // `adapter-node` reads its origin protocol from the request header named by
 // PROTOCOL_HEADER (ADR-0018 F5). That header is carried from REQ_HEAD's scheme, so
@@ -85,11 +92,34 @@ const REPORT_MAX_PATH = 4096;
 const SVELTE_CONFIGS = ['svelte.config.js', 'svelte.config.ts', 'svelte.config.mjs'];
 const NOTICE_HOT = 0x48; // 'H'
 const NOTICE_BUFFER = Buffer.alloc(REPORT_MAX_PATHS * (REPORT_MAX_PATH + 2) + 4);
+// The notice poll: its timer, and whether the report end has died (see drainNotices).
+let noticeTimer = null;
+let noticesDead = false;
+// A Vite view reads the supervisor's notices on the event loop as well as before each
+// request: an HMR client sends no request, so a save it waits on is read here.
+if (report !== null && vite !== null) watchNotices();
 const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
 const entry = vite === null ? await import(pathToFileURL(flags.entry).href) : null;
 
 const streams = new Map(); // stream id -> { req, res }
-const codec = new Codec();
+const codec = new Codec(frameMax);
+// Every websocket of this view (upgrade.mjs): the scheduler's WS_* frames and the app's upgrade.
+const upgrades = new Upgrades({
+  shim,
+  maxFrame: frameMax,
+  send: (bytes) => sock.write(bytes),
+  fault: fatal,
+  log: (message) => process.stderr.write(`blastit view: ${message}\n`),
+  busy: (id) => streams.has(id),
+  makeRequest: (frame) => {
+    const req = new IncomingMessage(frame);
+    req.endBody();
+    return req;
+  },
+  entryName: basename(flags.entry),
+  hmr: vite === null ? null : hmrServer,
+  loadModule: vite === null ? async () => entry : loadViteModule,
+});
 let sock = null;
 let chosen = null; // serve mode's export; vite mode loads the entry on demand
 
@@ -140,7 +170,16 @@ function onData(chunk) {
   } catch (err) {
     fatal(`view.chan: ${err.message}`);
   }
-  for (const frame of frames) dispatch(frame);
+  for (const frame of frames) {
+    // A frame the facade or a handler cannot take ends the view with a plain line, not
+    // a stack trace: the scheduler recycles it as it does any fault.
+    try {
+      dispatch(frame);
+    } catch (err) {
+      const what = frame.kind.startsWith('WS_') ? 'a websocket message' : 'a request message';
+      fatal(`${what} failed: ${err?.name ?? 'error'}`);
+    }
+  }
 }
 
 function dispatch(frame) {
@@ -152,9 +191,15 @@ function dispatch(frame) {
     case 'REQ_END':
       return streams.get(frame.id)?.req.endBody();
     case 'CANCEL':
+      if (upgrades.has(frame.id)) return upgrades.cancel(frame.id);
       return cancel(frame.id);
     case 'WINDOW':
+      if (upgrades.has(frame.id)) return upgrades.grant(frame.id, frame.bytes);
       return streams.get(frame.id)?.res.grant(frame.bytes);
+    case 'WS_CONNECT':
+    case 'WS_RECV':
+    case 'WS_DISCONNECT':
+      return upgrades.frame(frame);
     default:
       return fatal(`unexpected ${frame.kind}`);
   }
@@ -174,9 +219,9 @@ function settle(id, send) {
 // `node_modules`, where the project's dependencies resolve. `blastit dev` only
 // runs it on a project with Vite installed (`node_view.rs`), and a production
 // or `check` boot never calls this (ADR-0018 point 6).
-// No socket is opened: Vite's server is created but `listen()` is never called,
-// and `ws: false` / `hmr: false` keep its HMR socket out until the upgrade facade
-// feeds `hmr.server`. It is not `middlewareMode`, because React Router installs
+// No socket is opened: Vite's server is created but `listen()` is never called, and
+// its HMR socket runs on `hmrServer`, the emitter the upgrade facade feeds (ADR-0018
+// point 6), so nothing binds a port (#283). It is not `middlewareMode`, because React Router installs
 // its dev SSR middleware only outside it (`@react-router/dev`'s `configureServer`);
 // `vite.middlewares` is still the one stack every request enters.
 // `watch: null` runs no watcher; the `fs` allow-list is strict, and `.env*` is
@@ -198,8 +243,7 @@ async function startVite(root) {
     logLevel: 'warn',
     server: {
       middlewareMode: false,
-      ws: false,
-      hmr: false,
+      hmr: { server: hmrServer },
       watch: null,
       fs: { strict: true, deny: ['.env*'] },
     },
@@ -223,9 +267,20 @@ function importTarget(value) {
 // request, so a fixed file serves without a restart. Its message goes to stderr,
 // because a dev boot's terminal is the operator's own.
 let appLoad = null;
-function loadViteApp() {
-  appLoad ??= vite
+let appModule = null;
+// The entry's module namespace, which the upgrade export is read from too.
+function loadViteModule() {
+  appModule ??= vite
     .ssrLoadModule(`/${relative(process.cwd(), flags.entry).split(sep).join('/')}`)
+    .catch((err) => {
+      appModule = null;
+      throw err;
+    });
+  return appModule;
+}
+
+function loadViteApp() {
+  appLoad ??= loadViteModule()
     .then((module) => {
       const app = pick(module);
       if (app === null) {
@@ -382,16 +437,29 @@ function afterRequest() {
   }
 }
 
-// Drains the supervisor's notices before a request is dispatched, so a save the
-// supervisor has already announced is what this request renders. The descriptor is
-// non-blocking: an empty one reads EAGAIN, which ends the drain.
+// The report end is a datagram socket (one notice per datagram), which Node's `net`
+// cannot adopt from a descriptor, so the end is polled: a 25 ms timer runs
+// `drainNotices`, and each request runs it too, so a save the supervisor has already
+// announced is what that request renders. The timer is unref'd, so it never keeps the
+// view alive.
+function watchNotices() {
+  noticeTimer = setInterval(drainNotices, 25);
+  noticeTimer.unref();
+}
+
+// Drains the supervisor's notices: each read takes one datagram. A read that finds
+// nothing queued (EAGAIN, the descriptor being non-blocking) ends the drain. A
+// zero-length datagram also ends it (`readSync` returns 0): no notice is empty, so the
+// rest of the queue waits for the next drain. Any other read error means the report
+// end is gone: it is logged once, by name, and the poll stops for good.
 function drainNotices() {
-  if (report === null || vite === null) return;
+  if (report === null || vite === null || noticesDead) return;
   for (;;) {
     let read;
     try {
       read = readSync(report.fd, NOTICE_BUFFER, 0, NOTICE_BUFFER.length, null);
-    } catch {
+    } catch (err) {
+      if (err?.code !== 'EAGAIN') stopNotices(err);
       return;
     }
     if (read === 0) return;
@@ -399,23 +467,42 @@ function drainNotices() {
   }
 }
 
+function stopNotices(err) {
+  noticesDead = true;
+  if (noticeTimer !== null) clearInterval(noticeTimer);
+  noticeTimer = null;
+  process.stderr.write(`blastit view: notices: ${err?.code ?? err?.name ?? 'error'}; no more supervisor notices are read\n`);
+}
+
+// One supervisor notice: `u8 version, u8 'H', u16 count, count * { u16 len, bytes }`.
+// Every length is checked against the datagram, so a truncated path is never applied.
 function applyNotice(buf) {
   try {
-    if (buf[0] !== REPORT_VERSION || buf[1] !== NOTICE_HOT) {
+    if (buf.length < 4 || buf[0] !== REPORT_VERSION) {
+      process.stderr.write('blastit view: an unknown supervisor notice was ignored\n');
+      return;
+    }
+    if (buf[1] !== NOTICE_HOT) {
       process.stderr.write('blastit view: an unknown supervisor notice was ignored\n');
       return;
     }
     const count = buf.readUInt16LE(2);
     let at = 4;
     for (let i = 0; i < count; i++) {
+      if (at + 2 > buf.length) return noticeMalformed();
       const len = buf.readUInt16LE(at);
       at += 2;
+      if (at + len > buf.length) return noticeMalformed();
       invalidateFile(buf.toString('utf8', at, at + len));
       at += len;
     }
   } catch (err) {
     process.stderr.write(`blastit view: notice: ${err?.name ?? 'error'}\n`);
   }
+}
+
+function noticeMalformed() {
+  process.stderr.write('blastit view: a supervisor notice is malformed and was ignored\n');
 }
 
 // Vite's own file-change rule, applied here because this view runs no watcher: the
@@ -436,11 +523,31 @@ function invalidateFile(file) {
     }
   }
   appLoad = null;
+  appModule = null;
+  // Vite's own change listeners run the update: `onFileChange` in each environment, then
+  // `handleHMRUpdate`, which sends it on the client environment's hot channel, the
+  // `hmr.server` socket a browser holds. Each listener is async, so its rejection is
+  // caught here: a plugin that refuses a change logs once and the view keeps serving.
+  // The importer walk above runs before any listener's first await, so a request cannot
+  // memoise the stale entry in between.
+  for (const listener of vite.watcher.listeners('change')) {
+    try {
+      Promise.resolve(listener(file)).catch(logChangeFailure);
+    } catch (err) {
+      logChangeFailure(err);
+    }
+  }
+}
+
+function logChangeFailure(err) {
+  process.stderr.write(`blastit view: change: ${err?.name ?? 'error'}\n`);
 }
 
 function isUpgrade(req) {
   return req.headers.upgrade !== undefined;
 }
+
+// The websocket streams are upgrade.mjs's: `upgrades` takes their WS_* frames.
 
 function onRequest(frame) {
   drainNotices();
@@ -474,7 +581,8 @@ function onRequest(frame) {
     res.end();
     return;
   }
-  // A websocket upgrade never reaches the application: #174 owns that path.
+  // A plain request that asks for an upgrade is refused. A real websocket arrives as
+  // WS_CONNECT, which upgrade.mjs answers, so this is only the request-shaped case.
   if (isUpgrade(req)) {
     res.writeHead(403, { 'content-length': '0' });
     res.end();

@@ -29,12 +29,22 @@ impl Scheduler {
         if raw.ty == TypeCode::ReqHead.code() {
             return self.begin_raw(id, raw);
         }
+        if raw.ty == TypeCode::WsConnect.code() {
+            return self.begin_ws(id, raw);
+        }
         let frame = match raw.into_frame() {
             Ok(frame) => frame,
             // A non-head payload that does not decode is a bug in this build,
             // exactly like any other decode error.
             Err(error) => return Err(SchedulerError::Frame(error)),
         };
+        // Websocket frames, and a body or an end on a websocket, are judged by the
+        // stream's phase (ADR-0018 point 8).
+        let websocket = matches!(frame, Frame::WsRecv(_) | Frame::WsDisconnect { .. })
+            || (matches!(frame, Frame::ReqBody(_) | Frame::ReqEnd) && self.ws_phase(id).is_some());
+        if websocket {
+            return self.http_ws_frame(id, frame);
+        }
         match frame {
             Frame::ReqBody(body) => self.request_body(id, body),
             Frame::ReqEnd => self.request_end(id),
@@ -58,7 +68,33 @@ impl Scheduler {
             }
             ViewIn::Frame { key, id, frame } => (key, id, frame),
         };
+        // Once a websocket is accepted, a response frame on it is a protocol fault.
+        if matches!(
+            frame,
+            Frame::RespHead(_)
+                | Frame::RespBody(_)
+                | Frame::RespEnd
+                | Frame::RespEndCost { .. }
+                | Frame::RespAbort { .. }
+        ) && self
+            .dispatch
+            .get(&(key, id))
+            .is_some_and(|&stream_id| self.ws_accepted(stream_id))
+        {
+            return self.ws_violation(key, id);
+        }
         match frame {
+            Frame::RespHead(head) if self.view_ws_phase(key, id) == Some(WsPhase::Connecting) => {
+                self.ws_refusal(key, id, head)
+            }
+            Frame::WsAccept {
+                subprotocol,
+                headers,
+            } => self.ws_accept(key, id, subprotocol, headers),
+            Frame::WsSend(output) => self.ws_send(key, id, output),
+            Frame::WsConnect { .. } | Frame::WsRecv(_) | Frame::WsDisconnect { .. } => {
+                self.ws_violation(key, id)
+            }
             Frame::Ready => self.view_ready(key),
             Frame::Done { outcome } => self.view_done(key, id, outcome),
             Frame::RespEnd => self.view_end(key, id, None),

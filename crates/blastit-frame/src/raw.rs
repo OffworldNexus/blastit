@@ -184,6 +184,26 @@ impl<'a> ReqHeadView<'a> {
     /// [`FrameError::NotUtf8`] for the two UTF-8 fields this view hands out as
     /// `&str`.
     pub fn parse(payload: &'a [u8]) -> Result<Self, FrameError> {
+        let (view, rest) = Self::parse_prefix(payload)?;
+        if rest.is_empty() {
+            Ok(view)
+        } else {
+            Err(FrameError::TrailingBytes {
+                ty: TypeCode::ReqHead.name(),
+                extra: rest.len(),
+            })
+        }
+    }
+
+    /// Parse the head at the start of `payload`, and return the bytes after it.
+    ///
+    /// A `WS_CONNECT` payload is a `REQ_HEAD` followed by the subprotocols it
+    /// offers, so an upgrade is routed from the same fields as any request.
+    ///
+    /// # Errors
+    ///
+    /// The same errors as [`ReqHeadView::parse`], except trailing bytes.
+    pub fn parse_prefix(payload: &'a [u8]) -> Result<(Self, &'a [u8]), FrameError> {
         let mut reader = Reader::new(TypeCode::ReqHead.name(), payload);
         let method = reader.bytes32("method")?;
         let target = reader.bytes32("target")?;
@@ -202,15 +222,16 @@ impl<'a> ReqHeadView<'a> {
         let _ = reader.string32("server_name")?;
         let _ = reader.u16("server_port")?;
         let peer_addr = reader.string32("peer_addr")?;
-        reader.finish()?;
-        Ok(Self {
+        let rest = &payload[reader.position()..];
+        let view = Self {
             method,
             target,
             headers: &payload[headers_start..headers_end],
             header_count,
             remote_addr,
             peer_addr,
-        })
+        };
+        Ok((view, rest))
     }
 
     /// The request method, verbatim.

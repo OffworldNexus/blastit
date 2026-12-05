@@ -159,8 +159,8 @@ use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
 use blastit_events::{
-    Component, Event, EventKind, ManifestWarning, Outcome, ProcessCap, ProcessRetired, RequestInfo,
-    RetireReason,
+    Component, Event, EventKind, ManifestWarning, Outcome, ProcessCap, ProcessRetired,
+    ProcessUnowned, RequestInfo, RetireReason, UnownedAction,
 };
 use blastit_frame::{
     Ctl, DoneOutcome, Frame, FrameError, INITIAL_WINDOW, Limits, RawFrame, ReqHead, ReqHeadView,
@@ -325,14 +325,17 @@ mod static_body;
 #[cfg(feature = "static")]
 mod static_dispatch;
 mod timers;
+mod unowned;
 mod view_reply;
 mod views;
+mod websocket;
 
 use admission::{Admission, ViewSet};
 use http_in::HttpReader;
 use memory::MemSample;
 use request::Request;
 pub use run::run;
+use websocket::{WS_KEY, WsPhase, WsStream};
 
 struct Scheduler {
     cfg: SchedulerConfig,

@@ -17,9 +17,11 @@ mod credit;
 mod reject;
 mod relay;
 mod request;
+mod upgrade;
 mod wire;
 
 pub use self::budget::BufferBudget;
+pub(crate) use self::budget::Reservation;
 pub(crate) use self::reject::emit_rejected;
 
 use std::sync::Arc;

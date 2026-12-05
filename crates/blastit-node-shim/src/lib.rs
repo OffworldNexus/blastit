@@ -15,6 +15,7 @@
 #![deny(missing_docs)]
 
 pub mod codec;
+pub mod ws;
 
 #[cfg(feature = "node")]
 mod addon;

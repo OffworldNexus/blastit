@@ -40,6 +40,12 @@ impl Scheduler {
             if !self.queue.contains(stream_id) {
                 continue;
             }
+            // An accepted websocket's message needs no worker slot, so it is
+            // admitted before the budget is looked at.
+            if self.ws_accepted(stream_id) {
+                self.ws_admit(stream_id)?;
+                continue;
+            }
             if self.slots >= self.cfg.max_workers {
                 return Ok(());
             }
@@ -90,16 +96,16 @@ impl Scheduler {
     /// take them takes no turn (see [`crate::fair`]).
     pub(super) fn dispatch_queued_fair(&mut self) -> Result<(), SchedulerError> {
         loop {
-            if self.slots >= self.cfg.max_workers {
-                return Ok(());
-            }
+            // With the budget spent, only websocket messages may go: they need a
+            // view, not a slot, so nothing else is considered.
+            let slots_free = self.slots < self.cfg.max_workers;
             // A static request never competes for a view's budget, which is the
             // only thing the fair order decides: its eligibility is the slot
             // (`can_dispatch_static`), so it is admitted here and only the view
             // path below is ordered (design §4.6). A `Forward` clears its
             // `static_pending` first, so a handback is ordered like any other
             // request for that route.
-            if let Some(stream_id) = self.first_static_queued() {
+            if slots_free && let Some(stream_id) = self.first_static_queued() {
                 self.queue.remove(stream_id);
                 self.dispatch_static(stream_id)?;
                 continue;
@@ -109,9 +115,15 @@ impl Scheduler {
             // it has a worker, and does not hold up the others.
             let mut ready: BTreeSet<u32> = BTreeSet::new();
             for route in self.queue.routes() {
-                if self.can_dispatch(route as usize) {
+                if route & WS_KEY != 0 {
+                    // A websocket item needs only a view of its route, never a
+                    // worker slot: the stream gave its slot back at accept.
+                    if self.ws_key_ready(route) {
+                        ready.insert(route);
+                    }
+                } else if slots_free && self.can_dispatch(route as usize) {
                     ready.insert(route);
-                } else if !self.has_dispatchable(route as usize) && !self.draining {
+                } else if slots_free && !self.has_dispatchable(route as usize) && !self.draining {
                     self.grow(route as usize, self.needed_processes(route as usize))?;
                 }
             }
@@ -120,6 +132,10 @@ impl Scheduler {
             let Some(stream_id) = self.queue.next(&ready) else {
                 return Ok(());
             };
+            if self.ws_accepted(stream_id) {
+                self.ws_admit(stream_id)?;
+                continue;
+            }
             let slots = self.slots;
             self.dispatch(stream_id)?;
             if self.slots == slots {
@@ -155,6 +171,11 @@ impl Scheduler {
 
     /// Hands one request to its view, rewriting its id (§3.1).
     pub(super) fn dispatch(&mut self, stream_id: u32) -> Result<(), SchedulerError> {
+        // An accepted websocket has no `REQ_HEAD` to send: its messages are
+        // admitted by `ws_admit`, and nothing else may dispatch it.
+        if self.ws_accepted(stream_id) {
+            return Ok(());
+        }
         let Some((key, id, _out)) = self.reserve(stream_id) else {
             return Ok(());
         };

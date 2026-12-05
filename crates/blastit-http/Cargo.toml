@@ -11,9 +11,16 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+base64 = "0.22.1"
 blastit-events = { version = "0.2.1", path = "../blastit-events" }
 blastit-frame = { version = "0.2.1", path = "../blastit-frame" }
+blastit-ws = { version = "0.2.1", path = "../blastit-ws" }
 httparse = "1.10.1"
+# SHA-1 for `Sec-WebSocket-Accept` (RFC 6455 §4.2.2), the legacy digest the
+# handshake requires and nothing else uses. `ring` is already in the production
+# build: `rustls` reaches it through `pregresql` in `blastit-dbproxy`, so this
+# crate adds a dependency edge, not a package.
+ring = "0.17.14"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "net", "io-util", "time", "macros", "sync"] }
 

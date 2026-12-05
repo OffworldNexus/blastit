@@ -11,7 +11,11 @@ use httparse::{EMPTY_HEADER, Request as HttparseRequest, Status};
 
 use crate::config::HttpConfig;
 use crate::headers;
-use crate::headers::LengthError;
+use crate::ws::Handshake;
+
+mod framing;
+
+use self::framing::classify;
 
 /// How many header fields `httparse` may hand back before the head is refused.
 ///
@@ -91,6 +95,8 @@ pub struct RequestHead {
     pub scheme: Scheme,
     /// `Host` without its port, or `localhost`.
     pub server_name: String,
+    /// The validated upgrade, when the request is a websocket handshake.
+    pub(crate) websocket: Option<Handshake>,
 }
 
 impl RequestHead {
@@ -109,15 +115,19 @@ pub struct Reject {
     pub reason: RejectReason,
     /// The client address, when the headers allowed deriving it.
     pub remote_addr: Option<String>,
+    /// Headers the refusal carries beyond its status line, such as the
+    /// `Sec-WebSocket-Version` of a `426`.
+    pub(crate) headers: &'static [(&'static str, &'static str)],
 }
 
 impl Reject {
     /// A refusal with a fixed status and reason.
-    fn new(status: u16, reason: RejectReason) -> Self {
+    pub(crate) fn new(status: u16, reason: RejectReason) -> Self {
         Self {
             status,
             reason,
             remote_addr: None,
+            headers: &[],
         }
     }
 
@@ -215,20 +225,21 @@ pub fn parse(available: &[u8], cfg: &HttpConfig, peer: &str) -> Parsed {
         return Parsed::Reject(reject.for_client(client_addr(&raw, cfg, peer)));
     }
 
-    match classify(&raw, version, cfg) {
-        Ok((body, expect_continue, keep_alive)) => {
+    match classify(&raw, method.as_bytes(), version, cfg) {
+        Ok(framing) => {
             let head = RequestHead {
                 method: method.as_bytes().to_vec(),
                 target: target.as_bytes().to_vec(),
                 version,
                 headers: headers::strip_hop_by_hop(&raw),
-                body,
-                expect_continue,
-                keep_alive,
+                body: framing.body,
+                expect_continue: framing.expect_continue,
+                keep_alive: framing.keep_alive,
                 remote_addr: client_addr(&raw, cfg, peer),
                 peer_addr: peer.to_string(),
                 scheme: scheme(&raw, cfg, peer),
                 server_name: host_name(&raw).unwrap_or_else(|| "localhost".to_string()),
+                websocket: framing.websocket,
             };
             Parsed::Complete(head, used)
         }
@@ -287,127 +298,6 @@ fn check_target(method: &[u8], target: &[u8]) -> Result<(), Reject> {
         400,
         RejectReason::Other("invalid_target".into()),
     ))
-}
-
-/// Decide the framing and the connection options, or refuse the request.
-fn classify(
-    raw: &[(Vec<u8>, Vec<u8>)],
-    version: Version,
-    cfg: &HttpConfig,
-) -> Result<(BodyFraming, bool, bool), Reject> {
-    // `Upgrade` (including `h2c` and WebSocket) is a protocol change the front
-    // end does not implement: it never speaks anything but HTTP/1.1.
-    if headers::values(raw, "upgrade").next().is_some() {
-        return Err(Reject::new(501, RejectReason::UpgradeUnsupported));
-    }
-
-    // `Host` is what the app is told about the request, and WSGI has one place
-    // for it. RFC 9112 wants exactly one, and an HTTP/1.1 request without one
-    // has no authority at all to report.
-    let hosts: Vec<&[u8]> = headers::values(raw, "host").collect();
-    if hosts.len() > 1 {
-        return Err(Reject::new(
-            400,
-            RejectReason::Other("duplicate_host".into()),
-        ));
-    }
-    if version == Version::Http11 {
-        match hosts.first() {
-            Some(host) if valid_host(headers::trim(host)) => {}
-            Some(_) => {
-                return Err(Reject::new(400, RejectReason::Other("invalid_host".into())));
-            }
-            None => {
-                return Err(Reject::new(400, RejectReason::Other("missing_host".into())));
-            }
-        }
-    }
-
-    let has_transfer_encoding = headers::values(raw, "transfer-encoding").next().is_some();
-    let has_content_length = headers::values(raw, "content-length").next().is_some();
-    // HTTP/1.0 has no chunked encoding: a `Transfer-Encoding` on one is either
-    // a mistake or an attempt to smuggle a second framing past us.
-    if has_transfer_encoding && version == Version::Http10 {
-        return Err(Reject::new(
-            400,
-            RejectReason::Other("transfer_encoding_on_http_1_0".into()),
-        ));
-    }
-    let body = if has_transfer_encoding {
-        // Request smuggling starts here: two framings, two possible readings.
-        if has_content_length {
-            return Err(Reject::new(
-                400,
-                RejectReason::Other("content_length_conflict".into()),
-            ));
-        }
-        let chunked = headers::tokens(raw, "transfer-encoding")
-            .map(|token| token.to_ascii_lowercase())
-            .collect::<Vec<_>>();
-        if chunked != [b"chunked".to_vec()] {
-            return Err(Reject::new(
-                501,
-                RejectReason::Other("transfer_encoding_unsupported".into()),
-            ));
-        }
-        BodyFraming::Chunked
-    } else {
-        match headers::content_length(raw) {
-            Ok(None) => BodyFraming::None,
-            Ok(Some(len)) if len > cfg.max_body_bytes => {
-                return Err(Reject::new(413, RejectReason::BodyTooLarge));
-            }
-            Ok(Some(len)) => BodyFraming::ContentLength(len),
-            Err(LengthError::Duplicate) => {
-                return Err(Reject::new(
-                    400,
-                    RejectReason::Other("duplicate_content_length".into()),
-                ));
-            }
-            Err(LengthError::Invalid) => {
-                return Err(Reject::new(
-                    400,
-                    RejectReason::Other("invalid_content_length".into()),
-                ));
-            }
-        }
-    };
-
-    let mut expect_continue = false;
-    for value in headers::values(raw, "expect") {
-        if headers::trim(value).eq_ignore_ascii_case(b"100-continue") {
-            expect_continue = true;
-        } else {
-            return Err(Reject::new(
-                417,
-                RejectReason::Other("expect_unsupported".into()),
-            ));
-        }
-    }
-
-    let keep_alive = if headers::has_token(raw, "connection", "close") {
-        false
-    } else if headers::has_token(raw, "connection", "keep-alive") {
-        true
-    } else {
-        version.keep_alive_default()
-    };
-
-    Ok((body, expect_continue, keep_alive))
-}
-
-/// Whether a `Host` value is one this front end will report as `server_name`.
-///
-/// It must not be empty, and it must not contain anything that would change how
-/// the field is read: whitespace, a comma (which would make it a list) or a
-/// delimiter that belongs to a request target rather than a host.
-fn valid_host(host: &[u8]) -> bool {
-    !host.is_empty()
-        && host.iter().all(|byte| {
-            !byte.is_ascii_whitespace()
-                && !byte.is_ascii_control()
-                && !matches!(byte, b',' | b'/' | b'\\' | b'@' | b'?' | b'#')
-        })
 }
 
 /// The client address to report, by the one resolver both ends use (D5).

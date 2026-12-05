@@ -40,6 +40,11 @@ pub struct RouteInfo {
     /// Boot data, never inferred from a value: with
     /// `BLASTIT_VIEW_MAX_WORKERS=1` a threaded route still owns one process.
     pub process_pool: bool,
+    /// Whether this route's view takes websocket upgrades (ADR-0018 point 8): a
+    /// Node view does, and a WSGI or PHP view answers an upgrade `501`.
+    ///
+    /// Boot data from the file's `entrypoint`, never a per-route declaration.
+    pub upgrades: bool,
 }
 
 impl RouteInfo {
@@ -55,12 +60,19 @@ impl RouteInfo {
             ingress: None,
             per_process_cap: None,
             process_pool: false,
+            upgrades: false,
         }
     }
 
     /// This route with the `body` policy the manifest declared (§4.2 A).
     pub fn with_ingress(mut self, ingress: Option<IngressPolicy>) -> Self {
         self.ingress = ingress;
+        self
+    }
+
+    /// This route, taking websocket upgrades when `upgrades` is set.
+    pub fn with_upgrades(mut self, upgrades: bool) -> Self {
+        self.upgrades = upgrades;
         self
     }
 }
@@ -80,13 +92,23 @@ impl RouteInfo {
 ///
 /// [`RoutingTable::route`]: blastit_manifest::RoutingTable::route
 pub fn routes_from_manifest(manifest: &Manifest, layout: &UidLayout) -> Vec<RouteInfo> {
+    routes_with_uids(manifest, |index| layout.view(index))
+}
+
+/// [`routes_from_manifest`] with the uid of each route's view given by `uid_of`
+/// (by route index), so a boot that runs every view under one identity builds its
+/// table here too. The one place a route's websocket setting is decided: a Node
+/// entry takes upgrades on every route, and no other runtime does (ADR-0018 point 8).
+pub fn routes_with_uids(manifest: &Manifest, uid_of: impl Fn(usize) -> u32) -> Vec<RouteInfo> {
+    let upgrades = manifest.node().is_some();
     manifest
         .routes()
         .iter()
         .enumerate()
         .map(|(index, route)| {
-            RouteInfo::new(route.name(), route.prefork(), layout.view(index))
+            RouteInfo::new(route.name(), route.prefork(), uid_of(index))
                 .with_ingress(route.ingress())
+                .with_upgrades(upgrades)
         })
         .collect()
 }

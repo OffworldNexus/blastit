@@ -1,5 +1,6 @@
 use super::head::{ReqHead, RespHead};
 use super::message::Frame;
+use super::websocket::{WsMessage, WsOutput};
 
 /// The `Debug` view of a request head, for logs (ARCHITECTURE.md §8.1).
 ///
@@ -63,7 +64,45 @@ impl core::fmt::Debug for Frame {
             Self::Cost { cpu_ns } => f.debug_struct("Cost").field("cpu_ns", cpu_ns).finish(),
             Self::Ready => f.write_str("Ready"),
             Self::Window { bytes } => f.debug_struct("Window").field("bytes", bytes).finish(),
+            Self::WsConnect { head, subprotocols } => f
+                .debug_struct("WsConnect")
+                .field("head", head)
+                .field("subprotocols", &subprotocols.len())
+                .finish(),
+            Self::WsAccept { headers, .. } => f
+                .debug_struct("WsAccept")
+                .field("headers", &HeaderNames(headers))
+                .finish_non_exhaustive(),
+            Self::WsRecv(message) => f.debug_tuple("WsRecv").field(message).finish(),
+            Self::WsSend(output) => f.debug_tuple("WsSend").field(output).finish(),
+            Self::WsDisconnect { code } => {
+                f.debug_struct("WsDisconnect").field("code", code).finish()
+            }
             Self::Ctl(msg) => f.debug_tuple("Ctl").field(msg).finish(),
+        }
+    }
+}
+
+/// A websocket message prints its kind and length, never its text or bytes.
+impl core::fmt::Debug for WsMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Text(text) => f.debug_struct("Text").field("len", &text.len()).finish(),
+            Self::Bytes(bytes) => f.debug_struct("Bytes").field("len", &bytes.len()).finish(),
+        }
+    }
+}
+
+/// A close prints its code and reason length; the reason is application text.
+impl core::fmt::Debug for WsOutput {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Message(message) => f.debug_tuple("Message").field(message).finish(),
+            Self::Close { code, reason } => f
+                .debug_struct("Close")
+                .field("code", code)
+                .field("reason_len", &reason.len())
+                .finish(),
         }
     }
 }

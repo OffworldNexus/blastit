@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use blastit_frame::{Frame, Limits};
+use blastit_frame::{Frame, Limits, WsMessage, WsOutput};
 use tokio::sync::{mpsc, watch};
 
 /// One open stream, as the channel sees it.
@@ -22,6 +22,9 @@ pub(super) struct Entry {
     /// `WINDOW` the scheduler has forwarded. Additive: a grant never has to be
     /// remembered separately.
     granted: u64,
+    /// Window grants forwarded so far. On a websocket each admitted `WS_RECV` is
+    /// granted back once, so this counts admissions.
+    pub(super) admitted: u64,
     /// The same number, as the connection sees it.
     credit: watch::Sender<u64>,
 }
@@ -36,6 +39,14 @@ impl Entry {
             Frame::RespBody(body) => body.len(),
             Frame::RespHead(head) => head
                 .headers
+                .iter()
+                .map(|(name, value)| name.len() + value.len())
+                .sum(),
+            // A websocket message counts in full, as a body does; the accept's
+            // headers count as a head's do.
+            Frame::WsSend(WsOutput::Message(WsMessage::Text(text))) => text.len(),
+            Frame::WsSend(WsOutput::Message(WsMessage::Bytes(bytes))) => bytes.len(),
+            Frame::WsAccept { headers, .. } => headers
                 .iter()
                 .map(|(name, value)| name.len() + value.len())
                 .sum(),
@@ -103,6 +114,7 @@ impl Shared {
                 buffered: 0,
                 abort,
                 granted: u64::from(blastit_frame::INITIAL_WINDOW),
+                admitted: 0,
                 credit,
             },
         );
@@ -136,6 +148,7 @@ impl Shared {
             return;
         };
         entry.granted = entry.granted.saturating_add(u64::from(bytes));
+        entry.admitted += 1;
         entry.credit.send_replace(entry.granted);
     }
 }

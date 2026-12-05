@@ -22,6 +22,22 @@ impl Scheduler {
         stream_id: u32,
         raw: RawFrame,
     ) -> Result<(), SchedulerError> {
+        self.admit_raw(stream_id, raw, None)
+    }
+
+    /// Routes a request whose raw frame arrived, then admits it (§2.4, R12, R16).
+    ///
+    /// `REQ_HEAD` and `WS_CONNECT` share this path (ADR-0018 point 8). `offered`
+    /// is `Some` exactly for an upgrade, with the subprotocols the client offered:
+    /// an upgrade has no body, and it is refused `501` on any route whose view
+    /// does not take websockets.
+    pub(super) fn admit_raw(
+        &mut self,
+        stream_id: u32,
+        raw: RawFrame,
+        offered: Option<Vec<String>>,
+    ) -> Result<(), SchedulerError> {
+        let upgrade = offered.is_some();
         if self.requests.contains_key(&stream_id) {
             // http's contract is that a stream id is not reused while it is in
             // flight; anything else would let one request inherit another's
@@ -32,7 +48,12 @@ impl Scheduler {
         }
         // http encodes from a typed `Frame`, so a head that does not parse is a
         // bug in this build, not a peer's fault (§3.1).
-        let head = ReqHeadView::parse(&raw.payload).map_err(SchedulerError::Frame)?;
+        let head = if upgrade {
+            ReqHeadView::parse_prefix(&raw.payload).map(|(head, _)| head)
+        } else {
+            ReqHeadView::parse(&raw.payload)
+        }
+        .map_err(SchedulerError::Frame)?;
         let request_id = self.next_request_id();
         // The event's one clock: `arrived` and the flow the queue stamps are
         // read from it, so a request cannot age against two clocks at once.
@@ -52,13 +73,21 @@ impl Scheduler {
         // all, and `R16`: `raw` streams with zero buffering. It is planned from
         // the view, before the payload is moved into the request, so the
         // headers are never copied out to be read.
-        let plan = self.plan_request_body(&head, &resolution);
+        let plan = if upgrade {
+            Ok(BodyPlan::StreamPassthrough)
+        } else {
+            self.plan_request_body(&head, &resolution)
+        };
         // Design §4.3 steps 3–4, and §4.4's `has_body`: on a route with
         // `[route.static]` the head is also decoded to segments here — before a
         // slot, a queue entry or any descriptor — so a `..` or a dotfile is
         // answered without ever reaching `admit_ready`.
         #[cfg(feature = "static")]
-        let static_head = self.static_head(&head, &resolution);
+        let static_head = if upgrade {
+            None
+        } else {
+            self.static_head(&head, &resolution)
+        };
         // The few head fields routing and the `request` event need, copied out
         // before the raw payload is moved into the request.
         let facts = RequestHead {
@@ -66,58 +95,8 @@ impl Scheduler {
             target: head.target().to_vec(),
             remote_addr: head.remote_addr().to_string(),
         };
-        let mut request = Request {
-            stream_id,
-            request_id,
-            head: facts,
-            raw: Some(raw),
-            route: None,
-            rule: None,
-            path_info: None,
-            arrived: now,
-            queued_since: None,
-            dispatched_at: None,
-            deadline: None,
-            status: 0,
-            outcome: Outcome::Ok,
-            bytes_in: 0,
-            bytes_out: 0,
-            body: Vec::new(),
-            body_plan: BodyPlan::AllowEmptyOnly,
-            #[cfg(feature = "static")]
-            body_plan_error: None,
-            body_ready: true,
-            static_pending: false,
-            #[cfg(feature = "static")]
-            static_mount: None,
-            static_parts: None,
-            #[cfg(feature = "static")]
-            static_has_body: false,
-            #[cfg(feature = "static")]
-            static_if_none_match: None,
-            #[cfg(feature = "static")]
-            static_body: None,
-            pumping: false,
-            learn_fallback: false,
-            end_seen: false,
-            cancelled: false,
-            view: None,
-            flow: None,
-            report: None,
-            charged_ns: 0,
-            charged: false,
-            finished_at: None,
-            streamed_cpu_ns: 0,
-            head_sent: false,
-            view_answered: false,
-            bailed: false,
-            complete: false,
-            emitted: false,
-            timed_out: false,
-            slots: false,
-            upload_credit: INITIAL_WINDOW,
-            download_credit: INITIAL_WINDOW,
-        };
+        let mut request = Request::new(stream_id, request_id, facts, raw, now);
+        request.ws = offered.map(WsStream::connecting);
         match resolution {
             Resolution::Bad => {
                 self.requests.insert(stream_id, request);
@@ -155,6 +134,31 @@ impl Scheduler {
                 self.requests.insert(stream_id, request);
                 self.respond(stream_id, 200, "OK", "ok", None)?;
                 self.finish_immediately(stream_id, Outcome::Ok)
+            }
+            // An upgrade is answered by a Node view or not at all: a route that
+            // takes no websockets is `501`, and an unrouted path is `404` (never
+            // the `--learn` fallback, which serves plain requests only).
+            Resolution::Routed { route, .. } if upgrade && !self.upgrades(route) => {
+                self.requests.insert(stream_id, request);
+                self.reject(
+                    stream_id,
+                    501,
+                    "Not Implemented",
+                    "not implemented\n",
+                    Outcome::Unmatched,
+                    None,
+                )
+            }
+            Resolution::Unrouted { .. } if upgrade => {
+                self.requests.insert(stream_id, request);
+                self.reject(
+                    stream_id,
+                    404,
+                    "Not Found",
+                    "not found\n",
+                    Outcome::Unmatched,
+                    None,
+                )
             }
             Resolution::Unrouted { path, .. } => {
                 request.path_info = Some(path);

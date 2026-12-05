@@ -41,3 +41,8 @@ harness = false
 name = "critical_node_wire"
 path = "tests/critical_node_wire.rs"
 harness = false
+
+[[test]]
+name = "critical_node_ws"
+path = "tests/critical_node_ws.rs"
+harness = false

@@ -64,7 +64,7 @@ pub enum RejectReason {
     HeaderTooLarge,
     /// A body exceeds `BLASTIT_MAX_BODY_BYTES`, `413`.
     BodyTooLarge,
-    /// `Upgrade` or another unsupported expectation, `501`.
+    /// An `Upgrade` other than a websocket handshake (`h2c` and the like), `501`.
     UpgradeUnsupported,
     /// Anything else.
     Other(String),

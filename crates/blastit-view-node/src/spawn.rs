@@ -121,6 +121,7 @@ pub fn fork_node_view(spawn: NodeViewSpawn<'_>, forker: Forker<'_>) -> io::Resul
         view_end.as_raw_fd(),
         child_env(&env),
         mode,
+        ctx.frame_limits.max_frame(),
         report_arg,
     )?;
     let child_io = ChildIo {
@@ -161,6 +162,7 @@ impl NodeExec {
         view_fd: RawFd,
         env: Vec<(String, String)>,
         mode: NodeMode,
+        frame_max: usize,
         report: Option<(RawFd, u16)>,
     ) -> io::Result<Self> {
         let mut words = vec![
@@ -171,6 +173,7 @@ impl NodeExec {
             format!("--shim={}", runtime.shim_path().display()),
             format!("--entry={}", runtime.entry_path().display()),
             format!("--mode={}", mode.flag()),
+            format!("--frame-max={frame_max}"),
         ];
         if let Some((fd, source)) = report {
             words.push(format!("--report={fd}:{source}"));

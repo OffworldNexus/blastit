@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use crate::{
     AppOutput, DevReload, DevReloadUnavailable, Event, EventKind, ExitKind, HttpRejected, Level,
     Lifecycle, ManifestWarning, PermissionCause, PgRefused, ProcessCap, ProcessExited,
-    ProcessRetired, ProcessSpawned, ReloadBoot, RequestInfo, Runtime, SqlDenied,
+    ProcessRetired, ProcessSpawned, ProcessUnowned, ReloadBoot, RequestInfo, Runtime, SqlDenied,
 };
 
 use super::read::{
@@ -14,7 +14,7 @@ use super::read::{
     optional_i32, optional_lists, optional_strings, optional_strings_map, optional_text,
     optional_u32, optional_u64, parse_component, parse_outcome, parse_pg_refuse_reason,
     parse_reject_reason, parse_reload_reason, parse_retire_reason, parse_sql_kind, parse_stream,
-    parse_timestamp, string_array, text,
+    parse_timestamp, parse_unowned_action, string_array, text,
 };
 
 /// Parse one JSON line back into an [`Event`], or `None` when it is not a line
@@ -131,6 +131,12 @@ fn decode_kind(name: &str, object: &Map<String, Value>) -> Option<EventKind> {
         "process.cap" => EventKind::ProcessCap(ProcessCap::new(
             number_u64(object, "estimate_bytes")?,
             number_u32(object, "cap")?,
+        )),
+        "process.unowned" => EventKind::ProcessUnowned(ProcessUnowned::new(
+            number_u32(object, "pid")?,
+            number_u64(object, "unowned_ns")?,
+            number_u64(object, "cap_ns")?,
+            parse_unowned_action(text(object, "action")?)?,
         )),
         "app.output" => {
             let output = AppOutput::new(

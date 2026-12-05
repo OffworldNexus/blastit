@@ -25,11 +25,17 @@ const BATCH_FRAMES: usize = 64;
 /// Most bytes one batch may carry; see [`BATCH_FRAMES`].
 const BATCH_BYTES: usize = 256 * 1024;
 
-/// Whether a frame is part of a response at all.
+/// Whether a frame belongs to a client-facing stream: a response, or a websocket's
+/// accept and messages.
 fn is_response(frame: &Frame) -> bool {
     matches!(
         frame,
-        Frame::RespHead(_) | Frame::RespBody(_) | Frame::RespEnd | Frame::RespAbort { .. }
+        Frame::RespHead(_)
+            | Frame::RespBody(_)
+            | Frame::RespEnd
+            | Frame::RespAbort { .. }
+            | Frame::WsAccept { .. }
+            | Frame::WsSend(_)
     )
 }
 

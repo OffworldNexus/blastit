@@ -189,7 +189,11 @@ impl Scheduler {
     /// Whether any request still in the admission queue is routed to `route`.
     pub(super) fn route_waiting(&self, route: usize) -> bool {
         if let Some(queue) = self.queue.fair() {
-            return queue.waiting_for_route(u32::try_from(route).unwrap_or(u32::MAX));
+            // A queued websocket message is keyed apart from its route's requests,
+            // and it holds the view just as a request does (ADR-0018 point 8).
+            let route_key = u32::try_from(route).unwrap_or(u32::MAX);
+            return queue.waiting_for_route(route_key)
+                || queue.waiting_for_route(super::websocket::ws_route_key(route));
         }
         self.queue.ids().into_iter().any(|stream_id| {
             self.requests

@@ -835,6 +835,8 @@ fn serve_mode_never_imports_vite_and_vite_mode_does() {
             .arg(format!("--shim={}", shim_path().display()))
             .arg(format!("--entry={}", dir.join("server.mjs").display()))
             .arg(format!("--mode={mode}"))
+            // The spawn always passes the frame limit; the bootstrap refuses to start without it.
+            .arg("--frame-max=1048576")
             .current_dir(&dir)
             .env_clear()
             .stdin(Stdio::null())

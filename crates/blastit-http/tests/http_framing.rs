@@ -944,19 +944,27 @@ async fn an_obsolete_line_fold_in_the_head_is_refused() {
 }
 
 #[tokio::test]
-async fn an_upgrade_a_connect_or_a_non_origin_target_is_refused() {
-    for value in ["websocket", "h2c"] {
-        let request =
-            format!("GET / HTTP/1.1\r\nHost: h\r\nConnection: Upgrade\r\nUpgrade: {value}\r\n\r\n");
-        refusal_for(
-            HttpConfig::default(),
-            request.as_bytes(),
-            501,
-            "Not Implemented",
-            "upgrade_unsupported",
-        )
-        .await;
-    }
+async fn an_h2c_upgrade_a_connect_or_a_non_origin_target_is_refused() {
+    // `h2c` is still an unsupported upgrade. `websocket` is a handshake now
+    // (ADR-0018 point 8), so a bare one is refused as a handshake: without its
+    // version it is a `400` (RFC 6455 §4.2.1), and tests/websocket.rs covers the
+    // rest.
+    refusal_for(
+        HttpConfig::default(),
+        b"GET / HTTP/1.1\r\nHost: h\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n",
+        501,
+        "Not Implemented",
+        "upgrade_unsupported",
+    )
+    .await;
+    refusal_for(
+        HttpConfig::default(),
+        b"GET / HTTP/1.1\r\nHost: h\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+        400,
+        "Bad Request",
+        "missing_websocket_version",
+    )
+    .await;
     refusal_for(
         HttpConfig::default(),
         b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n",

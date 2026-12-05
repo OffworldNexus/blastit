@@ -21,7 +21,11 @@ where
             .remote_addr
             .clone()
             .unwrap_or_else(|| blastit_frame::peer_address(&self.peer));
-        self.refuse(&remote, reject.status, reject.reason).await;
+        emit_rejected(self.emit, &remote, reject.status, reject.reason);
+        let _ = self
+            .io
+            .write_all(&response::simple_with(reject.status, reject.headers))
+            .await;
     }
 
     /// Emit `http.rejected` for `remote`, then write the refusal.
@@ -63,6 +67,7 @@ pub(super) fn too_large() -> Reject {
         status: 431,
         reason: RejectReason::HeaderTooLarge,
         remote_addr: None,
+        headers: &[],
     }
 }
 
@@ -72,5 +77,6 @@ pub(super) fn refuse_body(head: &RequestHead, status: u16, reason: RejectReason)
         status,
         reason,
         remote_addr: Some(head.remote_addr.clone()),
+        headers: &[],
     }
 }

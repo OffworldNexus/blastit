@@ -97,6 +97,7 @@ where
                         status: 408,
                         reason: RejectReason::Other("header_timeout".into()),
                         remote_addr: None,
+                        headers: &[],
                     });
                 }
                 Filled::Closed => return HeadOutcome::Close,
@@ -111,7 +112,10 @@ where
     /// A chunked body is read whole first, and the stream opens only once it is
     /// complete: the scheduler then gets an exact `Content-Length` and never a
     /// stream it has to cancel for a client that went away mid-upload.
-    pub(super) async fn serve(&mut self, head: RequestHead) -> Result<bool, HttpError> {
+    pub(super) async fn serve(&mut self, mut head: RequestHead) -> Result<bool, HttpError> {
+        if let Some(handshake) = head.websocket.take() {
+            return self.serve_upgrade(head, handshake).await;
+        }
         // The body's deadline is `body_timeout` from the end of the head, and it
         // bounds the whole body: buffering, and the credit waits after it.
         let body_deadline = Instant::now() + self.cfg.body_timeout;

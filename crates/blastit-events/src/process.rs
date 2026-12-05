@@ -192,3 +192,67 @@ impl ProcessCap {
         self.cap
     }
 }
+
+/// What the scheduler did about a view process whose unowned CPU passed the
+/// cap (ADR-0018 point 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnownedAction {
+    /// A production view was retired, so its route grows a new process.
+    Recycled,
+    /// `blastit dev`: Vite's watcher is expected to spend this CPU, so the view
+    /// keeps running and the event only warns.
+    Warned,
+}
+
+impl UnownedAction {
+    /// The name used in the JSON stream.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Recycled => "recycled",
+            Self::Warned => "warned",
+        }
+    }
+}
+
+/// A view process held more CPU than its flows were charged, past the
+/// `BLASTIT_FQ_MAX_DEBT` cap, with no stream open for `BLASTIT_FQ_DEBT_TTL`
+/// (ARCHITECTURE.md §8.1, `process.unowned`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessUnowned {
+    pub(crate) pid: u32,
+    pub(crate) unowned_ns: u64,
+    pub(crate) cap_ns: u64,
+    pub(crate) action: UnownedAction,
+}
+
+impl ProcessUnowned {
+    /// A view process `pid` whose unowned CPU, `unowned_ns`, passed `cap_ns`.
+    pub fn new(pid: u32, unowned_ns: u64, cap_ns: u64, action: UnownedAction) -> Self {
+        Self {
+            pid,
+            unowned_ns,
+            cap_ns,
+            action,
+        }
+    }
+
+    /// The view process's pid.
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// The CPU its process spent that no flow was charged for, in nanoseconds.
+    pub fn unowned_ns(&self) -> u64 {
+        self.unowned_ns
+    }
+
+    /// The cap it passed, `BLASTIT_FQ_MAX_DEBT`, in nanoseconds.
+    pub fn cap_ns(&self) -> u64 {
+        self.cap_ns
+    }
+
+    /// What the scheduler did about it.
+    pub fn action(&self) -> UnownedAction {
+        self.action
+    }
+}

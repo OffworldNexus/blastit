@@ -40,9 +40,14 @@
 //!   request, a bare LF where a CRLF belongs, a target that is not origin form,
 //!   `CONNECT`, a missing or repeated `Host` on HTTP/1.1, `Content-Length`
 //!   together with `Transfer-Encoding`, any `Transfer-Encoding` on HTTP/1.0 or
-//!   anything but exactly `chunked`, `Upgrade`, any other `Expect`, a version
+//!   anything but exactly `chunked`, any `Upgrade` other than a websocket
+//!   handshake (`h2c` and the like), any other `Expect`, a version
 //!   that is not HTTP/1.0 or 1.1, and a body over `max_body_bytes`. Every
 //!   refusal writes an `http.rejected` event (§8.1) and closes the connection.
+//! * **Upgrade.** A websocket handshake is checked against RFC 6455 §4.2.1 and
+//!   terminated here: `WS_CONNECT` goes to the view only for a valid handshake,
+//!   and the masks, opcodes, fragments, pings and UTF-8 of the socket never reach
+//!   the view, which sees whole `WS_RECV` and `WS_SEND` messages.
 //! * **Normalise.** Hop-by-hop fields never cross a hop in either direction.
 //!   A chunked request body is read whole, de-chunked and held in memory up to
 //!   [`HttpConfig::max_body_bytes`] before its head is forwarded, and the view
@@ -126,6 +131,7 @@ mod headers;
 mod reason;
 mod response;
 mod server;
+mod ws;
 
 pub use crate::chan::{Chan, Stream, UploadWait};
 pub use crate::config::{BUFFERED_BODY_BUDGET_BYTES, HttpConfig};

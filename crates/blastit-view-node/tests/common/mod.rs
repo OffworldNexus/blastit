@@ -182,9 +182,27 @@ pub fn write_file(path: &Path, source: &str) -> Result<(), String> {
 /// The runtime for one boot: the entry at `entry`, the host's `node` and shim,
 /// and a fresh `bootstrap` written under `root`.
 pub fn prepare(host: &Host, root: &Path, entry: &Path) -> Result<NodeRuntime, String> {
+    prepare_in(host, root, entry, NodeMode::Serve)
+}
+
+/// [`prepare`] for a boot in `mode`: a `blastit dev` view with Vite prepares in
+/// [`NodeMode::Vite`].
+pub fn prepare_in(
+    host: &Host,
+    root: &Path,
+    entry: &Path,
+    mode: NodeMode,
+) -> Result<NodeRuntime, String> {
     fs::create_dir_all(root).map_err(|err| format!("create {}: {err}", root.display()))?;
-    NodeRuntime::prepare(root, &host.node, &host.shim, entry, Privileges::Shared)
-        .map_err(|err| err.to_string())
+    NodeRuntime::prepare_in_mode(
+        root,
+        &host.node,
+        &host.shim,
+        entry,
+        Privileges::Shared,
+        mode,
+    )
+    .map_err(|err| err.to_string())
 }
 
 /// The environment a view is started with: a `DATABASE_URL` that names the proxy
@@ -239,7 +257,7 @@ pub fn launch(
             working_dir: work.to_path_buf(),
             env,
             protocol: ForkProtocol::NoInterpreter,
-            mode: NodeMode::Serve,
+            mode: runtime.mode(),
             report: None,
         },
         &|_: ForkProtocol| fork(),
@@ -340,6 +358,14 @@ impl Wire {
             .map_err(|err| err.to_string())?;
         self.stream
             .write_all(&bytes)
+            .map_err(|err| format!("view.chan write: {err}"))
+    }
+
+    /// Writes raw bytes to `view.chan`: for the frames the canonical codec refuses
+    /// to build, so a malformed frame can still reach the view.
+    pub fn send_raw(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.stream
+            .write_all(bytes)
             .map_err(|err| format!("view.chan write: {err}"))
     }
 
