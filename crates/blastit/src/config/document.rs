@@ -164,20 +164,6 @@ impl Config {
             Value::from(millis(self.keepalive_timeout)),
         );
         object.insert("fair_queuing".into(), Value::from(self.fair_queuing));
-        object.insert(
-            "fq_outer_prefix_v4".into(),
-            Value::from(self.fq_outer_prefix_v4),
-        );
-        object.insert(
-            "fq_outer_prefix_v6".into(),
-            Value::from(self.fq_outer_prefix_v6),
-        );
-        object.insert("fq_outer_max".into(), Value::from(self.fq_outer_max as u64));
-        object.insert(
-            "fq_inner_max_per_outer".into(),
-            Value::from(self.fq_inner_max_per_outer as u64),
-        );
-        object.insert("fq_inner_max".into(), Value::from(self.fq_inner_max as u64));
         object.insert("fq_quantum_ms".into(), Value::from(millis(self.fq_quantum)));
         object.insert(
             "fq_max_debt_ms".into(),
@@ -186,30 +172,6 @@ impl Config {
         object.insert(
             "fq_debt_ttl_ms".into(),
             Value::from(millis(self.fq_debt_ttl)),
-        );
-        object.insert(
-            "fq_inner_headers".into(),
-            Value::Array(
-                self.fq_inner_headers
-                    .iter()
-                    .cloned()
-                    .map(Value::from)
-                    .collect(),
-            ),
-        );
-        object.insert(
-            "fq_inner_cookies".into(),
-            Value::Array(
-                self.fq_inner_cookies
-                    .iter()
-                    .cloned()
-                    .map(Value::from)
-                    .collect(),
-            ),
-        );
-        object.insert(
-            "fq_inner_include_ip".into(),
-            Value::from(self.fq_inner_include_ip),
         );
         object.insert(
             "client_ip_header".into(),
