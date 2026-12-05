@@ -272,7 +272,7 @@ RUN extra=""; \
     echo "probe RUSTFLAGS=$extra"; \
     make php-sapi PHP_MINORS="${PHP_MINOR}" \
  && RUSTFLAGS="$extra" cargo build --locked -p blastit-php-sapi --features probe --bin php-sapi-probe \
- && RUSTFLAGS="$extra" cargo build --release --manifest-path e2e/php-sapi/seccomp-exec/Cargo.toml
+ && RUSTFLAGS="$extra" cargo build --locked --release --manifest-path e2e/php-sapi/seccomp-exec/Cargo.toml
 
 # The protected suites (`MB.3.39`, `MB.23.4.2`; every `PHP_SUITES` target of the
 # Makefile, one recorded executable each) are compiled **here**, and the

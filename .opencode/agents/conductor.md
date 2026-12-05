@@ -187,11 +187,15 @@ and after any compaction.
 
 1. `git worktree add -b release/<version> .worktrees/release-<version> origin/develop`, and work
    there.
-2. Set `[workspace.package] version` in `Cargo.toml` to `<version>`, refresh `Cargo.lock`, rename
-   `## Unreleased` in `CHANGELOG.md` to `## <version> (YYYY-MM-DD)` (today), and check:
+2. Set `[workspace.package] version` in `Cargo.toml` to `<version>`, refresh `Cargo.lock`, then run
+   `cargo metadata --manifest-path e2e/php-sapi/seccomp-exec/Cargo.toml --format-version 1 >/dev/null`
+   (deliberately without `--locked`: it only rewrites the `blastit-sys` path-dependency version in that
+   lock, it does not re-resolve registry crates), rename `## Unreleased` in `CHANGELOG.md` to
+   `## <version> (YYYY-MM-DD)` (today), and check:
    `scripts/check-release-tag.sh "v<version>"`, `scripts/release-notes.sh --require-dated "v<version>" > /dev/null`,
    `uv run --no-project tools/guard.py`, `make check`.
-3. Commit `Release v<version>` (only `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`), then, as
+3. Commit `Release v<version>` (only `Cargo.toml`, `Cargo.lock`, `e2e/php-sapi/seccomp-exec/Cargo.lock`,
+   `CHANGELOG.md`), then, as
    separate calls: `git -C .worktrees/release-<version> push -u origin release/<version>` and
    `gh pr create --base develop --head release/<version> --title "Release v<version>" --body-file <notes>`,
    where the notes are `scripts/release-notes.sh "v<version>"` plus one line: merging publishes

@@ -107,7 +107,7 @@ jobs:
       - name: fmt + clippy (the e2e seccomp harness)
         run: |
           cargo fmt --manifest-path e2e/php-sapi/seccomp-exec/Cargo.toml -- --check
-          cargo clippy --manifest-path e2e/php-sapi/seccomp-exec/Cargo.toml -- -D warnings
+          cargo clippy --locked --manifest-path e2e/php-sapi/seccomp-exec/Cargo.toml -- -D warnings
 
   legs:
     name: '§2 PHP ${{ matrix.minor }} (${{ matrix.arch }}-${{ matrix.libc }}): shim probe + boot-level view legs'
