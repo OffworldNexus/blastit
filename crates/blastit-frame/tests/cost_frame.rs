@@ -4,18 +4,11 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use blastit_frame::{Decoder, Frame, Limits, TypeCode, encode};
+#[allow(dead_code)]
+mod common;
 
-/// A frame with `payload` as its body, built by hand so its length can be wrong.
-fn frame_with_payload(payload: &[u8]) -> Vec<u8> {
-    let mut wire = Vec::new();
-    let length = u32::try_from(5 + payload.len()).expect("a small payload");
-    wire.extend_from_slice(&length.to_le_bytes());
-    wire.push(TypeCode::Cost.code());
-    wire.extend_from_slice(&9u32.to_le_bytes());
-    wire.extend_from_slice(payload);
-    wire
-}
+use blastit_frame::{Decoder, Frame, Limits, TypeCode, encode};
+use common::frame_with_payload;
 
 #[test]
 fn cost_round_trips_on_its_stream() {
@@ -35,13 +28,13 @@ fn cost_round_trips_on_its_stream() {
 #[test]
 fn a_short_cost_payload_is_refused() {
     let mut decoder = Decoder::new(Limits::default());
-    decoder.push(&frame_with_payload(&[0u8; 7]));
+    decoder.push(&frame_with_payload(TypeCode::Cost, &[0u8; 7]));
     assert!(decoder.next_frame().is_err(), "a 7-byte COST was accepted");
 }
 
 #[test]
 fn a_long_cost_payload_is_refused() {
     let mut decoder = Decoder::new(Limits::default());
-    decoder.push(&frame_with_payload(&[0u8; 9]));
+    decoder.push(&frame_with_payload(TypeCode::Cost, &[0u8; 9]));
     assert!(decoder.next_frame().is_err(), "a 9-byte COST was accepted");
 }

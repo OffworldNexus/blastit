@@ -4,6 +4,10 @@ use crate::wire::{Reader, Sink, len_u16};
 
 use super::codes::{DoneOutcome, Scheme, TypeCode};
 use super::head::{ReqHead, RequestCost, RespHead};
+use super::websocket::{
+    WsMessage, WsOutput, check_accept_headers, check_close_code, check_subprotocol, read_recv,
+    read_send, write_message, write_send,
+};
 
 /// One frame: its kind and its fields.
 ///
@@ -67,6 +71,31 @@ pub enum Frame {
         /// Bytes of credit granted; never zero on the wire.
         bytes: u32,
     },
+    /// A websocket upgrade routed to a view (`WS_CONNECT`): the request's head,
+    /// and the subprotocols the client offered, in order.
+    WsConnect {
+        /// The upgrade request's head, as `REQ_HEAD` carries it.
+        head: ReqHead,
+        /// The subprotocols offered, each a `string32`.
+        subprotocols: Vec<String>,
+    },
+    /// The view accepts the websocket (`WS_ACCEPT`). `http` writes the `101` and
+    /// the `Sec-WebSocket-*` headers itself, so this carries neither.
+    WsAccept {
+        /// The chosen subprotocol, or empty for none.
+        subprotocol: String,
+        /// Headers of the `101` answer, as `RESP_HEAD` carries them.
+        headers: Vec<(Vec<u8>, Vec<u8>)>,
+    },
+    /// One inbound message for the view (`WS_RECV`).
+    WsRecv(WsMessage),
+    /// One outbound message or close from the view (`WS_SEND`).
+    WsSend(WsOutput),
+    /// The websocket is over (`WS_DISCONNECT`), with the close code that applies.
+    WsDisconnect {
+        /// A close code RFC 6455 §7.4 allows on the wire.
+        code: u16,
+    },
     /// A `ctl.chan` message; always sent with `id == 0`.
     Ctl(Ctl),
 }
@@ -91,6 +120,11 @@ impl Frame {
             Self::Cost { .. } => TypeCode::Cost.code(),
             Self::Ready => TypeCode::Ready.code(),
             Self::Window { .. } => TypeCode::Window.code(),
+            Self::WsConnect { .. } => TypeCode::WsConnect.code(),
+            Self::WsAccept { .. } => TypeCode::WsAccept.code(),
+            Self::WsRecv(_) => TypeCode::WsRecv.code(),
+            Self::WsSend(_) => TypeCode::WsSend.code(),
+            Self::WsDisconnect { .. } => TypeCode::WsDisconnect.code(),
             Self::Ctl(msg) => msg.code(),
         }
     }
@@ -111,17 +145,7 @@ impl Frame {
     /// of it is written.
     pub(crate) fn write_payload(&self, sink: &mut impl Sink) -> Result<(), FrameError> {
         match self {
-            Self::ReqHead(head) => {
-                sink.put_bytes32(&head.method, "method")?;
-                sink.put_bytes32(&head.target, "target")?;
-                write_headers(sink, &head.headers)?;
-                sink.put_str32(&head.remote_addr, "remote_addr")?;
-                sink.put_u8(head.scheme.code());
-                sink.put_str32(&head.server_name, "server_name")?;
-                sink.put_u16(head.server_port);
-                sink.put_str32(&head.peer_addr, "peer_addr")?;
-                Ok(())
-            }
+            Self::ReqHead(head) => write_req_head(sink, head),
             Self::ReqBody(body) | Self::RespBody(body) => {
                 sink.put_raw(body);
                 Ok(())
@@ -162,6 +186,26 @@ impl Frame {
                 sink.put_u32(*bytes);
                 Ok(())
             }
+            Self::WsConnect { head, subprotocols } => {
+                write_req_head(sink, head)?;
+                write_subprotocols(sink, subprotocols)
+            }
+            Self::WsAccept {
+                subprotocol,
+                headers,
+            } => {
+                check_subprotocol(subprotocol)?;
+                check_accept_headers(headers)?;
+                sink.put_str32(subprotocol, "subprotocol")?;
+                write_headers(sink, headers)
+            }
+            Self::WsRecv(message) => write_message(sink, message),
+            Self::WsSend(output) => write_send(sink, output),
+            Self::WsDisconnect { code } => {
+                check_close_code(*code)?;
+                sink.put_u16(*code);
+                Ok(())
+            }
             Self::ReqEnd | Self::Cancel | Self::RespEnd | Self::Ready => Ok(()),
             Self::Ctl(msg) => msg.write_payload(sink),
         }
@@ -181,16 +225,7 @@ impl Frame {
         let code = TypeCode::from_code(ty)?;
         let mut reader = Reader::new(code.name(), payload);
         let frame = match code {
-            TypeCode::ReqHead => Self::ReqHead(ReqHead {
-                method: reader.bytes32("method")?.to_vec(),
-                target: reader.bytes32("target")?.to_vec(),
-                headers: read_headers(&mut reader)?,
-                remote_addr: reader.string32("remote_addr")?.to_owned(),
-                scheme: Scheme::from_code(reader.u8("scheme")?)?,
-                server_name: reader.string32("server_name")?.to_owned(),
-                server_port: reader.u16("server_port")?,
-                peer_addr: reader.string32("peer_addr")?.to_owned(),
-            }),
+            TypeCode::ReqHead => Self::ReqHead(read_req_head(&mut reader)?),
             TypeCode::ReqBody => Self::ReqBody(reader.take_rest().to_vec()),
             TypeCode::ReqEnd => Self::ReqEnd,
             TypeCode::Cancel => Self::Cancel,
@@ -229,6 +264,28 @@ impl Frame {
             TypeCode::Cost => Self::Cost {
                 cpu_ns: reader.u64("cpu_ns")?,
             },
+            TypeCode::WsConnect => Self::WsConnect {
+                head: read_req_head(&mut reader)?,
+                subprotocols: read_subprotocols(&mut reader)?,
+            },
+            TypeCode::WsAccept => {
+                let subprotocol = reader.string32("subprotocol")?;
+                check_subprotocol(subprotocol)?;
+                let subprotocol = subprotocol.to_owned();
+                let headers = read_headers(&mut reader)?;
+                check_accept_headers(&headers)?;
+                Self::WsAccept {
+                    subprotocol,
+                    headers,
+                }
+            }
+            TypeCode::WsRecv => Self::WsRecv(read_recv(&mut reader)?),
+            TypeCode::WsSend => Self::WsSend(read_send(&mut reader)?),
+            TypeCode::WsDisconnect => {
+                let code = reader.u16("code")?;
+                check_close_code(code)?;
+                Self::WsDisconnect { code }
+            }
             TypeCode::Ready => Self::Ready,
             TypeCode::Window => {
                 let bytes = reader.u32("bytes")?;
@@ -289,4 +346,54 @@ fn read_headers(reader: &mut Reader<'_>) -> Result<Headers, FrameError> {
         headers.push((name, value));
     }
     Ok(headers)
+}
+
+/// Write a `REQ_HEAD` payload, which `WS_CONNECT` shares.
+fn write_req_head(sink: &mut impl Sink, head: &ReqHead) -> Result<(), FrameError> {
+    sink.put_bytes32(&head.method, "method")?;
+    sink.put_bytes32(&head.target, "target")?;
+    write_headers(sink, &head.headers)?;
+    sink.put_str32(&head.remote_addr, "remote_addr")?;
+    sink.put_u8(head.scheme.code());
+    sink.put_str32(&head.server_name, "server_name")?;
+    sink.put_u16(head.server_port);
+    sink.put_str32(&head.peer_addr, "peer_addr")?;
+    Ok(())
+}
+
+/// Read a `REQ_HEAD` payload's fields, which `WS_CONNECT` shares.
+fn read_req_head(reader: &mut Reader<'_>) -> Result<ReqHead, FrameError> {
+    Ok(ReqHead {
+        method: reader.bytes32("method")?.to_vec(),
+        target: reader.bytes32("target")?.to_vec(),
+        headers: read_headers(reader)?,
+        remote_addr: reader.string32("remote_addr")?.to_owned(),
+        scheme: Scheme::from_code(reader.u8("scheme")?)?,
+        server_name: reader.string32("server_name")?.to_owned(),
+        server_port: reader.u16("server_port")?,
+        peer_addr: reader.string32("peer_addr")?.to_owned(),
+    })
+}
+
+/// Write the offered subprotocols: a `u16` count of `string32`.
+fn write_subprotocols(sink: &mut impl Sink, subprotocols: &[String]) -> Result<(), FrameError> {
+    sink.put_u16(len_u16(subprotocols.len(), "subprotocol_count")?);
+    for subprotocol in subprotocols {
+        check_subprotocol(subprotocol)?;
+        sink.put_str32(subprotocol, "subprotocol")?;
+    }
+    Ok(())
+}
+
+fn read_subprotocols(reader: &mut Reader<'_>) -> Result<Vec<String>, FrameError> {
+    let count = usize::from(reader.u16("subprotocol_count")?);
+    // Each entry needs at least its `u32` length, so a lying count cannot make
+    // this allocate more than the payload could hold.
+    let mut subprotocols = Vec::with_capacity(count.min(reader.remaining() / 4));
+    for _ in 0..count {
+        let subprotocol = reader.string32("subprotocol")?;
+        check_subprotocol(subprotocol)?;
+        subprotocols.push(subprotocol.to_owned());
+    }
+    Ok(subprotocols)
 }

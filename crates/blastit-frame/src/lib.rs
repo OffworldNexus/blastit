@@ -79,7 +79,7 @@ pub use crate::decoder::Decoder;
 pub use crate::error::FrameError;
 pub use crate::frame::{
     DoneOutcome, Frame, INITIAL_WINDOW, MAX_STATUS, MIN_STATUS, ReqHead, RequestCost, RespHead,
-    Scheme, TypeCode,
+    Scheme, TypeCode, WS_CLOSE_REASON_MAX, WsMessage, WsOutput, is_wire_close_code,
 };
 pub use crate::limits::{Limits, MAX_FRAME_DEFAULT};
 pub use crate::raw::{RawFrame, ReqHeadView};
