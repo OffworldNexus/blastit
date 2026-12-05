@@ -14,9 +14,11 @@ their profiles with rustup's `llvm-profdata`, and prints, per file in `FILES`:
 
 Non-test `bin` artefacts built for those tests (for example a server that an
 integration test spawns) are passed to `llvm-cov` as well, so code reached only
-through a spawned binary is measured instead of reading 0%. A test that spawns
-that binary with `env_clear()` hides `LLVM_PROFILE_FILE`, so a `0.0%` row prints
-a caveat rather than meaning dead code.
+through a spawned binary is measured instead of reading 0%. `LLVM_PROFILE_FILE`
+is an absolute path, so a child running in a fixture directory writes beside the
+tests; a spawn that `env_clear()`s must hand it on (`blastit`'s suites do it with
+`tests/common/exec.rs` `inherit`), or that child's run is lost, so a `0.0%` row
+still prints a caveat rather than meaning dead code.
 
 Python sources are not measured offline: `uvx --offline coverage` is not cached
 and `python/tests` is pytest-only, so `.py` entries are skipped with a stderr
@@ -285,7 +287,7 @@ def main(argv: list[str] | None = None) -> int:
             "CARGO_TARGET_DIR": str(TARGET_DIR),
             "RUSTFLAGS": "-C instrument-coverage",
             "CARGO_INCREMENTAL": "0",
-            "LLVM_PROFILE_FILE": str(PROFRAW_DIR / "%p-%m.profraw"),
+            "LLVM_PROFILE_FILE": str(PROFRAW_DIR.resolve() / "%p-%m.profraw"),
             "BLASTIT_COVERAGE": "1",
         }
     )

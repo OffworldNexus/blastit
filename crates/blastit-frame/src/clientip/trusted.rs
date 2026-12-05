@@ -21,11 +21,6 @@ pub struct TrustedProxies {
 }
 
 impl TrustedProxies {
-    /// An empty list: no peer's header is believed.
-    pub fn none() -> Self {
-        Self::default()
-    }
-
     /// `*`: every peer's header is believed.
     pub fn any() -> Self {
         Self {

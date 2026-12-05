@@ -101,14 +101,6 @@
 //! `FAN_CLASS_CONTENT` are deliberately **not** requested: noise, duplicate
 //! events, `EPERM`, or a constant `libc 0.2.191` does not define (§1.6).
 //!
-//! ```
-//! use blastit_sys::fanotify::{MARK_MASK, Watcher};
-//!
-//! assert_eq!(Watcher::mark_mask(), MARK_MASK);
-//! assert_ne!(Watcher::mark_mask() & 0x0000_0008, 0); // FAN_CLOSE_WRITE
-//! assert_eq!(Watcher::mark_mask() & 0x0000_0002, 0); // FAN_MODIFY: never asked for
-//! ```
-//!
 //! # Example
 //!
 //! ```no_run
@@ -181,7 +173,7 @@ impl ReadBuffer {
         Self([0; READ_BUF])
     }
 
-    /// The bytes a `read` filled, for [`parse_records`] and for tests.
+    /// The bytes a `read` filled.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
@@ -215,7 +207,7 @@ pub struct Event {
     pub name: Vec<u8>,
 }
 
-/// What one [`Watcher::read`] (or [`parse_records`]) call produced.
+/// What one [`Watcher::read`] call produced.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Readout {
     /// How many [`Event`]s this call appended to the caller's vector.
@@ -478,7 +470,6 @@ impl HandleStorage {
 /// # fn main() -> std::io::Result<()> {
 /// let mut watcher = Watcher::new()?;
 /// watcher.mark_dir(Path::new("/srv/app"))?;
-/// assert_eq!(Watcher::init_flags(), 0x0c03);
 /// # Ok(())
 /// # }
 /// ```
@@ -577,18 +568,6 @@ impl Watcher {
     #[must_use]
     pub fn fd(&self) -> BorrowedFd<'_> {
         self.group.as_fd()
-    }
-
-    /// The flags [`Watcher::new`] uses: `0x0c03`.
-    #[must_use]
-    pub const fn init_flags() -> u32 {
-        INIT_FLAGS
-    }
-
-    /// The mask every mark carries: [`MARK_MASK`].
-    #[must_use]
-    pub const fn mark_mask() -> u64 {
-        MARK_MASK
     }
 
     /// The `name_to_handle_at` flags this kernel understands:
@@ -843,38 +822,6 @@ fn i32_at(buf: &[u8], off: usize) -> Option<i32> {
 /// Read one native-endian `u64` at `off`, or `None` past the end.
 fn u64_at(buf: &[u8], off: usize) -> Option<u64> {
     word_at::<8>(buf, off).map(u64::from_ne_bytes)
-}
-
-/// The pure parse seam: walk one `read(2)` result into events.
-///
-/// No descriptor, no kernel and no directory table: this is the oracle a test
-/// can drive with synthetic bytes, and it is exactly what [`Watcher::read`]
-/// walks. Every record is bounded by `event_len` before it is sliced, a
-/// malformed record bumps [`Readout::skipped`] and the walk continues at the
-/// next event, and a record whose handle cannot be resolved here (there is no
-/// table) is still returned — its [`Event::dir`] is **empty**, and
-/// `Watcher::read` is what fills it in.
-///
-/// Only a buffer shorter than one event header is [`ParseError::ShortBuffer`].
-///
-/// ```
-/// use blastit_sys::fanotify::{parse_records, Readout};
-///
-/// let mut events = Vec::new();
-/// assert_eq!(parse_records(&[], &mut events), Ok(Readout::default()));
-/// assert!(events.is_empty());
-/// ```
-pub fn parse_records(buf: &[u8], out: &mut Vec<Event>) -> Result<Readout, ParseError> {
-    let mut records = Vec::new();
-    let mut readout = walk(buf, &mut records)?;
-    let before = out.len();
-    out.extend(records.into_iter().map(|record| Event {
-        mask: record.mask,
-        dir: PathBuf::new(),
-        name: record.name,
-    }));
-    readout.events = out.len().saturating_sub(before);
-    Ok(readout)
 }
 
 /// Walk the metadata chain, collecting one raw record per resolvable event.

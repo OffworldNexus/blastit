@@ -104,7 +104,7 @@ CRITICAL_STAGE ?= $(CURDIR)/target/python-critical
 CRITICAL_SKIP_PATTERN := \#\[[[:space:]]*ignore|\bneeds_root[[:space:]]*\(|pytest\.mark\.skip|pytest\.skip[[:space:]]*\(|importorskip[[:space:]]*\(|unittest\.skip
 
 .PHONY: help fast-check check clean guard workflow-syntax critical-skip-check \
-        rs-format rs-fmt rs-lint rs-doc rs-test rs-test-critical rs-no-python rs-no-default coverage \
+        rs-format rs-fmt rs-lint rs-doc rs-test rs-test-critical rs-no-python rs-no-default rs-feature-sets coverage \
         universal-smoke py-format py-lint test-critical docs-check docs-blocks-check docs-unit e2e e2e-prod e2e-root e2e-packaging \
         e2e-universal \
         docs-serve docs-serve-stage docs-serve-check install uninstall php-sapi php-sapi-e2e py-sapi \
@@ -259,6 +259,19 @@ rs-no-default: ## Build feature-less binary and prove static mount refusal when 
 	done
 	$(CARGO) test -p blastit-scheduler --locked --no-default-features --test static_feature_off
 
+# The feature sets an archive can ship. A `cfg` that orphans an item shows up only
+# in the leaner sets, so each one must build and lint clean on its own. Clippy
+# builds every target and runs no test (six sequential builds, minutes not tens of
+# minutes); a single set is
+# `make rs-feature-sets FEATURE_SETS=php` (for example, one CI job per set).
+FEATURE_SETS ?= php python static python,php python,static php,static
+
+rs-feature-sets: ## Clippy blastit per shipped feature set (FEATURE_SETS="php python,static" picks some; default all six)
+	@set -e; for f in $(FEATURE_SETS); do \
+		echo "clippy blastit --no-default-features --features $$f"; \
+		$(STANDALONE_ENV) $(CARGO) clippy -p blastit --locked --no-default-features --features $$f --all-targets -- -D warnings; \
+	done
+
 # The facts `MB.42.2.4` adds to the per-slice gate that `rs-test` and
 # `rs-no-python` do **not** already carry: the debug `blastit` is still the
 # portable universal artifact (the portable-ELF gate on a release binary runs in
@@ -383,7 +396,8 @@ docs-blocks-check: ## Assert the generated language blocks match packaging/langu
 
 docs-unit: ## Run the package's offline Python suites (no wheel build)
 	UV_OFFLINE=1 PYTHONPATH="$(CURDIR)/python" $(UV) run --no-project python -m unittest \
-		python/tests/test_check_pytest_gate.py python/tests/test_launcher.py python/tests/test_rerun_unstarted.py
+		python/tests/test_check_pytest_gate.py python/tests/test_launcher.py \
+		python/tests/test_packaging_matrix.py python/tests/test_rerun_unstarted.py
 
 # Stage Zensical `site/` + minimal static `Blastfile` and verify portable standalone `blastit`.
 # #218: pin the staged modes, not the caller's umask (production refuses group/other-writable shims).
@@ -545,15 +559,31 @@ e2e-prod: ## Both production presets in containers (uids, caps, /proc, fair queu
 # built as you and cargo runs only the test binary under `sudo`, so root never
 # touches `target/`. Run `sudo -v` first: sudo is non-interactive, so a missing
 # credential fails the target instead of prompting. The runner gets a cleared
-# environment (`env -i`), with no caller PATH or HOME. Run as another user with
-# `--ignored` they FAIL naming this target; `cargo test` and `make fast-check` never
-# run them. CI's `root-only` job runs it.
+# environment (`env -i`), with no caller PATH or HOME, and exactly one variable is
+# passed through: `TMPDIR`, so the root legs' scratch lands in `E2E_ROOT_TMPDIR`
+# (`/tmp/ev`, as the other jobs use) instead of `/tmp`. It is short on purpose:
+# `blastit dev`'s socket path must fit `sun_path` (107 bytes). Whatever the tests keep
+# on failure under that root (`blastit-*` trees, e.g. `blastit-dev-*`) is what CI's
+# `root-only` upload captures: the recipe makes it readable by the runner afterwards.
+# Fixtures rooted elsewhere (the deployment ones under /opt, /usr/local, /srv) are not
+# under it. Run as another user with `--ignored` they FAIL naming this target; `cargo
+# test` and `make fast-check` never run them. CI's `root-only` job runs it.
 E2E_ROOT_TRIPLE := $(shell rustc -vV 2>/dev/null | sed -n 's/^host: //p')
 E2E_ROOT_RUNNER_VAR := CARGO_TARGET_$(shell echo '$(E2E_ROOT_TRIPLE)' | tr 'a-z-' 'A-Z_')_RUNNER
+E2E_ROOT_TMPDIR ?= /tmp/ev
 
+# The test's exit status is kept (`|| status=$$?`), and the readability fix runs
+# either way; a failed fix turns a green run red, because the upload would be empty.
 e2e-root: python-runtime php-sapi ## The uid-0 legs (per-view uids, writable-tree refusal, socket table) under sudo
-	$(RUST_ENV) $(E2E_ROOT_RUNNER_VAR)="sudo --non-interactive env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin PYO3_PYTHON=$(PYO3_BIN) PYTHONHOME=$(PYO3_PREFIX) LD_LIBRARY_PATH=$(PYO3_LIBDIR)" \
-		$(CARGO) test -p blastit --locked --features python --test e2e_prod_refusals -- --ignored --test-threads=1 --nocapture
+	@# The `sudo chmod -R` below follows a symlink planted at the scratch root on a shared
+	@# host, so refuse anything that is not a directory this caller owns.
+	if [ -L "$(E2E_ROOT_TMPDIR)" ] || { [ -e "$(E2E_ROOT_TMPDIR)" ] && { [ ! -d "$(E2E_ROOT_TMPDIR)" ] || [ ! -O "$(E2E_ROOT_TMPDIR)" ]; }; }; then echo "e2e-root: $(E2E_ROOT_TMPDIR) must be a directory you own, not a symlink" >&2; exit 1; fi
+	install -d -m 0755 "$(E2E_ROOT_TMPDIR)"; \
+	status=0; \
+	$(RUST_ENV) $(E2E_ROOT_RUNNER_VAR)="sudo --non-interactive env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin TMPDIR=$(E2E_ROOT_TMPDIR) PYO3_PYTHON=$(PYO3_BIN) PYTHONHOME=$(PYO3_PREFIX) LD_LIBRARY_PATH=$(PYO3_LIBDIR)" \
+		$(CARGO) test -p blastit --locked --features python --test e2e_prod_refusals -- --ignored --test-threads=1 --nocapture || status=$$?; \
+	sudo --non-interactive chmod -R a+rX "$(E2E_ROOT_TMPDIR)" || { echo "e2e-root: cannot make $(E2E_ROOT_TMPDIR) readable by the runner" >&2; [ "$$status" -ne 0 ] || status=1; }; \
+	exit "$$status"
 
 # `TESTING_PLAN.md` §3 (`MB.56.4.3`): one leg per install story, and each leg
 # installs the artifact it names and then runs the story's own commands inside
@@ -884,7 +914,7 @@ rs-test-php-image: ## Docker: run the image-built e2e_dev PHP legs (root + unpri
 
 fast-check: guard workflow-syntax rs-fmt rs-lint rs-doc rs-test py-lint universal-smoke ## Fast per-slice Rust + Python check
 
-check: guard workflow-syntax rs-fmt rs-lint rs-doc rs-test test-critical py-lint docs-unit docs-check rs-no-python rs-no-default e2e-universal zed-check ## Full unprivileged epic/release gate
+check: guard workflow-syntax rs-fmt rs-lint rs-doc rs-test test-critical py-lint docs-unit docs-check rs-no-python rs-no-default rs-feature-sets e2e-universal zed-check ## Full unprivileged epic/release gate
 
 # `make install` stages the §6.1 bundle: one universal `blastit` (the default
 # `python,php,static` features), its `blastit-lsp`, every shim this host built,

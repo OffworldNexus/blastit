@@ -419,7 +419,7 @@ impl Options {
 }
 
 /// Starts the real process a fake view stands for.
-fn spawn_process(kind: ViewProcess) -> Child {
+pub fn spawn_process(kind: ViewProcess) -> Child {
     let mut command = match kind {
         ViewProcess::Idle => {
             let mut command = Command::new("sleep");
@@ -1045,4 +1045,19 @@ pub fn head_from(method: &str, target: &str, peer: &str, forwarded: Option<&str>
             .push((b"X-Forwarded-For".to_vec(), value.as_bytes().to_vec()));
     }
     head
+}
+
+/// Sends one `GET` for `path` from `peer` as stream `stream`, with no body.
+pub async fn get(world: &mut World, stream: u32, peer: &str, path: &str) {
+    world
+        .http
+        .send_request(stream, head_from("GET", path, peer, None), b"")
+        .await;
+}
+
+/// Lets the scheduler read everything the client sent.
+pub async fn settle() {
+    for _ in 0..512 {
+        tokio::task::yield_now().await;
+    }
 }

@@ -65,7 +65,7 @@ use std::io::Write;
 #[cfg(feature = "python")]
 use std::net::TcpListener;
 use std::net::TcpStream;
-#[cfg(any(feature = "python", feature = "php"))]
+#[cfg(feature = "php")]
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -144,9 +144,7 @@ impl Scratch {
     /// Writes `rel` under the fixture and returns its path.
     fn write(&self, rel: &str, text: &str) -> PathBuf {
         let path = self.dir.join(rel);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("a fixture subdirectory");
-        }
+        exec::create_parent(&path);
         fs::write(&path, text).expect("write a fixture file");
         path
     }
@@ -179,16 +177,33 @@ view app regex '.*' {}
 /// `make check` sets them; the children get `env_clear` so no ambient
 /// `BLASTIT_*` can reach a case that is about the environment.
 fn runtime_env(command: &mut Command) {
-    for name in ["LD_LIBRARY_PATH", "PYTHONHOME"] {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
-    }
+    exec::inherit(command, &["LD_LIBRARY_PATH", "PYTHONHOME"]);
 }
 
 /// This process's effective uid.
 fn effective_uid() -> u32 {
     rustix::process::geteuid().as_raw()
+}
+
+/// Whether this process can bind and drop to another uid — the one precondition
+/// a deployment boot has.
+#[cfg(any(feature = "python", feature = "php"))]
+fn is_root() -> bool {
+    // SAFETY: `getuid` takes no arguments and cannot fail.
+    unsafe { libc::getuid() == 0 }
+}
+
+/// A uid-0 leg's first line: it fails, instead of passing without proving
+/// anything, when it is run as another user. `leg` names the test.
+#[cfg(any(feature = "python", feature = "php"))]
+fn require_root(leg: &str) {
+    assert!(
+        is_root(),
+        "{leg} proves a promise only uid 0 can reach, and this process is uid {}: \
+         run it with `{ROOT_RUNNER}` (it runs the `#[ignore]`d uid-0 legs under sudo)",
+        // SAFETY: `getuid` takes no arguments and cannot fail.
+        unsafe { libc::getuid() }
+    );
 }
 
 /// Runs `blastit` with `args` in `dir` under `env`, bounded by `bound`.
@@ -287,6 +302,7 @@ struct Boot {
     stdout: Arc<Mutex<Vec<String>>>,
     stderr: Arc<Mutex<Vec<String>>>,
     readers: Vec<std::thread::JoinHandle<()>>,
+    #[cfg(feature = "php")]
     swapped: Option<Arc<AtomicBool>>,
 }
 
@@ -296,6 +312,7 @@ impl Boot {
         Self::launch(dir, env, None)
     }
 
+    #[cfg(feature = "php")]
     fn start_swapping(dir: &Path, env: &[(&str, &str)], swap: Swap) -> Self {
         Self::launch(dir, env, Some(swap))
     }
@@ -360,6 +377,7 @@ impl Boot {
             stdout,
             stderr,
             readers,
+            #[cfg(feature = "php")]
             swapped,
         }
     }
@@ -408,6 +426,7 @@ impl Boot {
         String::from_utf8_lossy(&response).into_owned()
     }
 
+    #[cfg(feature = "php")]
     fn events(&self) -> Vec<serde_json::Value> {
         self.stdout
             .lock()
@@ -418,6 +437,7 @@ impl Boot {
     }
 
     /// The `app.output` sentences a stage-1 refusal emitted on stdout.
+    #[cfg(feature = "php")]
     fn refusal(&self) -> String {
         self.events()
             .into_iter()
@@ -427,6 +447,7 @@ impl Boot {
             .join("\n")
     }
 
+    #[cfg(feature = "php")]
     fn children(&self) -> Vec<u32> {
         let path = format!("/proc/{}/task/{}/children", self.pid(), self.pid());
         fs::read_to_string(path)
@@ -436,6 +457,7 @@ impl Boot {
             .collect()
     }
 
+    #[cfg(feature = "php")]
     fn swapped(&self) -> bool {
         self.swapped
             .as_ref()
@@ -513,7 +535,7 @@ fn sidecar(point: &Path, suffix: &str) -> PathBuf {
 }
 
 /// A boot that must never have served: no `ready`, nothing on the port.
-#[cfg(any(feature = "python", feature = "php"))]
+#[cfg(feature = "php")]
 fn assert_never_served(boot: &mut Boot, what: &str) {
     let events = boot.events();
     for name in ["ready", "process.spawned", "request", "runtime"] {
@@ -678,7 +700,7 @@ fn a_blastfile_that_is_a_fifo_is_refused_without_reading_it() {
 #[test]
 #[ignore = "needs uid 0: run `make e2e-root`"]
 fn a_tree_another_uid_can_write_is_refused_before_serving() {
-    deployment::require_root("a_tree_another_uid_can_write_is_refused_before_serving");
+    require_root("a_tree_another_uid_can_write_is_refused_before_serving");
     // Under a directory only root can write: a `/tmp` parent would itself be the
     // refused ancestor, and the leg is about the entries below it.
     let dir = Scratch::new_in(
@@ -1980,17 +2002,6 @@ fn quote(value: &str) -> String {
     format!("\"{value}\"")
 }
 
-/// The shim's `libblastit_php<N><N>-<arch>-<libc>.so` spelling.
-#[cfg(feature = "php")]
-fn shim_name(minor: u32) -> String {
-    let libc = if cfg!(target_env = "musl") {
-        "musl"
-    } else {
-        "gnu"
-    };
-    format!("libblastit_php{minor}-{}-{libc}.so", std::env::consts::ARCH)
-}
-
 /// The canary lines a stub wrote, as `(tag, pid, ppid)`.
 #[cfg(feature = "php")]
 fn canaries(path: &Path) -> Vec<(String, u32, u32)> {
@@ -2170,11 +2181,11 @@ fn a_shim_for_another_minor_refuses_before_the_listener() {
     let libphp = compile(dir.path(), "libphp8.4.so", &libphp_source, &[]);
     let shim = compile(
         dir.path(),
-        &shim_name(84),
+        &php_host::shim_name(84),
         &shim_source,
         &[("BT_MINOR", "803".to_string())],
     );
-    assert_eq!(shim.file_name().unwrap(), shim_name(84).as_str());
+    assert_eq!(shim.file_name().unwrap(), php_host::shim_name(84).as_str());
 
     let mut boot = Boot::start(
         dir.path(),
@@ -2278,7 +2289,7 @@ fn a_probe_that_hangs_is_killed_by_its_timeout_and_reaped() {
     let libphp = compile(dir.path(), "libphp8.4.so", &libphp_source, &[]);
     compile(
         dir.path(),
-        &shim_name(84),
+        &php_host::shim_name(84),
         &shim_source,
         &[("BT_MINOR", "804".to_string())],
     );
@@ -2380,7 +2391,7 @@ fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
         let libphp = compile(dir.path(), "libphp8.4.so", &source, &[]);
         let shim = compile(
             dir.path(),
-            &shim_name(84),
+            &php_host::shim_name(84),
             &shim_source,
             &[("BT_MINOR", "804".to_string())],
         );
@@ -2529,7 +2540,7 @@ fn no_libphp_is_mapped_above_the_view_worker() {
 #[test]
 #[ignore = "needs uid 0: run `make e2e-root`"]
 fn no_php_server_stands_between_blastit_and_the_library() {
-    deployment::require_root("no_php_server_stands_between_blastit_and_the_library");
+    require_root("no_php_server_stands_between_blastit_and_the_library");
     let host = php_host::require_host_php("no PHP server stands between blastit and the library");
     let dir = Scratch::new("php-beside", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);

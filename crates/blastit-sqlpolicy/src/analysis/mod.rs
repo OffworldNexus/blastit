@@ -78,7 +78,7 @@
 //!   accesses and analyses, and the refusals;
 //! * [`scope`] — the relations a statement puts in scope and what reading a
 //!   derived relation's column is held to;
-//! * [`classify`] — what PostgreSQL's parser says a statement is, plus the
+//! * `classify` — the names PostgreSQL's parser gives a statement, plus the
 //!   function set a grant may leave unnamed;
 //! * [`walk`] — the traversal itself: dispatch, coverage and depth;
 //! * `resolve` — what the statements *mean*: the read side, the write side,
@@ -121,10 +121,8 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 pub use self::cache::{analyze, cached_analyses};
-pub use self::classify::{SAFE_FUNCTIONS, classify, is_safe_function};
-pub use self::types::{
-    Access, Analysis, AnalysisError, Classified, Op, StatementClass, StatementKind,
-};
+pub use self::classify::{SAFE_FUNCTIONS, is_safe_function};
+pub use self::types::{Access, Analysis, AnalysisError, Op, StatementKind};
 
 pub(crate) use self::cache::AnalysisCache;
 pub(crate) use self::classify::syntax;

@@ -1,0 +1,10 @@
+{
+  "name": "blastit-node-spike-hono",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "dependencies": {
+    "@hono/node-server": "^1",
+    "hono": "^4"
+  }
+}

@@ -79,7 +79,11 @@
 //! assert_eq!(prepared.app_env().get("LC_ALL").map(String::as_str), Some("C.UTF-8"));
 //!
 //! // dbproxy still holds the real credentials.
-//! let upstream = prepared.upstream("db").unwrap();
+//! let (_, upstream) = prepared
+//!     .upstreams()
+//!     .iter()
+//!     .find(|(name, _)| name.as_str() == "db")
+//!     .unwrap();
 //! assert_eq!(upstream.password().expose(), "s3cr3t");
 //! ```
 

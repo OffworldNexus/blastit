@@ -153,6 +153,7 @@ pub(super) fn fork_dbproxy_dev(
                 Ok(()) => {}
                 Err(err) => fail(emitter, &format!("dbproxy child: {err}")),
             }
+            crate::coverage::flush();
             let err = exec(&program(emitter, boot.host.dbproxy()), &argv, &[]);
             fail(emitter, &format!("exec dbproxy: {err}"));
         }
@@ -299,6 +300,7 @@ pub(super) fn exec_stage1_dev(request: DevExec<'_>) -> ! {
     }
 
     let env = stage1_env(app_env);
+    crate::coverage::flush();
     let err = exec(&cstring_dev(boot.root, &stage1.program), &argv, &env);
     fail_dev_root(boot.root, &format!("exec stage 1: {err}"))
 }

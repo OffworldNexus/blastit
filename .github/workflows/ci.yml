@@ -129,14 +129,41 @@ jobs:
           sudo --non-interactive apt-get update
           sudo --non-interactive apt-get install -y php8.3-dev libphp8.3-embed
           make php-sapi
-      - run: cargo test --workspace --all-targets --locked --features python
-      - run: cargo test --workspace --doc --locked --features python
+      # The fixtures keep their scratch when a case panics and remove it when the case
+      # passes (`tests/common/scratch.rs`). A red run's evidence is the log plus the tree
+      # the failing case left under `/dev/shm/e2e-<pid>` (or `/tmp/blastit-e2e-<pid>`).
+      # The `test` job's upload below collects those trees; the `root-only` job uploads
+      # its own (the uid-0 fixtures under /opt, /usr/local and /srv). In every kept tree,
+      # sockets and files over 16 MiB are removed first. Do not set `TMPDIR` here:
+      # the dev-root tests look for the root in the test's own temp dir, while the child
+      # they spawn runs with `env_clear` (temp dir `/tmp`), so the two must not diverge.
+      - name: Run the workspace tests (log kept for flake evidence)
+        run: |
+          set -o pipefail
+          cargo test --workspace --all-targets --locked --features python 2>&1 | tee "$RUNNER_TEMP/test.log"
+          cargo test --workspace --doc --locked --features python 2>&1 | tee -a "$RUNNER_TEMP/test.log"
+      - name: Upload the test evidence (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          # The archive keeps absolute paths: the trees land as `dev/shm/...` and
+          # `tmp/...`. The `[0-9]*` pins each root to its pid, so `ports.rs`'s
+          # `/tmp/blastit-e2e-ports-<uid>` (not evidence) is never collected.
+          name: test-evidence
+          path: |
+            ${{ runner.temp }}/test.log
+            /dev/shm/e2e-[0-9]*
+            /tmp/blastit-e2e-[0-9]*
+          if-no-files-found: ignore
+          retention-days: 14
 
   # `make rs-no-default` is part of the epic gate (`make check`): it compiles every
   # test target and clippy with `--no-default-features`, so a test that reaches a
   # feature-gated helper builds nowhere else and develop went red unnoticed (#244).
-  # None of these legs needs an interpreter. A further feature set is one more
-  # `include` entry naming its `make` target — nothing else in the job changes.
+  # `make rs-feature-sets` does the same, clippy only (it builds every target and
+  # runs none), once per feature set an archive can ship (#245): one leg each, so a
+  # red set names itself. None of these legs needs an interpreter. A further feature
+  # set is one more `include` entry naming its `make` invocation — nothing else changes.
   feature-sets:
     name: 'feature set: ${{ matrix.name }} (every target builds, clippy clean)'
     runs-on: ubuntu-24.04
@@ -146,7 +173,26 @@ jobs:
       matrix:
         include:
           - name: no default features
+            slug: no-default
             make: rs-no-default
+          - name: php
+            slug: php
+            make: rs-feature-sets FEATURE_SETS=php
+          - name: python
+            slug: python
+            make: rs-feature-sets FEATURE_SETS=python
+          - name: static
+            slug: static
+            make: rs-feature-sets FEATURE_SETS=static
+          - name: python,php
+            slug: python-php
+            make: rs-feature-sets FEATURE_SETS=python,php
+          - name: python,static
+            slug: python-static
+            make: rs-feature-sets FEATURE_SETS=python,static
+          - name: php,static
+            slug: php-static
+            make: rs-feature-sets FEATURE_SETS=php,static
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -154,7 +200,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          key: feature-sets-${{ matrix.make }}
+          key: feature-sets-${{ matrix.slug }}
       - run: make ${{ matrix.make }}
 
   msrv:
@@ -333,16 +379,40 @@ jobs:
           # and the boot refuses a shim another uid could replace (its test copies keep
           # the mode). Build them under 0022: they are root's artifacts, as installed.
           umask 0022
+          # The root legs' scratch goes under /tmp/ev (the Makefile's E2E_ROOT_TMPDIR,
+          # passed through `sudo env -i` as TMPDIR), not the runner's temp dir: the
+          # sun_path limit (107 bytes) is the reason, as in the `e2e` and `wheel-smoke`
+          # jobs. Whatever the tests keep on failure under /tmp/ev (`blastit-*` trees,
+          # e.g. `blastit-dev-*`) is what the upload below captures: the recipe makes it
+          # readable after the test (`sudo chmod -R a+rX`, whatever the test's exit
+          # status; best-effort if this step times out, since the timeout kills make first).
           make e2e-root 2>&1 | tee "$RUNNER_TEMP/e2e-root.log"
-      - name: Upload the root-only log
+      - name: Upload the root-only log and kept scratch
         if: failure()
         uses: actions/upload-artifact@v6
         with:
           name: root-only-logs
+          # The kept trees of a red uid-0 leg: the per-run shm/tmp roots (the `test`
+          # job's `test-evidence` has the same globs) and the deployment fixtures a
+          # root boot keeps beside the binary it staged, under the first of /opt,
+          # /usr/local, /srv that the host's provenance probe accepts. The archive keeps
+          # absolute paths, so these land as `opt/...`, `usr/local/...`, `srv/...`.
+          # `/tmp/ev/blastit-*` is the `make e2e-root` scratch root (`TMPDIR` passed
+          # through `sudo env -i`), made readable by the recipe after the run.
           path: |
             ${{ runner.temp }}/root-only.log
             ${{ runner.temp }}/e2e-root.log
+            /tmp/ev/blastit-*
+            /dev/shm/e2e-[0-9]*
+            /tmp/blastit-e2e-[0-9]*
+            /opt/blastit-deploy-[0-9]*
+            /opt/blastit-bin-[0-9]*
+            /usr/local/blastit-deploy-[0-9]*
+            /usr/local/blastit-bin-[0-9]*
+            /srv/blastit-deploy-[0-9]*
+            /srv/blastit-bin-[0-9]*
           if-no-files-found: ignore
+          retention-days: 14
 
   e2e:
     name: '§2 apps: PHP 8.4, Django & Flask on 3.13/3.14, static (Docker)'
@@ -366,10 +436,19 @@ jobs:
         run: make python-runtime
       - name: Build the binary under test
         run: cargo build -p blastit --release --locked
+      # `--keep` and a short TMPDIR: `run_apps.py` deletes its work tree in `finally`
+      # even when a leg fails, so the failure upload below needs it kept. The root is
+      # short on purpose: `blastit dev` binds `<root>/blastit-dev-<uid>-<pid>-<nonce>/
+      # views/0/.s.PGSQL.5432` under it, and sun_path holds 107 bytes. Worst case here
+      # is 88 bytes (`/tmp/ev/blastit-e2e-apps`); a runner-temp root measured 112 and failed
+      # with `File name too long (os error 36)`.
       - name: Run the application suite (e2e/run_apps.py)
+        env:
+          TMPDIR: /tmp/ev
         run: |
           set -o pipefail
-          uv run --no-project e2e/run_apps.py 2>&1 | tee "$RUNNER_TEMP/apps.log"
+          mkdir -p "$TMPDIR"
+          uv run --no-project e2e/run_apps.py --keep 2>&1 | tee "$RUNNER_TEMP/apps.log"
       # A leg whose host fact is missing (Docker, a CPython minor, the shims)
       # prints `SKIP`; without `--allow-skip` it also exits 1, and this guard
       # keeps the printout as the verdict too.
@@ -398,6 +477,17 @@ jobs:
             exit 1
           fi
           echo "the application legs served: $(grep -cE '^PASS  (django|flask|php|static)' "$log") leg(s)"
+      - name: Upload the application-suite evidence (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: e2e-evidence
+          path: |
+            ${{ runner.temp }}/apps.log
+            /tmp/ev/blastit-e2e-apps
+            !/tmp/ev/**/venv-*
+          if-no-files-found: ignore
+          retention-days: 14
 
   # `MB.17`: a plain `cargo build -p blastit` must be the artifact you can copy
   # onto a server that never had Python. Two proofs, because they fail
@@ -621,5 +711,25 @@ jobs:
         run: pipx install maturin && scripts/build-wheel.sh --require-shims py --out dist
         env:
           MATURIN: maturin
+      # `--keep` and a short TMPDIR, as in `e2e`: `run_packaging.py` deletes its work
+      # tree in `finally` even on a red leg, and host-side `blastit` commands (`check`,
+      # `dev`) bind their sockets under this root. Longest socket here: 88 bytes
+      # (`/tmp/ev/blastit-pkg/blastit-dev-…/views/0/.s.PGSQL.5432`, limit 107).
       - name: Install it in every image its leg names and drive it (e2e/run_packaging.py)
-        run: uv run --no-project e2e/run_packaging.py --require-legs --leg wheel --wheel "$(ls dist/blastit-*-py3-none-*.whl | head -n 1)"
+        env:
+          TMPDIR: /tmp/ev
+        run: |
+          set -o pipefail
+          mkdir -p "$TMPDIR"
+          uv run --no-project e2e/run_packaging.py --require-legs --leg wheel --keep \
+            --wheel "$(ls dist/blastit-*-py3-none-*.whl | head -n 1)" 2>&1 | tee "$RUNNER_TEMP/wheel-smoke.log"
+      - name: Upload the packaging evidence (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: wheel-smoke-evidence
+          path: |
+            ${{ runner.temp }}/wheel-smoke.log
+            /tmp/ev/blastit-pkg
+          if-no-files-found: ignore
+          retention-days: 14

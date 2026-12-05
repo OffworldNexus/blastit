@@ -10,11 +10,15 @@
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
+#[cfg(any(feature = "python", feature = "php"))]
 use std::sync::{Arc, Barrier};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(any(feature = "python", feature = "php"))]
+use std::time::Instant;
 
 /// How many requests a wall-clock leg sends at once: `ADR-0015`'s promise is
 /// about four.
+#[cfg(any(feature = "python", feature = "php"))]
 pub const WIDTH: usize = 4;
 
 /// How long one request may take once the port accepts connections.
@@ -107,12 +111,14 @@ fn parse(raw: &str) -> Option<Response> {
 
 /// The client half of a boot: only the port, so request threads need no lock on
 /// the process the main thread owns.
+#[cfg(any(feature = "python", feature = "php"))]
 #[derive(Clone, Copy)]
 pub struct Client {
     /// The port `blastit dev` bound.
     pub port: u16,
 }
 
+#[cfg(any(feature = "python", feature = "php"))]
 impl Client {
     /// One request that must be answered.
     pub fn request(&self, method: &str, path: &str) -> Response {
@@ -137,6 +143,7 @@ pub fn assert_200(what: &str, response: &Response) {
 
 /// One `GET` per path **released together**: a barrier of `paths.len() + 1`, so
 /// the clock starts before the first request can leave.
+#[cfg(any(feature = "python", feature = "php"))]
 pub fn burst(client: Client, paths: &[String]) -> (Duration, Vec<Response>) {
     let barrier = Arc::new(Barrier::new(paths.len() + 1));
     let mut handles = Vec::with_capacity(paths.len());

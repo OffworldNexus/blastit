@@ -84,8 +84,6 @@ struct Lowering<'a> {
     groups: BTreeMap<String, Group>,
     /// Step 4's routes, in file order — which is matching order.
     routes: Vec<Route>,
-    /// Step 6's `view` header line per route.
-    route_lines: Vec<u32>,
     /// Step 5's mounts, in file order.
     mounts: Vec<StaticMount>,
     /// Grants that named a store nothing declares, for `validate` to report.
@@ -98,8 +96,6 @@ struct RouteParts {
     name: String,
     /// The view's index in file order, which is its sandbox.
     sandbox: u32,
-    /// The line of the `view` header, which every route of the view carries.
-    line: u32,
     /// The traits the view `use`s, in written order, deduplicated.
     groups: Vec<String>,
     /// Whether the view writes `egress any`.
@@ -139,7 +135,6 @@ impl<'a> Lowering<'a> {
             proxies: BTreeMap::new(),
             groups: BTreeMap::new(),
             routes: Vec::new(),
-            route_lines: Vec::new(),
             mounts: Vec::new(),
             unresolved: Vec::new(),
         }
@@ -158,7 +153,6 @@ impl<'a> Lowering<'a> {
         self.views()?;
         // 5. statics → `mounts`.
         self.statics()?;
-        // 6. `route_lines` was filled beside step 4.
         Ok(Manifest::assemble(
             1,
             // 7.1's dropped row: a global attach has no keyword, so a lowered
@@ -173,8 +167,7 @@ impl<'a> Lowering<'a> {
         .with_name(name)
         .with_preload(preload)
         .with_php(php)
-        .with_mounts(self.mounts)
-        .with_route_lines(self.route_lines))
+        .with_mounts(self.mounts))
     }
 
     // ---- positions ------------------------------------------------------
@@ -204,11 +197,6 @@ impl<'a> Lowering<'a> {
             .first_token(node)
             .and_then(|token| self.cst.token_span(token))
             .map_or(Position::NONE, |span| self.position_of(span.start))
-    }
-
-    /// The line a node starts on.
-    fn line(&self, node: NodeId) -> u32 {
-        self.position(node).line()
     }
 
     /// The position of one token.

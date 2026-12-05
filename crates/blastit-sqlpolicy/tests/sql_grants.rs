@@ -9,23 +9,13 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+mod common;
+
 use std::collections::BTreeSet;
 
 use blastit_sqlpolicy::{Allowlist, Columns, Decision, Denied, TableGrant, TableGrants, analyze};
 
-/// A `select = [columns]` grant on one table.
-fn selecting(table: &str, columns: &[&str]) -> TableGrants {
-    TableGrants::new(
-        [(
-            table.to_string(),
-            TableGrant {
-                select: Some(Columns::list(columns.iter().copied())),
-                ..TableGrant::default()
-            },
-        )],
-        [],
-    )
-}
+use common::select_grant;
 
 /// The denial reason for `sql` under `grants`, or `None` when it is allowed.
 fn denial(grants: &TableGrants, sql: &str) -> Option<String> {
@@ -85,7 +75,7 @@ fn accesses(sql: &str) -> Vec<String> {
 
 #[test]
 fn a_column_list_reaches_exactly_its_columns_and_a_star_is_per_table() {
-    let grants = selecting("t", &["id", "name"]);
+    let grants = select_grant("t", Columns::list(["id", "name"]));
     assert!(allowed(&grants, "SELECT id FROM t"));
     assert!(allowed(&grants, "SELECT name FROM t WHERE id = $1"));
     assert_eq!(
@@ -119,7 +109,7 @@ fn a_column_list_reaches_exactly_its_columns_and_a_star_is_per_table() {
 
 #[test]
 fn read_and_write_grants_are_separate_in_both_directions() {
-    let read_only = selecting("t", &["id"]);
+    let read_only = select_grant("t", Columns::list(["id"]));
     assert!(allowed(&read_only, "SELECT id FROM t"));
     for (sql, reason) in [
         (
@@ -169,7 +159,7 @@ fn indirect_access_is_reported_and_a_covering_grant_covers_it() {
     let grants = covering(&[sql]);
     assert!(allowed(&grants, sql));
     assert_eq!(
-        denial(&selecting("s", &["id"]), sql).as_deref(),
+        denial(&select_grant("s", Columns::list(["id"])), sql).as_deref(),
         Some("select on u not granted")
     );
 
@@ -181,7 +171,7 @@ fn indirect_access_is_reported_and_a_covering_grant_covers_it() {
     );
     let grants = covering(&[sql]);
     assert!(allowed(&grants, sql));
-    let reason = denial(&selecting("t", &["id"]), sql).unwrap_or_default();
+    let reason = denial(&select_grant("t", Columns::list(["id"])), sql).unwrap_or_default();
     assert!(reason.starts_with("select on u."), "{reason}");
     assert!(reason.ends_with("not granted"), "{reason}");
 
@@ -214,7 +204,7 @@ fn cte_writes_and_unions_report_every_extent() {
     assert_eq!(accesses(sql), ["Select:t:id", "Delete:t:*"]);
     assert!(allowed(&covering(&[sql]), sql));
     assert_eq!(
-        denial(&selecting("t", &["id"]), sql).as_deref(),
+        denial(&select_grant("t", Columns::list(["id"])), sql).as_deref(),
         Some("delete on t not granted")
     );
 
@@ -259,7 +249,7 @@ fn delete_using_and_for_update_of_report_their_extents() {
     assert_eq!(accesses(sql), ["Select:u:*", "Delete:t:*"]);
     assert!(allowed(&covering(&[sql]), sql));
     assert_eq!(
-        denial(&selecting("t", &["id"]), sql).as_deref(),
+        denial(&select_grant("t", Columns::list(["id"])), sql).as_deref(),
         Some("select on u not granted")
     );
 
@@ -288,7 +278,7 @@ fn delete_using_and_for_update_of_report_their_extents() {
 
 #[test]
 fn a_row_lock_needs_update_on_one_column() {
-    let read_only = selecting("t", &["id"]);
+    let read_only = select_grant("t", Columns::list(["id"]));
     assert_eq!(
         denial(&read_only, "SELECT id FROM t FOR UPDATE").as_deref(),
         Some("update on t (any column, to lock its rows) not granted")
@@ -432,14 +422,18 @@ fn a_covering_grant_writes_directives_and_never_widens_a_lock() {
 
 #[test]
 fn a_denial_names_the_missing_access_and_an_allowlist_checks_tables() {
-    let refused = denied(&selecting("t", &["id"]), "SELECT password FROM t");
+    let refused = denied(
+        &select_grant("t", Columns::list(["id"])),
+        "SELECT password FROM t",
+    );
     assert_eq!(refused.reason(), "select on t.password not granted");
     assert_eq!(refused.to_string(), refused.reason());
 
     // The runtime decision: an exact query, a table-granted statement and an
     // ungranted statement each get their own verdict, and the denial carries
     // the normalised text ready to paste into the manifest.
-    let allowlist = Allowlist::new(["SELECT 1"], false).with_tables(selecting("t", &["id"]));
+    let allowlist =
+        Allowlist::new(["SELECT 1"], false).with_tables(select_grant("t", Columns::list(["id"])));
     assert!(allowlist.check("SELECT 1").is_allowed());
     let table_grant = allowlist.check("SELECT id FROM t WHERE id = $1");
     assert!(table_grant.is_allowed());
