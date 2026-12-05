@@ -289,14 +289,10 @@ USAGE
                 ;;
         esac
     done
-    case " $BLASTIT_LANGUAGES_CHANNELS " in
-        *" $BLASTIT_LANGUAGES_CHANNEL "*) ;;
-        *)
-            echo "package-set: unknown channel '$BLASTIT_LANGUAGES_CHANNEL'; expected stable or nightly" >&2
-            _usage
-            exit 2
-            ;;
-    esac
+    if ! blastit_channel_is_valid "$BLASTIT_LANGUAGES_CHANNEL"; then
+        echo "package-set: --channel '$BLASTIT_LANGUAGES_CHANNEL' is not one of: ${BLASTIT_LANGUAGES_CHANNELS// /, }" >&2
+        exit 2
+    fi
     [ -n "$command" ] || {
         _usage
         exit 2

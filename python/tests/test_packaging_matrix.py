@@ -532,5 +532,119 @@ class UnknownChannelIsAUsageError(unittest.TestCase):
                             )
 
 
+class BundleAndSetScriptsRefuseAnUnknownChannel(unittest.TestCase):
+    """#294: the bundle builder, the layout checker and `package-set.sh` share one rule.
+
+    Each used to match the channel as a substring of `stable nightly`, so a value
+    such as `stable nightly` slipped past, and the first two exited 1 (a runtime
+    failure) instead of the usage error 2. They now all call the loader's
+    `blastit_channel_is_valid`; each is run for real, against empty scratch
+    directories, so a refusal can only come from the channel check.
+    """
+
+    BAD_CHANNELS = UnknownChannelIsAUsageError.BAD_CHANNELS
+
+    def _argv(self, name: str, scratch: Path, channel: str) -> list[str]:
+        empty = scratch / "empty"
+        empty.mkdir(exist_ok=True)
+        return {
+            "build-package-bundle.sh": [
+                "bash",
+                str(SCRIPTS / "build-package-bundle.sh"),
+                "--out",
+                str(scratch / "out"),
+                "--shim-dir",
+                str(empty),
+                "--py-shim-dir",
+                str(empty),
+                "--channel",
+                channel,
+            ],
+            "check-bundle-layout.sh": [
+                "bash",
+                str(SCRIPTS / "check-bundle-layout.sh"),
+                "--channel",
+                channel,
+                str(empty),
+            ],
+            "package-set.sh": [
+                "bash",
+                str(PACKAGE_SET),
+                "--channel",
+                channel,
+                "--names",
+            ],
+        }[name]
+
+    def _run(self, name: str, channel: str) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            return subprocess.run(
+                self._argv(name, Path(tmp), channel),
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=REPO,
+            )
+
+    NAMES = ("build-package-bundle.sh", "check-bundle-layout.sh", "package-set.sh")
+
+    def test_an_unknown_channel_exits_2_and_names_every_valid_channel(self) -> None:
+        for name in self.NAMES:
+            for channel in self.BAD_CHANNELS:
+                with self.subTest(script=name, channel=channel):
+                    result = self._run(name, channel)
+                    self.assertEqual(
+                        result.returncode,
+                        2,
+                        f"{name} exited {result.returncode} for --channel {channel!r}, "
+                        f"not the usage error 2: {result.stderr.strip()}",
+                    )
+                    self.assertEqual(
+                        result.stdout,
+                        "",
+                        f"{name} printed to stdout on a usage error",
+                    )
+                    if channel:
+                        self.assertIn(
+                            channel,
+                            result.stderr,
+                            f"{name} does not echo the bad channel {channel!r}: "
+                            f"{result.stderr.strip()}",
+                        )
+                    for valid in CHANNELS:
+                        self.assertIn(
+                            valid,
+                            result.stderr,
+                            f"{name} does not name the valid channel {valid}: "
+                            f"{result.stderr.strip()}",
+                        )
+
+    def test_a_declared_channel_passes_the_channel_check(self) -> None:
+        for name in self.NAMES:
+            for channel in CHANNELS:
+                with self.subTest(script=name, channel=channel):
+                    result = self._run(name, channel)
+                    self.assertNotEqual(
+                        result.returncode,
+                        2,
+                        f"{name} refused the declared channel {channel!r} as a usage "
+                        f"error: {result.stderr.strip()}",
+                    )
+                    for refusal in ("is not one of", "unknown channel"):
+                        self.assertNotIn(
+                            refusal,
+                            result.stderr,
+                            f"{name} printed a channel refusal for the declared "
+                            f"channel {channel!r}: {result.stderr.strip()}",
+                        )
+                    if name == "package-set.sh":
+                        self.assertEqual(
+                            result.returncode,
+                            0,
+                            f"package-set.sh --channel {channel} --names exited "
+                            f"{result.returncode}: {result.stderr.strip()}",
+                        )
+
+
 if __name__ == "__main__":
     unittest.main()
