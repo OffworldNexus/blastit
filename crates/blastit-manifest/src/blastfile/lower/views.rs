@@ -25,7 +25,6 @@ impl<'a> Lowering<'a> {
             };
             let parts = RouteParts {
                 sandbox: u32::try_from(index).unwrap_or(u32::MAX),
-                line: self.line(view),
                 groups: self.used_traits(view, &name)?,
                 egress: self.cst.first_of_kind(view, NodeKind::Egress).is_some(),
                 prefork: self.cst.first_of_kind(view, NodeKind::Prefork).is_some(),
@@ -128,8 +127,6 @@ impl<'a> Lowering<'a> {
             .with_body_owner(owner)
             .with_sandbox(parts.sandbox),
         );
-        // Two routes of one view carry the same line: the `view` header's.
-        self.route_lines.push(parts.line);
     }
 
     /// `body <codec> [unvalidated]` → `IngressPolicy` (§10.1).

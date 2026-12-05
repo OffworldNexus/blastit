@@ -85,14 +85,6 @@ impl Prepared {
         &self.upstreams
     }
 
-    /// One proxy's upstream, by name.
-    pub fn upstream(&self, proxy: &str) -> Option<&Upstream> {
-        self.upstreams
-            .iter()
-            .find(|(name, _)| name.as_str() == proxy)
-            .map(|(_, upstream)| upstream)
-    }
-
     /// The variable names each proxy produced, by proxy name (§5.1).
     pub fn outputs(&self) -> &BTreeMap<ProxyName, Vec<String>> {
         &self.outputs

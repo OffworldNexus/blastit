@@ -9,12 +9,15 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+mod common;
+
 use blastit_sqlpolicy::{
     Access, Allowlist, Columns, DANGEROUS_LEARN_FUNCTIONS, Decision, KNOWN_STATIC_SETUP_SQL, Op,
-    RefuseReason, TableGrant, TableGrants, analyze, cached_analyses, check_learnable,
-    has_quoted_literal, is_dangerous_learn_function, is_introspection_setup_sql, normalize,
-    redact_literals,
+    RefuseReason, analyze, cached_analyses, check_learnable, has_quoted_literal,
+    is_dangerous_learn_function, is_introspection_setup_sql, normalize, redact_literals,
 };
+
+use common::select_grant;
 
 /// A Django `INSERT … RETURNING` the way the driver writes it.
 const NOTES: &str =
@@ -37,20 +40,6 @@ fn pair(allow: &Allowlist, allowed_sql: &str, denied_sql: &str) {
         "should be denied: {denied_sql:?} (normalises to {:?})",
         normalize(denied_sql)
     );
-}
-
-/// A grant naming one table with `select = "*"`.
-fn select_all(table: &str) -> TableGrants {
-    TableGrants::new(
-        [(
-            table.to_string(),
-            TableGrant {
-                select: Some(Columns::All),
-                ..TableGrant::default()
-            },
-        )],
-        [],
-    )
 }
 
 #[test]
@@ -344,7 +333,7 @@ fn a_statement_a_table_grant_cannot_cover_is_refused_by_name() {
         // The runtime path: a grant with table rights still refuses it, with
         // exactly that sentence.
         let decision = Allowlist::new(std::iter::empty::<&str>(), false)
-            .with_tables(select_all("t"))
+            .with_tables(select_grant("t", Columns::All))
             .check(sql);
         assert_eq!(
             decision,

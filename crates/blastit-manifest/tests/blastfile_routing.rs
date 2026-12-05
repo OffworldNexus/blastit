@@ -4,14 +4,11 @@
 
 mod common;
 
-use common::{grant, lowered, refusal};
+use common::{BASE, grant, lowered, refusal};
 
 use blastit_manifest::{
     Columns, Grant, Manifest, ManifestError, ManifestWarning, Match, ProxyName, RoutingTable,
-    UidLayout,
 };
-
-const BASE: u32 = UidLayout::DEFAULT_BASE;
 
 /// The routing table of a document holding only views.
 fn routing(source: &str) -> RoutingTable {

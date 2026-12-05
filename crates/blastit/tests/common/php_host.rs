@@ -219,7 +219,7 @@ fn shim_path(major: u32, minor: u32) -> Option<PathBuf> {
 }
 
 /// The shim's file name for a packed minor (`84`), spelled by the target tuple.
-fn shim_name(minor: u32) -> String {
+pub fn shim_name(minor: u32) -> String {
     let arch = if cfg!(target_arch = "x86_64") {
         "x86_64"
     } else if cfg!(target_arch = "aarch64") {

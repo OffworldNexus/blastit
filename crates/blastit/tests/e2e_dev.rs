@@ -174,11 +174,7 @@ fn scrubbed_command(program: &str, dir: &Path) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for name in ["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"] {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
-    }
+    exec::inherit(&mut command, &["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"]);
     if let Some(shim) = python_shim_dir() {
         command.env("BLASTIT_PY_SHIM_DIR", shim);
     }
@@ -1299,18 +1295,8 @@ fn python_for(minor: &str) -> PathBuf {
         );
         return std::fs::canonicalize(&path).unwrap_or(path);
     }
-    let from_uv = Command::new("uv")
-        .args(["python", "find", "--no-project", minor])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim().to_owned()))
-        .filter(|path| path.is_file())
-        .map(|path| std::fs::canonicalize(&path).unwrap_or(path));
-    if let Some(path) = from_uv {
-        return path;
+    if let Some(path) = exec::uv_find(minor) {
+        return std::fs::canonicalize(&path).unwrap_or(path);
     }
     let named = PathBuf::from(format!("python{minor}"));
     let from_path = std::env::var_os("PATH").and_then(|path| {
@@ -3419,11 +3405,7 @@ fn a_raw_route_without_the_acknowledgement_is_refused_on_the_production_path() {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for name in ["LD_LIBRARY_PATH", "PYTHONHOME"] {
-            if let Some(value) = std::env::var_os(name) {
-                command.env(name, value);
-            }
-        }
+        exec::inherit(&mut command, &["LD_LIBRARY_PATH", "PYTHONHOME"]);
         let mut child = command.spawn().expect("the blastit binary starts");
         drop(file);
         let deadline = Instant::now() + BOOT_TIMEOUT;

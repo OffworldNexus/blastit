@@ -396,7 +396,8 @@ docs-blocks-check: ## Assert the generated language blocks match packaging/langu
 
 docs-unit: ## Run the package's offline Python suites (no wheel build)
 	UV_OFFLINE=1 PYTHONPATH="$(CURDIR)/python" $(UV) run --no-project python -m unittest \
-		python/tests/test_check_pytest_gate.py python/tests/test_launcher.py python/tests/test_rerun_unstarted.py
+		python/tests/test_check_pytest_gate.py python/tests/test_launcher.py \
+		python/tests/test_packaging_matrix.py python/tests/test_rerun_unstarted.py
 
 # Stage Zensical `site/` + minimal static `Blastfile` and verify portable standalone `blastit`.
 # #218: pin the staged modes, not the caller's umask (production refuses group/other-writable shims).
@@ -558,15 +559,31 @@ e2e-prod: ## Both production presets in containers (uids, caps, /proc, fair queu
 # built as you and cargo runs only the test binary under `sudo`, so root never
 # touches `target/`. Run `sudo -v` first: sudo is non-interactive, so a missing
 # credential fails the target instead of prompting. The runner gets a cleared
-# environment (`env -i`), with no caller PATH or HOME. Run as another user with
-# `--ignored` they FAIL naming this target; `cargo test` and `make fast-check` never
-# run them. CI's `root-only` job runs it.
+# environment (`env -i`), with no caller PATH or HOME, and exactly one variable is
+# passed through: `TMPDIR`, so the root legs' scratch lands in `E2E_ROOT_TMPDIR`
+# (`/tmp/ev`, as the other jobs use) instead of `/tmp`. It is short on purpose:
+# `blastit dev`'s socket path must fit `sun_path` (107 bytes). Whatever the tests keep
+# on failure under that root (`blastit-*` trees, e.g. `blastit-dev-*`) is what CI's
+# `root-only` upload captures: the recipe makes it readable by the runner afterwards.
+# Fixtures rooted elsewhere (the deployment ones under /opt, /usr/local, /srv) are not
+# under it. Run as another user with `--ignored` they FAIL naming this target; `cargo
+# test` and `make fast-check` never run them. CI's `root-only` job runs it.
 E2E_ROOT_TRIPLE := $(shell rustc -vV 2>/dev/null | sed -n 's/^host: //p')
 E2E_ROOT_RUNNER_VAR := CARGO_TARGET_$(shell echo '$(E2E_ROOT_TRIPLE)' | tr 'a-z-' 'A-Z_')_RUNNER
+E2E_ROOT_TMPDIR ?= /tmp/ev
 
+# The test's exit status is kept (`|| status=$$?`), and the readability fix runs
+# either way; a failed fix turns a green run red, because the upload would be empty.
 e2e-root: python-runtime php-sapi ## The uid-0 legs (per-view uids, writable-tree refusal, socket table) under sudo
-	$(RUST_ENV) $(E2E_ROOT_RUNNER_VAR)="sudo --non-interactive env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin PYO3_PYTHON=$(PYO3_BIN) PYTHONHOME=$(PYO3_PREFIX) LD_LIBRARY_PATH=$(PYO3_LIBDIR)" \
-		$(CARGO) test -p blastit --locked --features python --test e2e_prod_refusals -- --ignored --test-threads=1 --nocapture
+	@# The `sudo chmod -R` below follows a symlink planted at the scratch root on a shared
+	@# host, so refuse anything that is not a directory this caller owns.
+	if [ -L "$(E2E_ROOT_TMPDIR)" ] || { [ -e "$(E2E_ROOT_TMPDIR)" ] && { [ ! -d "$(E2E_ROOT_TMPDIR)" ] || [ ! -O "$(E2E_ROOT_TMPDIR)" ]; }; }; then echo "e2e-root: $(E2E_ROOT_TMPDIR) must be a directory you own, not a symlink" >&2; exit 1; fi
+	install -d -m 0755 "$(E2E_ROOT_TMPDIR)"; \
+	status=0; \
+	$(RUST_ENV) $(E2E_ROOT_RUNNER_VAR)="sudo --non-interactive env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin TMPDIR=$(E2E_ROOT_TMPDIR) PYO3_PYTHON=$(PYO3_BIN) PYTHONHOME=$(PYO3_PREFIX) LD_LIBRARY_PATH=$(PYO3_LIBDIR)" \
+		$(CARGO) test -p blastit --locked --features python --test e2e_prod_refusals -- --ignored --test-threads=1 --nocapture || status=$$?; \
+	sudo --non-interactive chmod -R a+rX "$(E2E_ROOT_TMPDIR)" || { echo "e2e-root: cannot make $(E2E_ROOT_TMPDIR) readable by the runner" >&2; [ "$$status" -ne 0 ] || status=1; }; \
+	exit "$$status"
 
 # `TESTING_PLAN.md` §3 (`MB.56.4.3`): one leg per install story, and each leg
 # installs the artifact it names and then runs the story's own commands inside

@@ -195,17 +195,8 @@ pub fn host_python() -> PathBuf {
     if let Some(path) = std::env::var_os("BLASTIT_TEST_PYTHON_314") {
         return PathBuf::from(path);
     }
-    if let Ok(output) = Command::new("uv")
-        .args(["python", "find", "--no-project", "3.14"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        && output.status.success()
-    {
-        let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim().to_owned());
-        if path.is_file() {
-            return path;
-        }
+    if let Some(path) = exec::uv_find("3.14") {
+        return path;
     }
     for name in ["python3.14", "python3"] {
         if let Ok(output) = Command::new("sh")

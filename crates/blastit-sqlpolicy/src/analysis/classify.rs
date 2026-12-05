@@ -1,17 +1,8 @@
-//! What PostgreSQL's parser says a statement is, and what a grant may leave
+//! The names PostgreSQL's parser gives a statement, and what a grant may leave
 //! unnamed (§6, D7).
 //!
-//! [`classify`] answers for *every* statement `libpg_query` can parse — a tool
-//! that has to decide whether a statement read out of a log may be granted at
-//! all (`blastit-manifest fold`) needs that — while
-//! [`analyze`](super::analyze) answers only for the four kinds a table grant can
-//! cover. [`is_safe_function`] is the built-in function set a grant does not
-//! have to spell out.
-
-use serde_json::Value;
-
-use super::types::{AnalysisError, Classified, StatementClass};
-use super::walk::one_of;
+//! [`is_safe_function`] is the built-in function set a grant does not have to
+//! spell out.
 
 /// The functions a statement may call without listing them in a grant (§6).
 ///
@@ -129,85 +120,6 @@ pub const SAFE_FUNCTIONS: &[&str] = &[
 /// `lower`.
 pub fn is_safe_function(name: &str) -> bool {
     SAFE_FUNCTIONS.contains(&name)
-}
-
-/// Classifies the one statement in `sql`, with PostgreSQL's own parser (D3c).
-///
-/// Unlike [`analyze`](super::analyze) this succeeds for *every* statement
-/// libpg_query can parse, and says what it is; the four kinds a table grant can
-/// cover come back as [`StatementClass::Select`] and friends, everything else as
-/// [`StatementClass::Other`] with its own name in [`Classified::label`], and a
-/// text that holds several statements carries how many — a grant is one
-/// statement, so a caller has to refuse it rather than pick one.
-///
-/// # Errors
-///
-/// [`AnalysisError::Syntax`] when the text is not valid SQL, and
-/// [`AnalysisError::Empty`] when it holds no statement at all.
-pub fn classify(sql: &str) -> Result<Classified, AnalysisError> {
-    let parsed = pg_query::parse(sql).map_err(|error| AnalysisError::Syntax(syntax(&error)))?;
-    let statements = &parsed.protobuf.stmts;
-    if statements.is_empty() {
-        return Err(AnalysisError::Empty);
-    }
-    let statement = statements[0].stmt.as_ref().ok_or(AnalysisError::Empty)?;
-    let node = statement.node.as_ref().ok_or(AnalysisError::Empty)?;
-    let tree = serde_json::to_value(node)
-        .map_err(|error| AnalysisError::NotUnderstood(format!("readable SQL: {error}")))?;
-    let kind = one_of(&tree)
-        .map(|(kind, _)| kind)
-        .ok_or(AnalysisError::Empty)?;
-    let class = match kind {
-        "SelectStmt" => StatementClass::Select,
-        "InsertStmt" => StatementClass::Insert,
-        "UpdateStmt" => StatementClass::Update,
-        "DeleteStmt" => StatementClass::Delete,
-        _ => StatementClass::Other,
-    };
-    let label = match statements.len() {
-        1 => classify_label(&tree, kind),
-        count => format!("{count} statements"),
-    };
-    Ok(Classified {
-        class,
-        label,
-        statements: statements.len(),
-    })
-}
-
-/// What to call a statement, node kinds that share a name included.
-///
-/// `RESET` and `SET ROLE` are both a `VariableSetStmt` to PostgreSQL's parser,
-/// and a person reading "RESET ALL is a SET" would look for the wrong thing, so
-/// the node's own `kind` field decides between them.
-fn classify_label(tree: &Value, node: &str) -> String {
-    match node {
-        "VariableSetStmt" if is_reset(tree) => "RESET".to_string(),
-        "GrantStmt" if is_revoke(tree) => "REVOKE".to_string(),
-        _ => statement_label(node).to_string(),
-    }
-}
-
-/// Whether a `GrantStmt` is a `REVOKE` (`is_grant` false) rather than a `GRANT`.
-fn is_revoke(tree: &Value) -> bool {
-    let Some((kind, body)) = one_of(tree) else {
-        return false;
-    };
-    kind == "GrantStmt" && body.get("is_grant") == Some(&Value::Bool(false))
-}
-
-/// Whether a `VariableSetStmt` is a `RESET` (`VAR_RESET`, `VAR_RESET_ALL`)
-/// rather than a `SET`.
-fn is_reset(tree: &Value) -> bool {
-    use pg_query::protobuf::VariableSetKind;
-
-    let Some((_, body)) = one_of(tree) else {
-        return false;
-    };
-    let Some(kind) = body.get("kind").and_then(Value::as_i64) else {
-        return false;
-    };
-    kind == VariableSetKind::VarReset as i64 || kind == VariableSetKind::VarResetAll as i64
 }
 
 /// How a statement kind is named in a refusal.

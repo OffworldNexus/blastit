@@ -13,6 +13,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+/// Handing a scrubbed spawn the variables the run needs.
+#[path = "common/exec.rs"]
+#[allow(dead_code)]
+mod exec;
 #[path = "common/ports.rs"]
 mod ports;
 #[path = "common/project.rs"]
@@ -59,16 +63,7 @@ fn command(project: &Project, args: &[&str], env: &[(&str, &str)]) -> Command {
         .stdin(Stdio::null())
         .stdout(File::create(project.path("stdout.txt")).expect("the stdout capture"))
         .stderr(File::create(project.path("stderr.txt")).expect("the stderr capture"));
-    for name in ["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"] {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
-    }
-    // `make coverage` names a profile file; forward it past `env_clear`, as the
-    // `blastit-lsp` e2e suite does.
-    if let Ok(file) = std::env::var("LLVM_PROFILE_FILE") {
-        command.env("LLVM_PROFILE_FILE", file);
-    }
+    exec::inherit(&mut command, &["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"]);
     for (name, value) in env {
         command.env(name, value);
     }

@@ -379,8 +379,15 @@ jobs:
           # and the boot refuses a shim another uid could replace (its test copies keep
           # the mode). Build them under 0022: they are root's artifacts, as installed.
           umask 0022
+          # The root legs' scratch goes under /tmp/ev (the Makefile's E2E_ROOT_TMPDIR,
+          # passed through `sudo env -i` as TMPDIR), not the runner's temp dir: the
+          # sun_path limit (107 bytes) is the reason, as in the `e2e` and `wheel-smoke`
+          # jobs. Whatever the tests keep on failure under /tmp/ev (`blastit-*` trees,
+          # e.g. `blastit-dev-*`) is what the upload below captures: the recipe makes it
+          # readable after the test (`sudo chmod -R a+rX`, whatever the test's exit
+          # status; best-effort if this step times out, since the timeout kills make first).
           make e2e-root 2>&1 | tee "$RUNNER_TEMP/e2e-root.log"
-      - name: Upload the root-only log
+      - name: Upload the root-only log and kept scratch
         if: failure()
         uses: actions/upload-artifact@v6
         with:
@@ -390,9 +397,12 @@ jobs:
           # root boot keeps beside the binary it staged, under the first of /opt,
           # /usr/local, /srv that the host's provenance probe accepts. The archive keeps
           # absolute paths, so these land as `opt/...`, `usr/local/...`, `srv/...`.
+          # `/tmp/ev/blastit-*` is the `make e2e-root` scratch root (`TMPDIR` passed
+          # through `sudo env -i`), made readable by the recipe after the run.
           path: |
             ${{ runner.temp }}/root-only.log
             ${{ runner.temp }}/e2e-root.log
+            /tmp/ev/blastit-*
             /dev/shm/e2e-[0-9]*
             /tmp/blastit-e2e-[0-9]*
             /opt/blastit-deploy-[0-9]*

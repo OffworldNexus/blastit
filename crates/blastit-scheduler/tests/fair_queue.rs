@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use blastit_scheduler::FairConfig;
-use common::{Options, Script, World, head_from};
+use common::{Options, Script, World, get, head_from, settle};
 use tokio::sync::Semaphore;
 
 /// One route for every request, so the one view sees the order the queue chose.
@@ -100,8 +100,9 @@ impl Rig {
 
     /// Sends one `GET` from `peer`, as its own stream.
     async fn send(&mut self, peer: &str, path: &str) {
-        let head = head_from("GET", path, peer, None);
-        self.send_head(head).await;
+        let stream = self.next_stream;
+        self.next_stream += 1;
+        get(&mut self.world, stream, peer, path).await;
     }
 
     /// Sends one request head as its own stream, with an empty body.
@@ -113,14 +114,6 @@ impl Rig {
 
     fn dispatched(&self) -> Vec<String> {
         self.world.dispatched_targets()
-    }
-
-    /// Lets the scheduler read every frame the client sent. It runs on this
-    /// thread, so yielding is enough to let it reach a steady state.
-    async fn settle(&self) {
-        for _ in 0..512 {
-            tokio::task::yield_now().await;
-        }
     }
 
     /// Waits until the `n`th dispatch (1-based) has reached the view.
@@ -137,7 +130,7 @@ impl Rig {
         for served in from..=to {
             self.wait_dispatched(served).await;
             self.gate.add_permits(1);
-            self.settle().await;
+            settle().await;
         }
     }
 
@@ -148,7 +141,7 @@ impl Rig {
         let mut current = held;
         while self.dispatched()[current - 1] != path {
             self.gate.add_permits(1);
-            self.settle().await;
+            settle().await;
             current += 1;
             self.wait_dispatched(current).await;
         }
@@ -181,9 +174,9 @@ impl Rig {
 /// charges it 30 ms.
 async fn charge_heavy_a(rig: &mut Rig) {
     rig.send(Z, "/z/0").await;
-    rig.settle().await;
+    settle().await;
     rig.send(A, "/a/1").await;
-    rig.settle().await;
+    settle().await;
     rig.serve(1, 1).await;
     rig.wait_dispatched(2).await;
     rig.advance(Duration::from_millis(30)).await;
@@ -193,21 +186,21 @@ async fn charge_heavy_a(rig: &mut Rig) {
 /// Holds the slot with a new blocker, so what follows queues behind it.
 async fn block_again(rig: &mut Rig, path: &str) {
     rig.send(Z, path).await;
-    rig.settle().await;
+    settle().await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn s1_one_clients_burst_does_not_starve_another() {
     let mut rig = Rig::start(Some(fair(Duration::from_secs(5))));
     rig.send(A, "/a/0").await;
-    rig.settle().await;
+    settle().await;
     for i in 1..=30 {
         rig.send(A, &format!("/a/{i}")).await;
     }
     for i in 1..=5 {
         rig.send(B, &format!("/b/{i}")).await;
     }
-    rig.settle().await;
+    settle().await;
     rig.serve(1, 36).await;
 
     let order = rig.dispatched();
@@ -230,12 +223,12 @@ async fn s1_one_clients_burst_does_not_starve_another() {
 async fn s2_an_idle_client_regains_its_place_without_banking_credit() {
     let mut rig = Rig::start(Some(fair(Duration::from_secs(5))));
     rig.send(Z, "/z/0").await;
-    rig.settle().await;
+    settle().await;
     rig.send(A, "/a/0").await;
     for i in 1..=20 {
         rig.send(B, &format!("/b/{i}")).await;
     }
-    rig.settle().await;
+    settle().await;
     rig.serve(1, 22).await;
 
     // A is idle for two minutes while B has the queue to itself. Whatever A
@@ -248,7 +241,7 @@ async fn s2_an_idle_client_regains_its_place_without_banking_credit() {
     for i in 1..=10 {
         rig.send(B, &format!("/b/{}", 20 + i)).await;
     }
-    rig.settle().await;
+    settle().await;
     rig.serve(23, 43).await;
 
     let order = rig.dispatched();
@@ -270,7 +263,7 @@ async fn s3_a_debtor_waits_its_turn() {
         rig.send(B, &format!("/b/{i}")).await;
     }
     rig.send(A, "/a/2").await;
-    rig.settle().await;
+    settle().await;
     rig.serve(3, 24).await;
 
     let last_b = rig.position("/b/20");
@@ -292,7 +285,7 @@ async fn s3_debt_is_not_forgiven_before_the_idle_ttl() {
         rig.send(B, &format!("/b/{i}")).await;
     }
     rig.send(A, "/a/2").await;
-    rig.settle().await;
+    settle().await;
     rig.serve(3, 24).await;
 
     assert!(
@@ -313,7 +306,7 @@ async fn s3_debt_is_forgiven_once_the_client_has_been_idle_for_the_ttl() {
         rig.send(B, &format!("/b/{i}")).await;
     }
     rig.send(A, "/a/2").await;
-    rig.settle().await;
+    settle().await;
     rig.serve(3, 24).await;
 
     assert!(
@@ -337,7 +330,7 @@ async fn a_debtors_wasted_turns_earn_its_network_no_credit() {
     rig.send(A, "/a/2").await;
     rig.send(A, "/a/3").await;
     rig.send(A, "/a/4").await;
-    rig.settle().await;
+    settle().await;
     let heavy = rig.serve_until_held("/a/3", 3).await;
     // While A3 is held, the neighbour N and a bystander C queue up behind it.
     for i in 1..=5 {
@@ -346,7 +339,7 @@ async fn a_debtors_wasted_turns_earn_its_network_no_credit() {
     for i in 1..=5 {
         rig.send(C, &format!("/c/{i}")).await;
     }
-    rig.settle().await;
+    settle().await;
     rig.advance(Duration::from_millis(20)).await;
     rig.serve(heavy, heavy + 11).await;
 
@@ -376,7 +369,7 @@ async fn the_debt_floor_clamps_the_surplus_but_not_the_event_cost() {
         rig.send(B, &format!("/b/{i}")).await;
     }
     rig.send(A, "/a/2").await;
-    rig.settle().await;
+    settle().await;
     rig.serve(3, 24).await;
 
     assert!(
@@ -401,7 +394,7 @@ async fn a_zero_quantum_is_floored_and_still_repays_a_debtor() {
         rig.send(B, &format!("/b/{i}")).await;
     }
     rig.send(A, "/a/2").await;
-    rig.settle().await;
+    settle().await;
     rig.serve(3, 9).await;
 
     assert!(
@@ -417,14 +410,14 @@ async fn a_burst_from_one_address_does_not_starve_its_neighbour_in_the_same_pref
     // alternate with A's, so N is done within the first few dispatches.
     let mut rig = Rig::start(Some(fair(Duration::from_secs(5))));
     rig.send(Z, "/z/0").await;
-    rig.settle().await;
+    settle().await;
     for i in 1..=30 {
         rig.send(A, &format!("/a/{i}")).await;
     }
     for i in 1..=3 {
         rig.send(N, &format!("/n/{i}")).await;
     }
-    rig.settle().await;
+    settle().await;
     rig.serve(1, 34).await;
 
     let order = rig.dispatched();
@@ -451,7 +444,7 @@ fn inner_bounded(per_outer: usize) -> FairConfig {
 async fn three_neighbours(per_outer: usize) -> Vec<String> {
     let mut rig = Rig::start(Some(inner_bounded(per_outer)));
     rig.send(Z, "/z/0").await;
-    rig.settle().await;
+    settle().await;
     for i in 1..=10 {
         rig.send(A, &format!("/a/{i}")).await;
     }
@@ -461,7 +454,7 @@ async fn three_neighbours(per_outer: usize) -> Vec<String> {
     for i in 1..=5 {
         rig.send(M, &format!("/m/{i}")).await;
     }
-    rig.settle().await;
+    settle().await;
     rig.serve(1, 21).await;
     rig.dispatched()[1..].to_vec()
 }
@@ -496,14 +489,14 @@ async fn with_room_in_the_inner_table_each_neighbour_gets_its_own_inner_flow() {
 async fn s5_fair_queuing_off_is_fifo_in_arrival_order() {
     let mut rig = Rig::start(None);
     rig.send(A, "/a/0").await;
-    rig.settle().await;
+    settle().await;
     for i in 1..=5 {
         rig.send(A, &format!("/a/{i}")).await;
     }
     for i in 1..=5 {
         rig.send(B, &format!("/b/{i}")).await;
     }
-    rig.settle().await;
+    settle().await;
     rig.serve(1, 11).await;
 
     let expected: Vec<String> = std::iter::once("/a/0".to_string())
@@ -526,13 +519,13 @@ async fn s6_clients_beyond_the_outer_table_share_one_overflow_lane() {
         ..fair(Duration::from_millis(50))
     }));
     rig.send(A, "/a/0").await;
-    rig.settle().await;
+    settle().await;
     rig.send(B, "/b/1").await;
     rig.send(C, "/c/1").await;
     for i in 1..=20 {
         rig.send(A, &format!("/a/{i}")).await;
     }
-    rig.settle().await;
+    settle().await;
     rig.serve(1, 1).await;
     rig.wait_dispatched(2).await;
     rig.advance(Duration::from_millis(30)).await;
@@ -553,13 +546,13 @@ async fn s6_a_request_with_no_readable_address_goes_to_the_overflow_lane() {
         ..fair(Duration::from_millis(50))
     }));
     rig.send(A, "/a/0").await;
-    rig.settle().await;
+    settle().await;
     rig.send(B, "/b/1").await;
     rig.send(UNREADABLE, "/u/1").await;
     for i in 1..=20 {
         rig.send(A, &format!("/a/{i}")).await;
     }
-    rig.settle().await;
+    settle().await;
     rig.serve(1, 1).await;
     rig.wait_dispatched(2).await;
     rig.advance(Duration::from_millis(30)).await;
@@ -584,7 +577,7 @@ async fn s6_once_a_slot_frees_a_formerly_overflowed_client_gets_its_own_lane() {
         ..fair(Duration::from_secs(5))
     }));
     rig.send(A, "/a/0").await;
-    rig.settle().await;
+    settle().await;
     rig.send(B, "/b/1").await;
     rig.send(C, "/c/1").await;
     for i in 1..=5 {
@@ -593,7 +586,7 @@ async fn s6_once_a_slot_frees_a_formerly_overflowed_client_gets_its_own_lane() {
     for i in 1..=5 {
         rig.send(E, &format!("/e/{i}")).await;
     }
-    rig.settle().await;
+    settle().await;
     rig.serve(1, 2).await;
     // The overflow lane serves C's first request now, with A and B gone.
     let c_first = rig.serve_until_held("/c/1", 3).await;
@@ -604,7 +597,7 @@ async fn s6_once_a_slot_frees_a_formerly_overflowed_client_gets_its_own_lane() {
     for i in 2..=6 {
         rig.send(C, &format!("/c/{i}")).await;
     }
-    rig.settle().await;
+    settle().await;
     rig.serve(3, 18).await;
 
     let queued = &rig.dispatched()[3..];
@@ -629,7 +622,7 @@ async fn header_and_cookie_values_never_reach_the_event_log() {
     head.headers
         .push((b"Cookie".to_vec(), b"sessionid=TOPSECRET-cookie".to_vec()));
     rig.send_head(head).await;
-    rig.settle().await;
+    settle().await;
     rig.serve(1, 1).await;
 
     assert!(
