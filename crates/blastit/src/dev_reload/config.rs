@@ -96,29 +96,46 @@ impl ReloadConfig {
     }
 }
 
-/// Whether `path` is under the skip list (§1.5).
-#[must_use]
-pub fn is_skipped(path: &Path) -> bool {
-    path.components().any(|component| match component {
-        std::path::Component::Normal(name) => SKIP_DIRS.iter().any(|skip| OsStr::new(skip) == name),
+/// The directories that are never the project's own, wherever they sit: an
+/// environment or a repository's metadata. They are the only names read on a path
+/// **outside** the app root (a monorepo sibling's `node_modules`, a `.venv` a module
+/// lives in), so an ancestor named `dist` or `target` above the project never
+/// switches a path off.
+pub const ENVIRONMENT_DIRS: &[&str] = &[".git", "node_modules", ".venv", "venv", "__pycache__"];
+
+/// Whether a path's components name one of `list`.
+fn names_any(list: &[&str], mut components: std::path::Components<'_>) -> bool {
+    components.any(|component| match component {
+        std::path::Component::Normal(name) => list.iter().any(|item| OsStr::new(item) == name),
         _ => false,
     })
 }
 
-/// Whether `path` is under a framework cache directory (§1.5).
+/// Whether `path` is under the skip list (§1.5).
+///
+/// Below the app root the whole `SKIP_DIRS` list applies, so a project's own
+/// `target/` is skipped. An ancestor of the root is not read: a checkout at
+/// `~/target/app` reloads. Outside the root only `ENVIRONMENT_DIRS` apply, so a
+/// monorepo package's `dist/` is still watched.
+#[must_use]
+pub fn is_skipped(root: &Path, path: &Path) -> bool {
+    match path.strip_prefix(root) {
+        Ok(below) => names_any(SKIP_DIRS, below.components()),
+        Err(_) => names_any(ENVIRONMENT_DIRS, path.components()),
+    }
+}
+
+/// Whether `path` is under a framework cache directory (§1.5). The cache names
+/// (`dist`, `.next`) and the cache paths are read below the app root, as
+/// [`is_skipped`] reads the skip list: a path outside the root is never a cache.
 #[must_use]
 pub fn is_cached(path: &Path, root: &Path) -> bool {
-    if path.components().any(|component| match component {
-        std::path::Component::Normal(name) => {
-            CACHE_NAMES.iter().any(|cache| OsStr::new(cache) == name)
-        }
-        _ => false,
-    }) {
-        return true;
-    }
     let Ok(relative) = path.strip_prefix(root) else {
         return false;
     };
+    if names_any(CACHE_NAMES, relative.components()) {
+        return true;
+    }
     CACHE_DIRS.iter().any(|cache| {
         let cache = Path::new(cache);
         relative == cache || relative.starts_with(cache)

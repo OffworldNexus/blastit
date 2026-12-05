@@ -193,6 +193,9 @@ impl<'a> Supervisor<'a> {
                     self.begin_cycle(&fire);
                 }
                 Effect::Reload(fire) => self.reload_all(&fire),
+                // Only Vite module-graph files of Node views changed: the views
+                // that hold them refresh in place (`ADR-0018` point 6).
+                Effect::Hot { files, sources } => self.reload_hot(&files, &sources),
                 // The ladder's one `dev.reload.unavailable`: marking ran out of
                 // room (`ENOSPC`, or the `MAX_MARKS` cap). The marks already
                 // placed keep watching, so the watcher is **kept** — this is

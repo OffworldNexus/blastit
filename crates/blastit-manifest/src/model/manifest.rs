@@ -23,6 +23,7 @@ pub struct Manifest {
     routes: Vec<Route>,
     mounts: Vec<StaticMount>,
     php: Option<PhpPolicy>,
+    node: Option<NodePolicy>,
     unresolved_grants: Vec<UnresolvedGrant>,
 }
 
@@ -125,6 +126,14 @@ impl Manifest {
         self.php.as_ref()
     }
 
+    /// The one `entrypoint node` handler for the whole file (`ADR-0018` §5).
+    ///
+    /// `Some` makes the manifest's views run in Node. Like `entrypoint php`, the
+    /// entry is its own executor: no `BLASTIT_APP` is needed for it.
+    pub fn node(&self) -> Option<&NodePolicy> {
+        self.node.as_ref()
+    }
+
     /// True when the manifest declares no `app` and answers every request from
     /// the filesystem: no callable, no front controller, at least one mount
     /// (§9.5).
@@ -136,6 +145,7 @@ impl Manifest {
     pub fn is_all_static(&self) -> bool {
         self.app.is_none()
             && self.php.is_none()
+            && self.node.is_none()
             && self.routes.is_empty()
             && !self.mounts.is_empty()
     }
@@ -152,7 +162,9 @@ impl Manifest {
     /// before the catch-all view exists. An empty manifest is not bootable
     /// without an app.
     pub fn can_boot_without_app(&self) -> bool {
-        self.php.is_some() || (self.routes.is_empty() && !self.mounts.is_empty())
+        self.php.is_some()
+            || self.node.is_some()
+            || (self.routes.is_empty() && !self.mounts.is_empty())
     }
 
     /// The declared roots, mount index and absolute path, in mount order: the
@@ -300,6 +312,17 @@ impl Manifest {
         self
     }
 
+    /// The same manifest with its one `entrypoint node`; parsing is the only
+    /// caller (`ADR-0018` §5).
+    ///
+    /// `#[doc(hidden)]`: the crate's integration tests build the expected model
+    /// of the §20 R8 parity oracle with it.
+    #[doc(hidden)]
+    pub fn with_node(mut self, node: Option<NodePolicy>) -> Self {
+        self.node = node;
+        self
+    }
+
     /// The same manifest with its top-level `preload`; parsing is the only
     /// caller.
     ///
@@ -394,6 +417,7 @@ impl Manifest {
             routes,
             mounts: Vec::new(),
             php: None,
+            node: None,
             unresolved_grants,
         }
     }

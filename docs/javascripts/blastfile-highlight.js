@@ -42,7 +42,7 @@
     "use", "select", "insert", "update", "delete", "query", "transactions",
     "functions", "unrestricted"
   ]);
-  var RUNTIME = lookup(["python", "php"]);
+  var RUNTIME = lookup(["python", "php", "node"]);
   var METHOD = lookup(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
 
   // One SQL keyword set. It is the set the reference page and the Zed grammar

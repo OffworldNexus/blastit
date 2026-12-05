@@ -44,6 +44,7 @@ nav = [
       { "Symfony" = "frameworks/php/symfony.md" },
       { "Laravel" = "frameworks/php/laravel.md" },
     ] },
+    { "Vite & Node" = "frameworks/node/index.md" },
     { "Static sites and SPAs" = "frameworks/static-and-spa.md" },
   ] },
   { "Reference" = [

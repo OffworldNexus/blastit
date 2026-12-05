@@ -45,7 +45,8 @@ pub use manifest_io::{mount_point, seccomp_requested, view_dir};
 pub use preset::{Preset, PresetChoice, PresetPolicy, preset_help, preset_unknown};
 pub use settings::{Config, MIN_DEBT_TTL};
 pub use types::{
-    ConfigError, Immortalize, LogFormat, Mode, Privilege, PythonHandoff, SpawnMode, Warning,
+    ConfigError, Immortalize, LogFormat, Mode, NodeHandoff, Privilege, PythonHandoff, SpawnMode,
+    Warning,
 };
 
 /// A one-line error naming the variable.

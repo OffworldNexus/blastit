@@ -1,0 +1,9 @@
+app "sveltekit"
+
+# SvelteKit through adapter-node: `npm run build` writes build/handler.js.
+entrypoint node "build/handler.js"
+
+view site "/*" {
+    # The leg POSTs a body the handler parses, so the view takes raw bytes.
+    body raw unvalidated
+}

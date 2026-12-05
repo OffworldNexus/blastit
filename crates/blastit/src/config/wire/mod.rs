@@ -12,6 +12,7 @@
 //! (§8.1).
 
 mod field;
+mod node;
 mod read;
 
 use std::collections::BTreeMap;
@@ -25,6 +26,7 @@ use serde_json::Value;
 use blastit_view_php::discovery::{PhpRuntime, PhpVersion};
 
 use self::field::*;
+use self::node::NodeWire;
 use self::read::*;
 use super::document;
 use super::preset::PresetChoice;
@@ -55,6 +57,12 @@ struct WireConfig {
     php: PhpMember,
     #[serde(default)]
     python: PythonMember,
+    /// `ADR-0018` §4: the Node binary and shim stage 0 resolved, or `null`.
+    #[serde(default)]
+    node: Option<NodeWire>,
+    /// The application environment stage 0 prepared: the one stage 1 execs views with.
+    #[serde(default)]
+    app_env: BTreeMap<String, String>,
     script_name: OptText<ScriptNameField>,
     log_format: LogFmt<LogFormatField>,
     log_level: LevelText<LogLevelField>,
@@ -147,6 +155,8 @@ impl WireConfig {
             None => None,
             Some(python) => Some(python.into_handoff()?),
         };
+        config.node_handoff = self.node.map(NodeWire::into_handoff);
+        config.app_env = self.app_env;
         config.script_name = self.script_name.0;
         config.log_format = self.log_format.0;
         config.log_level = self.log_level.0;

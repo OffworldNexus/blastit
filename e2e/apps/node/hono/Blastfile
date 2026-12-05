@@ -1,0 +1,9 @@
+app "hono"
+
+# A fetch object: no build, the file is its own entry.
+entrypoint node "handler.mjs"
+
+view site "/*" {
+    # The leg POSTs a body the handler parses, so the view takes raw bytes.
+    body raw unvalidated
+}

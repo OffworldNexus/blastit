@@ -24,7 +24,7 @@ file        → app? entrypoint? section*
 section     → app | entrypoint | store | trait | view | static
 block       → '{' statement* '}'   # a statement ends at a newline, ';', or this '}'
 app         → 'app' STRING
-entrypoint  → 'entrypoint' ( 'python' STRING block? | 'php' STRING )
+entrypoint  → 'entrypoint' ( 'python' STRING block? | 'php' STRING | 'node' STRING )
 store       → 'postgres' ( ENV | block | NAME ( ENV | block ) )
 trait       → 'trait' NAME block
 view        → 'view' NAME ( METHOD ( ',' METHOD )* )? ( PATTERN ( ',' PATTERN )* ) block
@@ -115,7 +115,7 @@ view app {
 Declare only the methods the app answers: an undeclared one is a `405`. A JSON
 API beside the app is a second view with `body json` and its own grant, written
 above the catch-all because the first match wins. A `Blastfile` declares one
-entrypoint, so a file is either a Python app, a PHP app, or static only.
+entrypoint, so a file is either a Python app, a PHP app, a Node app, or static only. `entrypoint node "dist/server/handler.mjs"` names a built `.mjs`, `.js` or `.cjs` file, relative to the Blastfile and without `..`; blastit never builds it.
 
 ## Stores
 

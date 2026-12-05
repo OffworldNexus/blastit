@@ -133,6 +133,7 @@ pub use crate::conn::BufferBudget;
 pub use crate::error::HttpError;
 pub use crate::head::{BodyFraming, Reject, RequestHead, Version};
 pub use crate::reason::canonical_reason;
+pub use crate::response::{ResponseDefect, validate as validate_response_head};
 #[cfg(unix)]
 pub use crate::server::serve;
 pub use crate::server::{Server, TcpAcceptor, serve_with};

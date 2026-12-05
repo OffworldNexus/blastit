@@ -51,7 +51,7 @@ impl ManifestError {
             | Self::PatternRegex { at, .. }
             | Self::PatternStarPosition { at, .. }
             | Self::PatternTooLong { at, .. }
-            | Self::PhpEntrypointInvalid { at, .. }
+            | Self::EntrypointInvalid { at, .. }
             | Self::QueryTemplate { at, .. }
             | Self::QuotedStore { at, .. }
             | Self::RedactedQueryPlaceholder { at, .. }

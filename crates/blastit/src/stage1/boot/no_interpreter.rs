@@ -35,6 +35,8 @@ pub(super) fn serve_without_interpreter(emitter: &Emitter, serving: Serving) -> 
             routes: serving.routes,
             #[cfg(feature = "php")]
             php: serving.php,
+            #[cfg(feature = "node")]
+            node: serving.node,
             egress: serving.egress,
             plans: serving.plans,
             #[cfg(not(feature = "python"))]

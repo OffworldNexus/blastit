@@ -1,0 +1,12 @@
+==================
+entrypoint node names one built module, as php names its front controller
+==================
+
+entrypoint node "dist/server/handler.mjs"
+
+---
+
+(source_file
+  (entrypoint_decl
+    (language)
+    (string)))

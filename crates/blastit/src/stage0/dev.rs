@@ -32,6 +32,7 @@ use super::no_php_support;
 use super::no_python_support;
 #[cfg(feature = "php")]
 use super::php_boot_gate;
+use super::{NodeScope, node_refusal};
 
 mod abort;
 mod exec;
@@ -177,6 +178,13 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
             config.php = Some(runtime);
         }
     }
+    // `ADR-0018` §4: the Node binary, the same gate production runs, minus the
+    // prebuilt-entry check (`dev` will build the entry with Vite, not refuse it).
+    let node_gate = match node_refusal(&config, &manifest, NodeScope::Development) {
+        Ok(gate) => gate,
+        Err(message) => dev_fail(&message),
+    };
+    config.node_handoff = node_gate.handoff;
     if let Err(message) = app_rule(&config, &manifest) {
         dev_fail(&message);
     }
@@ -199,6 +207,7 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
         .iter()
         .map(|(name, names)| (name.as_str().to_string(), names.clone()))
         .collect();
+    config.app_env = prepared.app_env().clone();
     config.sys_path = host.sys_path().to_vec();
     // Design §2.1/§2.4: a `dev` Python boot resolves its
     // interpreter, `libpython` and shim the same way a deployment does, but may
@@ -325,6 +334,13 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
             Component::Init,
             EventKind::ManifestWarning(WarningEvent::new(warning.to_string())),
         ));
+    }
+    // `R7`: a pinned file another uid could write is accepted here and said so
+    // once, in the same warning channel; production refuses it.
+    if let Some(advisory) = node_gate.advisory {
+        emitter.emit(
+            &output_event(Component::Init, None, Stream::Stderr, &advisory).with_level(Level::Warn),
+        );
     }
     // §8.1: one `runtime` line saying what this boot will run, now that the boot
     // is known-good (the banner and `boot` are already on stdout). PHP's line

@@ -204,6 +204,14 @@ pub fn run(options: Options, colour: Colour) -> ! {
         php_probe_timeout,
         hooks,
     );
+    // `ADR-0018` §4: pin `node`, the shim, the bootstrap and the entry before any
+    // Node view can be forked. A refusal is one sentence, before the listener binds.
+    #[cfg(feature = "node")]
+    let node = match crate::node_view::bind(&config, &manifest, routes.len(), &plans, dev.as_ref())
+    {
+        Ok(node) => node,
+        Err(message) => fail(&emitter, dev.as_ref(), &message),
+    };
     let table = if dev.is_some() && learn {
         match learn_routing_table(&manifest) {
             Ok(table) => table,
@@ -399,6 +407,8 @@ pub fn run(options: Options, colour: Colour) -> ! {
         routes,
         #[cfg(feature = "php")]
         php: pins.bindings,
+        #[cfg(feature = "node")]
+        node,
         declared_routes,
         egress,
         plans,

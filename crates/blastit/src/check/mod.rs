@@ -66,6 +66,7 @@ use crate::host::Host;
 use crate::logs::{Colour, Emitter};
 #[cfg(feature = "php")]
 use crate::stage0::php_boot_gate;
+use crate::stage0::{NodeScope, node_refusal};
 use crate::stage0::{is_static_only, static_app_refusal, static_root_permission};
 #[cfg(feature = "php")]
 use blastit_view_php::discovery::{PhpBoot, PhpShimScope};
@@ -206,6 +207,12 @@ fn execute(host: &Host, options: &CheckOptions, colour: Colour) -> Result<u8, St
     #[cfg(not(feature = "php"))]
     if let Some(message) = crate::stage0::no_php_support(&manifest) {
         return Err(message);
+    }
+    // `ADR-0018` §4, §6: the Node binary and the prebuilt entry, the same gate
+    // `blastit` runs, so `check` fails with the sentence the server would print.
+    let node_gate = node_refusal(&config, &manifest, NodeScope::Check)?;
+    if let Some(advisory) = node_gate.advisory {
+        eprintln!("{advisory}");
     }
     manifest
         .check_static_roots(&config.manifest_dir)

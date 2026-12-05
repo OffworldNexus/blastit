@@ -221,6 +221,8 @@ pub(super) fn serve(emitter: &Emitter, mut serving: Serving) -> ! {
             routes: serving.routes,
             #[cfg(feature = "php")]
             php: serving.php,
+            #[cfg(feature = "node")]
+            node: serving.node,
             egress: serving.egress,
             plans: serving.plans,
             runtime,

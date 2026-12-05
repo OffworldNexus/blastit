@@ -10,10 +10,63 @@ use super::current_uid;
 
 #[cfg(feature = "php")]
 mod php;
+#[cfg(any(feature = "php", feature = "node"))]
+mod provenance;
 #[cfg(feature = "php")]
 pub use php::deployment_boot_check;
 #[cfg(feature = "php")]
 pub(crate) use php::php_boot_gate;
+#[cfg(feature = "node")]
+mod node;
+#[cfg(feature = "node")]
+pub(crate) use node::node_refusal;
+
+/// Which caller asks the Node gate, so each one finds the binary and checks the
+/// build as `ADR-0018` §4 and §6 say: `blastit` searches the fixed directories,
+/// `dev` and `check` search `PATH`, and only the two deployment-like callers
+/// check that the prebuilt entry is not older than its sources.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NodeScope {
+    /// `blastit`: fixed directories for `node`, and a fresh prebuilt entry.
+    Deployment,
+    /// `blastit dev`: `PATH` for `node`. The entry is Vite's to build, so it is
+    /// not checked here.
+    Development,
+    /// `blastit check`: `PATH` for `node`, and a fresh prebuilt entry.
+    Check,
+}
+
+/// What the Node gate resolved for a boot or a `check`: the handoff stage 0 keeps,
+/// and the one advisory line `dev` and `check` print for a pinned file that
+/// production would refuse on its mode alone (`R7`).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct NodeGate {
+    /// The binary and the shim; `None` for a manifest with no Node view.
+    pub(crate) handoff: Option<crate::config::NodeHandoff>,
+    /// Names each such file, its mode and the `chmod go-w` that fixes it.
+    pub(crate) advisory: Option<String>,
+}
+
+/// `ADR-0018` §4, §6: the gate a build without the `node` feature answers with.
+///
+/// One sentence, naming the build that has the backend, so a `--no-default-features`
+/// build refuses a Node manifest before anything else happens.
+#[cfg(not(feature = "node"))]
+pub(crate) fn node_refusal(
+    _config: &Config,
+    manifest: &Manifest,
+    _scope: NodeScope,
+) -> Result<NodeGate, String> {
+    match manifest.node() {
+        None => Ok(NodeGate::default()),
+        Some(node) => Err(format!(
+            "entrypoint node {:?}: this build has no Node support (built without feature \
+             \"node\"), so it cannot run a Node view; build with the node feature, or remove \
+             the entrypoint from the Blastfile",
+            node.entry
+        )),
+    }
+}
 
 /// The half of `R13`'s app rule that every caller owns: an all-static manifest
 /// needs no `app`, and a `BLASTIT_APP` that names one there is refused rather

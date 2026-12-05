@@ -1,0 +1,43 @@
+[package]
+name = "blastit-view-node"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The frame vocabulary the view speaks on `view.chan`: the same codec the WSGI and
+# PHP views use, so the Node view has no second framing.
+blastit-frame = { version = "0.2.1", path = "../blastit-frame" }
+# The child sequence (`enter`), `exec`, `fork`, the pinned-object owner and the
+# descriptor helpers. This crate composes them and spells no order of its own.
+blastit-sys = { version = "0.2.1", path = "../blastit-sys" }
+# The spawn seam: `SpawnContext`, `Forker` and `ForkProtocol`. `default-features =
+# false`: a Node view links no interpreter, and an edge with defaults on would pull
+# `python` into the standalone binary this crate is part of.
+blastit-view = { version = "0.2.1", path = "../blastit-view", default-features = false }
+rustix = { version = "1.1.5", features = ["fs", "process"] }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+# The response-head validation a view's `RESP_HEAD` must pass before the client sees
+# it (`ADR-0018` point 3). The critical wire suite runs the real check on real frames.
+blastit-http = { version = "0.2.1", path = "../blastit-http" }
+
+# The two critical suites are `harness = false`: `fork(2)` refuses a multi-threaded
+# process, and libtest runs every test on a thread. Each suite runs its cases in order
+# on the main thread, so the process has one thread when it forks a view.
+[[test]]
+name = "critical_node_spawn"
+path = "tests/critical_node_spawn.rs"
+harness = false
+
+[[test]]
+name = "critical_node_wire"
+path = "tests/critical_node_wire.rs"
+harness = false
