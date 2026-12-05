@@ -204,14 +204,12 @@ done
 # The channels `packaging/languages.sh` declares (`BLASTIT_LANGUAGES_CHANNELS`): a
 # channel decides which minors this wheel serves, so an unknown one is a usage
 # error here, never a silently stable build.
-channels="stable nightly"
-case " $channels " in
-    *" $channel "*) ;;
-    *)
-        echo "error: --channel '$channel' is not stable|nightly" >&2
-        exit 2
-        ;;
-esac
+# shellcheck source=../packaging/languages.sh
+source "$root/packaging/languages.sh"
+if ! blastit_channel_is_valid "$channel"; then
+    echo "error: --channel '$channel' is not one of: ${BLASTIT_LANGUAGES_CHANNELS// /, }" >&2
+    exit 2
+fi
 # The minors this wheel stages shims for: the table's, newest first, from its one
 # loader. Derived once, joined to one space-separated line (`make` expands a
 # multi-line `PY_MINORS` into extra recipe lines); neither the container block nor

@@ -95,14 +95,20 @@ quantum and debt settings below are unused while it is off.
 | Setting | Default | What it does |
 |---|---|---|
 | `BLASTIT_MAX_HEADER_BYTES` | `64 KiB` | the largest request head blastit accepts |
-| `BLASTIT_MAX_BODY_BYTES` | `100 MiB` | the hard ceiling for one request body; a larger `Content-Length` is rejected before any of it is buffered |
+| `BLASTIT_MAX_BODY_BYTES` | `100 MiB` | the largest request body; a chunked body is held in memory up to it and refused with `413` beyond it |
 | `BLASTIT_HEADER_TIMEOUT` | `10s` | how long the head may take to arrive (slowloris) |
 | `BLASTIT_KEEPALIVE_TIMEOUT` | `75s` | idle time on a kept-alive connection, above a load balancer's |
 | `BLASTIT_MAX_CONNECTIONS` | `1024` | client connections served at once |
 | `BLASTIT_FRAME_MAX` | `1 MiB` | the largest internal frame; larger bodies travel in several |
 
-Size the body ceiling so the largest body × concurrent uploads fits container
-memory: up to `BLASTIT_MAX_WORKERS` uploads can buffer at once.
+How the body limit applies, by framing and by view:
+
+- A `Content-Length` body to a `body raw` view streams and is never held.
+- A `json` or `form` body is buffered by the scheduler up to the same limit, as before.
+- A chunked body is held by the front end up to the limit, and refused with `413` beyond it, even at a view or mount that takes no body.
+- All chunked bodies of one `blastit` process share 256 MiB (not configurable). A chunk that would take them past that gets `503` with `Retry-After: 5`.
+
+Size the limit so the largest body × concurrent uploads fits container memory.
 
 No TLS or HTTP/2: a load balancer terminates TLS. `Upgrade` gets `501`.
 

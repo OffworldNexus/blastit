@@ -193,6 +193,16 @@ pub fn simple(status: u16) -> Vec<u8> {
     out
 }
 
+/// [`simple`] with a `Retry-After` of `after_seconds`: a refusal the client is
+/// meant to retry, such as a `503` when the front end is out of buffer space.
+pub fn simple_retry(status: u16, after_seconds: u32) -> Vec<u8> {
+    let phrase = canonical_reason(status).unwrap_or("");
+    let mut out =
+        format!("HTTP/1.1 {status} {phrase}\r\nRetry-After: {after_seconds}\r\n").into_bytes();
+    out.extend_from_slice(b"Content-Length: 0\r\nConnection: close\r\n\r\n");
+    out
+}
+
 /// The interim `100 Continue` answer to `Expect: 100-continue`.
 pub const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
 

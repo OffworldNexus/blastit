@@ -93,6 +93,11 @@ impl Dechunker {
                         pos += consumed;
                         let size = parse_size(&self.line)?;
                         self.line.clear();
+                        // Refused here, at the size line: a chunk that would take
+                        // the body past the limit is never read.
+                        if self.total.saturating_add(size) > self.max_body {
+                            return Err(ChunkError::TooLarge);
+                        }
                         self.state = if size == 0 {
                             State::Trailers
                         } else {
@@ -106,9 +111,8 @@ impl Dechunker {
                         return Ok((pos, Step::More));
                     }
                     let take = left.min(available as u64) as usize;
-                    if self.total.saturating_add(take as u64) > self.max_body {
-                        return Err(ChunkError::TooLarge);
-                    }
+                    // The size line already proved this fits the limit.
+                    debug_assert!(self.total.saturating_add(take as u64) <= self.max_body);
                     out.extend_from_slice(&input[pos..pos + take]);
                     self.total += take as u64;
                     pos += take;

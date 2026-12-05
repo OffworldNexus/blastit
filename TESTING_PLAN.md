@@ -14,6 +14,7 @@ Focused non-E2E tests exist **only** for self-contained language, protocol, and 
 - **PHP runtime compatibility and fault isolation (PHP 8.3, 8.4, 8.5, and 8.6):** Serve PHP applications seamlessly across every supported PHP minor release; recover cleanly when an individual request calls `exit()` or hits a fatal error without taking down other requests; and remain immune by construction to CGI/FastCGI argument-injection exploit classes (`php2shell`).
 - **Django and Flask / SQLAlchemy (Python WSGI) across Python 3.13, 3.14 and 3.15 (and 3.16 on the nightly channel):** Run a multi-view WSGI project using shared `trait` grants, parameterized read/write queries, and static mounts across supported Python releases, proving each view can execute only its declared database operations.
 - **Standalone Static Sites and Single-Page Applications (SPAs):** Serve static directories, fingerprinted `immutable` bundles, conditional `ETag` requests, and SPA history-mode index fallbacks **with neither Python nor PHP installed**, strictly confining file access to the declared root and blocking path traversal (`..`), symlinks, dotfiles, and source-file leaks.
+- **Node apps on Node 22, 24 and 26 (SvelteKit, React Router, Nuxt, Hono and Next standalone):** Run them with `blastit dev` locally, and serve their prebuilt output in production, under per-route database rights and outbound lockdown.
 
 ---
 
@@ -32,6 +33,14 @@ Focused non-E2E tests exist **only** for self-contained language, protocol, and 
 - **Single-pass `--learn` and `--dry-run`:** Exercise an application once under `blastit dev --learn` (or preview changes via `--learn --dry-run`) to record missing views and parameterized SQL grants into the `Blastfile` while preserving comments, ignoring vulnerability-scanner probes (`/.env`, `/.git`, `..`), and never recording raw SQL literal values.
 - **Loopback safety by default:** Bind only to loopback unless external exposure is explicitly requested and acknowledged (`--host` with `BLASTIT_DEV_EXPOSE=1`), warning prominently when exposed.
 
+**Node apps — Local**
+
+- **One command to develop:** A developer runs their Vite-based Node app (SvelteKit, React Router, Nuxt, Hono or Next standalone) with `blastit dev` alone, with zero `sudo` and no second server to start. Pages, API routes and the one address they open all work as before.
+- **Hot reload:** Editing a component or page updates the open browser page without a restart. Editing project configuration or dependencies restarts the app by itself.
+- **WebSockets in development:** A route that declares websockets connects and exchanges messages, and the framework's live-update channel works.
+- **Clear refusal without Node:** If no supported Node version (22, 24 or 26) is available, startup stops and names the setting that points Blastit at one.
+- **Learning grants from a run:** A developer lets Blastit record the routes and queries a dev session uses, then reviews the proposed grants before accepting them.
+
 ---
 
 ## 5. CI/CD Completeness & Formatting (`blastit check` & `blastit fmt`)
@@ -41,6 +50,15 @@ Focused non-E2E tests exist **only** for self-contained language, protocol, and 
 - **Controlled route bootstrapping (`blastit check --learn`):** Propose newly discovered views and their observed grants from a test run without silently widening permissions on existing views.
 - **Idempotent `Blastfile` formatting (`blastit fmt`):** Format a `Blastfile` canonically while preserving comments, and fail `blastit fmt --check` in CI with a clear diff whenever the file is unformatted.
 
+**Node apps — CI**
+
+- **Test command found automatically:** A CI run of a Node project runs the project's own test command, chosen from its lockfile and package scripts, and prints the command it picked.
+- **No test command, no pass:** If no test command can be found, or the lockfile is missing or ambiguous, the run fails and says what to add or fix. It never reports success without running tests.
+- **Test command override:** A developer can name a different test command in the project's Blastit configuration, and that command runs instead of the detected one.
+- **Tests reach the running app:** The tests receive the address of the running app.
+- **CI completeness for Node routes:** A CI run that exercises every route reports each missing grant with the exact fix, fails until the project covers the traffic, and reads the same as a local run.
+- **Stale build fails CI:** A CI check of a project whose built output is missing or older than its sources fails and names the build command to run first.
+
 ---
 
 ## 6. Production Deployment & Zero-Trust Isolation
@@ -48,6 +66,32 @@ Focused non-E2E tests exist **only** for self-contained language, protocol, and 
 - **Root and rootless deployment presets:** Run in production either as container root (`--preset digitalocean-paas`) or as an unprivileged service user with minimal file capabilities (`--preset compose-traefik`) behind a reverse proxy or load balancer, honoring trusted forwarded client headers, enforcing fair queuing so slow views cannot starve fast ones, and draining active requests cleanly on shutdown.
 - **Per-view zero-trust containment:** Isolate every view in its own OS user identity with zero real database credentials in memory or environment, blocking undeclared outbound network connections and shell execution, and preventing any compromised view from reaching another view's database permissions.
 - **Fail-closed startup and runtime integrity:** Refuse to start or serve in production whenever security invariants are not met — including missing OS isolation privileges, group/world-writable binaries or parent directories, tampered application entry files, unknown presets, or `body raw` routes not explicitly marked `unvalidated`.
+
+**Node apps — Deploy**
+
+- **Production serves the build:** `blastit` serves the app's prebuilt server code and built client files. It never builds or transforms code at startup.
+- **Missing build stops startup:** If the built server code is missing, startup stops before accepting any connection, and names the missing output and the build command.
+- **Stale build stops startup:** If sources, dependencies or configuration are newer than the built output, startup stops and names the newer file and the build command to run.
+- **Build command detected, no guessing:** If the project has no build script, or more than one lockfile, the failure names the missing script or the conflicting lockfile to fix. No default is assumed.
+- **Static files with long-lived caching:** Hashed client bundles and public files are served with long-lived caching. A request for a missing asset returns not-found and never reaches the app.
+- **Streaming responses:** Streamed responses and server-sent events reach the browser as they are produced.
+- **WebSockets in production:** A route that declares websockets accepts real-time connections in production.
+- **Production parity:** The same app in a production container keeps the same grants as in development. Missing privileges stop startup and name what is missing.
+
+**Node apps — Security**
+
+- **Secrets stay out of the app:** Database passwords and API keys present in the launch environment cannot be read by application code, through its environment, process information or error messages.
+- **Per-route database rights:** Each route holds only the tables and columns declared for it, in development, CI and production. A query outside those rights is rejected, and the app never receives the database password.
+- **Outbound lockdown:** The app opens no outbound connection unless the project declares it. A reverse-shell or cloud-metadata request injected through a route is refused, and the attempt leaks no credential.
+- **No own network port:** An app that tries to open its own network listener is refused. The app is reached only through Blastit.
+- **Requests cannot change the runtime:** Request data that tries to change runtime startup options or to alter built-in object behaviour has no effect on the app.
+- **Dev file probes refused:** In development, requests that read files outside the project, environment or dotfiles, or use `..` traversal through the dev file path are refused and recorded in the request log.
+- **Dev file paths absent outside dev:** In CI and production, the dev file-serving paths do not exist. Such requests get not-found.
+- **Smuggled requests never reach the app:** Requests with conflicting length headers or obsolete line folding are rejected before the app sees them. A response header that could split the response is replaced by a server error.
+- **Undeclared websocket refused:** An upgrade to a route that does not declare websockets is refused with forbidden.
+- **Malformed websocket traffic:** An unmasked, malformed or oversized websocket frame closes the connection with the standard error code. The app never receives it.
+- **Replaced runtime refused:** If the Node runtime, the app entry or the bootstrap file is replaced after startup, the new file is not run.
+- **Noisy neighbours cannot starve others:** A client that floods requests or websocket messages, or whose requests burn CPU, cannot starve other clients. Quiet routes keep answering while the heavy traffic is slowed, and the heavy traffic is cancelled if it stays over budget.
 
 ---
 

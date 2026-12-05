@@ -29,6 +29,22 @@ where
         emit_rejected(self.emit, remote, status, reason);
         let _ = self.io.write_all(&response::simple(status)).await;
     }
+
+    /// [`Conn::refuse`] with a `Retry-After` of `after` seconds: the client is
+    /// asked to come back, because the refusal is the front end's own capacity.
+    pub(super) async fn refuse_retry(
+        &mut self,
+        remote: &str,
+        status: u16,
+        reason: RejectReason,
+        after: u32,
+    ) {
+        emit_rejected(self.emit, remote, status, reason);
+        let _ = self
+            .io
+            .write_all(&response::simple_retry(status, after))
+            .await;
+    }
 }
 
 /// Publish one `http.rejected` event (§8.1).

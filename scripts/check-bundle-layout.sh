@@ -96,6 +96,12 @@ die() {
     exit 1
 }
 
+# A bad argument is a usage error: exit `2`, as `usage` does.
+usage_error() {
+    echo "error: $*" >&2
+    exit 2
+}
+
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --deb-set) [ "$#" -ge 2 ] || usage; mode=deb; setdir=$2; shift 2 ;;
@@ -120,10 +126,8 @@ done
 # (`MB.75`): the required names are the channel's, so the layout check never
 # calls `blastit-python-3.16` unowned, and a stable set is still exactly the
 # stable names.
-case " $BLASTIT_LANGUAGES_CHANNELS " in
-    *" $BLASTIT_LANGUAGES_CHANNEL "*) ;;
-    *) die "--channel '$BLASTIT_LANGUAGES_CHANNEL' is not stable|nightly" ;;
-esac
+blastit_channel_is_valid "$BLASTIT_LANGUAGES_CHANNEL" ||
+    usage_error "--channel '$BLASTIT_LANGUAGES_CHANNEL' is not one of: ${BLASTIT_LANGUAGES_CHANNELS// /, }"
 
 if [ "$mode" = prefix ]; then
     [ -n "$prefix" ] || usage

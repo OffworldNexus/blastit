@@ -137,8 +137,10 @@ jobs:
           PHP_SAPI_KEEP=1 PHP_SAPI_IMAGE=blastit-php-sapi-e2e:${{ matrix.name }}
       # `MB.56.3.2.2`: the real-pair half, against the image the probe just
       # proved. **Both halves happen in the image**: it installs libclang and
-      # compiles `e2e_dev`'s PHP legs itself, and `make rs-test-php-image` runs
-      # the one executable it recorded, as root and as a normal uid. A
+      # compiles the PHP legs of every `PHP_SUITES` target of the Makefile itself,
+      # and `make rs-test-php-image` runs each executable it recorded, as root and
+      # as a normal uid. The list lives only in the Makefile: a new PHP-leg test
+      # target is added there and this job picks it up (#305). A
       # runner-built binary cannot be executed here
       # (`MB.3.58`): the runner is Ubuntu 24.04 (glibc 2.39) and a leg whose base
       # is older (Debian trixie, 2.41, is newer; the Alpine legs have no glibc at
@@ -151,7 +153,7 @@ jobs:
       # condition invented here: a leg whose pair the boot refuses, or whose
       # image cannot build `blastit`, says so where the leg is declared and is
       # limited to the shim-level probe above, which is what `PROVEN` records.
-      - name: make rs-test-php-image (e2e_dev PHP legs on the real pair)
+      - name: make rs-test-php-image (every PHP_SUITES target's PHP legs on the real pair)
         if: matrix.suites == 'true'
         timeout-minutes: 15
         run: |
@@ -172,7 +174,7 @@ jobs:
             echo "| libphp | \`${{ matrix.libphp }}\` (in the image) |"
             echo "| shim | \`target/php-sapi/${{ matrix.shim }}\` |"
             echo "| wall time of this step | **${seconds} s** (job bound: 40 min) |"
-            echo "| suite | \`e2e_dev\` (the PHP legs) |"
+            echo "| suites | \`$(make --no-print-directory php-suites)\` (the PHP legs) |"
           } >> "$GITHUB_STEP_SUMMARY"
       # A runner with no usable pair fails its PHP legs before this guard runs
       # (they panic with the install command). The guard stays as the second line:
