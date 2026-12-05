@@ -77,17 +77,9 @@ struct WireConfig {
     header_timeout_ms: Ms<HeaderTimeoutMsField>,
     keepalive_timeout_ms: Ms<KeepaliveTimeoutMsField>,
     fair_queuing: Bool<FairQueuingField>,
-    fq_outer_prefix_v4: WireU8<FqOuterPrefixV4Field>,
-    fq_outer_prefix_v6: WireU8<FqOuterPrefixV6Field>,
-    fq_outer_max: WireUsize<FqOuterMaxField>,
-    fq_inner_max_per_outer: WireUsize<FqInnerMaxPerOuterField>,
-    fq_inner_max: WireUsize<FqInnerMaxField>,
     fq_quantum_ms: Ms<FqQuantumMsField>,
     fq_max_debt_ms: Ms<FqMaxDebtMsField>,
     fq_debt_ttl_ms: Ms<FqDebtTtlMsField>,
-    fq_inner_headers: Names<FqInnerHeadersField>,
-    fq_inner_cookies: Names<FqInnerCookiesField>,
-    fq_inner_include_ip: Bool<FqInnerIncludeIpField>,
     client_ip_header: Text<ClientIpHeaderField>,
     trusted_proxies: Names<TrustedProxiesField>,
     warnings: Warns<WarningsField>,
@@ -177,17 +169,9 @@ impl WireConfig {
         config.header_timeout = self.header_timeout_ms.0;
         config.keepalive_timeout = self.keepalive_timeout_ms.0;
         config.fair_queuing = self.fair_queuing.0;
-        config.fq_outer_prefix_v4 = self.fq_outer_prefix_v4.0;
-        config.fq_outer_prefix_v6 = self.fq_outer_prefix_v6.0;
-        config.fq_outer_max = self.fq_outer_max.0;
-        config.fq_inner_max_per_outer = self.fq_inner_max_per_outer.0;
-        config.fq_inner_max = self.fq_inner_max.0;
         config.fq_quantum = self.fq_quantum_ms.0;
         config.fq_max_debt = self.fq_max_debt_ms.0;
         config.fq_debt_ttl = self.fq_debt_ttl_ms.0;
-        config.fq_inner_headers = self.fq_inner_headers.0;
-        config.fq_inner_cookies = self.fq_inner_cookies.0;
-        config.fq_inner_include_ip = self.fq_inner_include_ip.0;
         config.client_ip_header = self.client_ip_header.0;
         config.trusted_proxies = self.trusted_proxies.0;
         config.warnings = self.warnings.0;

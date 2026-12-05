@@ -89,26 +89,9 @@ impl Config {
                 "must be `module:callable`".to_string(),
             ));
         }
-        // D5: the fair queue's knobs are clamped to something usable rather than
-        // refused, the way the reference implementation does it — a /33 prefix is
-        // a /32, and a table that holds nothing is a table that holds one — and
-        // the operator is told once at boot.
+        // D5: the fair queue's quantum and debt are clamped to something usable
+        // rather than refused, and the operator is told once at boot.
         self.clamp_fair_queue();
-        // A name that can never match a request is a setting that does nothing:
-        // the fair queue's header and cookie lists are tokens (§3.1), so a name
-        // with a space, a colon or a control byte in it is refused rather than
-        // hashed into a key nothing will ever produce.
-        for (variable, kind, names) in [
-            ("BLASTIT_FQ_INNER_HEADERS", "header", &self.fq_inner_headers),
-            ("BLASTIT_FQ_INNER_COOKIES", "cookie", &self.fq_inner_cookies),
-        ] {
-            if names.iter().any(|name| !is_header_name(name)) {
-                return Err(invalid(
-                    variable,
-                    format!("every entry must be a {kind} name, never a value"),
-                ));
-            }
-        }
         if !is_header_name(&self.client_ip_header) {
             return Err(invalid(
                 "BLASTIT_CLIENT_IP_HEADER",
@@ -142,36 +125,15 @@ impl Config {
         Ok(())
     }
 
-    /// Brings the `BLASTIT_FQ_*` knobs into the range the queue can use (D5).
+    /// Brings the `BLASTIT_FQ_*` quantum and debt into the range the queue can
+    /// use (D5).
     ///
-    /// Each of these has an obvious nearest usable value — a prefix cannot be
-    /// longer than the address it masks, a table cannot hold zero flows, and a
-    /// debt TTL shorter than a second is a TTL that expires between two checks
-    /// — so a value out of range is adjusted, not refused: a server that will
-    /// not start over a prefix length is worse than one that starts and says
-    /// what it did ([`Config::warnings`], printed once at boot).
+    /// Each has an obvious nearest usable value — a debt TTL shorter than a
+    /// second is a TTL that expires between two checks, and a quantum of zero
+    /// never repays a debt — so a value out of range is adjusted, not refused: a
+    /// server that will not start over a quantum is worse than one that starts
+    /// and says what it did ([`Config::warnings`], printed once at boot).
     fn clamp_fair_queue(&mut self) {
-        if self.fq_outer_prefix_v4 > 32 {
-            self.fq_outer_prefix_v4 = 32;
-            self.warnings.push(Warning::OuterPrefixV4Clamped);
-        }
-        if self.fq_outer_prefix_v6 > 128 {
-            self.fq_outer_prefix_v6 = 128;
-            self.warnings.push(Warning::OuterPrefixV6Clamped);
-        }
-        for (value, warning) in [
-            (&mut self.fq_outer_max, Warning::OuterMaxClamped),
-            (
-                &mut self.fq_inner_max_per_outer,
-                Warning::InnerMaxPerOuterClamped,
-            ),
-            (&mut self.fq_inner_max, Warning::InnerMaxClamped),
-        ] {
-            if *value == 0 {
-                *value = 1;
-                self.warnings.push(warning);
-            }
-        }
         if self.fq_debt_ttl < MIN_DEBT_TTL {
             self.fq_debt_ttl = MIN_DEBT_TTL;
             self.warnings.push(Warning::DebtTtlFloored);
