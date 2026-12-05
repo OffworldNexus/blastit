@@ -49,5 +49,5 @@ names and which files it may read.
 
 ## Where next
 
-* [Python (WSGI)](python/index.md) · [PHP](php/index.md) · [Static & SPA](static-and-spa.md)
+* [Python (WSGI)](python/index.md) · [PHP](php/index.md) · [Static & SPA](static-and-spa.md) · [Vite & Node](node/index.md)
 * [Deployments](../deploy/index.md) · [CI/CD](../ci.md) · [The Blastfile](../blastfile.md)
