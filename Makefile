@@ -107,7 +107,7 @@ CRITICAL_SKIP_PATTERN := \#\[[[:space:]]*ignore|\bneeds_root[[:space:]]*\(|pytes
         rs-format rs-fmt rs-lint rs-doc rs-test rs-test-critical rs-no-python rs-no-default rs-feature-sets coverage \
         universal-smoke py-format py-lint test-critical docs-check docs-blocks-check docs-unit e2e e2e-prod e2e-root e2e-packaging \
         e2e-universal \
-        docs-serve docs-serve-stage docs-serve-check install uninstall php-sapi php-sapi-e2e py-sapi \
+        docs-serve docs-serve-stage docs-serve-check install uninstall php-sapi php-sapi-e2e py-sapi node-shim \
         rs-test-php rs-test-php-image python-runtime standalone standalone-glibc \
         zed-check \
         packages packages-test
@@ -162,7 +162,7 @@ python-runtime: ## Build both CPython shims for the test gate (fails closed)
 # `libphp` with the shim this target builds first (`php-sapi` skips any minor with no
 # `php-config`). A host without that pair fails those legs with the install command
 # instead of passing them without a witness.
-rs-test: python-runtime php-sapi ## Run all unprivileged Rust unit, integration (including critical_*), and doc tests
+rs-test: python-runtime php-sapi node-shim ## Run all unprivileged Rust unit, integration (including critical_*), and doc tests
 	$(RUST_ENV) $(CARGO) test --workspace --all-targets --locked --features python
 	$(RUST_ENV) $(CARGO) test --workspace --doc --locked --features python
 
@@ -249,7 +249,7 @@ rs-no-default: ## Build feature-less binary and prove static mount refusal when 
 	$(STANDALONE_ENV) $(CARGO) build -p blastit --locked --no-default-features --all-targets
 	$(STANDALONE_ENV) $(CARGO) clippy -p blastit --locked --no-default-features --all-targets -- -D warnings
 	@set -e; tree=$$($(CARGO) tree -p blastit --no-default-features --locked -e normal --prefix none); \
-	for crate in blastit-py-sapi blastit-view-php blastit-view-static pyo3; do \
+	for crate in blastit-py-sapi blastit-view-php blastit-view-static blastit-view-node pyo3; do \
 		count=$$(printf '%s\n' "$$tree" | grep -c "^$$crate v" || true); \
 		if [ "$$count" -ne 0 ]; then \
 			echo "error: --no-default-features still pulls $$crate ($$count): a feature edge is inverted" >&2; \
@@ -264,9 +264,9 @@ rs-no-default: ## Build feature-less binary and prove static mount refusal when 
 # builds every target and runs no test (six sequential builds, minutes not tens of
 # minutes); a single set is
 # `make rs-feature-sets FEATURE_SETS=php` (for example, one CI job per set).
-FEATURE_SETS ?= php python static python,php python,static php,static
+FEATURE_SETS ?= php python static python,php python,static php,static node
 
-rs-feature-sets: ## Clippy blastit per shipped feature set (FEATURE_SETS="php python,static" picks some; default all six)
+rs-feature-sets: ## Clippy blastit per shipped feature set (FEATURE_SETS="php python,static" picks some; default all seven)
 	@set -e; for f in $(FEATURE_SETS); do \
 		echo "clippy blastit --no-default-features --features $$f"; \
 		$(STANDALONE_ENV) $(CARGO) clippy -p blastit --locked --no-default-features --features $$f --all-targets -- -D warnings; \
@@ -793,6 +793,30 @@ py-sapi: ## Build CPython shims per declared minor (PY_MINORS; PY_SAPI_REQUIRE_A
 		exit 1; \
 	fi; \
 	echo "py-sapi: $$built shim(s) for $$arch-$$libc in $(PY_SAPI_OUT); skipped:$${skipped:- none}"
+
+# The Node-API addon a Node view's bootstrap `require()`s (ADR-0018 point 4): one
+# `libblastit_node-<arch>-<libc>.node`, built from the napi-rs shim crate. That crate
+# is excluded from the root workspace and has its own Cargo.lock, so it is built
+# here with its own manifest into `target/node-shim/`, where `blastit-view-node`'s
+# suites look for it. It is never linked into `blastit`, so `rs-no-default` and
+# `rs-no-python` do not see it. `rs-test` builds it first and fails closed.
+NODE_SHIM_CRATE := $(CURDIR)/crates/blastit-node-shim
+NODE_SHIM_OUT ?= $(CURDIR)/target/node-shim
+NODE_SHIM_ARCH ?= $(shell uname -m)
+NODE_SHIM_LIBC ?= $(shell if [ -e "/lib/ld-musl-$(NODE_SHIM_ARCH).so.1" ]; then echo musl; else echo gnu; fi)
+
+node-shim: ## Build the napi-rs Node view shim (libblastit_node-<arch>-<libc>.node) and test its codec
+	@set -eu; \
+	case "$(NODE_SHIM_ARCH)" in \
+		x86_64|aarch64) ;; \
+		*) echo "node-shim: unsupported architecture '$(NODE_SHIM_ARCH)' (supported: x86_64, aarch64)" >&2; exit 1 ;; \
+	esac; \
+	$(CARGO) test --manifest-path "$(NODE_SHIM_CRATE)/Cargo.toml" --locked --target-dir "$(NODE_SHIM_OUT)/cargo"; \
+	$(CARGO) build --manifest-path "$(NODE_SHIM_CRATE)/Cargo.toml" --locked --features node --target-dir "$(NODE_SHIM_OUT)/cargo"; \
+	install -d -m 0755 "$(NODE_SHIM_OUT)"; \
+	install -m 0644 "$(NODE_SHIM_OUT)/cargo/debug/libblastit_node_shim.so" \
+		"$(NODE_SHIM_OUT)/libblastit_node-$(NODE_SHIM_ARCH)-$(NODE_SHIM_LIBC).node"; \
+	echo "node-shim: $(NODE_SHIM_OUT)/libblastit_node-$(NODE_SHIM_ARCH)-$(NODE_SHIM_LIBC).node"
 
 # --- ecosystem wrappers: the universal wheel and the Composer pin (`MB.42.3.3`) ----
 

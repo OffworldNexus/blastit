@@ -15,7 +15,7 @@ use blastit_manifest::Manifest;
 
 use super::NodeScope;
 use super::provenance::{object_is_protected, tree_is_protected};
-use crate::config::Config;
+use crate::config::{Config, NodeHandoff};
 use crate::stage0::current_uid;
 
 mod build;
@@ -27,47 +27,74 @@ const MIN_MAJOR: u32 = 22;
 /// The fixed directories a production boot looks in for `node` (`ADR-0018` §4).
 const FIXED_DIRS: [&str; 2] = ["/usr/local/bin", "/usr/bin"];
 
-/// The sentence a boot prints once every gate passes: the entry is declared, and
-/// this build has no Node view to hand it to yet (`ADR-0018` §5).
-pub(crate) fn node_not_served(manifest: &Manifest) -> Option<String> {
-    manifest.node().map(|node| {
-        format!(
-            "entrypoint node {:?}: Node views are not served by this build yet",
-            node.entry
-        )
-    })
-}
-
-/// The gate for `entrypoint node`: `None` when the file declares none or every
-/// check passes, otherwise the one sentence that says what to fix.
+/// The gate for `entrypoint node`: `Ok(None)` when the file declares no Node
+/// view, `Ok(Some(handoff))` with the binary and the shim it resolved, or the one
+/// sentence that says what to fix.
 ///
 /// The order is the order an operator can act on: the binary (`BLASTIT_NODE`, or
-/// the candidate the scope searches), the deployment's provenance of it and of
-/// the entry, its major version, and then the entry's freshness.
+/// the candidate the scope searches), the deployment's provenance of it, of the
+/// shim and of the entry, its major version, the shim, and then the entry's
+/// freshness. `blastit dev` skips the freshness check: it serves the built entry
+/// as it is, and Vite is `#283`.
 pub(crate) fn node_refusal(
     config: &Config,
     manifest: &Manifest,
     scope: NodeScope,
-) -> Option<String> {
-    let node = manifest.node()?;
-    let binary = match resolve(config.node.as_deref(), scope) {
-        Ok(binary) => binary,
-        Err(message) => return Some(message),
+) -> Result<Option<NodeHandoff>, String> {
+    let Some(node) = manifest.node() else {
+        return Ok(None);
     };
-    if scope == NodeScope::Deployment
-        && let Err(message) = provenance(config, &binary, &node.entry)
-    {
-        return Some(message);
+    let binary = resolve(config.node.as_deref(), scope)?;
+    let shim = locate_shim(scope)?;
+    if scope == NodeScope::Deployment {
+        provenance(config, &binary, &node.entry)?;
+        object_is_protected(current_uid(), "the node shim", &shim)?;
     }
-    if let Err(message) = require_version(&binary) {
-        return Some(message);
+    require_version(&binary)?;
+    if scope != NodeScope::Development {
+        build::check(&config.manifest_dir, &node.entry)?;
     }
-    if scope != NodeScope::Development
-        && let Err(message) = build::check(&config.manifest_dir, &node.entry)
-    {
-        return Some(message);
+    Ok(Some(NodeHandoff { binary, shim }))
+}
+
+/// The file name of the addon for this build's target: `ADR-0018` §4 ships one
+/// `libblastit_node-<arch>-<libc>.node` per `{x86_64, aarch64} × {gnu, musl}`.
+fn shim_file_name() -> String {
+    let libc = if cfg!(target_env = "musl") {
+        "musl"
+    } else {
+        "gnu"
+    };
+    format!("libblastit_node-{}-{libc}.node", std::env::consts::ARCH)
+}
+
+/// The addon a Node view `require()`s: beside the running executable, which is how
+/// a release archive ships it, and in `target/node-shim` for `dev` and `check`
+/// (where `make node-shim` writes it, whatever the working directory was).
+fn locate_shim(scope: NodeScope) -> Result<PathBuf, String> {
+    let name = shim_file_name();
+    let mut dirs = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            dirs.push(dir.to_path_buf());
+        }
+        if scope != NodeScope::Deployment
+            && let Some(target) = exe
+                .ancestors()
+                .find(|dir| dir.file_name() == Some(std::ffi::OsStr::new("target")))
+        {
+            dirs.push(target.join("node-shim"));
+        }
     }
-    None
+    dirs.into_iter()
+        .map(|dir| dir.join(&name))
+        .find(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file()))
+        .ok_or_else(|| {
+            format!(
+                "no Node view shim ({name}) beside the blastit executable: run make node-shim, \
+                 or install the release archive that ships it"
+            )
+        })
 }
 
 /// `ADR-0018` §4, `R7`: in a deployment, the Node binary, the Blastfile's

@@ -19,7 +19,7 @@ pub(crate) use php::php_boot_gate;
 #[cfg(feature = "node")]
 mod node;
 #[cfg(feature = "node")]
-pub(crate) use node::{node_not_served, node_refusal};
+pub(crate) use node::node_refusal;
 
 /// Which caller asks the Node gate, so each one finds the binary and checks the
 /// build as `ADR-0018` §4 and §6 say: `blastit` searches the fixed directories,
@@ -45,22 +45,16 @@ pub(crate) fn node_refusal(
     _config: &Config,
     manifest: &Manifest,
     _scope: NodeScope,
-) -> Option<String> {
-    manifest.node().map(|node| {
-        format!(
+) -> Result<Option<crate::config::NodeHandoff>, String> {
+    match manifest.node() {
+        None => Ok(None),
+        Some(node) => Err(format!(
             "entrypoint node {:?}: this build has no Node support (built without feature \
              \"node\"), so it cannot run a Node view; build with the node feature, or remove \
              the entrypoint from the Blastfile",
             node.entry
-        )
-    })
-}
-
-/// The "not served yet" sentence, which a build without the `node` feature has
-/// already refused above.
-#[cfg(not(feature = "node"))]
-pub(crate) fn node_not_served(_manifest: &Manifest) -> Option<String> {
-    None
+        )),
+    }
 }
 
 /// The half of `R13`'s app rule that every caller owns: an all-static manifest

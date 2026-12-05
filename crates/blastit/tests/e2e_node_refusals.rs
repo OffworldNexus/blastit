@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// The gate under test is the `node` build's: a build without the feature refuses at its own gate.
+#![cfg(feature = "node")]
 //! `ADR-0018` §4–§6 — `entrypoint node` at stage 0, through the real `blastit`.
 //!
 //! Each case is one fixture project in `CARGO_TARGET_TMPDIR` and one run of the
@@ -23,11 +25,6 @@ const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 
 /// The one-line Blastfile every case names: a built handler and one view.
 const BLASTFILE: &str = "entrypoint node \"dist/server/handler.mjs\"\n\nview page GET \"/*\" {}\n";
-
-/// The `entrypoint` line every case that passes the gate ends on, until the Node
-/// view lands.
-const NOT_SERVED: &str =
-    "entrypoint node \"dist/server/handler.mjs\": Node views are not served by this build yet";
 
 const CHECK: &str = "blastit check: ";
 const DEV: &str = "blastit dev: ";
@@ -131,6 +128,50 @@ fn assert_line(output: &Output, line: &str) {
     );
 }
 
+/// Asserts that the Node gate let the boot through: no `entrypoint node` sentence
+/// on either stream, so whatever the command does next, the gate is not why it
+/// stopped.
+fn assert_gate_passed(output: &Output) {
+    let text = format!(
+        "{}{}",
+        stderr(output),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        !text.contains("entrypoint node"),
+        "the Node gate refused a file it should accept (exit {:?}):\n{text}",
+        exit(output)
+    );
+}
+
+/// Runs `blastit <command>` for at most `within`, then stops it. A boot that
+/// passes every gate serves until it is stopped, so the run is bounded and its
+/// output is what it printed up to that point.
+fn blastit_for(fixture: &Fixture, command: &str, env: &[(&str, &str)], within: Duration) -> Output {
+    let mut process = Command::new(BINARY);
+    process
+        .arg(command)
+        .env_clear()
+        .env("PATH", fixture.dir.join("empty"))
+        .current_dir(&fixture.dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (name, value) in env {
+        process.env(name, value);
+    }
+    let mut child = process.spawn().expect("run blastit");
+    let deadline = std::time::Instant::now() + within;
+    while child.try_wait().expect("poll blastit").is_none() {
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.wait_with_output().expect("collect blastit's output")
+}
+
 #[test]
 fn a_host_without_node_names_blastit_node_in_check_and_dev() {
     let fixture = Fixture::new("missing");
@@ -211,19 +252,31 @@ fn an_unexecutable_blastit_node_is_named_by_variable() {
 }
 
 #[test]
-fn a_node_22_or_later_passes_the_gate_and_the_boot_says_not_served() {
+fn a_node_22_or_later_passes_the_gate_and_the_boot_serves() {
     let fixture = Fixture::new("passes");
     fixture.built_project(Some("pnpm-lock.yaml"));
     for version in ["v22.1.0", "v24.0.0", "v26.14.0"] {
         let stub = fixture.stub(version, version);
         let stub = stub.to_string_lossy().into_owned();
         let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &stub)]);
-        assert_eq!(exit(&check), Some(2), "{version}: {}", stderr(&check));
-        assert_line(&check, &format!("{CHECK}{NOT_SERVED}"));
+        assert_gate_passed(&check);
 
-        let dev = blastit(&fixture, "dev", &[("BLASTIT_NODE", &stub)]);
-        assert_eq!(exit(&dev), Some(1), "{version}: {}", stderr(&dev));
-        assert_line(&dev, &format!("{DEV}{NOT_SERVED}"));
+        // `dev` serves until it is stopped: the `ready` event is the proof it got
+        // past the gate and pinned the binary, the shim and the entry (`ADR-0018` §4).
+        let dev = blastit_for(
+            &fixture,
+            "dev",
+            &[("BLASTIT_NODE", &stub)],
+            Duration::from_secs(8),
+        );
+        assert_gate_passed(&dev);
+        // The log line is `<time> INFO ready <stage>`: the `ready` event, by name.
+        let out = String::from_utf8_lossy(&dev.stdout);
+        let ready = out.lines().any(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            words.get(1) == Some(&"INFO") && words.get(2) == Some(&"ready")
+        });
+        assert!(ready, "{version}: no `ready` event:\n{out}{}", stderr(&dev));
     }
 }
 
@@ -377,8 +430,7 @@ fn a_dist_only_deploy_is_checked_for_existence_alone() {
     let fixture = Fixture::new("dist-only");
     fixture.file("dist/server/handler.mjs", "export {};\n", 0);
     let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
-    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
-    assert_line(&check, &format!("{CHECK}{NOT_SERVED}"));
+    assert_gate_passed(&check);
 
     let absent = Fixture::new("dist-only-absent");
     let check = blastit(&absent, "check", &[("BLASTIT_NODE", &absent.node22())]);
@@ -453,8 +505,7 @@ fn a_fresh_build_is_not_refused_by_the_build_check() {
     let fixture = Fixture::new("fresh");
     fixture.built_project(Some("package-lock.json"));
     let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
-    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
-    assert_line(&check, &format!("{CHECK}{NOT_SERVED}"));
+    assert_gate_passed(&check);
     let text = stderr(&check);
     assert!(!text.contains("older than"), "{text}");
     assert!(!text.contains("is missing"), "{text}");
@@ -462,9 +513,16 @@ fn a_fresh_build_is_not_refused_by_the_build_check() {
 
 #[test]
 fn dev_never_checks_the_prebuilt_entry_because_vite_builds_it() {
+    // `dev` skips the freshness check, but not the pin: with no entry at all the
+    // boot is refused by stage 1 when it pins the entry (`ADR-0018` §4), and the
+    // refusal names the file. Vite's build for `dev` is #283.
     let fixture = Fixture::new("dev-no-entry");
     let dev = blastit(&fixture, "dev", &[("BLASTIT_NODE", &fixture.node22())]);
     assert_eq!(exit(&dev), Some(1), "{}", stderr(&dev));
-    assert_line(&dev, &format!("{DEV}{NOT_SERVED}"));
-    assert!(!stderr(&dev).contains("is missing"), "{}", stderr(&dev));
+    let text = format!("{}{}", stderr(&dev), String::from_utf8_lossy(&dev.stdout));
+    assert!(text.contains("dist/server/handler.mjs"), "{text}");
+    assert!(
+        !text.contains("is missing; run"),
+        "dev does not run the build check: {text}"
+    );
 }

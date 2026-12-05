@@ -18,6 +18,14 @@ use super::manifest_io::display_path;
 /// to re-`fstat` them before the load. It travels in the configuration document,
 /// never the environment: `blastit-env` strips every `BLASTIT_*` variable across
 /// the barrier (`docs/knowledge/LESSONS.md`).
+/// The Python handoff stage 0 hands stage 1 (design §2.4).
+///
+/// Stage 0 opens `libpython` and the per-minor shim once, verifies them, and
+/// records their `(fd, st_dev, st_ino)` here instead of passing paths: the
+/// descriptors are already open, `execve` keeps them open, and stage 1 only has
+/// to re-`fstat` them before the load. It travels in the configuration document,
+/// never the environment: `blastit-env` strips every `BLASTIT_*` variable across
+/// the barrier (`docs/knowledge/LESSONS.md`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PythonHandoff {
     /// The shim's CPython minor (`313`/`314`), as `blastit_py_abi_v1` reports it.
@@ -30,6 +38,19 @@ pub struct PythonHandoff {
     pub lib: (RawFd, u64, u64),
     /// The same for the `libblastit_py3{13,14}-<arch>-<libc>.so` shim.
     pub shim: (RawFd, u64, u64),
+}
+
+/// What stage 0 resolved for `entrypoint node` (`ADR-0018` §4): the `node` binary
+/// the gate probed and the napi-rs shim beside the executable. It travels in the
+/// document, never the environment, for the same reason [`PythonHandoff`] does:
+/// stage 1 strips nothing it was given here and re-pins both paths before a Node
+/// view is forked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeHandoff {
+    /// The `node` executable (absolute).
+    pub binary: PathBuf,
+    /// The `libblastit_node-<arch>-<libc>.node` addon the bootstrap `require()`s.
+    pub shim: PathBuf,
 }
 
 impl PythonHandoff {

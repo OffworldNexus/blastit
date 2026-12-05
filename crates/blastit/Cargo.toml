@@ -37,7 +37,7 @@ php = ["dep:blastit-view-php"]
 # declares one with one sentence (`R13`). On, stage 0 checks the `node` binary
 # (22 or later) and the prebuilt entry (`ADR-0018` §4, §6). Nothing here starts a
 # Node process beyond `node --version`, which runs with an empty environment.
-node = []
+node = ["dep:blastit-view-node"]
 # File-serving routes (`static "<prefix>"`, ARCHITECTURE.md §9.2). On by
 # default: a manifest with a mount must serve, and a build that leaves this
 # off refuses that manifest at boot (`SchedulerError::StaticNotCompiled`)
@@ -71,6 +71,10 @@ blastit-py-sapi = { version = "0.2.1", path = "../blastit-py-sapi", optional = t
 # gate, the `(st_dev, st_ino)` pins and the probe child. Optional, so a build
 # without `php` links neither this nor `blastit-php-sapi` (`R13`).
 blastit-view-php = { version = "0.2.1", path = "../blastit-view-php", optional = true }
+# The Node half of a view (`ADR-0018`): the pins, the bootstrap and the fork of
+# one `node` process per view. Optional, so a build without `node` links neither
+# this crate nor the addon's loader.
+blastit-view-node = { version = "0.2.1", path = "../blastit-view-node", optional = true }
 blastit-scheduler = { version = "0.2.1", path = "../blastit-scheduler", default-features = false }
 blastit-sqlpolicy = { version = "0.2.1", path = "../blastit-sqlpolicy" }
 blastit-sys = { version = "0.2.1", path = "../blastit-sys" }

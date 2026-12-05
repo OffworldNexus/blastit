@@ -73,6 +73,34 @@ impl Config {
                 },
             );
         }
+        // The environment every view starts with, as stage 1 execs it. It is the one
+        // `blastit-env` prepared, which names no credential (the proxy socket only).
+        let app_env: Map<String, Value> = self
+            .app_env
+            .iter()
+            .map(|(key, value)| (key.clone(), Value::from(value.as_str())))
+            .collect();
+        object.insert("app_env".into(), Value::Object(app_env));
+        // `ADR-0018` §4: the Node binary and shim stage 0 resolved. A path is not a
+        // secret, and the environment cannot carry it across the barrier.
+        object.insert(
+            "node".into(),
+            match &self.node_handoff {
+                None => Value::Null,
+                Some(node) => {
+                    let mut handoff = Map::new();
+                    handoff.insert(
+                        "binary".into(),
+                        Value::from(node.binary.to_string_lossy().into_owned()),
+                    );
+                    handoff.insert(
+                        "shim".into(),
+                        Value::from(node.shim.to_string_lossy().into_owned()),
+                    );
+                    Value::Object(handoff)
+                }
+            },
+        );
         // §2.4: the Python handoff stage 1 re-verifies. `null` for a PHP-only or
         // static-only boot, which never searched for an interpreter.
         object.insert(

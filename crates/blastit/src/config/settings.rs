@@ -18,7 +18,9 @@ use blastit_view_php::discovery::PhpRuntime;
 
 use super::env::proxy_key;
 use super::preset::PresetChoice;
-use super::types::{Immortalize, LogFormat, Privilege, PythonHandoff, SpawnMode, Warning};
+use super::types::{
+    Immortalize, LogFormat, NodeHandoff, Privilege, PythonHandoff, SpawnMode, Warning,
+};
 use super::{ConfigError, invalid};
 
 /// §8.2's default for `BLASTIT_TRUSTED_PROXIES`.
@@ -262,6 +264,15 @@ pub struct Config {
     /// against it before anything is loaded. `None` for a PHP-only or
     /// static-only boot, which never searches for an interpreter (§2.1).
     pub python: Option<PythonHandoff>,
+    /// What stage 0's `entrypoint node` gate resolved: the `node` binary and the
+    /// shim (`ADR-0018` §4). `None` for a boot with no Node view. Set in the
+    /// composition root only, like [`Config::python`], and read by stage 1's
+    /// Node bind.
+    pub node_handoff: Option<NodeHandoff>,
+    /// The application environment stage 0 prepared (`blastit-env`): the names and
+    /// values every view starts with. Stage 0 execs stage 1 with it, and the document
+    /// carries it so stage 1 starts Node views from the same typed value.
+    pub app_env: BTreeMap<String, String>,
     /// D6: the privilege mode init detected, and the capabilities it holds.
     ///
     /// Another field that comes from no environment variable: stage 0 reads
@@ -288,6 +299,8 @@ impl Default for Config {
             manifest: PathBuf::from("./Blastfile"),
             manifest_dir: PathBuf::new(),
             node: None,
+            node_handoff: None,
+            app_env: BTreeMap::new(),
             script_name: None,
             log_format: LogFormat::Json,
             log_level: Level::Info,

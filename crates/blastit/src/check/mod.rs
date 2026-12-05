@@ -66,7 +66,7 @@ use crate::host::Host;
 use crate::logs::{Colour, Emitter};
 #[cfg(feature = "php")]
 use crate::stage0::php_boot_gate;
-use crate::stage0::{NodeScope, node_not_served, node_refusal};
+use crate::stage0::{NodeScope, node_refusal};
 use crate::stage0::{is_static_only, static_app_refusal, static_root_permission};
 #[cfg(feature = "php")]
 use blastit_view_php::discovery::{PhpBoot, PhpShimScope};
@@ -210,9 +210,7 @@ fn execute(host: &Host, options: &CheckOptions, colour: Colour) -> Result<u8, St
     }
     // `ADR-0018` §4, §6: the Node binary and the prebuilt entry, the same gate
     // `blastit` runs, so `check` fails with the sentence the server would print.
-    if let Some(message) = node_refusal(&config, &manifest, NodeScope::Check) {
-        return Err(message);
-    }
+    node_refusal(&config, &manifest, NodeScope::Check)?;
     manifest
         .check_static_roots(&config.manifest_dir)
         .map_err(|errors| {
@@ -226,11 +224,6 @@ fn execute(host: &Host, options: &CheckOptions, colour: Colour) -> Result<u8, St
         &config.manifest_dir,
         rustix::process::geteuid().as_raw(),
     ) {
-        return Err(message);
-    }
-    // `ADR-0018` §5: a Node view cannot be exercised until it is served, so
-    // `check` refuses the file rather than passing it without running it.
-    if let Some(message) = node_not_served(&manifest) {
         return Err(message);
     }
     // `R14`: an all-static site has nothing to exercise — no pytest, no

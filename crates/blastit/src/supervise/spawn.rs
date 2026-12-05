@@ -70,12 +70,12 @@ type ViewReport = Option<blastit_view::LoadedReport>;
 /// five things, so the supervisor's bookkeeping — `SPAWNED`, the two log pipes,
 /// the pid maps, the `process.spawned` event — is written once instead of once
 /// per backend (§4.3).
-struct Forked {
-    pid: Pid,
-    scheduler_end: OwnedFd,
-    stdout: OwnedFd,
-    stderr: OwnedFd,
-    fork_ms: f64,
+pub(crate) struct Forked {
+    pub(crate) pid: Pid,
+    pub(crate) scheduler_end: OwnedFd,
+    pub(crate) stdout: OwnedFd,
+    pub(crate) stderr: OwnedFd,
+    pub(crate) fork_ms: f64,
 }
 
 #[cfg(feature = "python")]
@@ -283,6 +283,30 @@ impl<'a> Supervisor<'a> {
             drop_privileges,
             report,
         } = spawn;
+        // `ADR-0018`: a Node slot is forked by its own module, which decides its
+        // identity, environment and fork protocol. The dev-only loaded-file report is
+        // not wired for it yet (`#283`), so the report end is dropped with `report`.
+        #[cfg(feature = "node")]
+        if let Some(boot) = self.node.as_ref().filter(|boot| boot.serves(index)) {
+            let slot = crate::node_view::NodeSlot {
+                index,
+                info,
+                plans: &self.plans,
+                egress,
+                dir,
+                nproc: drop_privileges.then(|| {
+                    self.cfg
+                        .view_worker_cap()
+                        .saturating_add(VIEW_PROCESS_MARGIN) as u64
+                }),
+                limits: self.limits,
+                mask: self.mask,
+                hooks: self.hooks,
+            };
+            return boot.fork_slot(slot).map_err(|err| {
+                std::io::Error::other(format!("forking the Node view for {:?}: {err}", info.name))
+            });
+        }
         #[cfg(feature = "php")]
         if let Some(binding) = self.php.get(index).and_then(Option::as_ref) {
             // The same wire the WSGI arm gets, and the same value

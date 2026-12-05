@@ -79,6 +79,9 @@ mod logs;
 // PHP is left in this crate but the wiring — `stage 0` resolves the host's
 // library through the gate, `stage 1` builds the `PhpSlot`s and the bindings,
 // and `init`'s `Ctl::Spawn` reads the binding (`ADR-0016`).
+/// The Node view's boot and fork (`ADR-0018`): stage 1 pins it, the supervisor forks it.
+#[cfg(feature = "node")]
+mod node_view;
 mod py;
 /// The WSGI view fork: the parent half stage 1 runs, and the child half that
 /// enters its plan and calls the shim's `serve_view` (design §1.2.1).

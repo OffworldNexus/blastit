@@ -32,7 +32,7 @@ use super::no_php_support;
 use super::no_python_support;
 #[cfg(feature = "php")]
 use super::php_boot_gate;
-use super::{NodeScope, node_not_served, node_refusal};
+use super::{NodeScope, node_refusal};
 
 mod abort;
 mod exec;
@@ -180,8 +180,9 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
     }
     // `ADR-0018` §4: the Node binary, the same gate production runs, minus the
     // prebuilt-entry check (`dev` will build the entry with Vite, not refuse it).
-    if let Some(message) = node_refusal(&config, &manifest, NodeScope::Development) {
-        dev_fail(&message);
+    match node_refusal(&config, &manifest, NodeScope::Development) {
+        Ok(handoff) => config.node_handoff = handoff,
+        Err(message) => dev_fail(&message),
     }
     if let Err(message) = app_rule(&config, &manifest) {
         dev_fail(&message);
@@ -196,11 +197,6 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
     {
         dev_fail(&message);
     }
-    // `ADR-0018` §5: the one sentence a `node` boot prints until the Node view
-    // lands, before anything is prepared or bound.
-    if let Some(message) = node_not_served(&manifest) {
-        dev_fail(&message);
-    }
     let prepared = match blastit_env::build_from_process(&manifest, config.env_strip.as_deref()) {
         Ok(prepared) => prepared,
         Err(errors) => dev_fail(&format!("{errors}")),
@@ -210,6 +206,7 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
         .iter()
         .map(|(name, names)| (name.as_str().to_string(), names.clone()))
         .collect();
+    config.app_env = prepared.app_env().clone();
     config.sys_path = host.sys_path().to_vec();
     // Design §2.1/§2.4: a `dev` Python boot resolves its
     // interpreter, `libpython` and shim the same way a deployment does, but may

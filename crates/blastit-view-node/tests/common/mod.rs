@@ -1,0 +1,382 @@
+//! Fixtures for the Node view's critical suites: the host's `node`, the built
+//! shim, a fresh scratch directory, the launcher and the `view.chan` driver.
+//!
+//! The suites run over real `UnixStream` pairs and real `blastit-frame` bytes,
+//! against the real `node` and the real addon. Nothing here is a mock.
+//!
+//! Every suite is `harness = false`: [`blastit_sys::fork`] refuses a process with
+//! more than one thread, and libtest runs each test on a thread of its own. The
+//! main thread runs the cases in order, so the fork is the only thread the
+//! process has.
+
+#![allow(dead_code)]
+
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use blastit_frame::{Decoder, DoneOutcome, Frame, Limits, ReqHead, Scheme};
+use blastit_sys::child::{Filter, Privileges};
+use blastit_sys::{ExitStatus, Pid, Rlimits, SeccompRole, current_signal_mask, fork};
+use blastit_view::spawn::{ForkProtocol, SpawnContext};
+use blastit_view_node::{MIN_NODE_MAJOR, NodeRuntime, NodeViewSpawn, fork_node_view, node_major};
+
+/// The host's `node` (at least 22) and the addon `make node-shim` built.
+pub struct Host {
+    /// The `node` binary every suite runs.
+    pub node: PathBuf,
+    /// The napi-rs addon the bootstrap loads.
+    pub shim: PathBuf,
+}
+
+/// One case: a name for the report and the function that runs it.
+pub type Case = fn(&Host) -> Result<(), String>;
+
+/// The host's `node` and shim. A host with no `node` 22 or newer is an error, not a
+/// skip: these suites are the Node view's only proof, and a silent pass would be
+/// an empty one.
+pub fn host() -> Result<Host, String> {
+    let node = find_node()?;
+    let shim = shim_path();
+    if !shim.is_file() {
+        return Err(format!(
+            "no Node shim at {}: run `make node-shim` first",
+            shim.display()
+        ));
+    }
+    Ok(Host { node, shim })
+}
+
+/// Runs `cases` in order on this thread and exits non-zero if any fails.
+pub fn run(cases: &[(&str, Case)], host: &Host) {
+    let mut failed = 0_usize;
+    for (name, case) in cases {
+        match case(host) {
+            Ok(()) => println!("ok   {name}"),
+            Err(reason) => {
+                println!("FAIL {name}: {reason}");
+                failed += 1;
+            }
+        }
+    }
+    if failed > 0 {
+        std::process::exit(1);
+    }
+}
+
+/// The `node` the suites run. `BLASTIT_NODE` is the answer when it is set, and it
+/// must be Node 22 or newer. Otherwise: the first `node` on `PATH`, then the newest
+/// `~/.nvm` install, whose `--version` must be `MIN_NODE_MAJOR` or newer.
+fn find_node() -> Result<PathBuf, String> {
+    const HINT: &str =
+        "install Node 22 or newer (`nvm install 22`) or set BLASTIT_NODE to a Node 22+ binary";
+    if let Some(explicit) = std::env::var_os("BLASTIT_NODE") {
+        let path = PathBuf::from(&explicit);
+        return if node_version(&path).is_some_and(|major| major >= MIN_NODE_MAJOR) {
+            Ok(path)
+        } else {
+            Err(format!(
+                "BLASTIT_NODE={} is not a Node {MIN_NODE_MAJOR}+ binary; {HINT}",
+                path.display()
+            ))
+        };
+    }
+    candidates()
+        .into_iter()
+        .find(|candidate| node_version(candidate).is_some_and(|major| major >= MIN_NODE_MAJOR))
+        .ok_or_else(|| format!("no Node {MIN_NODE_MAJOR}+ on this host; {HINT}"))
+}
+
+fn candidates() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(path) = std::env::var_os("PATH") {
+        out.extend(std::env::split_paths(&path).map(|dir| dir.join("node")));
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let root = Path::new(&home).join(".nvm/versions/node");
+        if let Ok(entries) = fs::read_dir(root) {
+            let mut versions: Vec<PathBuf> = entries
+                .flatten()
+                .map(|entry| entry.path().join("bin/node"))
+                .collect();
+            versions.sort();
+            versions.reverse();
+            out.extend(versions);
+        }
+    }
+    out
+}
+
+fn node_version(path: &Path) -> Option<u32> {
+    let output = Command::new(path).arg("--version").output().ok()?;
+    node_major(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn shim_path() -> PathBuf {
+    let libc = if cfg!(target_env = "musl") {
+        "musl"
+    } else {
+        "gnu"
+    };
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/node-shim")
+        .join(format!(
+            "libblastit_node-{}-{libc}.node",
+            std::env::consts::ARCH
+        ))
+}
+
+/// A fresh directory for one case, under cargo's per-target scratch space. The
+/// process id and the clock make the name unique, so a run never reuses a
+/// directory a previous run sealed `0555`.
+pub fn scratch(name: &str) -> Result<PathBuf, String> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("node-view-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Writes `source` to `path`, creating its parent directories.
+pub fn write_file(path: &Path, source: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
+    }
+    fs::write(path, source).map_err(|err| format!("write {}: {err}", path.display()))
+}
+
+/// The runtime for one boot: the entry at `entry`, the host's `node` and shim,
+/// and a fresh `bootstrap` written under `root`.
+pub fn prepare(host: &Host, root: &Path, entry: &Path) -> Result<NodeRuntime, String> {
+    fs::create_dir_all(root).map_err(|err| format!("create {}: {err}", root.display()))?;
+    NodeRuntime::prepare(root, &host.node, &host.shim, entry, Privileges::Shared)
+        .map_err(|err| err.to_string())
+}
+
+/// The environment a view is started with: a `DATABASE_URL` that names the proxy
+/// socket and carries no password, and a `PATH`. The composition root builds this
+/// in production; here it is the swapped environment itself.
+pub fn swapped_env() -> Vec<(String, String)> {
+    vec![
+        (
+            "DATABASE_URL".to_owned(),
+            "postgres://blastit@/app?host=/run/blastit/proxy.sock".to_owned(),
+        ),
+        ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+    ]
+}
+
+/// A forked view and the parent's ends of its channels.
+pub struct Launched {
+    /// The view's process.
+    pub pid: Pid,
+    /// The scheduler's end of `view.chan`.
+    pub wire: Wire,
+    /// The view's stdout, kept open so the view never writes into a closed pipe.
+    pub stdout: OwnedFd,
+    /// The view's stderr, read back as a file.
+    pub stderr: File,
+}
+
+/// Forks a Node view for `runtime` in the shared identity and the `View` filter.
+pub fn launch(
+    runtime: &NodeRuntime,
+    work: &Path,
+    env: Vec<(String, String)>,
+) -> Result<Launched, String> {
+    fs::create_dir_all(work).map_err(|err| format!("create {}: {err}", work.display()))?;
+    let ctx = SpawnContext {
+        route: "app".to_owned(),
+        uid: rustix::process::getuid().as_raw(),
+        frame_limits: Limits::default(),
+        rlimits: Rlimits {
+            nofile: Some(1024),
+            ..Rlimits::default()
+        },
+        privileges: Privileges::Shared,
+        filter: Filter::Seccomp(SeccompRole::View { egress: false }),
+        egress: false,
+        mask: current_signal_mask().map_err(|err| err.to_string())?,
+    };
+    let forked = fork_node_view(
+        NodeViewSpawn {
+            ctx,
+            runtime,
+            working_dir: work.to_path_buf(),
+            env,
+            protocol: ForkProtocol::NoInterpreter,
+        },
+        &|_: ForkProtocol| fork(),
+    )
+    .map_err(|err| format!("fork the view: {err}"))?;
+    Ok(Launched {
+        pid: forked.pid,
+        wire: Wire::new(forked.scheduler_end)?,
+        stdout: forked.stdout,
+        stderr: File::from(forked.stderr),
+    })
+}
+
+/// Waits for `pid` to exit, or fails after `timeout`.
+pub fn wait_exit(pid: Pid, timeout: Duration) -> Result<ExitStatus, String> {
+    let raw = rustix::process::Pid::from_raw(pid.as_raw())
+        .ok_or_else(|| "the view pid is not positive".to_owned())?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match rustix::process::waitpid(Some(raw), rustix::process::WaitOptions::NOHANG) {
+            Ok(Some((_, status))) => {
+                return ExitStatus::from_raw(status.as_raw())
+                    .ok_or_else(|| "the view stopped instead of exiting".to_owned());
+            }
+            Ok(None) => {}
+            Err(err) => return Err(format!("waitpid {pid}: {err}")),
+        }
+        if Instant::now() > deadline {
+            return Err(format!("view {pid} did not exit within {timeout:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Kills the view and reaps it. A view that already exited is not an error.
+pub fn kill_and_reap(pid: Pid) {
+    if let Some(raw) = rustix::process::Pid::from_raw(pid.as_raw()) {
+        let _ = rustix::process::kill_process(raw, rustix::process::Signal::KILL);
+        let _ = rustix::process::waitpid(Some(raw), rustix::process::WaitOptions::empty());
+    }
+}
+
+/// A `REQ_HEAD` for a request from a client at `203.0.113.7`.
+pub fn head(method: &str, target: &str, headers: &[(&str, &str)]) -> Frame {
+    Frame::ReqHead(ReqHead {
+        method: method.as_bytes().to_vec(),
+        target: target.as_bytes().to_vec(),
+        headers: headers
+            .iter()
+            .map(|(name, value)| (name.as_bytes().to_vec(), value.as_bytes().to_vec()))
+            .collect(),
+        remote_addr: "203.0.113.7".to_owned(),
+        scheme: Scheme::Http,
+        server_name: "app.test".to_owned(),
+        server_port: 80,
+        peer_addr: "127.0.0.1:50000".to_owned(),
+    })
+}
+
+/// What the view answered on one stream.
+#[derive(Debug, Default)]
+pub struct Reply {
+    /// The status of `RESP_HEAD`, or `0` if no head arrived.
+    pub status: u16,
+    /// The headers of `RESP_HEAD`, lossily decoded.
+    pub headers: Vec<(String, String)>,
+    /// Every `RESP_BODY` byte, in order.
+    pub body: Vec<u8>,
+    /// Whether `RESP_ABORT` arrived.
+    pub aborted: bool,
+    /// The `DONE` outcome that closed the stream.
+    pub done: Option<DoneOutcome>,
+}
+
+/// The parent's end of `view.chan`: real frames over a real socket.
+pub struct Wire {
+    stream: UnixStream,
+    decoder: Decoder,
+}
+
+impl Wire {
+    fn new(fd: OwnedFd) -> Result<Self, String> {
+        let stream = UnixStream::from(fd);
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .map_err(|err| err.to_string())?;
+        Ok(Self {
+            stream,
+            decoder: Decoder::new(Limits::default()),
+        })
+    }
+
+    /// Writes one frame on stream `id`.
+    pub fn send(&mut self, frame: &Frame, id: u32) -> Result<(), String> {
+        let mut bytes = Vec::new();
+        Limits::default()
+            .encode(frame, id, &mut bytes)
+            .map_err(|err| err.to_string())?;
+        self.stream
+            .write_all(&bytes)
+            .map_err(|err| format!("view.chan write: {err}"))
+    }
+
+    /// The next frame the view sent, with its stream id.
+    pub fn recv(&mut self) -> Result<(u32, Frame), String> {
+        loop {
+            if let Some(next) = self.decoder.next_frame().map_err(|err| err.to_string())? {
+                return Ok(next);
+            }
+            let mut buf = vec![0_u8; 64 * 1024];
+            let read = self
+                .stream
+                .read(&mut buf)
+                .map_err(|err| format!("view.chan read: {err}"))?;
+            if read == 0 {
+                return Err("view.chan closed before the expected frame".to_owned());
+            }
+            self.decoder.push(&buf[..read]);
+        }
+    }
+
+    /// Reads the frames of stream `id` up to its `DONE`.
+    pub fn reply(&mut self, id: u32) -> Result<Reply, String> {
+        let mut reply = Reply::default();
+        loop {
+            let (frame_id, frame) = self.recv()?;
+            if frame_id != id {
+                continue;
+            }
+            match frame {
+                Frame::RespHead(head) => {
+                    reply.status = head.status;
+                    reply.headers = head
+                        .headers
+                        .iter()
+                        .map(|(name, value)| {
+                            (
+                                String::from_utf8_lossy(name).into_owned(),
+                                String::from_utf8_lossy(value).into_owned(),
+                            )
+                        })
+                        .collect();
+                }
+                Frame::RespBody(bytes) => reply.body.extend_from_slice(&bytes),
+                Frame::RespAbort { .. } => reply.aborted = true,
+                Frame::Done { outcome } => {
+                    reply.done = Some(outcome);
+                    return Ok(reply);
+                }
+                Frame::RespEnd | Frame::Window { .. } => {}
+                other => return Err(format!("stream {id}: unexpected {other:?}")),
+            }
+        }
+    }
+
+    /// Waits for the view's `READY`, the barrier after its entry is imported.
+    pub fn ready(&mut self) -> Result<(), String> {
+        match self.recv()? {
+            (0, Frame::Ready) => Ok(()),
+            (id, frame) => Err(format!("expected READY, got stream {id}: {frame:?}")),
+        }
+    }
+}
+
+/// Stderr of the view, read to its end. Bounded by the view's own exit.
+pub fn stderr_text(mut stderr: File) -> String {
+    let mut text = String::new();
+    let _ = stderr.read_to_string(&mut text);
+    text
+}

@@ -25,6 +25,9 @@ pub(in crate::stage1) struct Serving {
     /// for a WSGI view (`ADR-0010` §1). Built and verified at boot.
     #[cfg(feature = "php")]
     pub(in crate::stage1) php: Vec<Option<blastit_view_php::PhpBinding>>,
+    /// The Node half of the boot, when the file declares a Node view (`ADR-0018`).
+    #[cfg(feature = "node")]
+    pub(in crate::stage1) node: Option<crate::node_view::NodeBoot>,
     /// Number of views declared in the `Blastfile` (reported on `ready`).
     pub(in crate::stage1) declared_routes: usize,
     /// Whether each route may keep `AF_INET`/`AF_INET6`, by route index (§7.3).
