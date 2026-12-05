@@ -117,12 +117,12 @@ impl Config {
             Some(value) => split_list(&value),
             None => manifest_preload,
         };
-        // `ADR-0010` §3: the backend override and the shim directory are read
-        // here, in the composition root, and *only* here — stage 0's discovery
-        // runs before `blastit_env::build_from_process` strips every
-        // `BLASTIT_*` variable across the stage-1 `execve`, and no child ever
-        // sees either name again. Both are absolute: a relative path would be
-        // resolved against a working directory stage 1 does not share.
+        // `ADR-0010` §3: the backend override is read here, in the composition
+        // root, and *only* here — stage 0's discovery runs before
+        // `blastit_env::build_from_process` strips every `BLASTIT_*` variable
+        // across the stage-1 `execve`, and no child ever sees the name again.
+        // It is absolute: a relative path would be resolved against a working
+        // directory stage 1 does not share.
         config.libphp = settings
             .get("BLASTIT_LIBPHP")?
             .filter(|value| !value.is_empty())
@@ -137,6 +137,13 @@ impl Config {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
         };
+        // `ADR-0018` §4: the Node binary is read in this composition root for the
+        // reason `BLASTIT_LIBPHP` is, and in every mode: production needs it to
+        // start a `node` view (see the comment above).
+        config.node = settings
+            .get("BLASTIT_NODE")?
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
         config.script_name = settings
             .get("BLASTIT_SCRIPT_NAME")?
             .filter(|value| !value.is_empty());

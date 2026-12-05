@@ -1,6 +1,6 @@
 # Node S0 spike: measurements and findings (#173, ADR-0018)
 
-Throwaway evidence code for [ADR-0018](../decisions/ADR-0018-node-integration.md) slice **S0**. It is not shipped: nothing in `crates/blastit` depends on it. The shim is `crates/blastit-node-shim` (a napi-rs v3 cdylib, the addon behind the non-default `node` feature), the supervisor stand-in is its `examples/spike_driver.rs`, and the view bootstrap, fixtures and harness are `e2e/node-spike/` (see its `README.md`).
+**A dated historical record.** This is the S0 spike of [ADR-0018](../decisions/ADR-0018-node-integration.md) (#173), measured before the ADR was accepted and before S2 (#282) shipped the Node view. The harness, driver and fixtures that produced the figures were deleted in S2; what shipped instead is listed under [Not covered](#not-covered). The shim it measured is the napi-rs v3 cdylib `crates/blastit-node-shim`.
 
 ## Verdict per ADR gate
 
@@ -21,7 +21,7 @@ The failed gate is raised in the human inbox and escalated to `architect` (see [
 
 ```mermaid
 flowchart LR
-    drv["spike_driver (supervisor stand-in)<br/>socketpair view.chan, HTTP front"] -- "view.chan frames" --> boot
+    drv["spike driver (supervisor stand-in, since deleted)<br/>socketpair view.chan, HTTP front"] -- "view.chan frames" --> boot
     subgraph view["child: ChildPlan Shared + Seccomp View egress=false, execveat by fd, swapped env"]
         boot["node --disable-proto=delete bootstrap/view.mjs<br/>napi shim: codec, threadCpuNs"] --> app["adapter-node / Hono / ws / Vite dev"]
     end
@@ -31,23 +31,13 @@ flowchart LR
 - The child is forked and enters `ChildPlan` with `Filter::Seccomp(SeccompRole::View { egress: false })`, then `execveat`s the pinned `node` by fd with a swapped environment (`DATABASE_URL` names a `0600` socket, no password, `NODE_*` stripped). The driver is the only supervisor; this host has no root, so the privilege step is `Shared` (the single-uid dev path), not `DropTo`.
 - Frames are the real `blastit-frame` codec through the shim. `COST` (`0x0D`) and `WS_*` (`0x0E`–`0x12`) exist only in the spike's local `spike_wire` module.
 - Node 22.23.5, 24.23.0 and 26.14.0 from `~/.nvm`; PostgreSQL 18.7 in a `postgres:18` container on a unix socket; Vite 7, SvelteKit with `@sveltejs/adapter-node`, React Router 8.5.3 (`create-react-router` default template), Hono, `ws`, `pg` 8.
-- The shim is excluded from the Cargo workspace (own lockfile), so `make fast-check` does not build it; build it with `--manifest-path crates/blastit-node-shim/Cargo.toml`.
-- Every number below is reproducible from the commands in `e2e/node-spike/README.md`; raw outputs go to `e2e/node-spike/out/` (gitignored).
-
-```console
-$ uv run --no-project e2e/node-spike/run.py                   # default, ~30 s: loads, facades, env, Vite HMR, docs recipes
-$ uv run --no-project e2e/node-spike/run.py --census          # strace census of the view tree
-$ uv run --no-project e2e/node-spike/run.py --propagation     # async context through real pg
-$ uv run --no-project e2e/node-spike/run.py --unowned         # U/K, 30 s windows
-$ uv run --no-project e2e/node-spike/run.py --bench          # hook overhead, ~1 h
-$ uv run --no-project e2e/node-spike/run.py --bench-summary   # recompute the 15 % checks
-$ uv run --no-project e2e/node-spike/run.py --coalesce   # coalescing experiment + attribution, ~30 min
-```
+- The shim crate sits outside the Cargo workspace, with its own lockfile.
+- The harness that produced these numbers, its driver and its fixtures were deleted when S2 landed (#282). Their successors are `crates/blastit-view-node`, `crates/blastit/src/node_view.rs` and `e2e/apps/node/`. No run command is kept here: the figures are the record of that run, and they are not re-run by this file.
 
 ## 1. Shim, facades, environment (PASS)
 
 - Default run: **141 passed, 0 failed**. Shim load 3/3; per Node version SvelteKit and Hono GET and POST, a 2 MiB `/big` that completes only through `WINDOW`, `ws` text and binary echo, a `1000` close echoed then `DONE`.
-- `threadCpuNs()` readings at load (one sample, `e2e/node-spike/out/run-default.txt`): 39.3 ms (22.23.5), 42.6 ms (24.23.0), 42.4 ms (26.14.0).
+- `threadCpuNs()` readings at load (one sample): 39.3 ms (22.23.5), 42.6 ms (24.23.0), 42.4 ms (26.14.0).
 - The env test reads `process.env`, `/proc/self/environ`, `/proc/<ppid>/environ`, `/proc/1/environ`. The checks prove there is no credential leak path from the supervisor's environment or the view's; they do not prove isolation. `/proc/<ppid>/environ` is readable only because the supervisor runs under the same uid here. Real separation needs `DropTo` and is a gate for #119 (node2shell).
 - The credential sits in a `0600` file read by the driver. It is never in an environment, a frame or the driver's output.
 
@@ -68,7 +58,7 @@ The bootstrap imports the project's `vite` and calls `createServer` with `server
 - **`watch: null` works.** `NoopWatcher` extends `EventEmitter`, so `vite.watcher.emit('change', path)` reaches Vite's handler, as ADR point 6 describes.
 - **The Svelte caveat is in `vite-plugin-svelte`, not in the transport.** Its `hotUpdate` (`src/plugins/hot-update.js`, lines 119–127) drops a module whose compiled output is unchanged and logs `[no modules matched]`. The supervisor must therefore report a *real* change; an `emit('change')` on an untouched file produces no update. It is the same for `touch` in the dev loop.
 
-### Syscall census (view process tree only, Node 24; `--census`)
+### Syscall census (view process tree only, Node 24)
 
 | Scenario | Tree | Refused or failed |
 |---|---|---|
@@ -119,7 +109,7 @@ The page's text matches the real artefacts. The only caveat is on the facade sid
 
 Node 22 and 24 produced identical tables.
 
-## 6. Unowned fraction (Node 24, 30 s windows; `--unowned`)
+## 6. Unowned fraction (Node 24, 30 s windows)
 
 `K` is the view's tree CPU from `/proc`, charged is the sum of `COST`, `U = K − charged`. The ledger `main_thread = charged + unowned + open pending` holds by construction (every clock delta lands in one of the three), so the books-gap column in `unowned/summary.md` is a consistency check, not attribution evidence. The attribution evidence is the spinning-flow test below (+2.5 %).
 
@@ -186,7 +176,7 @@ Overhead against `off`, as throughput (indicative) / CPU per unit (medians):
 - Clock micro-benchmark, a JS loop: `threadCpuNs()` returns in about 1,000 ns (Node 22 and 24), `threadCpuNsF64()` in about 865 ns. The `BigInt` conversion is about 130 ns (13 %); the call itself is mostly the `clock_gettime` syscall. `coalesce-f64` beats `coalesce` in 7 of 8 cells by CPU, by 2.1 to 12.7 points, so the number type is not the lever.
 - Gate, worst over concurrency, `on`: HTTP CPU +149.4 % (22) and +136.5 % (24); ws CPU +53.3 % (22) and +32.8 % (24). With `coalesce`: HTTP CPU +83.1 % and +98.7 %; ws CPU +40.4 % and +41.5 %. All FAIL. Throughput (indicative), `on`: HTTP +62.3 % and +60.6 %, ws +35.9 % and +24.3 %; `coalesce`: HTTP +48.3 % and +51.8 %, ws +28.7 % and +31.3 %.
 
-### Attribution (`--coalesce`, one flow spins 50 ms, eight quiet echo flows concurrently)
+### Attribution (one flow spins 50 ms, eight quiet echo flows concurrently)
 
 The truth is each handler's own `threadCpuNs` delta. Node 24:
 

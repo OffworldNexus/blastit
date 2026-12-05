@@ -1,0 +1,555 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+// The gate under test is the `node` build's: a build without the feature refuses at its own gate.
+#![cfg(feature = "node")]
+//! `ADR-0018` §4–§6 — `entrypoint node` at stage 0, through the real `blastit`.
+//!
+//! Each case is one fixture project in `CARGO_TARGET_TMPDIR` and one run of the
+//! binary: `blastit check` (refusals exit `2`) or `blastit dev` (refusals exit
+//! `1`). The Node binary is a shell stub that prints the version it is told to,
+//! so the probe's own answer is what the gate reads.
+//!
+//! The refusal lines are compared whole: the head each command prints
+//! (`blastit check: `, `blastit dev: `) is part of the line, so a message that
+//! carries its own `blastit` head fails here. Production `blastit` prints the
+//! same sentence behind its `blastit: ` head, but it needs the isolation
+//! capabilities and is not reachable unprivileged; the deployment-only
+//! provenance legs (`R7`) are the same, so they are not exercised here.
+
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, SystemTime};
+
+const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
+
+/// The one-line Blastfile every case names: a built handler and one view.
+const BLASTFILE: &str = "entrypoint node \"dist/server/handler.mjs\"\n\nview page GET \"/*\" {}\n";
+
+const CHECK: &str = "blastit check: ";
+const DEV: &str = "blastit dev: ";
+
+/// One fixture project under `CARGO_TARGET_TMPDIR`, removed on drop.
+struct Fixture {
+    dir: PathBuf,
+}
+
+impl Fixture {
+    fn new(name: &str) -> Self {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("node-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("empty")).expect("create the fixture");
+        fs::write(dir.join("Blastfile"), BLASTFILE).expect("write the Blastfile");
+        Self { dir }
+    }
+
+    /// Writes `rel` with its modification time `age` seconds in the past.
+    fn file(&self, rel: &str, body: &str, age: u64) {
+        let path = self.dir.join(rel);
+        fs::create_dir_all(path.parent().expect("a parent directory")).expect("create directory");
+        fs::write(&path, body).expect("write the file");
+        let time = SystemTime::now() - Duration::from_secs(age);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("open the file")
+            .set_modified(time)
+            .expect("set the modification time");
+    }
+
+    /// A `node` that answers `--version` with `version`, in its own directory.
+    fn stub(&self, dir: &str, version: &str) -> PathBuf {
+        let path = self.dir.join(dir).join("node");
+        fs::create_dir_all(path.parent().expect("a parent directory")).expect("create directory");
+        fs::write(&path, format!("#!/bin/sh\necho {version}\n")).expect("write the stub");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod the stub");
+        path
+    }
+
+    /// A stub `node` of Node 22.1.0 as a `BLASTIT_NODE` value.
+    fn node22(&self) -> String {
+        self.stub("ok", "v22.1.0").to_string_lossy().into_owned()
+    }
+
+    /// A Node project a build has just made: the sources are two minutes old and
+    /// the handler is fresh. `lock` is the lockfile to write, if any.
+    fn built_project(&self, lock: Option<&str>) {
+        self.file(
+            "package.json",
+            "{ \"scripts\": { \"build\": \"vite build\" } }",
+            120,
+        );
+        if let Some(lock) = lock {
+            self.file(lock, "lock\n", 120);
+        }
+        self.file("src/routes/+page.ts", "export {};\n", 120);
+        self.file("dist/server/handler.mjs", "export const handler = 1;\n", 0);
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// One run of the binary in the fixture, with `PATH` pointing at an empty
+/// directory unless `env` says otherwise.
+fn blastit(fixture: &Fixture, command: &str, env: &[(&str, &str)]) -> Output {
+    let mut process = Command::new(BINARY);
+    process
+        .arg(command)
+        .env_clear()
+        .env("PATH", fixture.dir.join("empty"))
+        .current_dir(&fixture.dir)
+        .stdin(Stdio::null());
+    for (name, value) in env {
+        process.env(name, value);
+    }
+    process.output().expect("run blastit")
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn exit(output: &Output) -> Option<i32> {
+    output.status.code()
+}
+
+/// Asserts that `line` is one whole line of stderr, so a doubled head fails.
+fn assert_line(output: &Output, line: &str) {
+    let text = stderr(output);
+    assert!(
+        text.lines().any(|candidate| candidate == line),
+        "expected the line {line:?} on stderr; exit {:?}:\n{text}",
+        exit(output)
+    );
+}
+
+/// Asserts that the Node gate let the boot through: no `entrypoint node` sentence
+/// on either stream, so whatever the command does next, the gate is not why it
+/// stopped.
+fn assert_gate_passed(output: &Output) {
+    let text = format!(
+        "{}{}",
+        stderr(output),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        !text.contains("entrypoint node"),
+        "the Node gate refused a file it should accept (exit {:?}):\n{text}",
+        exit(output)
+    );
+}
+
+/// Runs `blastit <command>` for at most `within`, then stops it. A boot that
+/// passes every gate serves until it is stopped, so the run is bounded and its
+/// output is what it printed up to that point.
+fn blastit_for(fixture: &Fixture, command: &str, env: &[(&str, &str)], within: Duration) -> Output {
+    let mut process = Command::new(BINARY);
+    process
+        .arg(command)
+        .env_clear()
+        .env("PATH", fixture.dir.join("empty"))
+        .current_dir(&fixture.dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (name, value) in env {
+        process.env(name, value);
+    }
+    let mut child = process.spawn().expect("run blastit");
+    let deadline = std::time::Instant::now() + within;
+    while child.try_wait().expect("poll blastit").is_none() {
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.wait_with_output().expect("collect blastit's output")
+}
+
+#[test]
+fn a_host_without_node_names_blastit_node_in_check_and_dev() {
+    let fixture = Fixture::new("missing");
+    let line = "no node found on PATH: install Node 22 or later, or set BLASTIT_NODE to its path";
+    let check = blastit(&fixture, "check", &[]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(&check, &format!("{CHECK}{line}"));
+
+    let dev = blastit(&fixture, "dev", &[]);
+    assert_eq!(exit(&dev), Some(1), "{}", stderr(&dev));
+    assert_line(&dev, &format!("{DEV}{line}"));
+}
+
+#[test]
+fn a_node_older_than_22_is_refused_by_version_and_names_blastit_node() {
+    let fixture = Fixture::new("old");
+    let stub = fixture.stub("old", "v20.0.0");
+    let stub = stub.to_string_lossy().into_owned();
+
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &stub)]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    let text = stderr(&check);
+    assert!(
+        text.lines()
+            .any(|line| line.starts_with(&format!("{CHECK}node at "))
+                && line.contains("is v20.0.0; Node 22 or later is required")
+                && line.contains("BLASTIT_NODE")),
+        "{text}"
+    );
+
+    let dev = blastit(&fixture, "dev", &[("BLASTIT_NODE", &stub)]);
+    assert_eq!(exit(&dev), Some(1), "{}", stderr(&dev));
+    assert!(stderr(&dev).contains("is v20.0.0"), "{}", stderr(&dev));
+}
+
+#[test]
+fn a_node_on_path_is_probed_and_an_old_one_is_refused() {
+    let fixture = Fixture::new("path-old");
+    fixture.stub("bin", "v18.19.1");
+    let path = fixture.dir.join("bin").to_string_lossy().into_owned();
+    let check = blastit(&fixture, "check", &[("PATH", &path)]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert!(stderr(&check).contains("is v18.19.1"), "{}", stderr(&check));
+}
+
+#[test]
+fn a_relative_path_entry_is_never_searched() {
+    // The stub is on the relative `PATH` entry `bin`. The probe would read it
+    // through the working directory, not the directory the boot names, so the
+    // entry is skipped and the host has no node.
+    let fixture = Fixture::new("relative-path");
+    fixture.stub("bin", "v22.1.0");
+    let check = blastit(&fixture, "check", &[("PATH", "bin")]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!(
+            "{CHECK}no node found on PATH: install Node 22 or later, or set BLASTIT_NODE to its path"
+        ),
+    );
+}
+
+#[test]
+fn an_unexecutable_blastit_node_is_named_by_variable() {
+    let fixture = Fixture::new("not-exec");
+    let check = blastit(
+        &fixture,
+        "check",
+        &[("BLASTIT_NODE", "/nonexistent/blastit-node/node")],
+    );
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!(
+            "{CHECK}BLASTIT_NODE: /nonexistent/blastit-node/node does not exist or is not an executable file; point it at Node 22 or later"
+        ),
+    );
+}
+
+#[test]
+fn a_node_22_or_later_passes_the_gate_and_the_boot_serves() {
+    let fixture = Fixture::new("passes");
+    fixture.built_project(Some("pnpm-lock.yaml"));
+    for version in ["v22.1.0", "v24.0.0", "v26.14.0"] {
+        let stub = fixture.stub(version, version);
+        let stub = stub.to_string_lossy().into_owned();
+        let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &stub)]);
+        assert_gate_passed(&check);
+
+        // `dev` serves until it is stopped: the `ready` event is the proof it got
+        // past the gate and pinned the binary, the shim and the entry (`ADR-0018` §4).
+        let dev = blastit_for(
+            &fixture,
+            "dev",
+            &[("BLASTIT_NODE", &stub)],
+            Duration::from_secs(8),
+        );
+        assert_gate_passed(&dev);
+        // The log line is `<time> INFO ready <stage>`: the `ready` event, by name.
+        let out = String::from_utf8_lossy(&dev.stdout);
+        let ready = out.lines().any(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            words.get(1) == Some(&"INFO") && words.get(2) == Some(&"ready")
+        });
+        assert!(ready, "{version}: no `ready` event:\n{out}{}", stderr(&dev));
+    }
+}
+
+#[test]
+fn a_missing_entry_is_refused_by_check_with_the_build_command() {
+    let fixture = Fixture::new("missing-entry");
+    fixture.file(
+        "package.json",
+        "{ \"scripts\": { \"build\": \"vite build\" } }",
+        120,
+    );
+    fixture.file("pnpm-lock.yaml", "lock\n", 120);
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!("{CHECK}dist/server/handler.mjs is missing; run pnpm run build first"),
+    );
+}
+
+#[test]
+fn a_stale_entry_names_the_newer_source_and_the_build() {
+    let fixture = Fixture::new("stale");
+    fixture.file(
+        "package.json",
+        "{ \"scripts\": { \"build\": \"vite build\" } }",
+        120,
+    );
+    fixture.file("package-lock.json", "lock\n", 120);
+    fixture.file("dist/server/handler.mjs", "export {};\n", 60);
+    fixture.file("src/routes/+page.ts", "export {};\n", 0);
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!(
+            "{CHECK}dist/server/handler.mjs is older than src/routes/+page.ts; run npm run build first"
+        ),
+    );
+}
+
+#[test]
+fn a_newer_vite_config_is_a_stale_build_too() {
+    let fixture = Fixture::new("vite-config");
+    fixture.file(
+        "package.json",
+        "{ \"scripts\": { \"build\": \"vite build\" } }",
+        120,
+    );
+    fixture.file("yarn.lock", "lock\n", 120);
+    fixture.file("vite.config.ts", "export default {};\n", 0);
+    fixture.file("dist/server/handler.mjs", "export {};\n", 60);
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!(
+            "{CHECK}dist/server/handler.mjs is older than vite.config.ts; run yarn build first"
+        ),
+    );
+}
+
+#[test]
+fn a_symlinked_source_is_followed_for_freshness() {
+    // The source is a link into a directory outside `src/`, and the target is the
+    // newest thing in the project: following the link is what sees it.
+    let fixture = Fixture::new("symlink");
+    fixture.file(
+        "package.json",
+        "{ \"scripts\": { \"build\": \"vite build\" } }",
+        120,
+    );
+    fixture.file("package-lock.json", "lock\n", 120);
+    fixture.file("dist/server/handler.mjs", "export {};\n", 60);
+    fixture.file("elsewhere/new.ts", "export {};\n", 0);
+    fs::create_dir_all(fixture.dir.join("src")).expect("create src");
+    symlink("../elsewhere/new.ts", fixture.dir.join("src/link.ts")).expect("link the source");
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!(
+            "{CHECK}dist/server/handler.mjs is older than src/link.ts; run npm run build first"
+        ),
+    );
+}
+
+#[test]
+fn an_unreadable_src_is_an_error_that_names_it() {
+    let fixture = Fixture::new("unreadable-src");
+    fixture.built_project(Some("package-lock.json"));
+    let src = fixture.dir.join("src");
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o000)).expect("lock src");
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
+    // A process that can read a mode-0 directory (root) cannot exercise this.
+    let readable = fs::read_dir(&src).is_ok();
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o755)).expect("unlock src");
+    if readable {
+        return;
+    }
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    let text = stderr(&check);
+    assert!(
+        text.lines().any(
+            |line| line.starts_with(&format!("{CHECK}src cannot be read ("))
+                && line.ends_with("so blastit cannot tell whether the build is fresh")
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_entry_that_is_not_a_file_is_refused() {
+    let fixture = Fixture::new("entry-dir");
+    fs::create_dir_all(fixture.dir.join("dist/server/handler.mjs")).expect("make a directory");
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!("{CHECK}dist/server/handler.mjs is not a file; the entry is the built module"),
+    );
+}
+
+#[test]
+fn the_lockfile_picks_the_build_command() {
+    for (lock, command) in [
+        ("pnpm-lock.yaml", "pnpm run build"),
+        ("yarn.lock", "yarn build"),
+        ("bun.lock", "bun run build"),
+        ("bun.lockb", "bun run build"),
+        ("package-lock.json", "npm run build"),
+    ] {
+        let fixture = Fixture::new(&format!("lock-{lock}"));
+        fixture.file(
+            "package.json",
+            "{ \"scripts\": { \"build\": \"vite build\" } }",
+            120,
+        );
+        fixture.file(lock, "lock\n", 120);
+        let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
+        assert_eq!(exit(&check), Some(2), "{lock}: {}", stderr(&check));
+        assert_line(
+            &check,
+            &format!("{CHECK}dist/server/handler.mjs is missing; run {command} first"),
+        );
+    }
+}
+
+#[test]
+fn a_dist_only_deploy_is_checked_for_existence_alone() {
+    let fixture = Fixture::new("dist-only");
+    fixture.file("dist/server/handler.mjs", "export {};\n", 0);
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
+    assert_gate_passed(&check);
+
+    let absent = Fixture::new("dist-only-absent");
+    let check = blastit(&absent, "check", &[("BLASTIT_NODE", &absent.node22())]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!(
+            "{CHECK}dist/server/handler.mjs is missing; add a package.json beside the Blastfile with a scripts.build that builds the entry"
+        ),
+    );
+}
+
+#[test]
+fn zero_or_several_lockfiles_name_the_piece_to_fix() {
+    let none = Fixture::new("no-lock");
+    none.file(
+        "package.json",
+        "{ \"scripts\": { \"build\": \"vite build\" } }",
+        120,
+    );
+    none.file("src/app.ts", "export {};\n", 0);
+    none.file("dist/server/handler.mjs", "export {};\n", 60);
+    let check = blastit(&none, "check", &[("BLASTIT_NODE", &none.node22())]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!(
+            "{CHECK}dist/server/handler.mjs is older than src/app.ts; add the lockfile your package manager writes (pnpm-lock.yaml, yarn.lock, bun.lock or package-lock.json) beside the Blastfile, so blastit can name the build"
+        ),
+    );
+
+    let several = Fixture::new("two-locks");
+    several.file(
+        "package.json",
+        "{ \"scripts\": { \"build\": \"vite build\" } }",
+        140,
+    );
+    several.file("pnpm-lock.yaml", "lock\n", 120);
+    several.file("package-lock.json", "lock\n", 130);
+    several.file("dist/server/handler.mjs", "export {};\n", 240);
+    let check = blastit(&several, "check", &[("BLASTIT_NODE", &several.node22())]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!(
+            "{CHECK}dist/server/handler.mjs is older than pnpm-lock.yaml; pnpm-lock.yaml and package-lock.json disagree on the build command: keep one lockfile beside the Blastfile"
+        ),
+    );
+}
+
+#[test]
+fn a_package_json_without_scripts_build_is_named() {
+    let fixture = Fixture::new("no-script");
+    fixture.file(
+        "package.json",
+        "{ \"scripts\": { \"test\": \"vitest\" } }",
+        120,
+    );
+    fixture.file("package-lock.json", "lock\n", 120);
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!(
+            "{CHECK}dist/server/handler.mjs is missing; package.json has no scripts.build: add the script that writes the entry"
+        ),
+    );
+}
+
+#[test]
+fn a_fresh_build_is_not_refused_by_the_build_check() {
+    let fixture = Fixture::new("fresh");
+    fixture.built_project(Some("package-lock.json"));
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
+    assert_gate_passed(&check);
+    let text = stderr(&check);
+    assert!(!text.contains("older than"), "{text}");
+    assert!(!text.contains("is missing"), "{text}");
+}
+
+#[test]
+fn check_says_once_that_a_group_writable_node_passes_and_names_the_fix() {
+    // `R7`: `check` runs the production gate, minus the refusal for the mode, so a
+    // node another uid could write passes with one advisory line naming the file.
+    let fixture = Fixture::new("group-writable");
+    fixture.built_project(Some("pnpm-lock.yaml"));
+    let node = fixture.stub("writable", "v22.1.0");
+    fs::set_permissions(&node, fs::Permissions::from_mode(0o775)).expect("chmod the stub");
+    let shown = node.display().to_string();
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &shown)]);
+    assert_gate_passed(&check);
+    let text = stderr(&check);
+    let advisories: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("group- or other-writable"))
+        .collect();
+    assert_eq!(advisories.len(), 1, "one advisory: {text}");
+    let line = advisories[0];
+    assert!(line.starts_with("node: the binary "), "{line}");
+    assert!(line.contains(&shown), "names the file: {line}");
+    assert!(line.contains("mode 775"), "names the mode: {line}");
+    assert!(
+        line.contains(&format!("chmod go-w {shown}")),
+        "names the fix: {line}"
+    );
+}
+
+#[test]
+fn dev_never_checks_the_prebuilt_entry_because_vite_builds_it() {
+    // `dev` skips the freshness check, but not the pin: with no entry at all the
+    // boot is refused by stage 1 when it pins the entry (`ADR-0018` §4), and the
+    // refusal names the file. Vite's build for `dev` is #283.
+    let fixture = Fixture::new("dev-no-entry");
+    let dev = blastit(&fixture, "dev", &[("BLASTIT_NODE", &fixture.node22())]);
+    assert_eq!(exit(&dev), Some(1), "{}", stderr(&dev));
+    let text = format!("{}{}", stderr(&dev), String::from_utf8_lossy(&dev.stdout));
+    assert!(text.contains("dist/server/handler.mjs"), "{text}");
+    assert!(
+        !text.contains("is missing; run"),
+        "dev does not run the build check: {text}"
+    );
+}

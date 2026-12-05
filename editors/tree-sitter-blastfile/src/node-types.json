@@ -607,6 +607,10 @@
     "named": true
   },
   {
+    "type": "node",
+    "named": false
+  },
+  {
     "type": "none",
     "named": false
   },

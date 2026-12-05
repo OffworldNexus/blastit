@@ -1,0 +1,20 @@
+{
+  "name": "blastit-node-sveltekit",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-node": "^5",
+    "@sveltejs/kit": "^2",
+    "@sveltejs/vite-plugin-svelte": "^6",
+    "svelte": "^5",
+    "vite": "^7"
+  },
+  "dependencies": {
+    "pg": "^8.23.1",
+    "ws": "^8.23.1"
+  }
+}

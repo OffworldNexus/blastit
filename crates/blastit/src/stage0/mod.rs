@@ -60,6 +60,7 @@ pub(crate) use gates::no_php_support;
 pub(crate) use gates::no_python_support;
 #[cfg(feature = "php")]
 pub(crate) use gates::php_boot_gate;
+pub(crate) use gates::{NodeScope, node_refusal};
 pub(crate) use gates::{
     app_rule, is_static_only, raw_ingress_gate, static_app_refusal, static_root_permission,
 };
@@ -334,6 +335,13 @@ pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
             config.php = Some(runtime);
         }
     }
+    // `ADR-0018` §4, §6: a Node 22+ binary and a prebuilt entry that is not older
+    // than its sources, refused before any listener binds. Ahead of `app_rule`,
+    // whose "set BLASTIT_APP" advice does not apply to a Node view.
+    match node_refusal(&config, &manifest, NodeScope::Deployment) {
+        Ok(gate) => config.node_handoff = gate.handoff,
+        Err(message) => fail(&emitter, &message),
+    }
     if let Err(message) = app_rule(&config, &manifest) {
         fail(&emitter, &message);
     }
@@ -411,6 +419,9 @@ pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
         .iter()
         .map(|(name, names)| (name.as_str().to_string(), names.clone()))
         .collect();
+    // The environment stage 1 execs every view with (`stage1_env` below), carried as
+    // a value so the Node view takes it from the document, not from its own environ.
+    config.app_env = prepared.app_env().clone();
     // D6: init is an ordinary uid in rootless mode, and the layout hands out
     // the uids of every other process. A collision would give a view init's
     // identity, so it is refused before any directory is created with it.

@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! batch := u8 version (=1)
-//!          u8 flags         bit0 boot, bit1 resync, bits 2..7 zero
+//!          u8 flags         bit0 boot, bit1 resync, bit2 hot, bits 3..7 zero
 //!          u16 source       0xffff = the preload phase, else a route index
 //!          u32 seq          monotonic per source
 //!          u16 count        0..=64 paths in this datagram
@@ -60,8 +60,13 @@ pub const FLAG_BOOT: u8 = 0b0000_0001;
 /// `flags` bit 1: treat everything this source ever reported as changed.
 pub const FLAG_RESYNC: u8 = 0b0000_0010;
 
+/// `flags` bit 2: this batch's paths are the module graph of a Vite view (`ADR-0018`
+/// point 6). A change to a hot path refreshes that view in place; any other path
+/// (cold, or a batch without this bit) is the all-views reload as before.
+pub const FLAG_HOT: u8 = 0b0000_0100;
+
 /// The flag bits this version defines; every other bit must be zero.
-pub const FLAGS_KNOWN: u8 = FLAG_BOOT | FLAG_RESYNC;
+pub const FLAGS_KNOWN: u8 = FLAG_BOOT | FLAG_RESYNC | FLAG_HOT;
 
 /// The `source` of the `preload` phase, when a report comes from it directly.
 ///
@@ -102,9 +107,18 @@ pub struct Batch {
     pub resync: bool,
     /// The paths, UTF-8 and absolute, in the sender's order.
     pub paths: Vec<String>,
+    /// The paths are a Vite module graph's, refreshable in place ([`FLAG_HOT`]).
+    pub hot: bool,
 }
 
 impl Batch {
+    /// The same batch, marked as a Vite module graph's ([`FLAG_HOT`]).
+    #[must_use]
+    pub fn with_hot(mut self) -> Self {
+        self.hot = true;
+        self
+    }
+
     /// A batch, refusing one the wire format could not carry.
     ///
     /// # Errors
@@ -129,6 +143,7 @@ impl Batch {
             boot,
             resync,
             paths,
+            hot: false,
         })
     }
 
@@ -152,6 +167,9 @@ impl Batch {
         }
         if self.resync {
             flags |= FLAG_RESYNC;
+        }
+        if self.hot {
+            flags |= FLAG_HOT;
         }
         out.push(VERSION);
         out.push(flags);
@@ -389,6 +407,7 @@ pub fn decode(bytes: &[u8]) -> Result<Batch, DecodeError> {
         boot: flags & FLAG_BOOT != 0,
         resync: flags & FLAG_RESYNC != 0,
         paths,
+        hot: flags & FLAG_HOT != 0,
     })
 }
 

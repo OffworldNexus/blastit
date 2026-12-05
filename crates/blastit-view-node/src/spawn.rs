@@ -1,0 +1,227 @@
+//! Forking a Node view process (ADR-0018 point 1).
+//!
+//! The fork runs the view child sequence ([`blastit_sys::child::enter`]: the
+//! descriptors, the limits, the identity, the `View` seccomp filter), then execs
+//! the pinned `node` with the bootstrap, the shim and the entry named by path and
+//! the swapped environment. Nothing between the fork and the exec opens a file,
+//! loads a library or reads the environment: those were all decided before the
+//! fork, in the parent.
+
+use std::ffi::CString;
+use std::io;
+use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
+use std::path::PathBuf;
+use std::time::Instant;
+
+use blastit_sys::child::{ChildIo, ChildPlan, child_exit};
+use blastit_sys::{Fork, Pid, set_cloexec};
+use blastit_view::LoadedReport;
+use blastit_view::spawn::{ForkProtocol, Forker, SpawnContext};
+
+use crate::runtime::{NodeMode, NodeRuntime};
+
+/// Everything a Node view is forked from: the route's boot data, the pins it runs
+/// from, the directory it starts in and the environment it is given.
+pub struct NodeViewSpawn<'a> {
+    /// The route's boot data, copied from the composition root's per-slot decision.
+    pub ctx: SpawnContext,
+    /// The pinned objects and the bootstrap for this boot.
+    pub runtime: &'a NodeRuntime,
+    /// The view's private scratch directory, which is the child's working directory
+    /// (ADR-0018 F1: SvelteKit resolves its config from the working directory).
+    pub working_dir: PathBuf,
+    /// The swapped environment: the application sees this and nothing else. See
+    /// [`child_env`] for the names it always drops.
+    pub env: Vec<(String, String)>,
+    /// The fork protocol the caller's image needs. The composition root decides it
+    /// from the interpreter it has loaded (`InterpreterLive` only when CPython is
+    /// live in this image); the forker refuses a pair that disagrees.
+    pub protocol: ForkProtocol,
+    /// How the bootstrap runs the application. It is the mode the `runtime` was
+    /// prepared in, and the fork refuses any other.
+    pub mode: NodeMode,
+    /// The dev-only loaded-file report end (`ADR-0014`), when the boot reloads.
+    /// The view writes its module graph and the cold files it loaded there, and
+    /// reads the supervisor's hot notices from the same descriptor.
+    pub report: Option<LoadedReport>,
+}
+
+/// A freshly forked Node view, as the parent sees it.
+pub struct ForkedNodeView {
+    /// The new process.
+    pub pid: Pid,
+    /// The scheduler's end of `view.chan`.
+    pub scheduler_end: OwnedFd,
+    /// The read end of the view's stdout pipe.
+    pub stdout: OwnedFd,
+    /// The read end of the view's stderr pipe.
+    pub stderr: OwnedFd,
+    /// How long the fork took, in milliseconds.
+    pub fork_ms: f64,
+}
+
+/// The environment a view's `node` starts with: the caller's, minus every name a
+/// view must not inherit. That is `NODE_*` (the family `ALWAYS_STRIP` already
+/// removes), the loader's `LD_*`, and Blastit's own `BLASTIT_*`. The composition
+/// root strips them too; this is the second check, so a missed call site cannot
+/// hand `NODE_OPTIONS` to a view.
+#[must_use]
+pub fn child_env(env: &[(String, String)]) -> Vec<(String, String)> {
+    const DROPPED: [&str; 3] = ["NODE_", "LD_", "BLASTIT_"];
+    env.iter()
+        .filter(|(key, _)| {
+            !key.is_empty() && !DROPPED.iter().any(|prefix| key.starts_with(*prefix))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Forks the Node view for `spawn`, or returns the error and leaves the process
+/// as it was.
+///
+/// The pins are re-checked **before** the fork, so a replaced file is an error the
+/// parent reports rather than a child that dies on its own. `forker` is the
+/// composition root's fork and runs under `spawn.protocol`.
+///
+/// # Errors
+///
+/// [`io::Error`] when a pin no longer holds, a socketpair or pipe cannot be
+/// created, a path or flag holds a NUL byte, or the forker refuses.
+pub fn fork_node_view(spawn: NodeViewSpawn<'_>, forker: Forker<'_>) -> io::Result<ForkedNodeView> {
+    let NodeViewSpawn {
+        ctx,
+        runtime,
+        working_dir,
+        env,
+        protocol,
+        mode,
+        report,
+    } = spawn;
+    if mode != runtime.mode() {
+        return Err(io::Error::other(
+            "the view's mode is not the mode its boot was prepared in",
+        ));
+    }
+    runtime.verify_pins().map_err(io::Error::other)?;
+    let (view_end, scheduler_end) = blastit_sys::socketpair_stream()?;
+    let (stdout_read, stdout_write) = blastit_sys::pipe()?;
+    let (stderr_read, stderr_write) = blastit_sys::pipe()?;
+    // The report end is kept open across the exec, and the parent drops its copy
+    // when this function returns: only the view writes and reads that end.
+    let report_source = report.as_ref().map(|report| report.source);
+    let report_fd: Option<OwnedFd> = report.map(|report| OwnedFd::from(report.socket));
+    let mut keep = vec![view_end.as_raw_fd(), runtime.node_fd()];
+    keep.extend(report_fd.as_ref().map(AsRawFd::as_raw_fd));
+    let report_arg = report_fd
+        .as_ref()
+        .zip(report_source)
+        .map(|(fd, source)| (fd.as_raw_fd(), source));
+    let exec = NodeExec::new(
+        runtime,
+        view_end.as_raw_fd(),
+        child_env(&env),
+        mode,
+        report_arg,
+    )?;
+    let child_io = ChildIo {
+        stdout: Some(stdout_write),
+        stderr: Some(stderr_write),
+        keep,
+        limits: ctx.rlimits,
+        working_dir: Some(working_dir),
+    };
+
+    let started = Instant::now();
+    let fork = forker(protocol)?;
+    let fork_ms = started.elapsed().as_secs_f64() * 1000.0;
+
+    match fork {
+        Fork::Parent(pid) => Ok(ForkedNodeView {
+            pid,
+            scheduler_end,
+            stdout: stdout_read,
+            stderr: stderr_read,
+            fork_ms,
+        }),
+        Fork::Child => child_main(ctx, child_io, view_end, report_fd, exec),
+    }
+}
+
+/// What the child execs: the pinned `node`, its argument vector and environment.
+struct NodeExec {
+    path: CString,
+    argv: Vec<CString>,
+    env: Vec<(String, String)>,
+}
+
+impl NodeExec {
+    /// `report` is the report end's descriptor and the source it speaks as.
+    fn new(
+        runtime: &NodeRuntime,
+        view_fd: RawFd,
+        env: Vec<(String, String)>,
+        mode: NodeMode,
+        report: Option<(RawFd, u16)>,
+    ) -> io::Result<Self> {
+        let mut words = vec![
+            "node".to_owned(),
+            "--disable-proto=delete".to_owned(),
+            runtime.bootstrap_path().display().to_string(),
+            format!("--view-fd={view_fd}"),
+            format!("--shim={}", runtime.shim_path().display()),
+            format!("--entry={}", runtime.entry_path().display()),
+            format!("--mode={}", mode.flag()),
+        ];
+        if let Some((fd, source)) = report {
+            words.push(format!("--report={fd}:{source}"));
+        }
+        let argv = words
+            .into_iter()
+            .map(to_cstring)
+            .collect::<io::Result<Vec<_>>>()?;
+        let path = to_cstring(runtime.node_exec_path().display().to_string())?;
+        Ok(Self { path, argv, env })
+    }
+}
+
+fn to_cstring(text: String) -> io::Result<CString> {
+    CString::new(text).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a path or flag holds a NUL byte",
+        )
+    })
+}
+
+/// Everything the child does after the fork. Never returns.
+fn child_main(
+    ctx: SpawnContext,
+    child_io: ChildIo,
+    view_end: OwnedFd,
+    report_fd: Option<OwnedFd>,
+    exec: NodeExec,
+) -> ! {
+    let plan = ChildPlan {
+        name: format!("view {}", ctx.route),
+        io: child_io,
+        privileges: ctx.privileges,
+        filter: ctx.filter,
+        // A Node view is supervised by pid, like every view: not a group leader.
+        pgroup: false,
+        mask: Some(ctx.mask),
+    };
+    if let Err(message) = blastit_sys::child::enter(plan) {
+        child_exit(&message, 1);
+    }
+    // `view.chan` is inherited under the number the argument vector names.
+    if let Err(err) = set_cloexec(view_end.as_fd(), false) {
+        child_exit(&format!("view {}: view.chan: {err}", ctx.route), 1);
+    }
+    if let Some(report) = report_fd.as_ref()
+        && let Err(err) = set_cloexec(report.as_fd(), false)
+    {
+        child_exit(&format!("view {}: report: {err}", ctx.route), 1);
+    }
+    let err = blastit_sys::exec(&exec.path, &exec.argv, &exec.env);
+    child_exit(&format!("view {}: exec node: {err}", ctx.route), 1)
+}

@@ -20,7 +20,7 @@ path = "src/main.rs"
 # and the per-minor shim at stage 1, and links neither, so the binary carries no
 # `DT_NEEDED` and no `RUNPATH` into the build host's interpreter cache
 # (`MB.42.2.1.4`, `MB.17`). `php` and `static` need nothing at link time either.
-default = ["python", "php", "static"]
+default = ["python", "php", "static", "node"]
 # Every embedded-CPython role: the `BLASTIT_APP` import, the WSGI views, the
 # immortalisation pass and `blastit dev --learn`. It pulls the shim's frozen ABI
 # and loader (`blastit-py-sapi`), never a linked interpreter: the WSGI worker is
@@ -33,6 +33,11 @@ python = ["dep:blastit-py-sapi"]
 # (`make rs-no-python`), and a build without this feature carries no discovery
 # gate either: it refuses an `entrypoint php` with one sentence (`R13`).
 php = ["dep:blastit-view-php"]
+# Node views (`entrypoint node`, ADR-0018). Off, a build refuses a manifest that
+# declares one with one sentence (`R13`). On, stage 0 checks the `node` binary
+# (22 or later) and the prebuilt entry (`ADR-0018` §4, §6). Nothing here starts a
+# Node process beyond `node --version`, which runs with an empty environment.
+node = ["dep:blastit-view-node"]
 # File-serving routes (`static "<prefix>"`, ARCHITECTURE.md §9.2). On by
 # default: a manifest with a mount must serve, and a build that leaves this
 # off refuses that manifest at boot (`SchedulerError::StaticNotCompiled`)
@@ -66,6 +71,10 @@ blastit-py-sapi = { version = "0.2.1", path = "../blastit-py-sapi", optional = t
 # gate, the `(st_dev, st_ino)` pins and the probe child. Optional, so a build
 # without `php` links neither this nor `blastit-php-sapi` (`R13`).
 blastit-view-php = { version = "0.2.1", path = "../blastit-view-php", optional = true }
+# The Node half of a view (`ADR-0018`): the pins, the bootstrap and the fork of
+# one `node` process per view. Optional, so a build without `node` links neither
+# this crate nor the addon's loader.
+blastit-view-node = { version = "0.2.1", path = "../blastit-view-node", optional = true }
 blastit-scheduler = { version = "0.2.1", path = "../blastit-scheduler", default-features = false }
 blastit-sqlpolicy = { version = "0.2.1", path = "../blastit-sqlpolicy" }
 blastit-sys = { version = "0.2.1", path = "../blastit-sys" }

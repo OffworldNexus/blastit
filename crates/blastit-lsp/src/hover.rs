@@ -133,7 +133,7 @@ const HOVER_TABLE: &[(&str, &str)] = &[
     ),
     (
         "entrypoint",
-        "`entrypoint python \"shop.wsgi:application\"` names the callable behind every view; `entrypoint php \"public/index.php\"` names the front controller. One per file.",
+        "`entrypoint python \"shop.wsgi:application\"` names the callable behind every view; `entrypoint php \"public/index.php\"` names the front controller; `entrypoint node \"dist/server/handler.mjs\"` names the built Node handler. One per file.",
     ),
     (
         "fallback",

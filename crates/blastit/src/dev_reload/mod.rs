@@ -38,8 +38,12 @@
 
 mod cause;
 mod config;
+mod hot;
 mod reload;
 mod report;
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests;
 mod watch;
 
 pub use cause::{Facts, read_facts};
@@ -47,6 +51,7 @@ pub use config::{
     FLOOR, MAX_PATH_BYTES, MAX_PATHS, MAX_WAIT, PRELOAD_SOURCE, QUIET, ReloadConfig, is_cached,
     is_skipped,
 };
+pub use hot::{Notified, encode_hot_notice};
 pub use reload::{Effect, MarkOutcome, Reload, Unavailable};
 pub use report::{Class, Drop, Entry, Report, ReportTable, Source, report_socket};
 pub use watch::{Clock, Fire, Policy, ReloadWatcher, SystemClock, open};

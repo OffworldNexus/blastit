@@ -132,6 +132,14 @@ jobs:
           sudo --non-interactive apt-get update
           sudo --non-interactive apt-get install -y php8.3-dev libphp8.3-embed
           make php-sapi
+      # The Node view's suites (`critical_node_*`, `e2e_node_prod`) run the `node` on
+      # `PATH` and load the addon `make node-shim` builds; a missing Node or addon fails
+      # them rather than skipping, so the runner provides Node 22.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Build the Node view's shim
+        run: make node-shim
       # The fixtures keep their scratch when a case panics and remove it when the case
       # passes (`tests/common/scratch.rs`). A red run's evidence is the log plus the tree
       # the failing case left under `/dev/shm/e2e-<pid>` (or `/tmp/blastit-e2e-<pid>`).
