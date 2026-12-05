@@ -74,7 +74,7 @@ mod exec;
 #[path = "common/reload.rs"]
 mod reload;
 
-use ports::free_port;
+use ports::{PORT_ATTEMPTS, boot_on_free_port, free_port, lost_the_port};
 use project::Project;
 #[cfg(feature = "python")]
 use reload::{RELOAD_APP, RELOAD_MANIFEST};
@@ -92,12 +92,6 @@ const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 
 /// How long a boot may take to answer, or to be refused.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// How many times a boot is retried when a process outside the test suites took
-/// the port between [`free_port`] and the child's `bind` (`EADDRINUSE`). Another
-/// test process of this user cannot: [`free_port`] reserves the port until this
-/// one exits.
-const PORT_ATTEMPTS: u32 = 3;
 
 /// How long a boot may take to leave after `SIGTERM`/`SIGINT`.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -225,26 +219,17 @@ fn run_dev(project: &Project, extra: &[(&str, &str)]) -> Outcome {
 /// [`run_dev`] with `flags` on the command line.
 fn run_dev_with(project: &Project, extra: &[(&str, &str)], flags: &[&str]) -> Outcome {
     let _serial = boot_lock();
-    let mut attempt = 1;
-    loop {
-        let port = free_port();
-        let child = dev_command(&project.dir, port, extra, flags)
-            .spawn()
-            .expect("spawn `blastit dev`");
-        let outcome = run_to_end(child);
-        // A refusal never binds, so `EADDRINUSE` here means the boot *tried* to
-        // serve and another process held the port: retried with a fresh port.
-        let lost = outcome.stderr.contains("Address already in use")
-            || outcome.stdout.contains("Address already in use");
-        if !lost || attempt >= PORT_ATTEMPTS {
-            return outcome;
-        }
-        eprintln!(
-            "blastit dev: port {port} was taken between free_port() and the child's bind \
-             (EADDRINUSE); retrying with a fresh port ({attempt}/{PORT_ATTEMPTS})"
-        );
-        attempt += 1;
-    }
+    // A refusal never binds, so `EADDRINUSE` in its output means the boot *tried*
+    // to serve and another process held the port: a fresh port is taken.
+    boot_on_free_port(
+        |port| {
+            let child = dev_command(&project.dir, port, extra, flags)
+                .spawn()
+                .expect("spawn `blastit dev`");
+            run_to_end(child)
+        },
+        |outcome: &Outcome| lost_the_port(&outcome.stdout) || lost_the_port(&outcome.stderr),
+    )
 }
 
 /// Everything left in `pipe`, read to end of file.

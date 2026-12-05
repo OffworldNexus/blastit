@@ -42,7 +42,7 @@ mod ports;
 #[path = "common/project.rs"]
 mod project;
 
-use ports::free_port;
+use ports::{PORT_ATTEMPTS, free_port, lost_the_port};
 use project::Project;
 
 /// The binary cargo built for this suite.
@@ -50,9 +50,6 @@ const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 
 /// How long a boot may take to answer, or to be refused.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// How many times a boot is started again when another process took its port.
-const PORT_ATTEMPTS: u32 = 3;
 
 /// How long the queued request may take to be answered once its worker is
 /// released. Far below the client read timeout, which is what the bug was.
@@ -321,7 +318,7 @@ impl Boot {
                 return;
             }
             if let Ok(Some(status)) = self.child.try_wait() {
-                if self.text().contains("Address already in use") && attempt < PORT_ATTEMPTS {
+                if lost_the_port(&self.text()) && attempt < PORT_ATTEMPTS {
                     eprintln!(
                         "blastit dev: port {} was taken before the child bound it; \
                          retrying with a fresh port ({attempt}/{PORT_ATTEMPTS})",

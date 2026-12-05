@@ -22,8 +22,9 @@ at all (no Windows best-fit, no argv).
 
 What it does:
 
-* it starts `blastit dev` itself — the page's own command, on the page's own
-  `127.0.0.1:8080` — and waits for it with a deadline, never a fixed sleep;
+* it starts `blastit dev` itself — the page's own command, on a loopback port
+  (`--port`, or one the OS picks) — and waits for it with a deadline, never a
+  fixed sleep;
 * `P1`–`P12` send the 24 client-reachable matrix rows one HTTP request at a
   time (raw sockets: the probe bytes are the point, so no client normalises
   them), and assert the row's expected status plus a **discriminating
@@ -76,9 +77,11 @@ PAGE = ROOT / "docs" / "frameworks" / "php" / "index.md"
 MATRIX = ROOT / "e2e" / "apps" / "php" / "probes.md"
 FIXTURE = ROOT / "e2e" / "apps" / "php"
 
-#: The port the fixture's `blastit dev` binds and the probes connect to. The
-#: consolidated runner (`e2e/run_apps.py`) passes one from its 28080+ range.
-PORT = 8080
+#: The port the fixture's `blastit dev` binds and the probes connect to, set by
+#: `main()`. The consolidated runner (`e2e/run_apps.py`) passes one from its
+#: 28080+ range; the default is a port the OS picks, never `8080`, which a
+#: host's own listener may already hold.
+PORT = 0
 #: The hashed stylesheet `docs/frameworks/php/index.md` promises the static
 #: responder answers for a file under `public/`.
 ASSET = "/assets/app.4f1c2a9b7d3e.css"
@@ -1267,6 +1270,19 @@ def prepare(fixture: Path, site: Path) -> None:
     )
 
 
+# Standalone on purpose: the php Dockerfile copies this file alone, so no universal_binary import.
+def free_port() -> int:
+    """A loopback port the OS just found free.
+
+    Nothing reserves it, so another process can take it before `blastit dev`
+    binds. The boot then never answers the deadline, and a rerun (or `--port`)
+    picks another one.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
 def main() -> int:
     global PORT
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -1277,8 +1293,9 @@ def main() -> int:
     parser.add_argument(
         "--port",
         type=int,
-        default=PORT,
-        help="the port `blastit dev` binds and the probes connect to",
+        default=None,
+        help="the port `blastit dev` binds and the probes connect to "
+        "(default: a free loopback port the OS picks)",
     )
     parser.add_argument(
         "--self-test",
@@ -1287,7 +1304,7 @@ def main() -> int:
     )
     arguments = parser.parse_args()
 
-    PORT = arguments.port
+    PORT = arguments.port if arguments.port is not None else free_port()
 
     if arguments.self_test:
         return self_test(arguments.page, arguments.matrix)

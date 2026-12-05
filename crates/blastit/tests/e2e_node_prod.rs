@@ -31,12 +31,18 @@
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
+
+/// The loopback ports every boot here takes.
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_port;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 const APPS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../e2e/apps/node");
@@ -357,11 +363,6 @@ impl Drop for Boot {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral port");
-    listener.local_addr().expect("local address").port()
 }
 
 /// A parsed HTTP/1.1 response. A chunked body is decoded.
