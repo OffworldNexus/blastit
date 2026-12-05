@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::check_suite;
 use crate::exec;
 use crate::pg_upstream::PgUpstream;
-use crate::ports::free_port;
+use crate::ports::{boot_on_free_port, lost_the_port};
 use crate::project::Project;
 
 /// The binary cargo built for this suite.
@@ -146,55 +146,58 @@ fn get(port: u16, path: &str) -> Option<u16> {
         .ok()
 }
 
+/// One `blastit dev` on `port` in `dir`: `Ok` once `GET /` answers `200`, else
+/// the boot's stdout and stderr once it exits or the deadline ends it.
+fn serve_dev_on(dir: &Path, tmp: &Path, port: u16) -> Result<(), String> {
+    let mut child = command(
+        Path::new(BINARY),
+        dir,
+        &["dev", "--no-reload", "--port", &port.to_string()],
+        &[
+            DEV_ENV[0],
+            ("TMPDIR", tmp.to_str().expect("a UTF-8 fixture path")),
+        ],
+    )
+    .spawn()
+    .expect("spawn `blastit dev`");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut served = false;
+    while Instant::now() < deadline {
+        if get(port, "/") == Some(200) {
+            served = true;
+            break;
+        }
+        if child.try_wait().expect("poll `blastit dev`").is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let output = child.wait_with_output().expect("collect `blastit dev`");
+    if served {
+        return Ok(());
+    }
+    Err(format!(
+        "stdout:\n{}\nstderr:\n{}",
+        text(&output.stdout),
+        text(&output.stderr)
+    ))
+}
+
 /// Starts `blastit dev` in `dir`, waits for `GET /` to answer `200`, and stops
-/// it; a port another process took between [`free_port`] and the child's bind is
-/// retried, like every other dev fixture.
+/// it. Only a port another process took between the choice and the child's bind
+/// is retried on a fresh one; any other failure panics at once.
 pub fn dev_serves(dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
 
     let tmp = dir.join("tmp");
     let _ = std::fs::create_dir_all(&tmp);
     let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
-    let mut last = None;
-    for attempt in 1..=3 {
-        let port = free_port();
-        let mut child = command(
-            Path::new(BINARY),
-            dir,
-            &["dev", "--no-reload", "--port", &port.to_string()],
-            &[
-                DEV_ENV[0],
-                ("TMPDIR", tmp.to_str().expect("a UTF-8 fixture path")),
-            ],
-        )
-        .spawn()
-        .expect("spawn `blastit dev`");
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let mut served = false;
-        while Instant::now() < deadline {
-            if get(port, "/") == Some(200) {
-                served = true;
-                break;
-            }
-            if child.try_wait().expect("poll `blastit dev`").is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let _ = child.kill();
-        let output = child.wait_with_output().expect("collect `blastit dev`");
-        if served {
-            return;
-        }
-        eprintln!(
-            "blastit dev[{dir:?}]: attempt {attempt}/3 on port {port} did not serve; retrying"
-        );
-        last = Some(output);
-    }
-    let output = last.expect("three attempts ran");
-    panic!(
-        "blastit dev never served `GET /` in {dir:?}\nstdout:\n{}\nstderr:\n{}",
-        text(&output.stdout),
-        text(&output.stderr)
+    let served = boot_on_free_port(
+        |port| serve_dev_on(dir, &tmp, port),
+        |run: &Result<(), String>| run.as_ref().is_err_and(|text| lost_the_port(text)),
     );
+    if let Err(transcript) = served {
+        panic!("blastit dev never served `GET /` in {dir:?}\n{transcript}");
+    }
 }

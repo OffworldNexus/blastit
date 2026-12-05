@@ -40,7 +40,7 @@ use std::time::{Duration, Instant};
 #[path = "common/ports.rs"]
 mod ports;
 
-use ports::free_port;
+use ports::{boot_on_free_port, lost_the_port, output_lost_the_port};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 const APPS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../e2e/apps/node");
@@ -304,7 +304,25 @@ impl Boot {
         first_path: &str,
         settings: &[(&str, &str)],
     ) -> (Self, Reply) {
-        let port = free_port();
+        boot_on_free_port(
+            |port| Self::try_start_with(project, node, tag, first_path, settings, port),
+            |booted: &Result<(Self, Reply), String>| {
+                booted.as_ref().is_err_and(|text| lost_the_port(text))
+            },
+        )
+        .unwrap_or_else(|text| panic!("{text}"))
+    }
+
+    /// One boot on `port`, as [`Boot::start_with`]. `Err` is the boot's exit, with
+    /// its log, when it ended before it answered `first_path`.
+    fn try_start_with(
+        project: &Path,
+        node: &Path,
+        tag: &str,
+        first_path: &str,
+        settings: &[(&str, &str)],
+        port: u16,
+    ) -> Result<(Self, Reply), String> {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join("node-dev-boots")
             .join(format!("{tag}-{port}"));
@@ -335,23 +353,23 @@ impl Boot {
             dir,
             project: project.to_path_buf(),
         };
-        let first = boot.wait_until_answering(first_path);
-        (boot, first)
+        let first = boot.wait_until_answering(first_path)?;
+        Ok((boot, first))
     }
 
-    /// Polls `GET path` until any answer arrives, and returns that answer, or names
-    /// the boot's log.
-    fn wait_until_answering(&mut self, path: &str) -> Reply {
+    /// Polls `GET path` until any answer arrives, and returns that answer. `Err`
+    /// names the boot's exit and its log when the process ends first.
+    fn wait_until_answering(&mut self, path: &str) -> Result<Reply, String> {
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if let Ok(Some(status)) = self.child.try_wait() {
-                panic!(
+                return Err(format!(
                     "blastit dev exited ({status}) before serving:\n{}",
                     self.log()
-                );
+                ));
             }
             if let Some(reply) = send(self.port, "GET", path, &[], None) {
-                return reply;
+                return Ok(reply);
             }
             assert!(
                 Instant::now() < deadline,
@@ -750,18 +768,23 @@ fn dev_names_blastit_node_when_the_node_binary_is_missing() {
         "export function handler(req, res) { res.end(); }\n",
     )
     .expect("write the entry");
-    let output = Command::new(BINARY)
-        .arg("dev")
-        .arg("--port")
-        .arg(free_port().to_string())
-        .current_dir(&dir)
-        .env_clear()
-        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
-        .env("BLASTIT_NODE", dir.join("no-such-node"))
-        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .stdin(Stdio::null())
-        .output()
-        .expect("run blastit dev");
+    let output = boot_on_free_port(
+        |port| {
+            Command::new(BINARY)
+                .arg("dev")
+                .arg("--port")
+                .arg(port.to_string())
+                .current_dir(&dir)
+                .env_clear()
+                .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+                .env("BLASTIT_NODE", dir.join("no-such-node"))
+                .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
+                .stdin(Stdio::null())
+                .output()
+                .expect("run blastit dev")
+        },
+        output_lost_the_port,
+    );
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("BLASTIT_NODE"), "{stderr}");

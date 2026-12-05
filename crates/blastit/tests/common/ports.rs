@@ -17,13 +17,18 @@
 //! What remains open is a process that takes no reservation, such as a program
 //! outside the suites, or a test process of another user, that binds a free
 //! port between [`free_port`] returning and the child's `bind`. A boot that
-//! serves through [`boot_on_free_port`] retries on a fresh port when it lost
-//! that race (`EADDRINUSE`). Three boots keep a loop of their own:
-//! `e2e_dev`'s `Poll::LostThePort` poller, `e2e_reload_queue`'s relaunch in
-//! `wait_until`, and `check_cli::dev_serves`, which retries any boot that does
-//! not serve. Every other boot that takes a port with [`free_port`] alone, such
-//! as `e2e_node_prod`, `e2e_node_dev` and `e2e_prod_refusals`' `Boot`, has no
-//! retry and is exposed to that race.
+//! serves through [`boot_on_free_port`] (or [`boot_on_ports`], which takes its
+//! port chooser as an argument) retries on a fresh port when it lost that race
+//! (`EADDRINUSE`); any other failure fails the test at once. The node and dev
+//! suites, the prod-refusal serving boots, `check_cli::dev_serves` and
+//! `e2e_dev`'s `Dev::wait` all boot this way. The racing-swap boot in
+//! `e2e_prod_refusals` takes its port from [`free_port`] in its caller's loop,
+//! which starts a fresh attempt when that boot lost the port. `e2e_reload_queue`'s relaunch in
+//! `wait_until` keeps a loop of its own. Boots that take a port with
+//! [`free_port`] alone and have no retry yet (`e2e_cli`, `e2e_fair_queue`,
+//! `e2e_cancel_secret`, `e2e_body_framing`, `e2e_config_removed`'s direct
+//! boots, `common/deployment`) are exposed to that race. A boot that only
+//! refuses never binds, so it cannot lose a port to `EADDRINUSE`.
 //!
 //! Within one test binary the cursor is a process-local `AtomicU32`, so
 //! concurrent tests never probe the same offset in one lap. Each process starts
@@ -154,15 +159,19 @@ pub fn output_lost_the_port(output: &Output) -> bool {
         || lost_the_port(&String::from_utf8_lossy(&output.stderr))
 }
 
-/// Runs `boot` on a free port, and again on a fresh one while `lost` says the
-/// run lost that port to another process, at most [`PORT_ATTEMPTS`] runs in all.
-/// `boot` receives the port to pass as `--port`, and the last run's result is
-/// returned whether or not it was lost.
+/// Runs `boot` on a port from `choose`, and again on the next one `choose` gives
+/// while `lost` says the run lost that port to another process, at most
+/// [`PORT_ATTEMPTS`] runs in all. `boot` receives the port to pass as `--port`,
+/// and the last run's result is returned whether or not it was lost.
 #[allow(dead_code)] // not every suite that includes this module retries a boot
-pub fn boot_on_free_port<T>(mut boot: impl FnMut(u16) -> T, lost: impl Fn(&T) -> bool) -> T {
+pub fn boot_on_ports<T>(
+    mut choose: impl FnMut() -> u16,
+    mut boot: impl FnMut(u16) -> T,
+    lost: impl Fn(&T) -> bool,
+) -> T {
     let mut attempt = 1;
     loop {
-        let port = free_port();
+        let port = choose();
         let result = boot(port);
         if attempt >= PORT_ATTEMPTS || !lost(&result) {
             return result;
@@ -170,4 +179,10 @@ pub fn boot_on_free_port<T>(mut boot: impl FnMut(u16) -> T, lost: impl Fn(&T) ->
         eprintln!("port {port} was taken by another process; retrying on a fresh port");
         attempt += 1;
     }
+}
+
+/// [`boot_on_ports`] with [`free_port`] as the chooser.
+#[allow(dead_code)] // not every suite that includes this module retries a boot
+pub fn boot_on_free_port<T>(boot: impl FnMut(u16) -> T, lost: impl Fn(&T) -> bool) -> T {
+    boot_on_ports(free_port, boot, lost)
 }
