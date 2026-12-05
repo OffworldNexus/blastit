@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- `BLASTIT_PROBE_TIMEOUT_MS` now bounds the CPU time of the `entrypoint php` boot probe (default `5000` CPU ms; a healthy probe needs about 30), not its wall time, so a busy host or a cold page cache no longer refuses a pair that loads. A probe that spins is killed at the budget; one that sleeps forever is killed at a wall backstop of `max(6 x BLASTIT_PROBE_TIMEOUT_MS, 30 s)`. The refusal now says which limit tripped.
 - **Fixed:** a route's first request no longer answers `503 queue timeout` while its first view is still starting. While a route starts, its wait is the larger of `BLASTIT_QUEUE_TIMEOUT` and `BLASTIT_REQUEST_TIMEOUT`, and the wait restarts whenever a route goes from no ready view to a ready one.
 - `blastit dev` and `blastit check` accept a Node binary, shim or entry that another uid could write, and print one `node:` line naming the file, its mode and the `chmod go-w` fix; a production boot still refuses that file, and the owner and identity rules are unchanged.
 - Chunked request bodies reach WSGI and PHP views with an exact `Content-Length` and no `Transfer-Encoding`. Django, which reads only `CONTENT_LENGTH`, previously got an empty body for them. A PHP view now gets `$_SERVER['CONTENT_LENGTH']` on every request that declares a body, even an empty one, and `$_SERVER['CONTENT_TYPE']` whenever the request has one; neither was set before.
