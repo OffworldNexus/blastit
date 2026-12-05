@@ -20,7 +20,9 @@
 //!   a page the view renders;
 //! * a `serve` boot never imports Vite, and a `vite` boot does (the bootstrap's
 //!   mode, from the spawn, never from the environment);
-//! * a missing `node` is refused by name.
+//! * a missing `node` is refused by name;
+//! * a view whose app starts slowly answers its first request from the app, not
+//!   with a queue-timeout `503`.
 //!
 //! The projects are copied into `CARGO_TARGET_TMPDIR` and installed there, so the
 //! checkout is never written to. Dev needs no build: that is what the legs prove.
@@ -274,6 +276,18 @@ struct Boot {
 
 impl Boot {
     fn start(project: &Path, node: &Path, tag: &str) -> Self {
+        Self::start_with(project, node, tag, "/", &[]).0
+    }
+
+    /// [`Boot::start`] with more `BLASTIT_*` settings on `blastit dev`, whose first
+    /// poll is `first_path`. Also returns that first answer.
+    fn start_with(
+        project: &Path,
+        node: &Path,
+        tag: &str,
+        first_path: &str,
+        settings: &[(&str, &str)],
+    ) -> (Self, Reply) {
         let port = free_port();
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join("node-dev-boots")
@@ -293,6 +307,7 @@ impl Boot {
             .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
             .env("BLASTIT_TEST_CREDENTIAL", CREDENTIAL)
             .env("BLASTIT_LOG_FORMAT", "json")
+            .envs(settings.iter().copied())
             .stdin(Stdio::null())
             .stdout(stdout)
             .stderr(stderr)
@@ -304,12 +319,13 @@ impl Boot {
             dir,
             project: project.to_path_buf(),
         };
-        boot.wait_until_answering();
-        boot
+        let first = boot.wait_until_answering(first_path);
+        (boot, first)
     }
 
-    /// Polls `GET /` until any answer arrives, or names the boot's log.
-    fn wait_until_answering(&mut self) {
+    /// Polls `GET path` until any answer arrives, and returns that answer, or names
+    /// the boot's log.
+    fn wait_until_answering(&mut self, path: &str) -> Reply {
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if let Ok(Some(status)) = self.child.try_wait() {
@@ -318,8 +334,8 @@ impl Boot {
                     self.log()
                 );
             }
-            if send(self.port, "GET", "/", &[], None).is_some() {
-                return;
+            if let Some(reply) = send(self.port, "GET", path, &[], None) {
+                return reply;
             }
             assert!(
                 Instant::now() < deadline,
@@ -1053,6 +1069,37 @@ fn dev_serves_a_group_writable_node_and_warns_once_across_a_reload() {
         "a reload does not repeat the advisory:\n{}",
         boot.log()
     );
+}
+
+/// The app's own start-up work, put before the Hono entry: its `fetch` is exported
+/// three seconds after the view starts.
+const SLOW_START: &str = "await new Promise((r) => setTimeout(r, 3000));";
+
+/// The Hono fixture in a fresh project, with `prefix` put before its entry.
+fn slowed_hono_project(test: &str, node: &NodeUnderTest, prefix: &str) -> PathBuf {
+    let project = prepared_project("hono", test, node);
+    let entry =
+        fs::read_to_string(Path::new(APPS).join("hono/handler.mjs")).expect("the Hono entry");
+    fs::write(project.join("handler.mjs"), format!("{prefix}\n{entry}")).expect("the slowed entry");
+    project
+}
+
+/// The view is READY three seconds after its first request arrives, because the
+/// app itself is slow to start. That is a cold start, not a queue wait, so with
+/// `BLASTIT_QUEUE_TIMEOUT=1s` the first request, `GET /hello`, is answered by the app.
+#[test]
+fn a_slow_starting_view_answers_its_first_request_from_the_app() {
+    let node = nodes_under_test().remove(0);
+    let project = slowed_hono_project("hono-slow-start", &node, SLOW_START);
+    let (boot, first) = Boot::start_with(
+        &project,
+        &node.path,
+        "hono-slow-start",
+        "/hello",
+        &[("BLASTIT_QUEUE_TIMEOUT", "1s")],
+    );
+    assert_eq!(first.status, 200, "{}: {}", node.version, boot.log());
+    assert_eq!(first.text(), "hello from hono", "{}", node.version);
 }
 
 /// The supervisor absorbs a view's loaded-file report and marks its directory a

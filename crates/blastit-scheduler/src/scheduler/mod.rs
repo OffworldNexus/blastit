@@ -88,6 +88,12 @@
 //!   [`SchedulerConfig::spawn_backoff`]; no other retirement reason does, so a
 //!   reload or a `max_requests` recycle never freezes a route that has requests
 //!   waiting.
+//! * A queued request for a route whose first view is still starting waits up to
+//!   the larger of `BLASTIT_QUEUE_TIMEOUT` and `BLASTIT_REQUEST_TIMEOUT`: the wait
+//!   is the app's own start-up, not a wait for a worker
+//!   ([`Scheduler::queue_limit`]). The queue's clock restarts whenever a route goes
+//!   from no ready view to a ready one, so the requests that waited out the start
+//!   are served by the view's capacity.
 //! * Two settings exist that §8.2 does not name, because §2.4 asks for the
 //!   behaviour without giving it a variable: [`SchedulerConfig::spawn_backoff`]
 //!   ("don't spin") and the per-peer byte caps in this module.

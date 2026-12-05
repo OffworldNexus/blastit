@@ -5,11 +5,34 @@ use super::response::retry_after_seconds;
 use super::*;
 
 impl Scheduler {
-    /// Rejects queued requests whose wait exceeded `BLASTIT_QUEUE_TIMEOUT`.
+    /// How long a queued request may wait before it is answered `503`.
+    ///
+    /// `BLASTIT_QUEUE_TIMEOUT` bounds the wait for a worker. A request whose route
+    /// has no ready view, but has one still starting (a `SPAWN` in flight, or a
+    /// forked worker not yet `READY`), is waiting for the app's own start-up
+    /// rather than for capacity, so it is bounded by the larger of
+    /// `BLASTIT_QUEUE_TIMEOUT` and `BLASTIT_REQUEST_TIMEOUT` instead.
+    pub(super) fn queue_limit(&self, stream_id: u32) -> Duration {
+        let cold_start = self
+            .requests
+            .get(&stream_id)
+            .and_then(|request| request.route)
+            .and_then(|route| self.pools.get(&route))
+            .is_some_and(|pool| {
+                !pool.views.values().any(|view| view.ready)
+                    && (pool.spawning.is_some() || pool.pending_ready > 0)
+            });
+        if cold_start {
+            self.cfg.request_timeout.max(self.cfg.queue_timeout)
+        } else {
+            self.cfg.queue_timeout
+        }
+    }
+
+    /// Rejects queued requests whose wait exceeded their [`Scheduler::queue_limit`].
     pub(super) fn expire_queue(&mut self) -> Result<(), SchedulerError> {
         let now = Instant::now();
         let timeout = self.cfg.queue_timeout;
-        let retry_after = retry_after_seconds(timeout);
         let expired: Vec<u32> = self
             .queue
             .ids()
@@ -18,11 +41,11 @@ impl Scheduler {
                 self.requests
                     .get(stream_id)
                     .and_then(|request| request.queued_since)
-                    .map(|since| now.duration_since(since) >= timeout)
-                    .unwrap_or(false)
+                    .is_some_and(|since| now.duration_since(since) >= self.queue_limit(*stream_id))
             })
             .collect();
         for stream_id in expired {
+            let retry_after = retry_after_seconds(self.queue_limit(stream_id));
             self.queue.remove(stream_id);
             self.reject(
                 stream_id,
@@ -36,6 +59,7 @@ impl Scheduler {
         // A structured body that never completes, and an unrouted `--learn`
         // request that never gets the single fallback slot, are bounded by the
         // same queue timeout.
+        let retry_after = retry_after_seconds(timeout);
         let mut waiting: Vec<u32> = self
             .requests
             .values()
