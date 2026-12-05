@@ -995,6 +995,28 @@ fn dev_serves_a_group_writable_node_and_warns_once_across_a_reload() {
             .expect("the project mode");
     }
 
+    // The control: the same binary at `0755`, in its own directory, boots with no
+    // advisory naming it. The assertion is about that path alone, because the shim
+    // and the entry are also pinned, and either may be group-writable on a `002`
+    // checkout (the advisory then names them on the same line, which is fine).
+    let control_dir = dir.join("control");
+    fs::create_dir_all(&control_dir).expect("the control directory");
+    let control = control_dir.join("node");
+    fs::copy(&node.path, &control).expect("copy node for the control");
+    fs::set_permissions(&control, fs::Permissions::from_mode(0o755)).expect("chmod the control");
+    let quiet = Boot::start(&dir, &control, "group-control");
+    let control_shown = control.display().to_string();
+    let named = quiet
+        .log()
+        .lines()
+        .any(|line| line.contains("group- or other-writable") && line.contains(&control_shown));
+    assert!(
+        !named,
+        "a 0755 node gets no advisory naming it:\n{}",
+        quiet.log()
+    );
+    drop(quiet);
+
     let boot = Boot::start(&dir, &copy, "group-writable");
     let reply = boot.get("/");
     assert_eq!(reply.status, 200, "{}", boot.log());

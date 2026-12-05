@@ -14,6 +14,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -27,12 +28,17 @@ use blastit_view_node::{
     MIN_NODE_MAJOR, NodeMode, NodeRuntime, NodeViewSpawn, fork_node_view, node_major,
 };
 
-/// The host's `node` (at least 22) and the addon `make node-shim` built.
+/// The `node` every suite runs (a `0755` scratch copy, see [`sealed_node`]) and the
+/// addon `make node-shim` built.
 pub struct Host {
-    /// The `node` binary every suite runs.
+    /// The scratch copy of the host's `node` that every suite runs. Its mode is
+    /// `0755` whatever the host's binary carries, so a production refusal on the
+    /// binary's own mode (`777`, `775`) never answers before the rule a case tests.
     pub node: PathBuf,
     /// The napi-rs addon the bootstrap loads.
     pub shim: PathBuf,
+    /// The scratch directory holding [`Host::node`], removed when the run ends.
+    sealed_dir: PathBuf,
 }
 
 /// One case: a name for the report and the function that runs it.
@@ -42,7 +48,7 @@ pub type Case = fn(&Host) -> Result<(), String>;
 /// skip: these suites are the Node view's only proof, and a silent pass would be
 /// an empty one.
 pub fn host() -> Result<Host, String> {
-    let node = find_node()?;
+    let probed = find_node()?;
     let shim = shim_path();
     if !shim.is_file() {
         return Err(format!(
@@ -50,10 +56,29 @@ pub fn host() -> Result<Host, String> {
             shim.display()
         ));
     }
-    Ok(Host { node, shim })
+    let (node, sealed_dir) = sealed_node(&probed)?;
+    Ok(Host {
+        node,
+        shim,
+        sealed_dir,
+    })
 }
 
-/// Runs `cases` in order on this thread and exits non-zero if any fails.
+/// Copies `host_node` into a fresh scratch directory and sets the copy to `0755`.
+/// The host's own binary is only read, never chmodded, so the mode a runner gives
+/// it (`777` on a hosted runner) is not a variable in any suite. Returns the copy
+/// and its directory.
+pub fn sealed_node(host_node: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let dir = scratch("sealed-node")?;
+    let node = dir.join("node");
+    fs::copy(host_node, &node).map_err(|err| format!("copy {}: {err}", host_node.display()))?;
+    fs::set_permissions(&node, fs::Permissions::from_mode(0o755))
+        .map_err(|err| format!("chmod {}: {err}", node.display()))?;
+    Ok((node, dir))
+}
+
+/// Runs `cases` in order on this thread, removes the run's `node` copy, and exits
+/// non-zero if any case fails.
 pub fn run(cases: &[(&str, Case)], host: &Host) {
     let mut failed = 0_usize;
     for (name, case) in cases {
@@ -65,6 +90,7 @@ pub fn run(cases: &[(&str, Case)], host: &Host) {
             }
         }
     }
+    let _ = fs::remove_dir_all(&host.sealed_dir);
     if failed > 0 {
         std::process::exit(1);
     }

@@ -141,6 +141,8 @@ fn ownership_and_entry_names_refuse_before_boot(host: &Host) -> Result<(), Strin
         .map_err(|err| err.to_string())?;
     // `Shared` admits a group-writable entry (the stage-0 advisory names it); a
     // deployment's `DropTo` refuses it, so the refusal is asserted under that mode.
+    // `host.node` is `0755` (see `common::sealed_node`), so the entry is the only
+    // group-writable file this boot can name.
     expect_refused(
         NodeRuntime::prepare(
             &boot,
@@ -228,6 +230,10 @@ fn shared_still_refuses_a_directory_and_a_foreign_owner(host: &Host) -> Result<(
 /// The owner rule for `DropTo(uid)` (`ADR-0018` §4): a view must not own what it
 /// runs. The view uid here is this process's own, which owns the pinned `node`, so
 /// the boot is refused by name. No root is needed: the rule is a check on the owner.
+///
+/// `host.node` is the `0755` scratch copy, so the mode rule admits it and only the
+/// owner rule can refuse. Passing the host's own binary would let a `777` runner
+/// binary be refused for its mode first, and the owner sentence would never print.
 fn a_view_uid_that_owns_a_pinned_file_is_refused(host: &Host) -> Result<(), String> {
     let (root, entry) = fresh("owner", OK_ENTRY)?;
     let boot = root.join("boot");
