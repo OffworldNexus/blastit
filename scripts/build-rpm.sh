@@ -135,6 +135,12 @@ die() {
     exit 1
 }
 
+# A bad argument is a usage error: exit `2`, as `usage` does.
+usage_error() {
+    echo "error: $*" >&2
+    exit 2
+}
+
 # Scratch directories this run owns. One trap removes whichever of them exist, so
 # every exit path (a refusal, a failed build, `--print-spec`) leaves nothing behind.
 stage=""
@@ -213,10 +219,8 @@ done
 
 # The channel decides the package set (`MB.75`), so an unknown one is a usage
 # error, never a silently stable build.
-case " $BLASTIT_LANGUAGES_CHANNELS " in
-    *" $BLASTIT_LANGUAGES_CHANNEL "*) ;;
-    *) die "--channel '$BLASTIT_LANGUAGES_CHANNEL' is not stable|nightly" ;;
-esac
+blastit_channel_is_valid "$BLASTIT_LANGUAGES_CHANNEL" ||
+    usage_error "--channel '$BLASTIT_LANGUAGES_CHANNEL' is not one of: ${BLASTIT_LANGUAGES_CHANNELS// /, }"
 
 # `--print-set` is the table, not a build: it prints the rows an operator (or a
 # test) can compare before a bundle or root exists. The rows come from the
