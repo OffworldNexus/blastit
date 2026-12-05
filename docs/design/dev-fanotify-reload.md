@@ -616,8 +616,13 @@ any file the boot imported before the fork.**
    *nothing is signalled*. `http`, dbproxy and the scheduler keep the serving topology,
    the scheduler already holds the all-views transaction, and the next `Blastfile` save
    tries again.
-5. Stop the scheduler only: `kill(sched_pid, SIGTERM)`, the signal `signal_all` already
-   sends at shutdown, which makes it drain (`done()`: no slots, empty queue) and exit.
+5. Stop the scheduler only: send `DRAIN` (`0x44`, empty payload) on `ctl.chan`, the frame
+   production shutdown sends on `SIGTERM`. The scheduler answers each queued request that
+   no worker of its route can take (a route with no live view, including a request still
+   collecting its body) with `503` and `Retry-After` (body `draining`, outcome
+   `queue_full`), then flushes and exits once `done()` (no slots, empty queue). Unlike the
+   all-views `Ctl::Reload` of step 3, queued requests do not stay queued here; a request
+   already dispatched to a view still finishes on it.
    While `reloading` is set, `component_exit` treats the scheduler's `EXITED` as the
    expected stop and `ctl_closed` does not fail — that is the one gate, and it is the same
    flag for both. `http` keeps running with the listening socket and its accepted

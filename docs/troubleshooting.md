@@ -76,7 +76,7 @@ Symptom → fix. Read the [`boot` and `sql.denied` events](reference/log-events.
 | `408`, or no status at all | `408`: the body missed the 600 s body timeout (not configurable). No status: the body was silent for `BLASTIT_KEEPALIVE_TIMEOUT` (`75s`), and the connection is closed |
 | `404`, and `"route": null` | no view matched: a quoted pattern matches the whole `PATH_INFO` |
 | `404`, and the path looks right | an earlier view matched first; `rule` is the winner |
-| `503` | the queue was full, or the wait timed out (`BLASTIT_QUEUE_SIZE`, `BLASTIT_QUEUE_TIMEOUT`) |
+| `503` | the queue was full, or the wait timed out (`BLASTIT_QUEUE_SIZE`, `BLASTIT_QUEUE_TIMEOUT`); or a `blastit dev` save restarted the server while the request waited (body `draining`): retry |
 | `504` | `BLASTIT_REQUEST_TIMEOUT`; the slot is held until the thread exits |
 | `502` | a view process died or was recycled; the next request spawns one |
 
