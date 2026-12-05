@@ -134,7 +134,9 @@ impl Scheduler {
             Ctl::Drain => {
                 self.draining = true;
                 self.drain_deadline = Some(Instant::now() + self.cfg.request_timeout);
-                Ok(())
+                // Every open websocket ends `1001` now, and the drain waits for each
+                // one's disconnect (ADR-0018 point 8).
+                self.ws_drain()
             }
             // One save, one transaction over every pool (§4.6).
             Ctl::Reload => self.reload(),
