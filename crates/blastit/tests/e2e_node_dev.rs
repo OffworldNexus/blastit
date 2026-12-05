@@ -1116,8 +1116,9 @@ fn await_new_pid(boot: &Boot, old: u32, file: &str, line: &str) -> u32 {
 }
 
 /// Polls (bounded) until the scheduler the latest reload stopped has exited: its
-/// `process.exited` names no route, and only the scheduler is signalled to stop
-/// (`SIGTERM`, `15`) on a cycle. Until then a request can still reach it.
+/// `process.exited` names no route. The scheduler is stopped by `DRAIN` on a reload
+/// cycle and exits on its own (`status`, `0`); a `SIGTERM` (`signal`, `15`) is the
+/// fallback. Until then a request can still reach it.
 fn await_scheduler_exit(boot: &Boot, line: &str) {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -1129,7 +1130,7 @@ fn await_scheduler_exit(boot: &Boot, line: &str) {
                 all[reload..].iter().any(|event| {
                     event["event"] == "process.exited"
                         && event.get("route").is_none()
-                        && event["signal"] == 15
+                        && (event["signal"] == 15 || event["status"] == 0)
                 })
             });
         if exited {
