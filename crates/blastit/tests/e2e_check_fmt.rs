@@ -37,6 +37,8 @@ mod ports;
 #[path = "common/project.rs"]
 mod project;
 
+use ports::{boot_on_free_port, output_lost_the_port};
+
 use pg_upstream::PgUpstream;
 use project::Project;
 
@@ -51,6 +53,16 @@ use check_cli::{
     BINARY, DEV_ENV, dev_serves, document, env_of, env_pg, pg_url, project, run, run_bounded,
     stderr, suite, text, write_static_root,
 };
+
+/// `blastit dev` on a port the shared helper reserves, never the default `8080`.
+/// These cases refuse before they bind, so the retry only ever covers a boot
+/// that did try to serve.
+fn dev_run(dir: &Path, env: &[(&str, &str)]) -> std::process::Output {
+    boot_on_free_port(
+        |port| run(dir, &["dev", "--port", &port.to_string()], env),
+        output_lost_the_port,
+    )
+}
 
 // ---------------------------------------------------------------------------
 // §5: the clean runs — WSGI + Postgres, database-free, all-static
@@ -1146,7 +1158,7 @@ fn an_unlistable_root_and_a_root_that_is_a_file_are_refused() {
         .expect("chmod the root");
 
     let check = run(&project.dir, &["check", "--json"], &[]);
-    let dev = run(&project.dir, &["dev"], DEV_ENV);
+    let dev = dev_run(&project.dir, DEV_ENV);
     std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o755))
         .expect("restore the root");
 
@@ -1184,7 +1196,7 @@ fn an_unlistable_root_and_a_root_that_is_a_file_are_refused() {
     ] {
         assert!(stderr(&check).contains(expected), "{}", stderr(&check));
     }
-    let dev = run(&project.dir, &["dev"], DEV_ENV);
+    let dev = dev_run(&project.dir, DEV_ENV);
     assert_eq!(dev.status.code(), Some(1), "{}", stderr(&dev));
     assert!(dev.stdout.is_empty(), "{}", text(&dev.stdout));
 }
@@ -1198,7 +1210,7 @@ fn an_app_on_an_all_static_manifest_is_refused() {
     write_static_root(&project.dir);
     let app = "demo:application";
 
-    let dev = run(&project.dir, &["dev"], &[DEV_ENV[0], ("BLASTIT_APP", app)]);
+    let dev = dev_run(&project.dir, &[DEV_ENV[0], ("BLASTIT_APP", app)]);
     assert_eq!(dev.status.code(), Some(1), "{}", stderr(&dev));
     assert!(dev.stdout.is_empty(), "{}", text(&dev.stdout));
     for expected in ["BLASTIT_APP", "the file serves static mounts and no views"] {
@@ -1331,7 +1343,7 @@ fn check_without_an_app_runs_the_suite_and_dev_names_blastit_app() {
         stderr(&check)
     );
 
-    let dev = run(&project.dir, &["dev"], DEV_ENV);
+    let dev = dev_run(&project.dir, DEV_ENV);
     assert_eq!(dev.status.code(), Some(1), "{}", stderr(&dev));
     assert!(dev.stdout.is_empty(), "{}", text(&dev.stdout));
     assert!(

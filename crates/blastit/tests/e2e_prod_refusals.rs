@@ -60,7 +60,7 @@ mod exec;
 #[allow(dead_code)]
 mod retired;
 
-use ports::free_port;
+use ports::{boot_on_free_port, free_port, lost_the_port};
 use std::fs;
 #[cfg(any(feature = "python", feature = "php"))]
 use std::io::BufRead;
@@ -227,6 +227,18 @@ fn run_bounded(
         args,
         env,
         bound,
+    )
+}
+
+/// [`run_bounded`] for `blastit dev` on a port the shared helper reserves, never
+/// the default `8080`. A refusal exits before it binds; the retry covers only a
+/// run whose output says it lost the port.
+fn run_dev(dir: &Path, env: &[(&str, &str)], bound: Duration) -> (Option<i32>, String, String) {
+    boot_on_free_port(
+        |port| run_bounded(dir, &["dev", "--port", &port.to_string()], env, bound),
+        |(_, stdout, stderr): &(Option<i32>, String, String)| {
+            lost_the_port(stdout) || lost_the_port(stderr)
+        },
     )
 }
 
@@ -806,7 +818,7 @@ fn a_blastfile_that_is_a_fifo_is_refused_without_reading_it() {
     );
 
     let started = Instant::now();
-    let (code, stdout, stderr) = run_bounded(dir.path(), &["dev"], &[], NO_HANG);
+    let (code, stdout, stderr) = run_dev(dir.path(), &[], NO_HANG);
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     assert!(
         started.elapsed() < NO_HANG,
@@ -1012,9 +1024,8 @@ static \"/\" { root \"public\" }
     );
     dir.write("public/index.html", "ok\n");
 
-    let (code, stdout, stderr) = run_bounded(
+    let (code, stdout, stderr) = run_dev(
         dir.path(),
-        &["dev"],
         &[
             (
                 "DATABASE_URL",
@@ -1142,6 +1153,8 @@ view home regex '.*' {}
 #[test]
 fn a_port_that_is_not_a_port_is_a_refusal_that_names_the_value() {
     let dir = Scratch::new("bad-port", "");
+    // `PORT=70000` is refused by the CLI before anything binds, so this case
+    // takes no `--port`: the refusal is the point, not a port.
     let (code, stdout, stderr) = run_bounded(dir.path(), &["dev"], &[("PORT", "70000")], BOOT);
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     assert!(
@@ -1204,7 +1217,7 @@ fn an_empty_directory_names_the_missing_manifest_before_the_app() {
     let dir = Scratch::new("no-manifest", "");
     fs::remove_file(dir.path().join("Blastfile")).expect("the empty fixture has no manifest");
 
-    let (code, stdout, stderr) = run_bounded(dir.path(), &["dev"], &[], BOOT);
+    let (code, stdout, stderr) = run_dev(dir.path(), &[], BOOT);
     assert_eq!(code, Some(1), "{stdout:?} {stderr:?}");
     assert!(
         stdout.is_empty(),
@@ -1218,7 +1231,7 @@ fn an_empty_directory_names_the_missing_manifest_before_the_app() {
 
     fs::write(dir.path().join("Blastfile"), "view home GET \"/\" {}\n")
         .expect("a manifest with no app");
-    let (code, _, stderr) = run_bounded(dir.path(), &["dev"], &[], BOOT);
+    let (code, _, stderr) = run_dev(dir.path(), &[], BOOT);
     assert_eq!(code, Some(1), "{stderr:?}");
     assert!(stderr.contains("BLASTIT_APP"), "{stderr}");
     assert!(
@@ -1279,9 +1292,10 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
         "def application(environ, start_response):\n    pass\n",
     );
     let run = |value: &str| {
+        let port = free_port().to_string();
         run_bounded(
             dir.path(),
-            &["dev", "--no-reload"],
+            &["dev", "--no-reload", "--port", &port],
             &[("BLASTIT_PYTHON", value)],
             BOOT,
         )
@@ -2206,9 +2220,8 @@ fn a_libphp_that_is_not_a_shared_object_names_the_package() {
     let dir = Scratch::new("php-not-elf", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let text = dir.write("libphp8.4.so", "this is not an ELF shared object");
-    let (code, stdout, stderr) = run_bounded(
+    let (code, stdout, stderr) = run_dev(
         dir.path(),
-        &["dev"],
         &[("BLASTIT_LIBPHP", &text.to_string_lossy())],
         BOOT,
     );
@@ -2240,9 +2253,8 @@ fn a_zts_libphp_is_refused_from_dynsym_without_a_dlopen() {
         &source,
         &[("BT_ZTS", "1".to_string())],
     );
-    let (code, stdout, stderr) = run_bounded(
+    let (code, stdout, stderr) = run_dev(
         dir.path(),
-        &["dev"],
         &[("BLASTIT_LIBPHP", &libphp.to_string_lossy())],
         BOOT,
     );
@@ -2273,9 +2285,8 @@ fn an_unsupported_php_minor_names_the_supported_set() {
         LIBPHP_STUB_C
     );
     let libphp = compile(dir.path(), "libphp8.2.so", &source, &[]);
-    let (code, stdout, stderr) = run_bounded(
+    let (code, stdout, stderr) = run_dev(
         dir.path(),
-        &["dev"],
         &[("BLASTIT_LIBPHP", &libphp.to_string_lossy())],
         BOOT,
     );
@@ -2384,12 +2395,7 @@ fn a_relative_blastit_libphp_is_refused() {
     let dir = Scratch::new("php-relative", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     dir.write("libphp8.4.so", "not an ELF object");
-    let (code, stdout, stderr) = run_bounded(
-        dir.path(),
-        &["dev"],
-        &[("BLASTIT_LIBPHP", "./libphp8.4.so")],
-        BOOT,
-    );
+    let (code, stdout, stderr) = run_dev(dir.path(), &[("BLASTIT_LIBPHP", "./libphp8.4.so")], BOOT);
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     assert_eq!(stdout, "", "a stage-0 refusal writes nothing on stdout");
     assert!(
@@ -3273,7 +3279,7 @@ fn a_wsgi_manifest_is_refused_by_the_capability_gate() {
     let app_rule = "BLASTIT_APP: the WSGI callable (`module:attribute`) is required";
 
     let dir = Scratch::new("no-python", "view web regex '.*' {}\n");
-    let (code, stdout, stderr) = run_bounded(dir.path(), &["dev"], &[], BOOT);
+    let (code, stdout, stderr) = run_dev(dir.path(), &[], BOOT);
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     assert_eq!(stdout, "", "a startup error writes nothing on stdout");
     assert!(
@@ -3306,9 +3312,8 @@ fn a_php_only_manifest_is_refused_by_the_php_discovery_gate() {
     );
     php.write("public/index.php", "<?php echo \"ok\\n\";");
     let not_a_library = php.write("libphp.so", "not an ELF object");
-    let (code, stdout, stderr) = run_bounded(
+    let (code, stdout, stderr) = run_dev(
         php.path(),
-        &["dev"],
         &[("BLASTIT_LIBPHP", &not_a_library.to_string_lossy())],
         BOOT,
     );

@@ -21,6 +21,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, SystemTime};
 
+/// The loopback ports every boot here takes: a reserved one, never `8080`.
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::{boot_on_free_port, output_lost_the_port};
+
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 
 /// The one-line Blastfile every case names: a built handler and one view.
@@ -94,20 +100,40 @@ impl Drop for Fixture {
     }
 }
 
-/// One run of the binary in the fixture, with `PATH` pointing at an empty
-/// directory unless `env` says otherwise.
-fn blastit(fixture: &Fixture, command: &str, env: &[(&str, &str)]) -> Output {
-    let mut process = Command::new(BINARY);
-    process
-        .arg(command)
+/// The command for `blastit <args>` in the fixture, with `PATH` pointing at an
+/// empty directory unless `env` says otherwise.
+fn command(fixture: &Fixture, args: &[&str], env: &[(&str, &str)]) -> Command {
+    let mut command = Command::new(BINARY);
+    command
+        .args(args)
         .env_clear()
         .env("PATH", fixture.dir.join("empty"))
         .current_dir(&fixture.dir)
         .stdin(Stdio::null());
     for (name, value) in env {
-        process.env(name, value);
+        command.env(name, value);
     }
-    process.output().expect("run blastit")
+    command
+}
+
+/// One run of `blastit <command>` in the fixture.
+fn blastit(fixture: &Fixture, command_word: &str, env: &[(&str, &str)]) -> Output {
+    command(fixture, &[command_word], env)
+        .output()
+        .expect("run blastit")
+}
+
+/// `blastit dev` on a port the shared helper reserves, never the default `8080`.
+/// A refusal exits before it binds, so nothing here retries.
+fn run_dev(fixture: &Fixture, env: &[(&str, &str)]) -> Output {
+    boot_on_free_port(
+        |port| {
+            command(fixture, &["dev", "--port", &port.to_string()], env)
+                .output()
+                .expect("run blastit dev")
+        },
+        output_lost_the_port,
+    )
 }
 
 fn stderr(output: &Output) -> String {
@@ -144,22 +170,12 @@ fn assert_gate_passed(output: &Output) {
     );
 }
 
-/// Runs `blastit <command>` for at most `within`, then stops it. A boot that
+/// Runs `blastit <args>` for at most `within`, then stops it. A boot that
 /// passes every gate serves until it is stopped, so the run is bounded and its
 /// output is what it printed up to that point.
-fn blastit_for(fixture: &Fixture, command: &str, env: &[(&str, &str)], within: Duration) -> Output {
-    let mut process = Command::new(BINARY);
-    process
-        .arg(command)
-        .env_clear()
-        .env("PATH", fixture.dir.join("empty"))
-        .current_dir(&fixture.dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (name, value) in env {
-        process.env(name, value);
-    }
+fn run_for(fixture: &Fixture, args: &[&str], env: &[(&str, &str)], within: Duration) -> Output {
+    let mut process = command(fixture, args, env);
+    process.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = process.spawn().expect("run blastit");
     let deadline = std::time::Instant::now() + within;
     while child.try_wait().expect("poll blastit").is_none() {
@@ -172,6 +188,15 @@ fn blastit_for(fixture: &Fixture, command: &str, env: &[(&str, &str)], within: D
     child.wait_with_output().expect("collect blastit's output")
 }
 
+/// `blastit dev` for at most `within` on a port the shared helper reserves. A
+/// boot that lost its port to another process is retried on a fresh one.
+fn run_dev_for(fixture: &Fixture, env: &[(&str, &str)], within: Duration) -> Output {
+    boot_on_free_port(
+        |port| run_for(fixture, &["dev", "--port", &port.to_string()], env, within),
+        output_lost_the_port,
+    )
+}
+
 #[test]
 fn a_host_without_node_names_blastit_node_in_check_and_dev() {
     let fixture = Fixture::new("missing");
@@ -180,7 +205,7 @@ fn a_host_without_node_names_blastit_node_in_check_and_dev() {
     assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
     assert_line(&check, &format!("{CHECK}{line}"));
 
-    let dev = blastit(&fixture, "dev", &[]);
+    let dev = run_dev(&fixture, &[]);
     assert_eq!(exit(&dev), Some(1), "{}", stderr(&dev));
     assert_line(&dev, &format!("{DEV}{line}"));
 }
@@ -202,7 +227,7 @@ fn a_node_older_than_22_is_refused_by_version_and_names_blastit_node() {
         "{text}"
     );
 
-    let dev = blastit(&fixture, "dev", &[("BLASTIT_NODE", &stub)]);
+    let dev = run_dev(&fixture, &[("BLASTIT_NODE", &stub)]);
     assert_eq!(exit(&dev), Some(1), "{}", stderr(&dev));
     assert!(stderr(&dev).contains("is v20.0.0"), "{}", stderr(&dev));
 }
@@ -263,12 +288,7 @@ fn a_node_22_or_later_passes_the_gate_and_the_boot_serves() {
 
         // `dev` serves until it is stopped: the `ready` event is the proof it got
         // past the gate and pinned the binary, the shim and the entry (`ADR-0018` §4).
-        let dev = blastit_for(
-            &fixture,
-            "dev",
-            &[("BLASTIT_NODE", &stub)],
-            Duration::from_secs(8),
-        );
+        let dev = run_dev_for(&fixture, &[("BLASTIT_NODE", &stub)], Duration::from_secs(8));
         assert_gate_passed(&dev);
         // The log line is `<time> INFO ready <stage>`: the `ready` event, by name.
         let out = String::from_utf8_lossy(&dev.stdout);
@@ -544,7 +564,7 @@ fn dev_never_checks_the_prebuilt_entry_because_vite_builds_it() {
     // boot is refused by stage 1 when it pins the entry (`ADR-0018` §4), and the
     // refusal names the file. Vite's build for `dev` is #283.
     let fixture = Fixture::new("dev-no-entry");
-    let dev = blastit(&fixture, "dev", &[("BLASTIT_NODE", &fixture.node22())]);
+    let dev = run_dev(&fixture, &[("BLASTIT_NODE", &fixture.node22())]);
     assert_eq!(exit(&dev), Some(1), "{}", stderr(&dev));
     let text = format!("{}{}", stderr(&dev), String::from_utf8_lossy(&dev.stdout));
     assert!(text.contains("dist/server/handler.mjs"), "{text}");

@@ -24,7 +24,7 @@ mod project;
 #[path = "common/retired.rs"]
 mod retired;
 
-use ports::free_port;
+use ports::{boot_on_free_port, free_port, lost_the_port};
 use project::Project;
 use retired::{PHP_SHIM_DIR_REFUSAL, RETIRED_FQ, TRUST_FORWARDED_REFUSAL};
 
@@ -102,9 +102,19 @@ fn refusal(
 }
 
 /// Boots `blastit dev` until it answers, kills it, and returns what it wrote
-/// before it answered. A boot that exits first fails the case with its stderr.
+/// before it answered. A boot that lost its port to another process is retried
+/// on a fresh one; any other boot that exits first fails the case.
 fn served(project: &Project, env: &[(&str, &str)]) -> String {
-    let port = free_port();
+    let booted = boot_on_free_port(
+        |port| serve_on(project, env, port),
+        |booted: &Result<String, String>| booted.as_ref().is_err_and(|text| lost_the_port(text)),
+    );
+    booted.unwrap_or_else(|text| panic!("blastit dev exited before serving: {text}"))
+}
+
+/// One boot on `port`: `Ok` with what it wrote before it answered, or `Err` with
+/// everything it wrote when it exited first.
+fn serve_on(project: &Project, env: &[(&str, &str)], port: u16) -> Result<String, String> {
     let port_text = port.to_string();
     let mut child = command(project, &["dev", "--port", &port_text, "--no-reload"], env)
         .spawn()
@@ -112,10 +122,11 @@ fn served(project: &Project, env: &[(&str, &str)]) -> String {
     let deadline = Instant::now() + BOOT_TIMEOUT;
     while TcpStream::connect(("127.0.0.1", port)).is_err() {
         if let Ok(Some(status)) = child.try_wait() {
-            panic!(
-                "blastit dev exited before serving ({status}): {}",
+            return Err(format!(
+                "({status}) {}{}",
+                captured(project, "stdout.txt"),
                 captured(project, "stderr.txt")
-            );
+            ));
         }
         assert!(
             Instant::now() < deadline,
@@ -125,17 +136,23 @@ fn served(project: &Project, env: &[(&str, &str)]) -> String {
     }
     let _ = child.kill();
     let _ = child.wait();
-    format!(
+    Ok(format!(
         "{}{}",
         captured(project, "stdout.txt"),
         captured(project, "stderr.txt")
-    )
+    ))
 }
 
 #[test]
 fn trust_forwarded_refuses_dev_with_one_line() {
     let project = project("trust-dev");
-    let (code, stdout, stderr) = refusal(&project, &["dev"], &[("BLASTIT_TRUST_FORWARDED", "1")]);
+    // The refusal exits before anything binds, so the port is only the argv's.
+    let port = free_port().to_string();
+    let (code, stdout, stderr) = refusal(
+        &project,
+        &["dev", "--port", &port],
+        &[("BLASTIT_TRUST_FORWARDED", "1")],
+    );
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     assert_eq!(stdout, "", "a startup refusal writes nothing on stdout");
     assert!(
@@ -179,7 +196,9 @@ fn the_retired_fq_knobs_are_ignored_and_a_boot_that_sets_them_still_serves() {
 fn a_relative_php_shim_dir_refuses_dev_and_check() {
     let project = project("shim-relative");
     let env = [("BLASTIT_PHP_SHIM_DIR", "shims")];
-    let (code, stdout, stderr) = refusal(&project, &["dev"], &env);
+    // The refusal exits before anything binds, so the port is only the argv's.
+    let port = free_port().to_string();
+    let (code, stdout, stderr) = refusal(&project, &["dev", "--port", &port], &env);
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     assert!(
         stderr.contains(PHP_SHIM_DIR_REFUSAL),
