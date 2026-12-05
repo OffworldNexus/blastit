@@ -70,7 +70,7 @@ flowchart LR
 
 ## The handler
 
-The entry is a `.mjs`, `.js` or `.cjs` file exporting `handler`, which wins over `default`: a `(req, res)` function, as SvelteKit's `adapter-node` builds, or an object with `fetch`, as the quick start exports. Without Vite, a module with no usable export is refused at boot (exit `1`, before anything listens), and the refusal names the file and the exports it has. Under `blastit dev` with Vite the entry loads on the first request, so the same mistake shows there. React Router has no such export, so you own a three-line `server/handler.mjs` that your build turns into `dist/server/handler.mjs`:
+The entry is a `.mjs`, `.js` or `.cjs` file exporting `handler`, which wins over `default`: a `(req, res)` function, as SvelteKit's `adapter-node` builds, or an object with `fetch`, as the quick start exports. Without Vite, a module with no usable export is refused at boot (exit `1`, before anything listens), and the refusal names the file and the exports it has. Under `blastit dev` with Vite the entry loads on the first request, so the same mistake shows there. Before the listener binds, `blastit` (and `blastit dev` without Vite) loads the entry once in a contained probe view, so an app with top-level side effects should expect that extra run; `blastit dev` with Vite loads the entry on the first request and runs no probe. React Router has no such export, so you own a three-line `server/handler.mjs` that your build turns into `dist/server/handler.mjs`:
 
 ```js title="server/handler.mjs"
 import { createRequestListener } from "@react-router/node";

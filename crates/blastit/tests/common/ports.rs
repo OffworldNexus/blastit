@@ -22,8 +22,11 @@
 //! of its own, and any other failure fails the test at once. The node, dev and
 //! prod-refusal suites, `check_cli::dev_serves`, `e2e_cli`, `e2e_fair_queue`,
 //! `e2e_body_framing`, `e2e_reload_queue` and `common/deployment` all boot this
-//! way. `e2e_dev`'s `Dev::wait` retries through [`boot_on_ports`], and the
-//! racing-swap boots of `e2e_prod_refusals` take a fresh port from their
+//! way. A test that must bind the port itself, to hold it busy or to serve on
+//! it, takes it from [`hold_free_port`], which hands back the probe's listener
+//! still bound: a bind after [`free_port`] has returned is the same race, with
+//! nothing to retry it. `e2e_dev`'s `Dev::wait` retries through [`boot_on_ports`],
+//! and the racing-swap boots of `e2e_prod_refusals` take a fresh port from their
 //! caller's loop when they lost one. The bare [`free_port`] calls that remain
 //! do not serve. A boot that only refuses exits before it binds, so it cannot
 //! lose a port to `EADDRINUSE` (`e2e_config_removed`'s refusals and
@@ -114,8 +117,20 @@ fn reserve(dir: &Path, port: u16) -> io::Result<Option<File>> {
 
 /// A port nothing listens on, and no other test process of this user has
 /// reserved, from the range above. The port stays reserved until this process
-/// exits.
+/// exits. The probe listener is dropped before this returns, so a child that
+/// binds the port races any process that takes no reservation: a boot must go
+/// through [`boot_on_free_port`]. A test that binds the port itself takes it from
+/// [`hold_free_port`] instead.
 pub fn free_port() -> u16 {
+    hold_free_port().0
+}
+
+/// [`free_port`] with the probe's own listener handed back, still bound, so the
+/// caller holds the port from the first instant and no process can take it in
+/// between. For a test that needs a busy port (a boot that must lose it) or a
+/// port it serves on itself, where binding it again after [`free_port`] is the
+/// race.
+pub fn hold_free_port() -> (u16, TcpListener) {
     let dir = reservation_dir().unwrap_or_else(|err| panic!("cannot reserve test ports: {err}"));
     let start = std::process::id() % SPAN;
     for _ in 0..SPAN {
@@ -132,9 +147,9 @@ pub fn free_port() -> u16 {
             Ok(None) => continue,
             Err(err) => panic!("cannot reserve port {port}: {err}"),
         };
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) {
             std::mem::forget(file);
-            return port;
+            return (port, listener);
         }
     }
     panic!(

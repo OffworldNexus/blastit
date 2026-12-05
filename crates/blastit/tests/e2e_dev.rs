@@ -74,6 +74,17 @@ mod exec;
 #[path = "common/reload.rs"]
 mod reload;
 
+/// Only the two tests that hold a port themselves take it (`static`'s port race,
+/// the seccomp one under `python`).
+#[cfg(any(
+    feature = "static",
+    all(
+        feature = "python",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+use ports::hold_free_port;
+
 /// The view that burns CPU with no request open, shared with `e2e_prod_refusals.rs`.
 #[cfg(feature = "python")]
 #[path = "common/burn.rs"]
@@ -529,13 +540,13 @@ fn a_boot_that_loses_its_port_answers_on_a_fresh_one() {
     let mut attempts = 0;
     let served = boot_on_ports(
         || {
-            let port = free_port();
             chosen += 1;
             if chosen == 1 {
-                let listener = TcpListener::bind(("127.0.0.1", port)).expect("hold the port");
+                let (port, listener) = hold_free_port();
                 held = Some((port, listener));
+                return port;
             }
-            port
+            free_port()
         },
         |port| {
             attempts += 1;
@@ -1395,6 +1406,19 @@ fn a_long_tmpdir_does_not_break_the_dev_postgres_socket() {
     }
     std::fs::create_dir_all(&tmp).expect("the long TMPDIR");
     let interpreter = python_for("3.13");
+    // `/tmp` is shared: boots that were killed leave roots behind, and the kernel
+    // reuses a pid after it wraps, so a root of this boot's pid can predate it.
+    // Only a root that did not exist before the boot is this boot's.
+    let own = format!("blastit-dev-{}-", rustix::process::geteuid().as_raw());
+    let roots_in_tmp = || -> std::collections::BTreeSet<String> {
+        std::fs::read_dir("/tmp")
+            .expect("/tmp")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(&own))
+            .collect()
+    };
+    let before = roots_in_tmp();
     let mut dev = Dev::start(
         &project,
         &[
@@ -1406,21 +1430,20 @@ fn a_long_tmpdir_does_not_break_the_dev_postgres_socket() {
             ),
         ],
     );
-    let pid = dev.child.id();
     let dev = StopOnDrop(&mut dev);
     dev.0.wait_ready("/a/env");
     assert_eq!(dev.0.get("/a/read").status, 200, "{}", dev.0.text());
 
-    let prefix = format!("blastit-dev-{}-{pid}-", rustix::process::geteuid().as_raw());
-    let roots_in_tmp = || -> Vec<String> {
-        std::fs::read_dir("/tmp")
-            .expect("/tmp")
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+    // The pid after the wait: a launch that lost its port was relaunched.
+    let prefix = format!("{own}{}-", dev.0.child.id());
+    let new_roots = || -> Vec<String> {
+        roots_in_tmp()
+            .difference(&before)
             .filter(|name| name.starts_with(&prefix))
+            .cloned()
             .collect()
     };
-    assert_eq!(roots_in_tmp().len(), 1, "one short root under /tmp");
+    assert_eq!(new_roots().len(), 1, "one short root under /tmp");
     assert!(
         std::fs::read_dir(&tmp).expect("the long TMPDIR").count() == 0,
         "the long TMPDIR must stay untouched"
@@ -1428,9 +1451,9 @@ fn a_long_tmpdir_does_not_break_the_dev_postgres_socket() {
 
     dev.0.stop();
     assert!(
-        roots_in_tmp().is_empty(),
+        new_roots().is_empty(),
         "the runtime root outlived the boot: {:?}",
-        roots_in_tmp()
+        new_roots()
     );
 }
 
@@ -2942,8 +2965,7 @@ fn a_denying_boot_that_loses_its_port_is_relaunched_under_the_same_filter() {
     project.write("app.py", RELOAD_APP);
     project.write("models.py", "VERSION = 1\n");
 
-    let held = std::net::TcpListener::bind(("127.0.0.1", free_port())).expect("hold the port");
-    let held_port = held.local_addr().expect("the held port").port();
+    let (held_port, held) = hold_free_port();
     // The held listener keeps the port busy for the whole test, and every
     // connection it accepts is dropped at once: a probe of the held port reads
     // EOF straight away instead of waiting out the request timeout.
