@@ -121,7 +121,7 @@ and after any compaction.
 7. **Curator trigger:** if no `curator-*` PR is open and either 24 h passed or 5 or more PRs merged
    since the date in `.opencode/state/curator-last` (missing file = never ran:
    `gh pr list --state merged --search "merged:>=<date>" --json number --jq length`), spawn
-   `curator` (a background pass; it counts as one of your six leads only while it runs Cargo) and
+   `curator` (a background pass; it counts as one of your four leads only while it runs Cargo) and
    write today's date to `.opencode/state/curator-last`. Flakes it reports are `kind:bug`
    top priority.
 8. Read `docs/VISION.md` once per session, and the current milestone's description.
@@ -150,10 +150,10 @@ and after any compaction.
    - **A milestone or epic with no sub-issues:** spawn `planner` to slice it, DX docs first
      (`writer`: local, CI/CD, deployments + Mermaid, reviewed by `review-ux` + `review-arch`).
    - **An epic, or a standalone task/bug:** spawn a `lead` with `EPIC=#<n>`. Each lead owns one
-     worktree and one PR. Run up to **six leads in parallel** on independent work (never two
+     worktree and one PR. Run up to **four leads in parallel** on independent work (never two
      Docker/e2e-heavy gates at once); start another as soon as a running one is waiting on anything,
-      until six run. CPU-burner measurement runs (`yes`/busy loops for flake proofs) are serialised,
-      at most one at a time, because they make every other lead's timing tests fail (see #401).
+     until four run. CPU-burner measurement runs (`yes`/busy loops for flake proofs) are serialised,
+     at most one at a time, because they make every other lead's timing tests fail (see #401).
    - **`owner:architect` task outside an epic:** comment `Escalated to architect: <why>.`, spawn
      `architect` (it commits and pushes its own design branch and opens the PR), then `strategist`
      to accept.
