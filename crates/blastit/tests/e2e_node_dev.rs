@@ -156,8 +156,12 @@ fn shim_path() -> PathBuf {
     file
 }
 
-/// One app's project for one test: a fresh copy of its sources, with its
-/// dependencies installed once. Nothing is built: dev serves from source.
+/// One app's project for one test: its sources copied in, with its dependencies
+/// installed for this run. A plain app's directory is removed and rebuilt from the
+/// fixture every time: a leftover from an earlier run (CI's cache restores `target/`)
+/// is never reused, and a failing install panics with npm's own output. React
+/// Router's scaffold is kept only while its marker file and `node_modules` are both
+/// present. Nothing is built: dev serves from source.
 fn prepared_project(app: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
     let dest = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("node-dev-apps")
@@ -172,10 +176,15 @@ fn prepared_project(app: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
     if app == "react-router" {
         scaffold_react_router(&dest, &source, &path);
     } else {
-        copy_tree(&source, &dest);
-        if !dest.join("node_modules").is_dir() {
-            npm(&dest, &path, &["ci", "--no-audit", "--no-fund"]);
+        if let Err(err) = fs::remove_dir_all(&dest) {
+            assert!(
+                err.kind() == std::io::ErrorKind::NotFound,
+                "remove {}: {err}",
+                dest.display()
+            );
         }
+        copy_tree(&source, &dest);
+        npm(&dest, &path, &["ci", "--no-audit", "--no-fund"]);
     }
     // The dotenv file a Vite project's `.env*` deny list must keep off every page.
     fs::write(dest.join(".env"), format!("SECRET={CREDENTIAL}\n")).expect("write .env");
@@ -185,7 +194,8 @@ fn prepared_project(app: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
 /// The official scaffold, its own dependencies, and this fixture's routes and
 /// handler copied over it. No build: `blastit dev` does not need one.
 fn scaffold_react_router(dest: &Path, source: &Path, path: &str) {
-    if !dest.join("app/routes/home.tsx").is_file() {
+    let ready = dest.join("app/routes/home.tsx").is_file() && dest.join("node_modules").is_dir();
+    if !ready {
         let _ = fs::remove_dir_all(dest);
         let parent = dest.parent().expect("a parent directory");
         fs::create_dir_all(parent).expect("create the app directory");
@@ -1163,8 +1173,9 @@ fn await_new_pid(boot: &Boot, old: u32, file: &str, line: &str) -> u32 {
 }
 
 /// Polls (bounded) until the scheduler the latest reload stopped has exited: its
-/// `process.exited` names no route, and only the scheduler is signalled to stop
-/// (`SIGTERM`, `15`) on a cycle. Until then a request can still reach it.
+/// `process.exited` names no route. The scheduler is stopped by `DRAIN` on a reload
+/// cycle and exits on its own (`status`, `0`); a `SIGTERM` (`signal`, `15`) is the
+/// fallback. Until then a request can still reach it.
 fn await_scheduler_exit(boot: &Boot, line: &str) {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -1176,7 +1187,7 @@ fn await_scheduler_exit(boot: &Boot, line: &str) {
                 all[reload..].iter().any(|event| {
                     event["event"] == "process.exited"
                         && event.get("route").is_none()
-                        && event["signal"] == 15
+                        && (event["signal"] == 15 || event["status"] == 0)
                 })
             });
         if exited {

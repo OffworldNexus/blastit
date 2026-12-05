@@ -51,7 +51,9 @@
 //!   the handler returned, and `bailed` when a contained `exit()`/`die()`/fatal
 //!   answered it and never returned, retiring that worker.
 //! * A `DRAIN` rejects new requests with `503`/`queue_full` (the closest of the
-//!   seven outcomes, which §8.1 closes).
+//!   seven outcomes, which §8.1 closes), and answers every request it can no
+//!   longer serve the same way: a queued one with no worker left to take it,
+//!   and one still collecting its body ([`Scheduler::reject_unserved`]).
 //! * A scheduler-written body is sent even for a `HEAD` request: deciding not
 //!   to is http's business, not the scheduler's (§2.3).
 //! * §8 Sizing's derived `BLASTIT_MAX_VIEW_PROCESSES` default is taken twice:
@@ -189,12 +191,10 @@ use crate::static_asset::{
 #[cfg(feature = "static")]
 use crate::static_response::{StaticBody, StaticResponse};
 use crate::task::{
-    OutFrame, Outbound, PushError, ctl_frame_size, read_frames, read_raw_frames, release,
+    OutFrame, Outbound, PushError, WriterEnd, ctl_frame_size, flush_pending, read_frames, release,
     write_peer,
 };
 
-/// How many `http.chan` frames may pile up before its reader task waits.
-const HTTP_IN_CAPACITY: usize = 64;
 /// How many frames may be queued towards one view before its reader waits.
 const VIEW_IN_CAPACITY: usize = 256;
 /// How many `ctl.chan` messages may pile up before its task waits.
@@ -307,6 +307,7 @@ mod cost;
 mod dispatch;
 mod expiry;
 mod frames;
+mod http_in;
 mod learn;
 mod lifecycle;
 mod memory;
@@ -328,6 +329,7 @@ mod view_reply;
 mod views;
 
 use admission::{Admission, ViewSet};
+use http_in::HttpReader;
 use memory::MemSample;
 use request::Request;
 pub use run::run;

@@ -97,6 +97,7 @@ impl Scheduler {
         self.backoff.retain(|_, until| *until > now);
         self.expire_spawns();
         self.expire_queue()?;
+        self.reject_unserved(false)?;
         self.pump_learn_fallback()?;
         self.dispatch_queued()?;
         self.expire_requests()?;

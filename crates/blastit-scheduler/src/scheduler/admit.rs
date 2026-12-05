@@ -119,6 +119,73 @@ impl Scheduler {
         })
     }
 
+    /// Answers, with `503` + `Retry-After`, every request the scheduler can no
+    /// longer serve (bug #318). `force` is the scheduler's exit: nothing is kept.
+    ///
+    /// An unserved request holds no slot, no view and no answer. Draining
+    /// refuses to fork (`grow`) and admits nothing new, so while draining the
+    /// only request worth keeping is a queued one that a worker still up will
+    /// take (a graceful SIGTERM drain serves it, as it always has). Every other
+    /// request, including one still collecting its body, would wait for a worker
+    /// that never comes, and a request that is not queued at all is answered at
+    /// once: admission would refuse it the same way when its body completed.
+    pub(super) fn reject_unserved(&mut self, force: bool) -> Result<(), SchedulerError> {
+        if !force && !self.draining {
+            return Ok(());
+        }
+        let unserved: Vec<u32> = self
+            .requests
+            .values()
+            .filter(|request| !request.complete && request.view.is_none() && !request.slots)
+            .map(|request| request.stream_id)
+            .filter(|stream_id| force || !self.servable_while_draining(*stream_id))
+            .collect();
+        if unserved.is_empty() {
+            return Ok(());
+        }
+        let retry_after = retry_after_seconds(self.cfg.queue_timeout);
+        for stream_id in unserved {
+            self.queue.remove(stream_id);
+            self.learn_fallback_queue
+                .retain(|queued| *queued != stream_id);
+            self.reject(
+                stream_id,
+                503,
+                "Service Unavailable",
+                "draining\n",
+                Outcome::QueueFull,
+                Some(retry_after),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Whether a request that is still queued keeps a worker to be served by
+    /// while the drain runs: a static answer (which needs only a slot), or a view
+    /// of its route that is up. A request outside both queues is never servable.
+    fn servable_while_draining(&self, stream_id: u32) -> bool {
+        let Some(request) = self.requests.get(&stream_id) else {
+            return false;
+        };
+        if self.queue.contains(stream_id) {
+            return request.static_pending
+                || request.route.is_some_and(|route| self.has_live_view(route));
+        }
+        self.learn_fallback_queue.contains(&stream_id)
+            && self
+                .learn_route()
+                .is_some_and(|route| self.has_live_view(route))
+    }
+
+    /// Whether `route` has a view process: forked, ready or not. A pool whose
+    /// only fork is still in flight (`spawning`, no pid yet) does not count, and
+    /// a drain never waits for one.
+    fn has_live_view(&self, route: usize) -> bool {
+        self.pools
+            .get(&route)
+            .is_some_and(|pool| !pool.views.is_empty())
+    }
+
     /// How many requests are still collecting a structured body.
     pub(super) fn buffering_count(&self) -> usize {
         self.requests

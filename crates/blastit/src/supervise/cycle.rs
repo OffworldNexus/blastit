@@ -8,7 +8,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::time::{Duration, SystemTime};
 
 use blastit_events::Component;
-#[cfg(feature = "python")]
 use blastit_frame::Ctl;
 use blastit_sys::{Pid, Signal, kill, pipe};
 
@@ -153,12 +152,12 @@ impl<'a> Supervisor<'a> {
             CycleStage::Draining => {
                 if self.children.is_empty() {
                     // Only the scheduler: `http` keeps the listener and every
-                    // accepted connection, dbproxy is untouched.
-                    if let Some(pid) = self.scheduler_pid()
-                        && let Err(err) = kill(pid, Signal::TERM)
-                    {
-                        self.warn(format!("stopping the scheduler for a reload: {err}"));
-                    }
+                    // accepted connection, dbproxy is untouched. `DRAIN` makes
+                    // the scheduler answer what is still queued (a `503` with
+                    // `Retry-After`: no worker is left to take it) and exit on
+                    // its own, so no queued request is dropped unanswered (§4.6
+                    // step 5, bug #318).
+                    self.send_ctl(&Ctl::Drain);
                     self.cycle = Some(Cycle {
                         stage: CycleStage::Stopping,
                         deadline: Deadline::after(CYCLE_GRACE),

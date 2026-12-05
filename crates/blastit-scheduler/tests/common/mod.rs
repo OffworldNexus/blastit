@@ -347,6 +347,8 @@ pub struct World {
     pub log: Arc<Mutex<Log>>,
     /// The scheduler's future.
     run: Option<JoinHandle<Result<(), SchedulerError>>>,
+    /// The fake init's end of `ctl.chan`, for [`World::ctl_send`].
+    to_scheduler: mpsc::UnboundedSender<(Ctl, Option<OwnedFd>)>,
 }
 
 /// The knobs a test turns before [`World::start`].
@@ -461,6 +463,7 @@ impl World {
         let (scheduler_end, client_end) = UnixStream::pair().expect("http socketpair");
         let (to_init, mut from_scheduler) = mpsc::unbounded_channel::<Ctl>();
         let (to_scheduler, from_init) = mpsc::unbounded_channel::<(Ctl, Option<OwnedFd>)>();
+        let test_ctl = to_scheduler.clone();
         let events = Arc::new(Mutex::new(Vec::new()));
         let collected = events.clone();
         let emit: Emit = Arc::new(move |event: Event| {
@@ -576,6 +579,7 @@ impl World {
             events,
             log: view_log,
             run: Some(run),
+            to_scheduler: test_ctl,
         }
     }
 
@@ -588,6 +592,12 @@ impl World {
     /// closes the channel from the script instead.
     pub fn stop_view(&self, pid: u32) {
         stop_view(&self.log, pid);
+    }
+
+    /// Sends `message` to the scheduler on `ctl.chan`, as init would: a
+    /// [`Ctl::Drain`] is what a reload cycle or a shutdown sends.
+    pub fn ctl_send(&self, message: Ctl) {
+        let _ = self.to_scheduler.send((message, None));
     }
 
     /// Moves the paused clock forward, then lets the scheduler settle.

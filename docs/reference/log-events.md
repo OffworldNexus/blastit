@@ -59,7 +59,8 @@ production has no reload at all.
 `outcome` is one of `ok`, `unmatched`, `queue_full`, `queue_timeout`, `timeout`,
 `view_died`, `bailed`, `client_gone`. `bailed` — the handler exited, died or
 fataled out of a `5xx` it had answered: it answered before it went away, which
-is not a death mid-request.
+is not a death mid-request. A `503` a drain answers (body `draining`: a `blastit dev` save or
+a shutdown found no worker left for the queued request) is logged as `queue_full`.
 `cost_ns` is the CPU charged to the request's flow for fair queuing, in
 nanoseconds: the CPU its `COST` frames debited as it went, plus what its end
 report added at the close. Wall time is never charged. `cpu_ns` is the view's
