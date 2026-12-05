@@ -161,27 +161,25 @@ if [ ! -x "$binary" ]; then
     exit 1
 fi
 scripts/check-portable-elf.sh "$binary"
-# The test-only boot seams must not be in what this archive ships (`MB.3.64`):
-# `BLASTIT_TEST_SWAP_POINT` pauses a boot before the listener binds, which is a
-# denial-of-service surface for a production binary. The seams are compiled under
-# `debug_assertions` alone; this measures the artifact instead of trusting it,
-# and fails if `RUSTFLAGS` turned debug assertions back on for a release build.
-# A file this cannot read has no verdict, so the readability is checked first.
+# Removed test-only environment seams must never come back in what this archive
+# ships (`MB.3.64`): each one let an environment variable pause or fault a boot,
+# a denial-of-service surface for a production binary. The names were deleted
+# from the source and no build reads them; this measures the artifact instead of
+# trusting that. A file this cannot read has no verdict, so the readability is
+# checked first.
 if [ ! -r "$binary" ]; then
-    echo "error: cannot read $binary, so whether it carries the test seams is unknown" >&2
+    echo "error: cannot read $binary, so whether it carries a removed test seam is unknown" >&2
     exit 2
 fi
-for seam in BLASTIT_TEST_SWAP_POINT BLASTIT_TEST_RELOAD_FAULT; do
+for seam in BLASTIT_TEST_SWAP_POINT BLASTIT_TEST_RELOAD_FAULT BLASTIT_TEST_RELOAD_PAUSE; do
     if grep -a -q -F -- "$seam" "$binary"; then
-        echo "error: $binary contains $seam, so a shipped boot could be paused by an" >&2
-        echo "  environment variable before it binds a listener — a denial-of-service" >&2
-        echo "  surface that must exist only in a test build." >&2
-        echo "  the seam is compiled under \`debug_assertions\` alone: build with \`--release\`" >&2
-        echo "  and never with \`-C debug-assertions=yes\` or RUSTFLAGS that turns it back on." >&2
+        echo "error: $binary contains $seam, a test seam that was removed: an environment" >&2
+        echo "  variable must never pause or fault a shipped boot. Delete the reference;" >&2
+        echo "  do not re-add the name in any build profile." >&2
         exit 1
     fi
 done
-echo "build-standalone: no test-only boot seam in $binary"
+echo "build-standalone: no removed test seam in $binary"
 
 # The floor, measured once and used twice: `--max-glibc` refuses a build that
 # outgrew the image it is shipped for, and the same number goes into the

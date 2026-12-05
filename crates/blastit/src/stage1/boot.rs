@@ -18,7 +18,6 @@ use crate::supervise::ComponentPipes;
 
 #[cfg(feature = "python")]
 use super::adopt::adopt_py_fds;
-use super::adopt::test_swap_pause;
 use super::adopt::{BootConfig, read_config};
 #[cfg(feature = "python")]
 use super::adopt::{dev_root_from_cmdline, stage1_program};
@@ -73,10 +72,8 @@ pub fn run(options: Options, colour: Colour) -> ! {
     let BootConfig {
         config,
         probe_timeout: php_probe_timeout,
-        swap_point: test_swap_point,
         bytes: config_bytes,
         restart,
-        reload_fault,
     } = read_config(&boot, dev.as_ref(), options.config_fd);
     #[cfg(not(feature = "php"))]
     let _ = php_probe_timeout;
@@ -153,18 +150,10 @@ pub fn run(options: Options, colour: Colour) -> ! {
     // child-side choice would be forgeable. [`view_child_plans`] is that
     // decision, and its unit cases are the pin the design asks for.
     let plans = view_child_plans(&routes, &egress, dev.as_ref(), config.seccomp);
-    // The debug-only test seam. Stage 0 recorded `(st_dev, st_ino)`
-    // for the pair and carried `BLASTIT_TEST_SWAP_POINT` in the configuration
-    // document; this is the one point between that record and the re-open below,
-    // so a `cargo test` boot pauses here until the test has renamed an object.
-    // The rename is then inside the window by construction — the test cannot be
-    // early, this process cannot be early — instead of by how fast the runner
-    // happens to be. Unset (and, in a release build, absent) it does nothing.
-    test_swap_pause(&emitter, dev.as_ref(), test_swap_point.as_deref());
-    // Design §1.2.1 item 6: right after the swap point, before TCP bind, the
-    // forks or any load, the pinned pair is re-`fstat`ed against the record and
-    // `FD_CLOEXEC` is put back. Both the initial handoff (`--py-*`) and a
-    // replacement image's `Adoption.py_fds` arrive here.
+    // Design §1.2.1 item 6: before TCP bind, the forks or any load, the pinned
+    // pair is re-`fstat`ed against the record and `FD_CLOEXEC` is put back.
+    // Both the initial handoff (`--py-*`) and a replacement image's
+    // `Adoption.py_fds` arrive here.
     let py_fds = {
         #[cfg(feature = "python")]
         {
@@ -441,7 +430,6 @@ pub fn run(options: Options, colour: Colour) -> ! {
             .into_iter()
             .collect(),
         announce: adopted.is_none(),
-        reload_fault,
         reload_since: options.dev_reload_since.and_then(|nanos| {
             u64::try_from(nanos)
                 .ok()
