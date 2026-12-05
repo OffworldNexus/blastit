@@ -72,14 +72,14 @@ pub fn run(options: Options, colour: Colour) -> ! {
     #[cfg_attr(not(feature = "python"), allow(unused_variables))]
     let BootConfig {
         config,
-        probe_timeout: php_probe_timeout,
+        probe_limits: php_probe_limits,
         swap_point: test_swap_point,
         bytes: config_bytes,
         restart,
         reload_fault,
     } = read_config(&boot, dev.as_ref(), options.config_fd);
     #[cfg(not(feature = "php"))]
-    let _ = php_probe_timeout;
+    let _ = (php_probe_limits.cpu, php_probe_limits.wall);
     // The replacement half of a reload (§4.6 step 6): read before anything is
     // bound, because an adoption document this image cannot honour refuses the
     // boot instead of quietly starting a second listener.
@@ -212,7 +212,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
         &config,
         dev.as_ref(),
         &pins,
-        php_probe_timeout,
+        php_probe_limits,
         hooks,
     );
     let table = if dev.is_some() && learn {

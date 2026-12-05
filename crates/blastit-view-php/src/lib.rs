@@ -60,7 +60,7 @@ pub mod worker;
 
 pub use crate::discovery::{PhpBoot, PhpRefusal, PhpRuntime, PhpSearch, PhpShimScope, PhpVersion};
 pub use crate::pinning::{EntryPin, PhpBinding, PhpBootLimits, PhpSlot};
-pub use crate::probe::{PhpProbeBoot, PhpProbeReport, probe_bindings};
+pub use crate::probe::{PhpProbeBoot, PhpProbeReport, ProbeBudget, probe_bindings};
 pub use crate::spawn::{ForkedPhpView, PhpViewSpawn, fork_php_view};
 // The transport's error type, re-exported so a caller of [`serve_forever`] does
 // not have to name two crates for one result.
