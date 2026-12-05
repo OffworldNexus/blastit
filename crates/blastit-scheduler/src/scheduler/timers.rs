@@ -18,7 +18,7 @@ impl Scheduler {
                 .get(&stream_id)
                 .and_then(|request| request.queued_since)
             {
-                take(since + self.cfg.queue_timeout);
+                take(since + self.queue_limit(stream_id));
             }
         }
         // A structured body still being collected, and an unrouted `--learn`
