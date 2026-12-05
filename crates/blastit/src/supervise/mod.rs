@@ -45,6 +45,8 @@ pub(crate) use reload::{reload_stopped, reload_unavailable};
 use shutdown::Shutdown;
 #[cfg(feature = "node")]
 pub(crate) use spawn::Forked;
+#[cfg(feature = "node")]
+pub(crate) use spawn::{view_home, view_nproc};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
