@@ -248,9 +248,9 @@ impl Immortalize {
 
 /// A notice about the configuration, for stage 1 to print once (§8.1, D5, E1).
 ///
-/// Three things are worth a line at boot: a variable that is still read but must
-/// not be used any more, a value blastit had to adjust to something usable, and a
-/// preset whose assumptions do not hold for this boot. The first two are
+/// Three kinds of notice are worth a line at boot: a value blastit had to adjust
+/// to something usable, an emergency setting that is honoured, and a preset whose
+/// assumptions do not hold for this boot. The first two are
 /// decisions stage 0 made while parsing, so the stage 1 document carries the
 /// token and stage 1 prints the sentence: the document describes the
 /// configuration, and the wording of a log line belongs with the log. The third
@@ -258,27 +258,6 @@ impl Immortalize {
 /// a boot that fails before stage 1 must still say it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Warning {
-    /// `BLASTIT_TRUST_FORWARDED` was set to a true value, and is read as
-    /// `BLASTIT_TRUSTED_PROXIES=*` — which is what it always meant: the last
-    /// entry of anybody's `X-Forwarded-For`.
-    TrustForwardedAny,
-    /// `BLASTIT_TRUST_FORWARDED` was set to a false value, and is read as an
-    /// empty `BLASTIT_TRUSTED_PROXIES` — no peer is trusted, as before.
-    TrustForwardedNone,
-    /// `BLASTIT_TRUST_FORWARDED` was set as well as `BLASTIT_TRUSTED_PROXIES`,
-    /// and is ignored: the new variable is the one that configures the
-    /// resolver.
-    TrustForwardedIgnored,
-    /// `BLASTIT_FQ_OUTER_PREFIX_V4` was longer than an IPv4 address.
-    OuterPrefixV4Clamped,
-    /// `BLASTIT_FQ_OUTER_PREFIX_V6` was longer than an IPv6 address.
-    OuterPrefixV6Clamped,
-    /// `BLASTIT_FQ_OUTER_MAX` was zero.
-    OuterMaxClamped,
-    /// `BLASTIT_FQ_INNER_MAX_PER_OUTER` was zero.
-    InnerMaxPerOuterClamped,
-    /// `BLASTIT_FQ_INNER_MAX` was zero.
-    InnerMaxClamped,
     /// `BLASTIT_FQ_DEBT_TTL` was shorter than a second.
     DebtTtlFloored,
     /// `BLASTIT_FQ_QUANTUM` was shorter than a millisecond, and is read as one.
@@ -287,9 +266,6 @@ pub enum Warning {
     /// would take more than `MAX_DEBT_ROUNDS` rounds to repay,
     /// and the quantum is raised.
     QuantumRaised,
-    /// `BLASTIT_FQ_BURST` is still set. The burst allowance was removed: the
-    /// quantum replaces it, and the old variable is ignored.
-    FqBurstIgnored,
     /// `--preset` and `BLASTIT_PRESET` name different presets (E1).
     PresetFlagWins,
     /// A preset whose values assume root was used where init has no
@@ -307,18 +283,9 @@ impl Warning {
     /// The `snake_case` token the stage 1 document carries.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::TrustForwardedAny => "trust_forwarded_any",
-            Self::TrustForwardedNone => "trust_forwarded_none",
-            Self::TrustForwardedIgnored => "trust_forwarded_ignored",
-            Self::OuterPrefixV4Clamped => "outer_prefix_v4_clamped",
-            Self::OuterPrefixV6Clamped => "outer_prefix_v6_clamped",
-            Self::OuterMaxClamped => "outer_max_clamped",
-            Self::InnerMaxPerOuterClamped => "inner_max_per_outer_clamped",
-            Self::InnerMaxClamped => "inner_max_clamped",
             Self::DebtTtlFloored => "debt_ttl_floored",
             Self::QuantumFloored => "quantum_floored",
             Self::QuantumRaised => "quantum_raised",
-            Self::FqBurstIgnored => "fq_burst_ignored",
             Self::PresetFlagWins => "preset_flag_wins",
             Self::PresetExpectsRoot => "preset_expects_root",
             Self::PresetExpectsRootless => "preset_expects_rootless",
@@ -334,18 +301,9 @@ impl Warning {
     /// a document stage 0 did not write.
     pub fn parse(token: &str) -> Result<Self, ConfigError> {
         match token {
-            "trust_forwarded_any" => Ok(Self::TrustForwardedAny),
-            "trust_forwarded_none" => Ok(Self::TrustForwardedNone),
-            "trust_forwarded_ignored" => Ok(Self::TrustForwardedIgnored),
-            "outer_prefix_v4_clamped" => Ok(Self::OuterPrefixV4Clamped),
-            "outer_prefix_v6_clamped" => Ok(Self::OuterPrefixV6Clamped),
-            "outer_max_clamped" => Ok(Self::OuterMaxClamped),
-            "inner_max_per_outer_clamped" => Ok(Self::InnerMaxPerOuterClamped),
-            "inner_max_clamped" => Ok(Self::InnerMaxClamped),
             "debt_ttl_floored" => Ok(Self::DebtTtlFloored),
             "quantum_floored" => Ok(Self::QuantumFloored),
             "quantum_raised" => Ok(Self::QuantumRaised),
-            "fq_burst_ignored" => Ok(Self::FqBurstIgnored),
             "preset_flag_wins" => Ok(Self::PresetFlagWins),
             "preset_expects_root" => Ok(Self::PresetExpectsRoot),
             "preset_expects_rootless" => Ok(Self::PresetExpectsRootless),
@@ -360,40 +318,6 @@ impl Warning {
     /// without the log saying what they configured.
     pub const fn message(self) -> &'static str {
         match self {
-            Self::TrustForwardedAny => {
-                "BLASTIT_TRUST_FORWARDED is deprecated (D5): it is read as \
-                 BLASTIT_TRUSTED_PROXIES=*, which trusts every peer, as it always did. \
-                 Use BLASTIT_CLIENT_IP_HEADER with BLASTIT_TRUSTED_PROXIES"
-            }
-            Self::TrustForwardedNone => {
-                "BLASTIT_TRUST_FORWARDED is deprecated (D5): it is read as an empty \
-                 BLASTIT_TRUSTED_PROXIES, which trusts no peer, as it always did. \
-                 Use BLASTIT_CLIENT_IP_HEADER with BLASTIT_TRUSTED_PROXIES"
-            }
-            Self::TrustForwardedIgnored => {
-                "BLASTIT_TRUST_FORWARDED is deprecated (D5) and is ignored because \
-                 BLASTIT_TRUSTED_PROXIES is set: remove it"
-            }
-            Self::OuterPrefixV4Clamped => {
-                "BLASTIT_FQ_OUTER_PREFIX_V4 is longer than an IPv4 address, and is read \
-                 as 32"
-            }
-            Self::OuterPrefixV6Clamped => {
-                "BLASTIT_FQ_OUTER_PREFIX_V6 is longer than an IPv6 address, and is read \
-                 as 128"
-            }
-            Self::OuterMaxClamped => {
-                "BLASTIT_FQ_OUTER_MAX is 0, and is read as 1: every client would share \
-                 the overflow flow otherwise"
-            }
-            Self::InnerMaxPerOuterClamped => {
-                "BLASTIT_FQ_INNER_MAX_PER_OUTER is 0, and is read as 1: every client of \
-                 an outer flow would share its overflow flow otherwise"
-            }
-            Self::InnerMaxClamped => {
-                "BLASTIT_FQ_INNER_MAX is 0, and is read as 1: every client would share \
-                 the overflow flow otherwise"
-            }
             Self::DebtTtlFloored => {
                 "BLASTIT_FQ_DEBT_TTL is shorter than a second, and is read as 1s: a \
                  flow that owes time is remembered at least that long"
@@ -406,10 +330,6 @@ impl Warning {
                 "BLASTIT_FQ_QUANTUM is too small for BLASTIT_FQ_MAX_DEBT: one debt would \
                  take more than 10000 rounds to repay, so the quantum is raised to a \
                  10000th of the ceiling"
-            }
-            Self::FqBurstIgnored => {
-                "BLASTIT_FQ_BURST is ignored: each flow's first BLASTIT_FQ_QUANTUM is its \
-                 allowance; remove BLASTIT_FQ_BURST."
             }
             Self::PresetFlagWins => {
                 "BLASTIT_PRESET is set and names a different preset than --preset: the \

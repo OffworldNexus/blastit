@@ -113,14 +113,6 @@ pub struct Absorbed {
     pub dropped: Vec<Drop>,
 }
 
-impl Absorbed {
-    /// Whether anything was refused.
-    #[must_use]
-    pub fn refused(&self) -> bool {
-        !self.dropped.is_empty()
-    }
-}
-
 /// One source's report end and set, and the union they derive (§4.4).
 ///
 /// The ends are keyed by the descriptor itself, never a number that could be

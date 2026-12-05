@@ -104,9 +104,7 @@ pub fn write_mounts(dir: &Path) {
 /// One fixture file, created with its parents.
 fn write(dir: &Path, relative: &str, contents: &str) {
     let path = dir.join(relative);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).expect("a fixture parent directory");
-    }
+    crate::exec::create_parent(&path);
     std::fs::write(&path, contents).expect("a fixture file");
 }
 

@@ -164,8 +164,8 @@ impl<'a> Supervisor<'a> {
         // recorded it", so the entry is recorded again here — and a refusal (a
         // file mid-save, or a symlink out of the tree) is one warning, never a
         // failed boot. With no watcher (`--no-reload`, or
-        // `fanotify_mark` refused on Docker's `overlayfs`) nothing will ever
-        // report the save, so the boot's pin stands and no repin runs.
+        // `fanotify` refused with an `EPERM`: a seccomp filter, or on kernels
+        // before 5.13 a missing capability) nothing will ever report the save, so the boot's pin stands and no repin runs.
         #[cfg(feature = "php")]
         if self.dev.is_some() && self.reload.is_some() {
             let mut refusal: Option<String> = None;

@@ -42,14 +42,6 @@ pub(super) fn parse_usize(name: &str, value: &str) -> Result<usize, ConfigError>
         .map_err(|error| invalid(name, format!("expected a whole number: {error}")))
 }
 
-/// Parses a prefix length or any other small unsigned number.
-pub(super) fn parse_u8(name: &str, value: &str) -> Result<u8, ConfigError> {
-    value
-        .trim()
-        .parse::<u8>()
-        .map_err(|error| invalid(name, format!("expected a whole number under 256: {error}")))
-}
-
 /// Splits a comma- or whitespace-separated list, dropping empty entries.
 pub(super) fn split_list(value: &str) -> Vec<String> {
     value

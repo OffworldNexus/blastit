@@ -27,18 +27,11 @@ pub struct Chan {
 }
 
 impl Chan {
-    /// Start the reader and writer tasks on `io`.
+    /// Start the reader and writer tasks on `io`, with a per-stream response
+    /// buffer of `stream_buffer_bytes`.
     ///
     /// `io` is the front end's end of the `http.chan` socketpair; the scheduler
     /// holds the other end. Must be called from inside a Tokio runtime.
-    pub fn new<IO>(io: IO, limits: Limits) -> Self
-    where
-        IO: AsyncRead + AsyncWrite + Send + 'static,
-    {
-        Self::with_stream_buffer(io, limits, crate::HttpConfig::default().stream_buffer_bytes)
-    }
-
-    /// [`Chan::new`] with the per-stream response buffer spelled out.
     pub fn with_stream_buffer<IO>(io: IO, limits: Limits, stream_buffer_bytes: usize) -> Self
     where
         IO: AsyncRead + AsyncWrite + Send + 'static,
@@ -63,11 +56,6 @@ impl Chan {
         Self { shared }
     }
 
-    /// The frame size limit this channel was opened with.
-    pub fn limits(&self) -> Limits {
-        self.shared.limits
-    }
-
     /// Open a stream for one request.
     ///
     /// `None` means every `u32` stream id is in flight, which only a front end
@@ -89,11 +77,6 @@ impl Chan {
             aborted,
             credit: credited,
         })
-    }
-
-    /// Whether the scheduler end is gone.
-    pub fn is_closed(&self) -> bool {
-        !self.shared.is_alive()
     }
 
     /// Wait until the scheduler end is gone.

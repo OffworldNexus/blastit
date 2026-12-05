@@ -147,6 +147,10 @@ pub(super) fn encode_into_with(out: &mut Vec<u8>, event: &Event, truncated: &[&'
         EventKind::DevReloadUnavailable(info) => {
             push_str_member(out, "errno", &info.errno);
             push_str_member(out, "filesystem", &info.filesystem);
+            // Omitted, never `null`, when no cause is shown.
+            if let Some(cause) = info.cause {
+                push_str_member(out, "cause", cause.as_str());
+            }
         }
         EventKind::Reload(info) => {
             push_u64_member(out, "directories", u64::from(info.directories()));

@@ -119,6 +119,7 @@ pub(super) fn exec_stage1(
     }
 
     let env = stage1_env(app_env);
+    crate::coverage::flush();
     let err = exec(&program(emitter, &stage1), &argv, &env);
     fail(emitter, &format!("exec stage 1: {err}"))
 }

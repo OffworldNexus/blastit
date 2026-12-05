@@ -5,8 +5,8 @@ use serde_json::{Map, Value};
 
 use crate::{
     AppOutput, DevReload, DevReloadUnavailable, Event, EventKind, ExitKind, HttpRejected, Level,
-    Lifecycle, ManifestWarning, PgRefused, ProcessCap, ProcessExited, ProcessRetired,
-    ProcessSpawned, ReloadBoot, RequestInfo, Runtime, SqlDenied,
+    Lifecycle, ManifestWarning, PermissionCause, PgRefused, ProcessCap, ProcessExited,
+    ProcessRetired, ProcessSpawned, ReloadBoot, RequestInfo, Runtime, SqlDenied,
 };
 
 use super::read::{
@@ -153,10 +153,17 @@ fn decode_kind(name: &str, object: &Map<String, Value>) -> Option<EventKind> {
             string_array(object, "files")?,
             parse_reload_reason(text(object, "reason")?)?,
         )),
-        "dev.reload.unavailable" => EventKind::DevReloadUnavailable(DevReloadUnavailable::new(
-            text(object, "errno")?,
-            text(object, "filesystem")?,
-        )),
+        "dev.reload.unavailable" => {
+            let unavailable =
+                DevReloadUnavailable::new(text(object, "errno")?, text(object, "filesystem")?);
+            // Member presence is the signal: an absent `cause` is "none shown",
+            // and a `null` or non-string one is not a line this crate wrote.
+            let unavailable = match object.get("cause") {
+                None => unavailable,
+                Some(word) => unavailable.with_cause(PermissionCause::parse(word.as_str()?)?)?,
+            };
+            EventKind::DevReloadUnavailable(unavailable)
+        }
         "reload" => EventKind::Reload(ReloadBoot::new(number_u32(object, "directories")?)),
         _ => return None,
     };

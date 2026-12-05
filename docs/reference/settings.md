@@ -80,22 +80,15 @@ needs none of them and says so in its banner.
 
 `BLASTIT_FAIR_QUEUING=1` orders the admission queue by surplus round-robin (SRR)
 across two levels of flows instead of by arrival. `0` is plain FIFO; the
-`BLASTIT_FQ_*` knobs are parsed but unused while it is off.
+quantum and debt settings below are unused while it is off.
 [Fair queuing](../deploy/fair-queuing.md) turns it on safely.
 
 | Setting | Default | What it does |
 |---|---|---|
 | `BLASTIT_FAIR_QUEUING` | `off` | `1` or `on` to enable |
-| `BLASTIT_FQ_OUTER_PREFIX_V4` / `BLASTIT_FQ_OUTER_PREFIX_V6` | `24` / `56` | how much of a client address an outer flow keeps |
-| `BLASTIT_FQ_OUTER_MAX` | `65536` | outer flows per worker; the rest share one overflow flow |
-| `BLASTIT_FQ_INNER_MAX_PER_OUTER` | `1024` | inner flows one outer flow may hold |
-| `BLASTIT_FQ_INNER_MAX` | `262144` | inner flows per worker |
 | `BLASTIT_FQ_QUANTUM` | `20ms` | what a flow gains at each of its turns, the most it may spend before it waits; shorter than `1ms` is read as `1ms`, and one below `BLASTIT_FQ_MAX_DEBT`/10000 is raised to that (warned at boot) |
 | `BLASTIT_FQ_MAX_DEBT` | `5s` | how far below zero a balance may go; debt beyond it is forgiven |
 | `BLASTIT_FQ_DEBT_TTL` | `30s` | how long an idle flow in debt is remembered; shorter than `1s` is read as `1s` |
-| `BLASTIT_FQ_INNER_HEADERS` | `user-agent,accept-language,sec-ch-ua,sec-ch-ua-platform,sec-ch-ua-mobile,authorization` | headers hashed into the inner flow key |
-| `BLASTIT_FQ_INNER_COOKIES` | `sessionid,session` | cookies hashed into the inner flow key |
-| `BLASTIT_FQ_INNER_INCLUDE_IP` | `1` | whether the client address is part of the inner flow key |
 
 ## HTTP
 
@@ -139,7 +132,7 @@ Sizing the cap: [memory and process caps](../deploy/anything-else.md#memory-and-
 |---|---|---|
 | `BLASTIT_CLIENT_IP_HEADER` | `x-forwarded-for` | the header the client address is read from, from a trusted peer only |
 | `BLASTIT_TRUSTED_PROXIES` | `127.0.0.1,::1` | peers whose client-IP header is believable: addresses, CIDR or `*`; a port is an error |
-| `BLASTIT_TRUST_FORWARDED` | — | deprecated: `0` is an empty trusted list, `1` is `*`; the list above wins |
+| `BLASTIT_TRUST_FORWARDED` | — | refused at boot, in every mode; use `BLASTIT_TRUSTED_PROXIES` (`1` meant `*`, `0` an empty list) |
 
 `wsgi.url_scheme` follows the same trust decision: `X-Forwarded-Proto` is read
 only from a trusted peer, only its last value, and only if it is exactly `http`

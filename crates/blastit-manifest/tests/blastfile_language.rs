@@ -9,14 +9,11 @@
 
 mod common;
 
-use common::{grant, lowered, refusal};
+use common::{BASE, grant, lowered, refusal};
 
 use blastit_manifest::{
     BodyCodec, BodyOwner, Columns, IngressPolicy, Manifest, ManifestWarning, Protocol, Route,
-    UidLayout,
 };
-
-const BASE: u32 = UidLayout::DEFAULT_BASE;
 /// The documented surface of `docs/blastfile.md` and
 /// `docs/reference/blastfile.md` in one file: `app`, one `entrypoint`, two
 /// stores in both spellings, a trait, a mount with every directive, views with

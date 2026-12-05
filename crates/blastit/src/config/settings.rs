@@ -8,10 +8,7 @@ use std::time::Duration;
 use blastit_events::Level;
 use blastit_frame::{ClientIpConfig, Limits, TrustedProxies};
 use blastit_scheduler::{
-    FQ_DEBT_TTL_DEFAULT, FQ_INNER_COOKIES_DEFAULT, FQ_INNER_HEADERS_DEFAULT, FQ_INNER_MAX_DEFAULT,
-    FQ_INNER_MAX_PER_OUTER_DEFAULT, FQ_MAX_DEBT_DEFAULT, FQ_OUTER_MAX_DEFAULT,
-    FQ_OUTER_PREFIX_V4_DEFAULT, FQ_OUTER_PREFIX_V6_DEFAULT, FQ_QUANTUM_DEFAULT, FQ_QUANTUM_FLOOR,
-    FairConfig,
+    FQ_DEBT_TTL_DEFAULT, FQ_MAX_DEBT_DEFAULT, FQ_QUANTUM_DEFAULT, FQ_QUANTUM_FLOOR, FairConfig,
 };
 #[cfg(feature = "php")]
 use blastit_view_php::discovery::PhpRuntime;
@@ -118,31 +115,15 @@ pub struct Config {
     /// `BLASTIT_FAIR_QUEUING=on`: order the admission queue by the §2.4 fair
     /// scheduler instead of first-in-first-out (D5).
     ///
-    /// `off` — the default — is exactly the FIFO, so the fair queue's knobs
-    /// below are only read when it is on.
+    /// `off` — the default — is exactly the FIFO, so the fair queue's quantum
+    /// and debt settings below are only read when it is on.
     pub fair_queuing: bool,
-    /// `BLASTIT_FQ_OUTER_PREFIX_V4` (D5).
-    pub fq_outer_prefix_v4: u8,
-    /// `BLASTIT_FQ_OUTER_PREFIX_V6` (D5).
-    pub fq_outer_prefix_v6: u8,
-    /// `BLASTIT_FQ_OUTER_MAX` (D5).
-    pub fq_outer_max: usize,
-    /// `BLASTIT_FQ_INNER_MAX_PER_OUTER` (D5).
-    pub fq_inner_max_per_outer: usize,
-    /// `BLASTIT_FQ_INNER_MAX` (D5).
-    pub fq_inner_max: usize,
     /// `BLASTIT_FQ_QUANTUM` (D5).
     pub fq_quantum: Duration,
     /// `BLASTIT_FQ_MAX_DEBT` (D5).
     pub fq_max_debt: Duration,
     /// `BLASTIT_FQ_DEBT_TTL` (D5).
     pub fq_debt_ttl: Duration,
-    /// `BLASTIT_FQ_INNER_HEADERS` (D5).
-    pub fq_inner_headers: Vec<String>,
-    /// `BLASTIT_FQ_INNER_COOKIES` (D5).
-    pub fq_inner_cookies: Vec<String>,
-    /// `BLASTIT_FQ_INNER_INCLUDE_IP` (D5).
-    pub fq_inner_include_ip: bool,
     /// `BLASTIT_CLIENT_IP_HEADER`: the header the client address is read from,
     /// and only from a peer in [`Config::trusted_proxies`] (D5).
     pub client_ip_header: String,
@@ -156,9 +137,8 @@ pub struct Config {
     pub trusted_proxies: Vec<String>,
     /// Notices about the configuration itself, for stage 1 to print once (D5).
     ///
-    /// A deprecated variable is translated rather than silently honoured, and a
-    /// value that is out of range is clamped rather than refused; this is what
-    /// says which happened. The sentences are built by blastit and name
+    /// A value that is out of range is clamped rather than refused, and this is
+    /// what says which happened. The sentences are built by blastit and name
     /// variables, never values (§8.1).
     pub warnings: Vec<Warning>,
     /// `BLASTIT_HEALTH_PATH`.
@@ -323,23 +303,9 @@ impl Default for Config {
             header_timeout: Duration::from_secs(10),
             keepalive_timeout: Duration::from_secs(75),
             fair_queuing: false,
-            fq_outer_prefix_v4: FQ_OUTER_PREFIX_V4_DEFAULT,
-            fq_outer_prefix_v6: FQ_OUTER_PREFIX_V6_DEFAULT,
-            fq_outer_max: FQ_OUTER_MAX_DEFAULT,
-            fq_inner_max_per_outer: FQ_INNER_MAX_PER_OUTER_DEFAULT,
-            fq_inner_max: FQ_INNER_MAX_DEFAULT,
             fq_quantum: FQ_QUANTUM_DEFAULT,
             fq_max_debt: FQ_MAX_DEBT_DEFAULT,
             fq_debt_ttl: FQ_DEBT_TTL_DEFAULT,
-            fq_inner_headers: FQ_INNER_HEADERS_DEFAULT
-                .iter()
-                .map(|name| (*name).to_string())
-                .collect(),
-            fq_inner_cookies: FQ_INNER_COOKIES_DEFAULT
-                .iter()
-                .map(|name| (*name).to_string())
-                .collect(),
-            fq_inner_include_ip: true,
             client_ip_header: ClientIpConfig::default().header,
             trusted_proxies: TRUSTED_PROXIES_DEFAULT
                 .iter()
@@ -399,25 +365,19 @@ impl Config {
         }
     }
 
-    /// The scheduler's `BLASTIT_FQ_*` configuration (D5).
+    /// The scheduler's fair-queue configuration (D5).
     ///
-    /// The `BLASTIT_CLIENT_IP_*` settings come in here rather than out of
-    /// `BLASTIT_FQ_*`: fair queuing keys its flows on the same client address
-    /// the front end reports, so the one resolver is [`Config::client_ip`].
+    /// Only the quantum and the debt are configurable. The flow keys and table
+    /// sizes are the scheduler's own defaults ([`FairConfig::default`]), and the
+    /// client address is [`Config::client_ip`]: fair queuing keys its flows on
+    /// the same address the front end reports.
     pub fn fair_config(&self) -> FairConfig {
         FairConfig {
-            outer_prefix_v4: self.fq_outer_prefix_v4,
-            outer_prefix_v6: self.fq_outer_prefix_v6,
-            outer_max: self.fq_outer_max,
-            inner_max_per_outer: self.fq_inner_max_per_outer,
-            inner_max: self.fq_inner_max,
             quantum: self.fq_quantum,
             max_debt: self.fq_max_debt,
             debt_ttl: self.fq_debt_ttl,
-            inner_headers: self.fq_inner_headers.clone(),
-            inner_cookies: self.fq_inner_cookies.clone(),
-            inner_include_ip: self.fq_inner_include_ip,
             client_ip: self.client_ip(),
+            ..FairConfig::default()
         }
     }
 

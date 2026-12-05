@@ -192,9 +192,10 @@ pub struct Parts<'a> {
     /// entry.
     ///
     /// It is the live-reload gate **itself**: a boot with no
-    /// watcher — `--no-reload`, or a `fanotify_mark` that could not run, which
-    /// Docker's `overlayfs` answers with `EPERM` — has nothing that will ever
-    /// report the save, so the boot's `EntryPin` has to stand.
+    /// watcher — `--no-reload`, or a `fanotify` group that could not start (an
+    /// `EPERM`: a seccomp filter or, on kernels < 5.13, a missing capability) —
+    /// has nothing that
+    /// will ever report the save, so the boot's `EntryPin` has to stand.
     pub reload: Option<Reload>,
     /// What a reload **cycle** re-execs with (§4.6 step 6). `Some` only on a
     /// dev boot with reload on; the reload cycle has no other way to rebuild the

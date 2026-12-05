@@ -75,9 +75,10 @@ impl<'a> Supervisor<'a> {
     /// Re-records every PHP slot's `entrypoint php` after a save (§4.6).
     ///
     /// Only a boot whose watcher is live gets here: `--no-reload`
-    /// and a `fanotify_mark` that could not run (Docker's `overlayfs` answers
-    /// `EPERM`, so `boot_reload` publishes `dev.reload.unavailable` and hands
-    /// back `None`) are one thing — no live reload is running, so the boot's pin
+    /// and a `fanotify` group that could not start (an `EPERM`: a seccomp filter
+    /// or, on kernels < 5.13, a missing capability, so `boot_reload` publishes
+    /// `dev.reload.unavailable` and hands back `None`) are one thing — no live
+    /// reload is running, so the boot's pin
     /// stands. A slot with no binding is skipped, and a refusal — the file
     /// mid-save, or a symlink that now points out of the manifest directory — is
     /// one `manifest.warning`, with the previous pin kept, so the worker keeps
@@ -149,19 +150,23 @@ pub fn boot_reload(cfg: &Config, emitter: &Emitter, fault: Option<&str>) -> Opti
     // and carried it in the configuration document; a release build has
     // neither the name nor the member.
     if fault == Some(FAULT_OPEN) {
-        reload_unavailable(
-            emitter,
-            &dev_reload::Unavailable {
-                errno: libc::EPERM,
-                filesystem,
-            },
-        );
+        // An injected errno is not this process's refusal: no `/proc` read.
+        let why = dev_reload::Unavailable {
+            errno: libc::EPERM,
+            filesystem,
+            cause: None,
+        };
+        reload_unavailable(emitter, &why);
         return None;
     }
     let (watcher, poll) = match dev_reload::open() {
         Ok(pair) => pair,
         Err(err) => {
-            reload_unavailable(emitter, &dev_reload::Unavailable::of(&err, &filesystem));
+            // The process's own state is read here, at the refusal, and passed
+            // down as data: nothing downstream reads `/proc`.
+            let facts = dev_reload::read_facts();
+            let why = dev_reload::Unavailable::of(&err, &filesystem).with_permission_cause(facts);
+            reload_unavailable(emitter, &why);
             return None;
         }
     };
@@ -172,12 +177,14 @@ pub fn boot_reload(cfg: &Config, emitter: &Emitter, fault: Option<&str>) -> Opti
             // but it owes the ladder's one warning: the boot line must not print
             // `reload: on` over a policy that can never mark again (§4.7, T32).
             if let Some(why) = reload.take_latch() {
-                reload_unavailable(emitter, &why);
+                let facts = dev_reload::read_facts();
+                reload_unavailable(emitter, &why.with_permission_cause(facts));
             }
             Some(reload)
         }
         Err(why) => {
-            reload_unavailable(emitter, &why);
+            let facts = dev_reload::read_facts();
+            reload_unavailable(emitter, &why.with_permission_cause(facts));
             None
         }
     }
@@ -239,12 +246,16 @@ pub fn announce_reload(emitter: &Emitter, dirs: usize) {
 /// row that stops marking while the marks already placed keep watching. Its
 /// pretty sentence names the errno and the filesystem, never a value.
 pub(crate) fn reload_unavailable(emitter: &Emitter, why: &dev_reload::Unavailable) {
+    let plain = DevReloadUnavailable::new(why.errno_name(), why.filesystem.clone());
+    // A cause is only ever set on an `EPERM` (`with_permission_cause`), which
+    // the event accepts; any other pairing falls back to the plain record.
+    let info = match why.cause.map(|cause| plain.clone().with_cause(cause)) {
+        Some(Some(explained)) => explained,
+        _ => plain,
+    };
     emitter.emit(&Event::now(
         Component::Init,
-        EventKind::DevReloadUnavailable(DevReloadUnavailable::new(
-            why.errno_name(),
-            why.filesystem.clone(),
-        )),
+        EventKind::DevReloadUnavailable(info),
     ));
 }
 

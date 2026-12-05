@@ -1,8 +1,7 @@
 //! The statements, accesses and refusals an analysis reports (§6, D7).
 //!
-//! These are the values the policy decides on: what PostgreSQL's parser says a
-//! statement is ([`StatementClass`]), what a grant can cover ([`StatementKind`],
-//! [`Access`], [`Analysis`]) and why a statement cannot be covered at all
+//! These are the values the policy decides on: what a grant can cover
+//! ([`StatementKind`], [`Access`], [`Analysis`]) and why a statement cannot be covered at all
 //! ([`AnalysisError`]). The walk that produces them is [`super::walk`], and the
 //! relations it resolves against are [`super::scope`].
 
@@ -40,74 +39,6 @@ impl StatementKind {
 impl fmt::Display for StatementKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
-    }
-}
-
-/// What PostgreSQL's own parser says a statement is (D3c).
-///
-/// [`analyze`](super::analyze) answers only for the four kinds a table grant can
-/// cover, because that is all a table grant can allow. A tool that has to decide
-/// whether a statement read out of a log may be granted *at all* — `blastit-manifest
-/// fold` — needs an answer for every kind: a `SET`, a `COPY`, a `CREATE TABLE`, the
-/// transaction commands. That is what [`classify`](super::classify) gives it,
-/// without a second parser and without guessing from the text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum StatementClass {
-    /// `SELECT`, `VALUES`, and a `WITH` clause around either.
-    Select,
-    /// `INSERT`, including its `ON CONFLICT` clause.
-    Insert,
-    /// `UPDATE`.
-    Update,
-    /// `DELETE`.
-    Delete,
-    /// Anything else: DDL, `SET`, `COPY`, `DO`, `CALL`, `LOCK`, `GRANT`,
-    /// `TRUNCATE`, `VACUUM`, `LISTEN`, the transaction commands — every kind a
-    /// grant is not an allowlist for.
-    Other,
-}
-
-impl StatementClass {
-    /// The lowercase spelling, the same word a grant's operation keys use.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Select => "select",
-            Self::Insert => "insert",
-            Self::Update => "update",
-            Self::Delete => "delete",
-            Self::Other => "other",
-        }
-    }
-}
-
-impl fmt::Display for StatementClass {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// One statement's kind, and the name to say it by (D3c).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Classified {
-    pub(super) class: StatementClass,
-    pub(super) label: String,
-    pub(super) statements: usize,
-}
-
-impl Classified {
-    /// The kind, in the words a grant and a report use.
-    pub const fn class(&self) -> StatementClass {
-        self.class
-    }
-
-    /// How many statements the text holds. One for everything a grant can hold.
-    pub const fn statements(&self) -> usize {
-        self.statements
-    }
-
-    /// The statement's own name, for a message: `SELECT`, `SET`, `CREATE TABLE`.
-    pub fn label(&self) -> &str {
-        &self.label
     }
 }
 

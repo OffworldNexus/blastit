@@ -25,7 +25,7 @@
 //!
 //! P4 is the postcondition, and it is not optional: [`apply`] re-parses and
 //! re-lowers the edited text and compares it with the model the edit intended
-//! ([`expected`]) using [`Manifest::equivalent`]. A mismatch is
+//! ([`expected`]) with `==`. A mismatch is
 //! [`EditError::Verification`] and `apply` returns `Err`, so the caller writes
 //! nothing. The comparison covers every field — `static` mounts and the
 //! `entrypoint` included — so an edit that cannot reproduce a block refuses
@@ -62,7 +62,7 @@ use statement::*;
 ///
 /// The source is parsed and lowered once, the edit is resolved against that
 /// tree, the spliced text is parsed and lowered again, and the two models are
-/// compared with [`Manifest::equivalent`]. An edits set with nothing to add
+/// compared with `==`. An edits set with nothing to add
 /// returns the source unchanged, which is what makes repeated learning runs
 /// byte-identical.
 ///
@@ -87,7 +87,7 @@ pub(crate) fn apply(source: &str, edits: &BlastfileEdits) -> Result<String, Edit
         section: "the document syntax",
     })?;
     let expected = expected(edits, &before);
-    if !after.equivalent(&expected) {
+    if after != expected {
         return Err(EditError::Verification {
             section: first_difference(&after, &expected),
         });
@@ -144,7 +144,9 @@ pub(crate) fn expected(edits: &BlastfileEdits, manifest: &Manifest) -> Manifest 
                 if fresh.is_empty() && merged.tables() == &before {
                     continue;
                 }
-                *route = with_grant(route, store.clone(), Grant::Postgresql(merged));
+                *route = route
+                    .clone()
+                    .with_grant(store.clone(), Grant::Postgresql(merged));
             }
         }
     }
@@ -253,27 +255,6 @@ fn view_groups(manifest: &Manifest) -> Vec<Vec<Route>> {
         }
     }
     groups
-}
-
-/// The same route with one grant replaced, carrying every other field.
-///
-/// A rebuild that forgets one of these chains answers a different question than
-/// the writer asked: `Route::new` starts `ingress` at `None`, so a route with an
-/// ingress policy would compare unequal to the parsed one and refuse every edit.
-fn with_grant(route: &Route, store: ProxyName, grant: Grant) -> Route {
-    let mut grants = route.grants().clone();
-    grants.insert(store, grant);
-    Route::new(
-        route.name().to_owned(),
-        route.path().to_vec(),
-        route.methods().map(<[String]>::to_vec),
-        route.groups().to_vec(),
-        route.egress(),
-        route.prefork(),
-        grants,
-    )
-    .with_ingress(route.ingress())
-    .with_sandbox(route.sandbox())
 }
 
 /// Which section of the model moved, for the postcondition's message.

@@ -36,6 +36,7 @@
 //! Two, both injected: [`ReloadWatcher`] (the real implementation over
 //! `blastit_sys::fanotify::Watcher`) and [`Clock`] (the real one).
 
+mod cause;
 mod config;
 mod hot;
 mod reload;
@@ -45,6 +46,7 @@ mod report;
 mod tests;
 mod watch;
 
+pub use cause::{Facts, read_facts};
 pub use config::{
     FLOOR, MAX_PATH_BYTES, MAX_PATHS, MAX_WAIT, PRELOAD_SOURCE, QUIET, ReloadConfig, is_cached,
     is_skipped,

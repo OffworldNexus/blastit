@@ -55,6 +55,11 @@ mod ports;
 #[allow(dead_code)]
 mod exec;
 
+/// The settings this release retired, shared with `e2e_config_removed.rs`.
+#[path = "common/retired.rs"]
+#[allow(dead_code)]
+mod retired;
+
 use ports::free_port;
 use std::fs;
 #[cfg(any(feature = "python", feature = "php"))]
@@ -144,9 +149,7 @@ impl Scratch {
     /// Writes `rel` under the fixture and returns its path.
     fn write(&self, rel: &str, text: &str) -> PathBuf {
         let path = self.dir.join(rel);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("a fixture subdirectory");
-        }
+        exec::create_parent(&path);
         fs::write(&path, text).expect("write a fixture file");
         path
     }
@@ -179,11 +182,7 @@ view app regex '.*' {}
 /// `make check` sets them; the children get `env_clear` so no ambient
 /// `BLASTIT_*` can reach a case that is about the environment.
 fn runtime_env(command: &mut Command) {
-    for name in ["LD_LIBRARY_PATH", "PYTHONHOME"] {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
-    }
+    exec::inherit(command, &["LD_LIBRARY_PATH", "PYTHONHOME"]);
 }
 
 /// This process's effective uid.
@@ -652,6 +651,137 @@ fn production_never_serves_without_isolation_privileges() {
     assert!(
         !refusal.contains(r#""privilege":"unprivileged-dev""#),
         "production never becomes dev: {refusal}"
+    );
+}
+
+// ------------------------------------------------- retired settings in production
+// A production boot gets past its capability gate only as uid 0, so these legs
+// are `#[ignore]`d and run by `make e2e-root`. The same reader runs unprivileged
+// under `blastit dev` in `e2e_config_removed.rs`.
+
+/// The static-only Blastfile the retired-settings legs boot.
+#[cfg(feature = "python")]
+const STATIC_ONLY: &str = "static \"/\" {\n  root \"public\"\n}\n";
+
+/// Starts a production `blastit` in `dir` as root, waits until it answers or
+/// exits, kills it, and returns whether it answered with what it wrote.
+#[cfg(feature = "python")]
+fn production_answers(dir: &Path, env: &[(&str, &str)]) -> (bool, String, String) {
+    let port = free_port();
+    let port_text = port.to_string();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
+    command
+        .env_clear()
+        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
+        .env("PORT", &port_text)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    runtime_env(&mut command);
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    let mut child = command.spawn().expect("the blastit binary starts");
+    let deadline = Instant::now() + BOOT;
+    let mut answered = false;
+    while Instant::now() < deadline {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            answered = true;
+            break;
+        }
+        if child.try_wait().expect("the child's state").is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let mut stdout = String::new();
+    if let Some(mut pipe) = child.stdout.take() {
+        let _ = pipe.read_to_string(&mut stdout);
+    }
+    let mut stderr = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = pipe.read_to_string(&mut stderr);
+    }
+    (answered, stdout, stderr)
+}
+
+/// `BLASTIT_TRUST_FORWARDED` in production (D5): refused before the listener
+/// binds, on the one line that names its replacement.
+#[cfg(feature = "python")]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_boot_that_sets_trust_forwarded_is_refused_before_it_binds() {
+    assert_eq!(
+        effective_uid(),
+        0,
+        "this leg runs a production boot as root: run it with `{ROOT_RUNNER}`"
+    );
+    let dir = Scratch::new_in(&deployment::fixture_root(), "trust-forwarded", STATIC_ONLY);
+    let port = free_port();
+    let port_text = port.to_string();
+    let (code, stdout, stderr) = run_bounded(
+        dir.path(),
+        &[],
+        &[("PORT", &port_text), ("BLASTIT_TRUST_FORWARDED", "1")],
+        BOOT,
+    );
+    assert_eq!(code, Some(1), "stdout={stdout} stderr={stderr}");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert!(
+        refusal.contains(retired::TRUST_FORWARDED_REFUSAL),
+        "the refusal names the replacement: {refusal}"
+    );
+    assert!(!announced_ready(&stdout), "nothing is served: {stdout}");
+    assert_port_closed(port, "the trust-forwarded refusal");
+}
+
+/// `BLASTIT_PHP_SHIM_DIR` is a development setting (`R8`): a production boot
+/// neither reads nor refuses a relative one, and serves.
+#[cfg(feature = "python")]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_relative_php_shim_dir_does_not_stop_a_production_boot() {
+    assert_eq!(
+        effective_uid(),
+        0,
+        "this leg runs a production boot as root: run it with `{ROOT_RUNNER}`"
+    );
+    let dir = Scratch::new_in(&deployment::fixture_root(), "shim-relative", STATIC_ONLY);
+    dir.write("public/index.html", "ok\n");
+    let (answered, stdout, stderr) =
+        production_answers(dir.path(), &[("BLASTIT_PHP_SHIM_DIR", "shims")]);
+    let text = format!("{stdout}{stderr}");
+    assert!(answered, "a production boot must serve: {text}");
+    assert!(
+        !text.contains("BLASTIT_PHP_SHIM_DIR"),
+        "production never names the development shim directory: {text}"
+    );
+}
+
+/// The removed `BLASTIT_FQ_*` knobs and the retired `BLASTIT_FQ_BURST` are
+/// ignored in production: the boot serves and names none of them.
+#[cfg(feature = "python")]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn the_retired_fq_knobs_do_not_stop_a_production_boot() {
+    assert_eq!(
+        effective_uid(),
+        0,
+        "this leg runs a production boot as root: run it with `{ROOT_RUNNER}`"
+    );
+    let dir = Scratch::new_in(&deployment::fixture_root(), "fq-retired", STATIC_ONLY);
+    dir.write("public/index.html", "ok\n");
+    let mut env = vec![("BLASTIT_FAIR_QUEUING", "on")];
+    env.extend_from_slice(retired::RETIRED_FQ);
+    let (answered, stdout, stderr) = production_answers(dir.path(), &env);
+    let text = format!("{stdout}{stderr}");
+    assert!(answered, "a production boot must serve: {text}");
+    assert!(
+        !text.contains("BLASTIT_FQ_"),
+        "a retired knob is ignored with no warning: {text}"
     );
 }
 
@@ -2008,17 +2138,6 @@ fn quote(value: &str) -> String {
     format!("\"{value}\"")
 }
 
-/// The shim's `libblastit_php<N><N>-<arch>-<libc>.so` spelling.
-#[cfg(feature = "php")]
-fn shim_name(minor: u32) -> String {
-    let libc = if cfg!(target_env = "musl") {
-        "musl"
-    } else {
-        "gnu"
-    };
-    format!("libblastit_php{minor}-{}-{libc}.so", std::env::consts::ARCH)
-}
-
 /// The canary lines a stub wrote, as `(tag, pid, ppid)`.
 #[cfg(feature = "php")]
 fn canaries(path: &Path) -> Vec<(String, u32, u32)> {
@@ -2198,11 +2317,11 @@ fn a_shim_for_another_minor_refuses_before_the_listener() {
     let libphp = compile(dir.path(), "libphp8.4.so", &libphp_source, &[]);
     let shim = compile(
         dir.path(),
-        &shim_name(84),
+        &php_host::shim_name(84),
         &shim_source,
         &[("BT_MINOR", "803".to_string())],
     );
-    assert_eq!(shim.file_name().unwrap(), shim_name(84).as_str());
+    assert_eq!(shim.file_name().unwrap(), php_host::shim_name(84).as_str());
 
     let mut boot = Boot::start(
         dir.path(),
@@ -2306,7 +2425,7 @@ fn a_probe_that_hangs_is_killed_by_its_timeout_and_reaped() {
     let libphp = compile(dir.path(), "libphp8.4.so", &libphp_source, &[]);
     compile(
         dir.path(),
-        &shim_name(84),
+        &php_host::shim_name(84),
         &shim_source,
         &[("BT_MINOR", "804".to_string())],
     );
@@ -2408,7 +2527,7 @@ fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
         let libphp = compile(dir.path(), "libphp8.4.so", &source, &[]);
         let shim = compile(
             dir.path(),
-            &shim_name(84),
+            &php_host::shim_name(84),
             &shim_source,
             &[("BT_MINOR", "804".to_string())],
         );

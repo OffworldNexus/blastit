@@ -11,8 +11,6 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::exec;
-
 /// The manifest the fixture audits: one store, one declared route, and two paths
 /// nothing routes (so `--learn` proposes two views).
 pub const MANIFEST: &str = "\
@@ -112,15 +110,6 @@ pub fn write_fixture(dir: &Path, python: &Path) -> PathBuf {
     std::fs::write(dir.join("Blastfile"), MANIFEST).expect("the fixture manifest");
     std::fs::write(dir.join("suite.py"), SUITE).expect("the fixture suite");
     let shim = dir.join("python3");
-    exec::write_executable(
-        &shim,
-        format!(
-            "#!/bin/sh\n\
-             case \"$*\" in *pytest_django*) exit 1 ;; *-c*) exit 0 ;; esac\n\
-             exec {python} {suite} \"$@\"\n",
-            python = crate::check_suite::quote(python),
-            suite = crate::check_suite::quote(&dir.join("suite.py")),
-        ),
-    );
+    crate::check_suite::write_shim(&shim, python, &dir.join("suite.py"), None, true, false);
     shim
 }

@@ -21,14 +21,19 @@
 //!
 //! [`flush`] therefore calls the runtime's writer in an instrumented build and
 //! compiles to an empty function otherwise, so a release binary carries no
-//! symbol, no call and no branch. [`inherit`] is the other half: a child spawned
-//! with `env_clear` (dbproxy, the suite) keeps `LLVM_PROFILE_FILE` so its profile
+//! symbol, no call and no branch. An `execve` drops the image's counters the
+//! same way, so every `exec` site calls [`flush`] first: a re-exec of the same
+//! binary merges into the same profile (`%p` keeps the pid, `%m` keeps other
+//! binaries apart). [`inherit`] is the other half: a child spawned with
+//! `env_clear` (dbproxy, the suite) keeps `LLVM_PROFILE_FILE` so its profile
 //! lands beside this process's instead of in the working directory. Both are
-//! inert unless the build and the environment asked for them.
+//! inert unless the build asked for them: a release build neither reads nor
+//! forwards the variable.
 
 use std::process::Command;
 
 /// The environment variable rustc's coverage runtime reads (`%p`, `%m`).
+#[cfg(coverage)]
 pub const PROFILE_FILE: &str = "LLVM_PROFILE_FILE";
 
 // The coverage runtime's profile writer, linked into an instrumented image.
@@ -43,7 +48,8 @@ unsafe extern "C" {
     fn __llvm_profile_write_file() -> std::os::raw::c_int;
 }
 
-/// Writes this process's coverage profile, before an `_exit` cannot.
+/// Writes this process's coverage profile, before an `_exit` or an `execve`
+/// drops its counters.
 ///
 /// A no-op in every build that is not instrumented: `flush` is then one empty
 /// inline function, and `__llvm_profile_write_file` is not named at all.
@@ -64,10 +70,16 @@ pub fn flush() {
 ///
 /// Callers are the non-production spawns — `check`'s dbproxy and pytest — whose
 /// `Command::env_clear` would otherwise drop the variable and send every child's
-/// profile to a different file. When the variable is unset (every ordinary run)
-/// nothing is added, so no child's environment changes.
+/// profile to a different file. Only an instrumented build reads the variable:
+/// in every other build this adds nothing, so an ambient `LLVM_PROFILE_FILE`
+/// never reaches the hermetic children.
 pub fn inherit(command: &mut Command) {
-    if let Some(value) = std::env::var_os(PROFILE_FILE) {
-        command.env(PROFILE_FILE, value);
+    #[cfg(coverage)]
+    {
+        if let Some(value) = std::env::var_os(PROFILE_FILE) {
+            command.env(PROFILE_FILE, value);
+        }
     }
+    #[cfg(not(coverage))]
+    let _ = command;
 }

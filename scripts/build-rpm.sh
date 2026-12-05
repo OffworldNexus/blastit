@@ -12,8 +12,11 @@
 #   blastit                       /usr/bin/{blastit,blastit-lsp}, LICENSE, python/blastit/*.py
 #   blastit-<language>-<version>  /usr/share/blastit/lib/libblastit_<slug>-<arch>-gnu.so
 #
-# `scripts/rpm/blastit.spec` is checked in and only moves the staged tree into the
-# buildroot. `rpmbuild` runs on the host when it exists; otherwise the same spec is
+# `scripts/rpm/gen_spec.py --channel <channel>` renders the spec a build packages,
+# into a scratch directory: the committed `scripts/rpm/blastit.spec` is the stable
+# rendering only (`gen_spec.py --check`), so a nightly build must never read it
+# (`#271`). The spec only moves the staged tree into the buildroot. `rpmbuild`
+# runs on the host when it exists; otherwise the same spec is
 # built inside a `rockylinux:9` container (the builder distribution, not the
 # supported floor). Both paths run it as the calling user, never as root: the
 # container installs the builder and stages the inputs as root, then drops to
@@ -58,7 +61,6 @@ export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 scratch_base="${TMPDIR:-/tmp}/opencode"
-spec="$root/scripts/rpm/blastit.spec"
 # shellcheck source=../packaging/package-set.sh
 source "$root/packaging/package-set.sh"
 
@@ -90,6 +92,7 @@ usage: scripts/build-rpm.sh --version <ver> --bundle <dir>
                             [--max-glibc <major>_<minor>] [--out <dir>]
                             [--channel stable|nightly]
        scripts/build-rpm.sh [--channel stable|nightly] --print-set
+       scripts/build-rpm.sh [--channel stable|nightly] --print-spec
 
   --bundle     a `make install PREFIX=<dir>` tree (bin/ + share/blastit/)
   --release    RPM release, default 1 (nightly: 0.nightly.<date>.r<n>.g<sha>)
@@ -103,12 +106,17 @@ usage: scripts/build-rpm.sh --version <ver> --bundle <dir>
                and `<package>-<ver>-<rel>.<arch>.rpm`
   --print-set  print the package rows (`packaging/package-set.sh --rows`) and
                exit without needing a bundle or root
+  --print-spec print the RPM spec this channel builds (`scripts/rpm/gen_spec.py
+               --channel <channel> --stdout`) and exit, without a bundle or root
 
 Each package's `Requires: glibc >= …` is measured from its own ELFs, so the
 core and a PHP shim do not have to claim the same floor.
 
 Set BLASTIT_RPM_BUILDER_IMAGE to use another builder (default rockylinux:9) when
 `rpmbuild` is not installed on the host.
+
+`--print-spec` and a build both render the channel's spec with
+`uv run --no-project scripts/rpm/gen_spec.py`, so `uv` must be on PATH.
 USAGE
 }
 
@@ -125,6 +133,44 @@ usage() {
 die() {
     echo "error: $*" >&2
     exit 1
+}
+
+# A bad argument is a usage error: exit `2`, as `usage` does.
+usage_error() {
+    echo "error: $*" >&2
+    exit 2
+}
+
+# Scratch directories this run owns. One trap removes whichever of them exist, so
+# every exit path (a refusal, a failed build, `--print-spec`) leaves nothing behind.
+stage=""
+topdir=""
+specdir=""
+cleanup() {
+    local dir
+    for dir in "$stage" "$topdir" "$specdir"; do
+        if [ -n "$dir" ]; then
+            rm -rf "$dir"
+        fi
+    done
+}
+trap cleanup EXIT
+
+# Renders the RPM spec for the selected channel from packaging/languages.tsv into
+# `$specdir/blastit.spec` and sets `$spec`. `--print-spec` and a build both call
+# this one function, so the file a test reads is the file rpmbuild (or the
+# container) is handed. `scripts/rpm/blastit.spec` is the stable rendering only
+# (`gen_spec.py --check` keeps it so): a nightly build that packaged it would ship
+# no `py316` shim, and rpmbuild would refuse the unpackaged file (#271).
+stage_spec() {
+    command -v uv >/dev/null 2>&1 ||
+        die "uv is required to render the $BLASTIT_LANGUAGES_CHANNEL RPM spec: install uv (scripts/rpm/gen_spec.py runs under uv run --no-project)"
+    mkdir -p "$scratch_base"
+    specdir=$(mktemp -d "$scratch_base/blastit-rpmspec.XXXXXX")
+    spec="$specdir/blastit.spec"
+    uv run --no-project "$root/scripts/rpm/gen_spec.py" \
+        --channel "$BLASTIT_LANGUAGES_CHANNEL" --stdout >"$spec" ||
+        die "scripts/rpm/gen_spec.py cannot render the $BLASTIT_LANGUAGES_CHANNEL spec (see the reason above)"
 }
 
 while [ "$#" -gt 0 ]; do
@@ -160,6 +206,7 @@ while [ "$#" -gt 0 ]; do
             shift 2
             ;;
         --print-set) print_set=1; shift ;;
+        --print-spec) print_spec=1; shift ;;
         --channel)
             [ "$#" -ge 2 ] || usage
             BLASTIT_LANGUAGES_CHANNEL=$2
@@ -172,10 +219,8 @@ done
 
 # The channel decides the package set (`MB.75`), so an unknown one is a usage
 # error, never a silently stable build.
-case " $BLASTIT_LANGUAGES_CHANNELS " in
-    *" $BLASTIT_LANGUAGES_CHANNEL "*) ;;
-    *) die "--channel '$BLASTIT_LANGUAGES_CHANNEL' is not stable|nightly" ;;
-esac
+blastit_channel_is_valid "$BLASTIT_LANGUAGES_CHANNEL" ||
+    usage_error "--channel '$BLASTIT_LANGUAGES_CHANNEL' is not one of: ${BLASTIT_LANGUAGES_CHANNELS// /, }"
 
 # `--print-set` is the table, not a build: it prints the rows an operator (or a
 # test) can compare before a bundle or root exists. The rows come from the
@@ -184,6 +229,15 @@ esac
 if [ -n "${print_set:-}" ]; then
     validate_table || exit 1
     blastit_package_rows
+    exit 0
+fi
+
+# `--print-spec` prints the spec a build of this channel packages (the same
+# `stage_spec` file), so a test or an operator can check the channel wiring without
+# rpmbuild, a bundle or root.
+if [ -n "${print_spec:-}" ]; then
+    stage_spec
+    cat "$spec"
     exit 0
 fi
 
@@ -285,7 +339,10 @@ mkdir -p "$scratch_base" "$out" || die "cannot create $scratch_base or $out"
 out=$(cd "$out" && pwd -P) || die "cannot resolve $out to an absolute path"
 stage=$(mktemp -d "$scratch_base/blastit-rpm.XXXXXX")
 topdir=$(mktemp -d "$scratch_base/blastit-rpmbuild.XXXXXX")
-trap 'rm -rf "$stage" "$topdir"' EXIT
+# The spec this build packages is the selected channel's rendering (#271), written
+# by the same function `--print-spec` uses: the host `rpmbuild` and the container
+# both build `$spec`.
+stage_spec
 
 # --- §6.1's tree, as the spec's `/usr` payload --------------------------------
 install -d -m 0755 "$stage/usr/bin" "$stage/usr/share/blastit/lib" \
@@ -308,7 +365,8 @@ ln -s ../share/blastit/lib/blastit "$stage/usr/bin/blastit"
 ln -s ../share/blastit/lib/blastit-lsp "$stage/usr/bin/blastit-lsp"
 
 # --- the payload is §6.1's, or this is not a Blastit package ------------------
-layout=$(BUNDLE_REQUIRE_PY_SHIMS="$(shim_count_of python)" \
+layout=$(BLASTIT_LANGUAGES_CHANNEL="$BLASTIT_LANGUAGES_CHANNEL" \
+    BUNDLE_REQUIRE_PY_SHIMS="$(shim_count_of python)" \
     BUNDLE_REQUIRE_PHP_SHIMS="$(shim_count_of php)" BUNDLE_SKIP_VERSION=1 \
     "$root/scripts/check-bundle-layout.sh" "$stage/usr")
 printf '%s\n' "$layout" | sed 's/^/build-rpm: layout: /'
@@ -382,7 +440,7 @@ for name in "${package_names[@]}"; do
 done
 
 if command -v rpmbuild >/dev/null 2>&1; then
-    echo "build-rpm: rpmbuild on this host, building $spec"
+    echo "build-rpm: rpmbuild on this host, building the $BLASTIT_LANGUAGES_CHANNEL spec"
     mkdir -p "$topdir/BUILD" "$topdir/BUILDROOT" "$topdir/RPMS" "$topdir/SOURCES" \
         "$topdir/SPECS" "$topdir/SRPMS"
     rpmbuild -bb "$spec" \
@@ -400,7 +458,7 @@ if command -v rpmbuild >/dev/null 2>&1; then
 else
     command -v docker >/dev/null 2>&1 ||
         die "rpmbuild is not installed and docker is not available: install rpm-build (dnf install rpm-build) or docker"
-    echo "build-rpm: no rpmbuild on this host, building $spec inside $builder_image"
+    echo "build-rpm: no rpmbuild on this host, building the $BLASTIT_LANGUAGES_CHANNEL spec inside $builder_image"
     # The container gets the staged tree and the spec read-only and writes only the
     # finished RPMs into `--out`: nothing is installed on the host, and the build
     # distribution never becomes the package's floor. Installing `rpm-build` and
@@ -415,7 +473,7 @@ else
         --env "HOST_GID=$(id -g)" \
         --env "BLASTIT_RPM_DEFINES=$defines_text" \
         --volume "$stage:/bundle:ro" \
-        --volume "$root/scripts/rpm:/spec:ro" \
+        --volume "$specdir:/spec:ro" \
         --volume "$root/scripts/dnf-retry.sh:/usr/local/lib/blastit/dnf-retry.sh:ro" \
         --volume "$out:/out" \
         "$builder_image" \

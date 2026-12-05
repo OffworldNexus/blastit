@@ -45,7 +45,8 @@ Symptom → fix. Read the [`boot` and `sql.denied` events](reference/log-events.
 
 | Symptom | Fix |
 |---|---|
-| `reload disabled` … `EPERM` (`dev.reload.unavailable`) | live reload is not permitted here: a container security profile, an older kernel, or a filesystem without file handles. The server serves either way; for a filesystem without handles, bind-mount the project from the host. `blastit dev --no-reload` silences the warning |
+| `reload disabled` … `EPERM` (`dev.reload.unavailable`), cause `seccomp` | `fanotify_init` was refused and a seccomp filter is active, as Docker's default profile can make it: allow `fanotify_init` and `fanotify_mark` (for example `--security-opt seccomp=unconfined`), or run `blastit dev` on the host |
+| `reload disabled` … `EPERM` with cause `capability` or no cause, or `EOPNOTSUPP` | `capability`: this kernel (< 5.13) needs `CAP_SYS_ADMIN` for the file-handle group, so add `--cap-add SYS_ADMIN`, or run on the host; no cause: run `blastit dev` on the host; `EOPNOTSUPP` (no file handles): bind-mount the project from the host. The server serves either way, and `blastit dev --no-reload` silences the warning |
 
 ## `blastit check` fails
 

@@ -116,7 +116,7 @@ fn the_formatter_keeps_one_canonical_entrypoint_node_line() {
     );
     let (before, _) = Manifest::parse_blastfile(source, BASE).expect("the input parses");
     let (after, _) = Manifest::parse_blastfile(&formatted, BASE).expect("the output parses");
-    assert!(before.equivalent(&after), "formatting changes no meaning");
+    assert_eq!(before, after, "formatting changes no meaning");
 }
 
 #[test]

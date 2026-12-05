@@ -24,7 +24,6 @@ pub struct Manifest {
     mounts: Vec<StaticMount>,
     php: Option<PhpPolicy>,
     node: Option<NodePolicy>,
-    route_lines: Vec<u32>,
     unresolved_grants: Vec<UnresolvedGrant>,
 }
 
@@ -38,28 +37,6 @@ impl Manifest {
     /// The manifest version; always `1` for a manifest that parsed.
     pub fn version(&self) -> u32 {
         self.version
-    }
-
-    /// Whether two manifests describe the same document, ignoring where each
-    /// route was written (§4.4).
-    ///
-    /// [`Manifest::route_lines`] is the only field left out: it holds source
-    /// positions, and a formatter or an editor may move a route to another line
-    /// without changing what the manifest means (`R7`, `P4`). Every other
-    /// field, `unresolved_grants` included, has to match.
-    pub fn equivalent(&self, other: &Self) -> bool {
-        self.version == other.version
-            && self.app == other.app
-            && self.name == other.name
-            && self.preload == other.preload
-            && self.global_groups == other.global_groups
-            && self.proxies == other.proxies
-            && self.groups == other.groups
-            && self.routes == other.routes
-            && self.mounts == other.mounts
-            && self.php == other.php
-            && self.node == other.node
-            && self.unresolved_grants == other.unresolved_grants
     }
 
     /// The application's name, from the Blastfile's `app "<name>"` (§4.3).
@@ -188,15 +165,6 @@ impl Manifest {
         self.php.is_some()
             || self.node.is_some()
             || (self.routes.is_empty() && !self.mounts.is_empty())
-    }
-
-    /// The one-based line of every `view` header, in routing order.
-    ///
-    /// A boot error names the Blastfile line it came from, and the model no
-    /// longer remembers where a `view` was written, so the reader keeps the
-    /// header lines beside the routes.
-    pub fn route_lines(&self) -> Vec<u32> {
-        self.route_lines.clone()
     }
 
     /// The declared roots, mount index and absolute path, in mount order: the
@@ -366,13 +334,6 @@ impl Manifest {
         self
     }
 
-    /// The same manifest with the lines its `view` headers were written on;
-    /// the reader is the only caller.
-    pub(crate) fn with_route_lines(mut self, route_lines: Vec<u32>) -> Self {
-        self.route_lines = route_lines;
-        self
-    }
-
     /// Whether a statement is already allowed by the route's own table grants
     /// or by the grants of a group it takes (`R34`).
     ///
@@ -457,7 +418,6 @@ impl Manifest {
             mounts: Vec::new(),
             php: None,
             node: None,
-            route_lines: Vec::new(),
             unresolved_grants,
         }
     }
@@ -467,7 +427,7 @@ impl Manifest {
     /// `#[doc(hidden)]`: `lower` is the only production builder (§4.3), and an
     /// integration test is a separate crate that cannot reach `assemble`. The
     /// oracle builds the **expected** model field by field with this, then
-    /// compares it with [`Manifest::equivalent`], so both sides of every row are
+    /// compares it with `==`, so both sides of every row are
     /// readable in one file and neither comes from a document.
     ///
     /// It takes no unresolved grants: a grant on an undeclared store is a

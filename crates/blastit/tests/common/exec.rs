@@ -18,7 +18,7 @@
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 /// How long a refused exec may keep answering `ETXTBSY` before the error is real.
@@ -28,6 +28,24 @@ const BUSY_DEADLINE: Duration = Duration::from_secs(5);
 const DENIED_GRACE: Duration = Duration::from_secs(2);
 /// The pause between two `ETXTBSY` attempts.
 const BUSY_PAUSE: Duration = Duration::from_millis(10);
+
+/// The coverage runtime's profile sink. `make coverage` sets it on the test
+/// process; a spawn that `env_clear()`s must hand it on, or the instrumented
+/// child writes `default_*.profraw` into its working directory and nothing it
+/// ran is measured.
+const PROFILE_FILE: &str = "LLVM_PROFILE_FILE";
+
+/// Copies each of `names`, and the coverage profile sink, from this process's
+/// environment into `command` when set: the one way a scrubbed spawn keeps
+/// what the run needs. An unset name is left unset.
+pub fn inherit<'a>(command: &'a mut Command, names: &[&str]) -> &'a mut Command {
+    for name in names.iter().copied().chain([PROFILE_FILE]) {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
+}
 
 /// `Command::output`, retried while the exec is refused with `ETXTBSY`.
 pub fn output(command: &mut Command) -> std::io::Result<Output> {
@@ -141,7 +159,24 @@ fn retrying_busy<T>(mut attempt: impl FnMut() -> std::io::Result<T>) -> std::io:
     }
 }
 
-fn create_parent(path: &Path) {
+/// The interpreter `uv python find --no-project <version>` names, when that is a
+/// file. The env-var overrides and the fallbacks are the caller's.
+pub fn uv_find(version: &str) -> Option<PathBuf> {
+    let output = Command::new("uv")
+        .args(["python", "find", "--no-project", version])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+    path.is_file().then_some(path)
+}
+
+/// Creates the parent directories of `path`, if it has any.
+pub fn create_parent(path: &Path) {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .unwrap_or_else(|err| panic!("create {}: {err}", parent.display()));

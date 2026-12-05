@@ -61,6 +61,18 @@ _blastit_language_has_channel() {
     return 1
 }
 
+# Whether `$1` is exactly one declared channel. The list is matched word by word,
+# never as a substring: `stable nightly`, `stable ` and the empty string are refused.
+blastit_channel_is_valid() {
+    local want=${1-} channel
+    for channel in $BLASTIT_LANGUAGES_CHANNELS; do
+        if [ "$channel" = "$want" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 # The six-field package-set rows of the selected channel, core first.
 blastit_language_rows() {
     local language version slug deb_runtime rpm_runtime channels
@@ -289,14 +301,11 @@ USAGE
                 ;;
         esac
     done
-    case " $BLASTIT_LANGUAGES_CHANNELS " in
-        *" $BLASTIT_LANGUAGES_CHANNEL "*) ;;
-        *)
-            echo "languages: unknown channel '$BLASTIT_LANGUAGES_CHANNEL'; expected stable or nightly" >&2
-            _usage
-            exit 2
-            ;;
-    esac
+    if ! blastit_channel_is_valid "$BLASTIT_LANGUAGES_CHANNEL"; then
+        echo "languages: unknown channel '$BLASTIT_LANGUAGES_CHANNEL'; expected stable or nightly" >&2
+        _usage
+        exit 2
+    fi
     [ -n "$action" ] || {
         _usage
         exit 2
