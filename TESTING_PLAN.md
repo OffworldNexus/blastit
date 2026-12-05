@@ -37,9 +37,10 @@ Focused non-E2E tests exist **only** for self-contained language, protocol, and 
 
 - **One command to develop:** A developer runs their Vite-based Node app (SvelteKit, React Router, Nuxt, Hono or Next standalone) with `blastit dev` alone, with zero `sudo` and no second server to start. Pages, API routes and the one address they open all work as before.
 - **Hot reload:** Editing a component or page updates the open browser page without a restart. Editing project configuration or dependencies restarts the app by itself.
-- **WebSockets in development:** A route that declares websockets connects and exchanges messages, and the framework's live-update channel works.
+- **WebSockets in development:** A Node route connects and exchanges messages, and the framework's live-update channel works.
 - **Clear refusal without Node:** If no supported Node version (22, 24 or 26) is available, startup stops and names the setting that points Blastit at one.
 - **Learning grants from a run:** A developer lets Blastit record the routes and queries a dev session uses, then reviews the proposed grants before accepting them.
+- **An app that cannot start does not hang the browser:** If an app never finishes starting under `blastit dev` (a top-level `await` that never settles, a dev server that never comes up), the first request is answered `503` with a `Retry-After` within the request timeout, instead of waiting for ever. A slow start that is still making progress is not a failure: in development the app is compiled just in time, so the first request can legitimately take a long time and is served normally once the app is ready, even when it takes longer than the queue timeout. The bound applies to an app that never becomes ready.
 
 ---
 
@@ -75,7 +76,7 @@ Focused non-E2E tests exist **only** for self-contained language, protocol, and 
 - **Build command detected, no guessing:** If the project has no build script, or more than one lockfile, the failure names the missing script or the conflicting lockfile to fix. No default is assumed.
 - **Static files with long-lived caching:** Hashed client bundles and public files are served with long-lived caching. A request for a missing asset returns not-found and never reaches the app.
 - **Streaming responses:** Streamed responses and server-sent events reach the browser as they are produced.
-- **WebSockets in production:** A route that declares websockets accepts real-time connections in production.
+- **WebSockets in production:** A Node route accepts real-time connections in production.
 - **Production parity:** The same app in a production container keeps the same grants as in development. Missing privileges stop startup and name what is missing.
 
 **Node apps — Security**
@@ -88,7 +89,8 @@ Focused non-E2E tests exist **only** for self-contained language, protocol, and 
 - **Dev file probes refused:** In development, requests that read files outside the project, environment or dotfiles, or use `..` traversal through the dev file path are refused and recorded in the request log.
 - **Dev file paths absent outside dev:** In CI and production, the dev file-serving paths do not exist. Such requests get not-found.
 - **Smuggled requests never reach the app:** Requests with conflicting length headers or obsolete line folding are rejected before the app sees them. A response header that could split the response is replaced by a server error.
-- **Undeclared websocket refused:** An upgrade to a route that does not declare websockets is refused with forbidden.
+- **Upgrade to an app that does not do websockets:** A websocket upgrade to a Python or PHP route is refused as not implemented.
+- **Node route without a websocket handler:** A websocket upgrade to a Node route that has no websocket handler is refused with forbidden.
 - **Malformed websocket traffic:** An unmasked, malformed or oversized websocket frame closes the connection with the standard error code. The app never receives it.
 - **Replaced runtime refused:** If the Node runtime, the app entry or the bootstrap file is replaced after startup, the new file is not run.
 - **Noisy neighbours cannot starve others:** A client that floods requests or websocket messages, or whose requests burn CPU, cannot starve other clients. Quiet routes keep answering while the heavy traffic is slowed, and the heavy traffic is cancelled if it stays over budget.
