@@ -162,6 +162,70 @@ async fn a_ws_send_after_ws_disconnect_is_dropped() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_accept_header_with_a_control_byte_faults_before_the_accept_reaches_http() {
+    // A `WS_ACCEPT` payload written by hand, since the codec will not encode one:
+    // an empty subprotocol, then one header `X-A` whose value holds `0x01`.
+    let mut payload = vec![0, 0, 0, 0, 1, 0];
+    payload.extend([3, 0, 0, 0]);
+    payload.extend(b"X-A");
+    payload.extend([3, 0, 0, 0]);
+    payload.extend([b'a', 1, b'b']);
+    let script = Script::Ws {
+        on_connect: Vec::new(),
+        raw_on_connect: vec![(0x0F, payload)],
+        on_recv: Vec::new(),
+        on_disconnect: Vec::new(),
+        done_on_disconnect: true,
+        gate: None,
+        on_gate: Vec::new(),
+    };
+    let mut world = World::start(node(script));
+    connect(&mut world, 1, &[]).await;
+    let frames = world.http.response(1).await;
+    assert!(is_status(&frames, 502), "{frames:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_flood_of_empty_messages_is_admitted_and_the_scheduler_stays_up() {
+    let mut world = World::start(node(connecting(vec![accept("")])));
+    connect(&mut world, 1, &[]).await;
+    assert_eq!(world.http.next_frame(1).await, accept(""));
+    // An empty message costs one byte of credit, so a flood runs out like any other.
+    for _ in 0..300 {
+        world
+            .http
+            .send(1, &Frame::WsRecv(WsMessage::Bytes(Vec::new())))
+            .await;
+    }
+    world
+        .until(|w| {
+            w.log
+                .lock()
+                .expect("log lock")
+                .received
+                .iter()
+                .filter(|(_, _, frame)| matches!(frame, Frame::WsRecv(_)))
+                .count()
+                == 300
+        })
+        .await;
+    world
+        .http
+        .send(1, &Frame::WsDisconnect { code: 1000 })
+        .await;
+    world
+        .until(|w| {
+            w.log
+                .lock()
+                .expect("log lock")
+                .received
+                .iter()
+                .any(|(_, _, frame)| matches!(frame, Frame::WsDisconnect { code: 1000 }))
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_ws_recv_after_the_accept_reaches_the_view() {
     let mut world = World::start(node(connecting(vec![accept("")])));
     connect(&mut world, 1, &[]).await;

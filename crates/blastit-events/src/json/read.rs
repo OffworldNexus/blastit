@@ -174,6 +174,7 @@ pub(super) fn parse_outcome(text: &str) -> Option<Outcome> {
         "bailed" => Outcome::Bailed,
         "client_gone" => Outcome::ClientGone,
         "debt_cap" => Outcome::DebtCap,
+        "websocket_backlog" => Outcome::WsBacklog,
         _ => return None,
     })
 }

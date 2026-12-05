@@ -209,6 +209,16 @@ impl Stream {
 
     /// Total request-body credit granted for this stream so far.
     ///
+    /// Window grants the scheduler has forwarded so far. On a websocket each
+    /// admitted `WS_RECV` is granted back once, so the messages sent minus this
+    /// count are the ones still waiting for the view.
+    pub fn admitted(&self) -> u64 {
+        self.shared
+            .streams()
+            .get(&self.id)
+            .map_or(0, |entry| entry.admitted)
+    }
+
     /// A connection subtracts what it has already sent to know what is left.
     pub fn credit(&self) -> u64 {
         *self.credit.borrow()
@@ -231,6 +241,15 @@ impl Stream {
             }
             Err(_) => false,
         }
+    }
+
+    /// Hand a frame back, so the next [`Stream::recv`] returns it first.
+    ///
+    /// A websocket upgrade reads its first answer to decide whether it is a
+    /// refusal, and a refusal is relayed by the ordinary response path, which
+    /// reads the head again from here.
+    pub(crate) fn unread(&mut self, frame: Frame) {
+        self.pending = Some(frame);
     }
 
     /// Waits for a response frame, keeping it for [`Stream::recv`].

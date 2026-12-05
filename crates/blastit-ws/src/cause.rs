@@ -8,6 +8,13 @@ pub const CLOSE_UNSUPPORTED: u16 = 1003;
 pub const CLOSE_INVALID_DATA: u16 = 1007;
 /// The close code of a message over the limit (RFC 6455 §7.4.1).
 pub const CLOSE_TOO_BIG: u16 = 1009;
+/// The close code of a normal close, and of a client that sent no code.
+pub const CLOSE_NORMAL: u16 = 1000;
+/// The close code of an endpoint that goes away: a dropped connection, an idle
+/// socket or a shutdown.
+pub const CLOSE_GOING_AWAY: u16 = 1001;
+/// The close code of a server that cannot serve the socket (RFC 6455 §7.4.1).
+pub const CLOSE_INTERNAL_ERROR: u16 = 1011;
 
 /// A frame RFC 6455 forbids, or one the decoder's profile does not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,9 +84,9 @@ impl Cause {
             Self::ControlTooLong => "a control frame is longer than 125 bytes",
             Self::CloseOneByte => "a close frame is one byte",
             Self::CloseCode => "a close code the wire does not carry",
-            Self::Ping => "a ping is not read by this profile",
-            Self::Continuation => "a continuation frame is not read by this profile",
-            Self::Fragmented => "a fragmented message is not read by this profile",
+            Self::Ping => "pings are not supported",
+            Self::Continuation => "continuation frames are not supported",
+            Self::Fragmented => "fragmented messages are not supported",
             Self::InvalidUtf8Text => "text is not UTF-8",
             Self::InvalidUtf8Reason => "close reason is not UTF-8",
         }
@@ -108,6 +115,15 @@ impl Error {
         match self {
             Self::Refused(cause) => cause.code(),
             Self::TooLarge { .. } => CLOSE_TOO_BIG,
+        }
+    }
+
+    /// The reason the close carries: a static text, never a byte of the payload.
+    #[must_use]
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::Refused(cause) => cause.text(),
+            Self::TooLarge { .. } => "message is too large",
         }
     }
 }

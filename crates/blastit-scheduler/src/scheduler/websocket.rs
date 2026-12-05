@@ -82,13 +82,10 @@ pub(super) fn ws_route_key(route: usize) -> u32 {
     u32::try_from(route).unwrap_or(u32::MAX >> 1) | WS_KEY
 }
 
-/// The data length of a message, which is what `WINDOW` credits.
+/// The credit a message costs, which is what `WINDOW` grants back: its length,
+/// and never less than one byte (see [`WsMessage::credit`]).
 pub(super) fn message_len(message: &WsMessage) -> u32 {
-    let len = match message {
-        WsMessage::Text(text) => text.len(),
-        WsMessage::Bytes(bytes) => bytes.len(),
-    };
-    u32::try_from(len).unwrap_or(u32::MAX)
+    message.credit()
 }
 
 impl Scheduler {

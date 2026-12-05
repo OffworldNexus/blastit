@@ -108,4 +108,7 @@ mod websocket;
 pub use self::codes::{DoneOutcome, Scheme, TypeCode};
 pub use self::head::{INITIAL_WINDOW, MAX_STATUS, MIN_STATUS, ReqHead, RequestCost, RespHead};
 pub use self::message::Frame;
-pub use self::websocket::{WS_CLOSE_REASON_MAX, WsMessage, WsOutput, is_wire_close_code};
+pub use self::websocket::{
+    WS_CLOSE_REASON_MAX, WS_INBOUND_MESSAGES, WsMessage, WsOutput, accept_headers_valid,
+    is_handshake_header, is_token, is_wire_close_code,
+};

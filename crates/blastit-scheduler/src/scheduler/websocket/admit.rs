@@ -2,7 +2,7 @@
 //! the fair queue as an item of its flow, and `WS_DISCONNECT` ends the view's
 //! side (ADR-0018 point 8).
 
-use blastit_frame::WsMessage;
+use blastit_frame::{WS_INBOUND_MESSAGES, WsMessage};
 
 use super::super::*;
 use super::{WsPhase, message_len, ws_route_key};
@@ -51,6 +51,17 @@ impl Scheduler {
     /// The bytes count against http's upload credit until the view takes them,
     /// so a held message holds its window as well.
     fn queue_message(&mut self, stream_id: u32, message: WsMessage) -> Result<(), SchedulerError> {
+        // A flood of messages the view cannot take is the socket's fault, and it
+        // is closed rather than queued without bound. A front end that honours
+        // its credit stops at the same count, so this never fires for it.
+        let backlog = self
+            .requests
+            .get(&stream_id)
+            .and_then(|request| request.ws.as_ref())
+            .map_or(0, |ws| ws.inbound.len());
+        if backlog >= WS_INBOUND_MESSAGES {
+            return self.ws_cancel(stream_id, Outcome::WsBacklog);
+        }
         let bytes = message_len(&message);
         let Some(request) = self.requests.get_mut(&stream_id) else {
             return Ok(());
@@ -106,9 +117,9 @@ impl Scheduler {
         if let Some((key, id)) = view {
             self.view_push(key, id, Frame::WsRecv(message))?;
         }
-        if bytes > 0 {
-            self.http_push(stream_id, Frame::Window { bytes })?;
-        }
+        // Every admitted message is granted back, at least one byte: the front end
+        // counts these grants to know how many of its messages are still waiting.
+        self.http_push(stream_id, Frame::Window { bytes })?;
         Ok(())
     }
 

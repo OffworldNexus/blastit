@@ -91,6 +91,18 @@ impl Decoder {
         self.unread().len()
     }
 
+    /// Every byte the decoder holds: [`Decoder::buffered`] plus the payload of a
+    /// fragmented message whose last fragment has not arrived. This is what a
+    /// caller charges against its buffer budget.
+    #[must_use]
+    pub fn retained(&self) -> usize {
+        self.buffered()
+            + self
+                .message
+                .as_ref()
+                .map_or(0, |partial| partial.data.len())
+    }
+
     /// The next complete event, or `None` while the next frame is incomplete.
     ///
     /// A fragment is consumed without an event, and the next frame is read in the same

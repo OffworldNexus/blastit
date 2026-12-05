@@ -53,7 +53,7 @@ impl Scheduler {
         };
         let acceptable = ws.phase == WsPhase::Connecting
             && (subprotocol.is_empty() || ws.offered.contains(&subprotocol))
-            && accept_headers_ok(&headers);
+            && blastit_frame::accept_headers_valid(&headers);
         if !acceptable {
             return self.ws_fault(stream_id);
         }
@@ -167,20 +167,4 @@ impl Scheduler {
         }
         self.retire(key, RetireReason::Other(WS_FAULT.to_string()))
     }
-}
-
-/// Whether a `WS_ACCEPT`'s headers are ones `http` can write on the `101`: each
-/// name is a token and each value has no CR, LF or NUL. The codec already
-/// refuses `Upgrade`, `Connection` and `Sec-WebSocket-*` names on both ends.
-fn accept_headers_ok(headers: &[(Vec<u8>, Vec<u8>)]) -> bool {
-    headers.iter().all(|(name, value)| {
-        !name.is_empty()
-            && name.iter().all(|&byte| is_token_byte(byte))
-            && !value.iter().any(|&byte| matches!(byte, 0 | b'\r' | b'\n'))
-    })
-}
-
-/// A byte allowed in a header name (RFC 9110 `tchar`).
-fn is_token_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
 }

@@ -26,7 +26,8 @@ mod header;
 mod limits;
 
 pub use cause::{
-    CLOSE_INVALID_DATA, CLOSE_PROTOCOL_ERROR, CLOSE_TOO_BIG, CLOSE_UNSUPPORTED, Cause, Error,
+    CLOSE_GOING_AWAY, CLOSE_INTERNAL_ERROR, CLOSE_INVALID_DATA, CLOSE_NORMAL, CLOSE_PROTOCOL_ERROR,
+    CLOSE_TOO_BIG, CLOSE_UNSUPPORTED, Cause, Error,
 };
 pub use close::{WS_CLOSE_REASON_MAX, is_valid_close_code};
 pub use decoder::{Decoder, Role};

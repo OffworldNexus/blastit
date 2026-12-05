@@ -187,8 +187,17 @@ fn push_decimal(out: &mut Vec<u8>, value: u16) {
 /// The status line and headers of a response the front end writes itself: a
 /// refusal, or a `502` for a response that never arrived.
 pub fn simple(status: u16) -> Vec<u8> {
+    simple_with(status, &[])
+}
+
+/// [`simple`] with `extra` headers after the status line, such as the
+/// `Sec-WebSocket-Version` a `426` must name.
+pub fn simple_with(status: u16, extra: &[(&str, &str)]) -> Vec<u8> {
     let phrase = canonical_reason(status).unwrap_or("");
     let mut out = format!("HTTP/1.1 {status} {phrase}\r\n").into_bytes();
+    for (name, value) in extra {
+        out.extend_from_slice(format!("{name}: {value}\r\n").as_bytes());
+    }
     out.extend_from_slice(b"Content-Length: 0\r\nConnection: close\r\n\r\n");
     out
 }

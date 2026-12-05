@@ -36,7 +36,7 @@ pub(crate) fn is(name: &[u8], expected: &str) -> bool {
 /// This is the check that stops a view from injecting a header name that would
 /// split the response: no `:`, no space, no CR or LF.
 pub(crate) fn is_token(name: &[u8]) -> bool {
-    !name.is_empty() && name.iter().all(|byte| is_tchar(*byte))
+    blastit_frame::is_token(name)
 }
 
 /// Whether `value` is a usable header field value.
@@ -48,28 +48,6 @@ pub(crate) fn is_field_value(value: &[u8]) -> bool {
     value
         .iter()
         .all(|byte| *byte == b'\t' || !byte.is_ascii_control() || *byte >= 0x80)
-}
-
-/// Whether a byte is a `tchar`.
-const fn is_tchar(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric()
-        || matches!(
-            byte,
-            b'!' | b'#'
-                | b'$'
-                | b'%'
-                | b'&'
-                | b'\''
-                | b'*'
-                | b'+'
-                | b'-'
-                | b'.'
-                | b'^'
-                | b'_'
-                | b'`'
-                | b'|'
-                | b'~'
-        )
 }
 
 /// Strip ASCII whitespace from both ends of a field value.

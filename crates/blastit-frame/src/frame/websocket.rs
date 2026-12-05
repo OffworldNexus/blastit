@@ -15,6 +15,11 @@ use crate::wire::{Reader, Sink, len_u32};
 /// `blastit-ws`: one table for the wire and for `view.chan`.
 pub use blastit_ws::{WS_CLOSE_REASON_MAX, is_valid_close_code as is_wire_close_code};
 
+/// Most client messages one websocket may have waiting for its view. Past it the
+/// scheduler closes the socket `1013`. A front end that honours the credit it is
+/// granted never reaches it: it stops reading at the same count.
+pub const WS_INBOUND_MESSAGES: usize = 256;
+
 /// The `kind` of a text message, on `WS_RECV` and `WS_SEND`.
 const KIND_TEXT: u8 = 0;
 /// The `kind` of a binary message, on `WS_RECV` and `WS_SEND`.
@@ -32,6 +37,22 @@ pub enum WsMessage {
     Text(String),
     /// A binary message.
     Bytes(Vec<u8>),
+}
+
+impl WsMessage {
+    /// The credit a message costs, in bytes: its length, and never less than one.
+    ///
+    /// Credit counts messages as well as bytes. An empty message costs one byte,
+    /// so every admitted message is granted back in a `WINDOW`, and a flood of
+    /// empty messages runs out of credit like any other.
+    #[must_use]
+    pub fn credit(&self) -> u32 {
+        let len = match self {
+            Self::Text(text) => text.len(),
+            Self::Bytes(bytes) => bytes.len(),
+        };
+        u32::try_from(len).unwrap_or(u32::MAX).max(1)
+    }
 }
 
 /// What a view sends on a websocket: a message, or the close that ends it.
@@ -71,24 +92,20 @@ const FRAMING_HEADERS: &[&[u8]] = &[
     b"proxy-connection",
 ];
 
-/// Refuse a `WS_ACCEPT` header that is `http`'s to write.
-///
-/// `http` writes the `101` itself, with its `Upgrade` and `Connection` headers,
-/// every `Sec-WebSocket-*` header that carries the handshake, and no message
-/// framing (`Content-Length`, `Transfer-Encoding`, `Trailer`, `Keep-Alive`, `TE`,
-/// `Proxy-Connection`). A view that sends one of those is refused rather than
-/// believed.
-pub(crate) fn check_accept_headers(headers: &[(Vec<u8>, Vec<u8>)]) -> Result<(), FrameError> {
-    if headers.iter().any(|(name, _)| is_handshake_header(name)) {
-        return Err(FrameError::OutOfRange {
-            field: "headers",
-            detail: "Upgrade, Connection, Sec-WebSocket-* and framing headers belong to http",
-        });
-    }
-    Ok(())
+/// Whether `name` is an RFC 9110 token: a non-empty run of `tchar`s. This is the
+/// one token rule; `http` checks its header names with it too.
+#[must_use]
+pub fn is_token(name: &[u8]) -> bool {
+    !name.is_empty()
+        && name
+            .iter()
+            .all(|&byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
 }
 
-fn is_handshake_header(name: &[u8]) -> bool {
+/// Whether `name` is a field `http` writes on a `101` itself, or one a `101` must
+/// not carry (RFC 6455 §4.2.2, RFC 9110 §6.4, RFC 9112 §6).
+#[must_use]
+pub fn is_handshake_header(name: &[u8]) -> bool {
     name.eq_ignore_ascii_case(b"upgrade")
         || name.eq_ignore_ascii_case(b"connection")
         || FRAMING_HEADERS
@@ -97,6 +114,35 @@ fn is_handshake_header(name: &[u8]) -> bool {
         || name
             .get(..HANDSHAKE_PREFIX.len())
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case(HANDSHAKE_PREFIX))
+}
+
+/// Whether every header a view accepts with may be written on the `101`: each
+/// name is a token and not a handshake or framing field, and each value carries
+/// no control byte (only horizontal tab is allowed; `0x7F` is not). A byte at or
+/// above `0x80` is `obs-text`, which a value may carry.
+#[must_use]
+pub fn accept_headers_valid(headers: &[(Vec<u8>, Vec<u8>)]) -> bool {
+    headers.iter().all(|(name, value)| {
+        is_token(name)
+            && !is_handshake_header(name)
+            && value
+                .iter()
+                .all(|&byte| byte == b'\t' || (byte >= 0x20 && byte != 0x7f))
+    })
+}
+
+/// Refuse a `WS_ACCEPT` header that is `http`'s to write, or one that cannot be
+/// written. Both ends refuse the same set, so neither trusts the other to have
+/// checked.
+pub(crate) fn check_accept_headers(headers: &[(Vec<u8>, Vec<u8>)]) -> Result<(), FrameError> {
+    if accept_headers_valid(headers) {
+        Ok(())
+    } else {
+        Err(FrameError::OutOfRange {
+            field: "headers",
+            detail: "a header is not a token, is an Upgrade, Connection, Sec-WebSocket-* or framing field, or carries a control byte",
+        })
+    }
 }
 
 /// Refuse a subprotocol name that carries a CR, an LF or a NUL.

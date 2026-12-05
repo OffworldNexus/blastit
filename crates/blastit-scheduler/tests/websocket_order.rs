@@ -214,8 +214,20 @@ async fn a_success_head_before_the_accept_faults_as_502_and_the_accept_never_rea
 
 #[tokio::test(start_paused = true)]
 async fn an_accept_header_with_a_line_break_faults_as_502() {
-    let headers = vec![(b"x-app".to_vec(), b"a\r\nSet-Cookie: x".to_vec())];
-    let mut world = World::start(node(ws(vec![accept_with(headers)])));
+    // The codec refuses to encode a line break, so the view writes its payload raw.
+    let script = Script::Ws {
+        on_connect: Vec::new(),
+        raw_on_connect: vec![(
+            TypeCode::WsAccept.code(),
+            accept_payload("", &[("x-app", "a\r\nSet-Cookie: x")]),
+        )],
+        on_recv: Vec::new(),
+        on_disconnect: Vec::new(),
+        done_on_disconnect: true,
+        gate: None,
+        on_gate: Vec::new(),
+    };
+    let mut world = World::start(node(script));
     connect(&mut world, 1, &[]).await;
     let frames = world.http.response(1).await;
     assert_eq!(status_of(&frames), Some(502), "{frames:?}");

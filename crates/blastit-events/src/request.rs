@@ -34,6 +34,9 @@ pub enum Outcome {
     /// The flow spent its debt cap (`BLASTIT_FQ_MAX_DEBT`) while another request
     /// waited, so its websocket was closed `1013` (ADR-0018 point 8).
     DebtCap,
+    /// The socket sent more messages than `WS_INBOUND_MESSAGES` while its view
+    /// could not take them, so it was closed `1013`.
+    WsBacklog,
 }
 
 impl Outcome {
@@ -49,6 +52,7 @@ impl Outcome {
             Self::Bailed => "bailed",
             Self::ClientGone => "client_gone",
             Self::DebtCap => "debt_cap",
+            Self::WsBacklog => "websocket_backlog",
         }
     }
 }
