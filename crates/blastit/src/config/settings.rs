@@ -228,6 +228,14 @@ pub struct Config {
     /// across the stage-1 `execve` — the discovery has to happen before that
     /// (`docs/knowledge/LESSONS.md`).
     pub libphp: Option<PathBuf>,
+    /// `BLASTIT_NODE`: the Node binary a `node` view runs (`ADR-0018` §4).
+    ///
+    /// Absolute or as written, and the only candidate when set: a binary that is
+    /// not executable, or is older than Node 22, is refused by name. Unset,
+    /// production looks in the fixed directories and `dev` and `check` on `PATH`.
+    /// Read here for the reason `libphp` is: stage 0 is the last reader before
+    /// the stage-1 `execve` strips every `BLASTIT_*` variable.
+    pub node: Option<PathBuf>,
     /// `BLASTIT_PHP_SHIM_DIR`: the directory holding the `libblastit_php*.so`
     /// shims when they are not beside the executable, `dev` and
     /// `check` only (`R8`).
@@ -279,6 +287,7 @@ impl Default for Config {
             preload: Vec::new(),
             manifest: PathBuf::from("./Blastfile"),
             manifest_dir: PathBuf::new(),
+            node: None,
             script_name: None,
             log_format: LogFormat::Json,
             log_level: Level::Info,

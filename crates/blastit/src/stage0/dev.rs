@@ -32,6 +32,7 @@ use super::no_php_support;
 use super::no_python_support;
 #[cfg(feature = "php")]
 use super::php_boot_gate;
+use super::{NodeScope, node_not_served, node_refusal};
 
 mod abort;
 mod exec;
@@ -177,6 +178,11 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
             config.php = Some(runtime);
         }
     }
+    // `ADR-0018` §4: the Node binary, the same gate production runs, minus the
+    // prebuilt-entry check (`dev` will build the entry with Vite, not refuse it).
+    if let Some(message) = node_refusal(&config, &manifest, NodeScope::Development) {
+        dev_fail(&message);
+    }
     if let Err(message) = app_rule(&config, &manifest) {
         dev_fail(&message);
     }
@@ -188,6 +194,11 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
     if let Some(message) =
         static_root_permission(&manifest, &config.manifest_dir, crate::dev_learn::euid())
     {
+        dev_fail(&message);
+    }
+    // `ADR-0018` §5: the one sentence a `node` boot prints until the Node view
+    // lands, before anything is prepared or bound.
+    if let Some(message) = node_not_served(&manifest) {
         dev_fail(&message);
     }
     let prepared = match blastit_env::build_from_process(&manifest, config.env_strip.as_deref()) {

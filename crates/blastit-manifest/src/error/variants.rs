@@ -1211,16 +1211,18 @@ pub enum ManifestError {
         /// The trait name that resolves to nothing.
         name: String,
     },
-    /// An `entrypoint php` whose path breaks one of `check_php_entry`'s rules
-    /// (§12.2).
+    /// An `entrypoint php` or `entrypoint node` whose path breaks one of the
+    /// rules of §12.2 and `ADR-0018` §5.
     ///
     /// The path is never printed: a pasted token can end up in that slot
     /// (§18), so the sentence names the position and the rule instead.
-    #[error("{}entrypoint php: {rule}", prefix(*at))]
-    PhpEntrypointInvalid {
+    #[error("{}entrypoint {kind}: {rule}", prefix(*at))]
+    EntrypointInvalid {
         /// Where the `entrypoint` is.
         at: Position,
-        /// The rule the path breaks, in `check_php_entry`'s words.
+        /// `php` or `node`: the spelling the path was checked for.
+        kind: &'static str,
+        /// The rule the path breaks, in that spelling's words.
         rule: &'static str,
     },
     /// A `static` block with no `root` (§9.1).

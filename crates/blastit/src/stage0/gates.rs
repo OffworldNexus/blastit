@@ -10,10 +10,58 @@ use super::current_uid;
 
 #[cfg(feature = "php")]
 mod php;
+#[cfg(any(feature = "php", feature = "node"))]
+mod provenance;
 #[cfg(feature = "php")]
 pub use php::deployment_boot_check;
 #[cfg(feature = "php")]
 pub(crate) use php::php_boot_gate;
+#[cfg(feature = "node")]
+mod node;
+#[cfg(feature = "node")]
+pub(crate) use node::{node_not_served, node_refusal};
+
+/// Which caller asks the Node gate, so each one finds the binary and checks the
+/// build as `ADR-0018` §4 and §6 say: `blastit` searches the fixed directories,
+/// `dev` and `check` search `PATH`, and only the two deployment-like callers
+/// check that the prebuilt entry is not older than its sources.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NodeScope {
+    /// `blastit`: fixed directories for `node`, and a fresh prebuilt entry.
+    Deployment,
+    /// `blastit dev`: `PATH` for `node`. The entry is Vite's to build, so it is
+    /// not checked here.
+    Development,
+    /// `blastit check`: `PATH` for `node`, and a fresh prebuilt entry.
+    Check,
+}
+
+/// `ADR-0018` §4, §6: the gate a build without the `node` feature answers with.
+///
+/// One sentence, naming the build that has the backend, so a `--no-default-features`
+/// build refuses a Node manifest before anything else happens.
+#[cfg(not(feature = "node"))]
+pub(crate) fn node_refusal(
+    _config: &Config,
+    manifest: &Manifest,
+    _scope: NodeScope,
+) -> Option<String> {
+    manifest.node().map(|node| {
+        format!(
+            "entrypoint node {:?}: this build has no Node support (built without feature \
+             \"node\"), so it cannot run a Node view; build with the node feature, or remove \
+             the entrypoint from the Blastfile",
+            node.entry
+        )
+    })
+}
+
+/// The "not served yet" sentence, which a build without the `node` feature has
+/// already refused above.
+#[cfg(not(feature = "node"))]
+pub(crate) fn node_not_served(_manifest: &Manifest) -> Option<String> {
+    None
+}
 
 /// The half of `R13`'s app rule that every caller owns: an all-static manifest
 /// needs no `app`, and a `BLASTIT_APP` that names one there is refused rather

@@ -102,6 +102,12 @@ impl Config {
             .get("BLASTIT_PHP_SHIM_DIR")?
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
+        // `ADR-0018` §4: the Node binary, read in this composition root for the
+        // reason `BLASTIT_LIBPHP` is read here (see the comment above).
+        config.node = settings
+            .get("BLASTIT_NODE")?
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
         config.script_name = settings
             .get("BLASTIT_SCRIPT_NAME")?
             .filter(|value| !value.is_empty());

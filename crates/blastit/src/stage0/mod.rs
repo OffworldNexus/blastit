@@ -60,6 +60,7 @@ pub(crate) use gates::no_php_support;
 pub(crate) use gates::no_python_support;
 #[cfg(feature = "php")]
 pub(crate) use gates::php_boot_gate;
+pub(crate) use gates::{NodeScope, node_not_served, node_refusal};
 pub(crate) use gates::{
     app_rule, is_static_only, raw_ingress_gate, static_app_refusal, static_root_permission,
 };
@@ -334,6 +335,12 @@ pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
             config.php = Some(runtime);
         }
     }
+    // `ADR-0018` §4, §6: a Node 22+ binary and a prebuilt entry that is not older
+    // than its sources, refused before any listener binds. Ahead of `app_rule`,
+    // whose "set BLASTIT_APP" advice does not apply to a Node view.
+    if let Some(message) = node_refusal(&config, &manifest, NodeScope::Deployment) {
+        fail(&emitter, &message);
+    }
     if let Err(message) = app_rule(&config, &manifest) {
         fail(&emitter, &message);
     }
@@ -368,6 +375,11 @@ pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
         &config.manifest_dir,
         UidLayout::new(config.uid_base).scheduler(),
     ) {
+        fail(&emitter, &message);
+    }
+    // `ADR-0018` §5: every gate has passed and this build has no Node view to
+    // serve the handler, so the boot says so, naming the file, before it binds.
+    if let Some(message) = node_not_served(&manifest) {
         fail(&emitter, &message);
     }
     for warning in &warnings {

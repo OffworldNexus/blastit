@@ -7,7 +7,38 @@ use crate::blastfile::MAX_APP_NAME_CHARS;
 use crate::blastfile::syntax::{NodeId, NodeKind};
 use crate::blastfile::tokens::{TokenKind, str_value};
 use crate::error::{Location, ManifestError};
-use crate::model::{Group, PhpPolicy, Protocol, Proxy, ProxyName};
+use crate::model::{Group, NodePolicy, PhpPolicy, Protocol, Proxy, ProxyName};
+
+/// What `entrypoint` lowers to: the callable and its preloads, the PHP front
+/// controller, and the Node handler (§12, `ADR-0018` §5).
+pub(super) type Entry = (
+    Option<String>,
+    Vec<String>,
+    Option<PhpPolicy>,
+    Option<NodePolicy>,
+);
+
+/// The file spelling an `entrypoint` path is checked for: its name in the
+/// sentence, the endings it may take, and the rule that says so.
+pub(super) struct EntryRules {
+    kind: &'static str,
+    endings: &'static [&'static str],
+    must_end: &'static str,
+}
+
+/// `entrypoint php "…"`: one `.php` front controller (§12.2).
+const PHP_ENTRY: EntryRules = EntryRules {
+    kind: "php",
+    endings: &[".php"],
+    must_end: MUST_END_IN_PHP,
+};
+
+/// `entrypoint node "…"`: one built module (`ADR-0018` §5).
+const NODE_ENTRY: EntryRules = EntryRules {
+    kind: "node",
+    endings: &[".mjs", ".js", ".cjs"],
+    must_end: MUST_END_IN_MODULE,
+};
 
 impl<'a> Lowering<'a> {
     /// `app "shop"` → `Manifest.name` (§4.3, §7.1).
@@ -38,22 +69,21 @@ impl<'a> Lowering<'a> {
         Ok(Some(name))
     }
 
-    /// `entrypoint` → the callable, the preload list and the front controller.
+    /// `entrypoint` → the callable, the preload list, the front controller and
+    /// the Node handler.
     ///
     /// `entrypoint python "…"` fills `app` and `preload` in written order with
     /// duplicates dropped (§12.1); `entrypoint php "…"` fills the one
-    /// `PhpPolicy`, with `workers` always `None` (§12.2, §12.3).
-    #[allow(clippy::type_complexity)]
-    pub(super) fn entrypoint(
-        &self,
-    ) -> Result<(Option<String>, Vec<String>, Option<PhpPolicy>), ManifestError> {
+    /// `PhpPolicy`, with `workers` always `None` (§12.2, §12.3); `entrypoint
+    /// node "…"` fills the one `NodePolicy` (`ADR-0018` §5).
+    pub(super) fn entrypoint(&self) -> Result<Entry, ManifestError> {
         let Some(node) = self.cst.entrypoint() else {
-            return Ok((None, Vec::new(), None));
+            return Ok((None, Vec::new(), None, None));
         };
         match self.cst.words(node).nth(1) {
             Some("php") => {
                 let entry = self.string(node)?;
-                self.check_php_entry(&entry, node)?;
+                self.check_entry(&entry, node, &PHP_ENTRY)?;
                 Ok((
                     None,
                     Vec::new(),
@@ -63,7 +93,13 @@ impl<'a> Lowering<'a> {
                         // always `None` and the scheduler owns parallelism.
                         workers: None,
                     }),
+                    None,
                 ))
+            }
+            Some("node") => {
+                let entry = self.string(node)?;
+                self.check_entry(&entry, node, &NODE_ENTRY)?;
+                Ok((None, Vec::new(), None, Some(NodePolicy { entry })))
             }
             Some("python") => {
                 let app = self.string(node)?;
@@ -76,18 +112,25 @@ impl<'a> Lowering<'a> {
                         }
                     }
                 }
-                Ok((Some(app), preload, None))
+                Ok((Some(app), preload, None, None))
             }
-            _ => Err(self.broken(node, "`python` or `php`")),
+            _ => Err(self.broken(node, "`python`, `php` or `node`")),
         }
     }
 
-    /// The four rules for the one front controller (§12.2).
+    /// The four rules for an `entrypoint` file (§12.2, `ADR-0018` §5): relative,
+    /// no backslash, no `..`, no control byte, and one of the spelling's endings.
     ///
     /// They are checked here and nowhere else: the entry is the file's single
     /// `entrypoint`, not a view's key, so no validator walks to it. The path is
     /// never echoed — a pasted token can end up in that slot (§18).
-    pub(super) fn check_php_entry(&self, entry: &str, node: NodeId) -> Result<(), ManifestError> {
+    pub(super) fn check_entry(
+        &self,
+        entry: &str,
+        node: NodeId,
+        rules: &EntryRules,
+    ) -> Result<(), ManifestError> {
+        let lower = entry.to_ascii_lowercase();
         let rule = if entry.is_empty() || entry.starts_with('/') {
             Some(RELATIVE_PATH)
         } else if entry.contains('\\') {
@@ -96,14 +139,15 @@ impl<'a> Lowering<'a> {
             Some(NO_PARENT_SEGMENT)
         } else if entry.bytes().any(|byte| byte < 0x20) {
             Some(NO_CONTROL_BYTE)
-        } else if !entry.to_ascii_lowercase().ends_with(".php") {
-            Some(MUST_END_IN_PHP)
+        } else if !rules.endings.iter().any(|ending| lower.ends_with(ending)) {
+            Some(rules.must_end)
         } else {
             None
         };
         match rule {
-            Some(rule) => Err(ManifestError::PhpEntrypointInvalid {
+            Some(rule) => Err(ManifestError::EntrypointInvalid {
                 at: self.position(node),
+                kind: rules.kind,
                 rule,
             }),
             None => Ok(()),

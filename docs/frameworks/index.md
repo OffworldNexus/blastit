@@ -1,6 +1,6 @@
 # Frameworks
 
-Blastit starts your app through one of three interfaces, and all three share the same `Blastfile`,
+Blastit starts your app through one of four interfaces, and all four share the same `Blastfile`,
 the same trust boundary and the same CLI. Pick the interface, then read only what your framework
 changes.
 
@@ -26,6 +26,7 @@ names and which files it may read.
 |---|---|---|---|
 | **Python (WSGI)** | `entrypoint python "module:attr"` | `blastit` + one of the CPython minors in the [install table](../install.md#one-package-per-language-version) | [Connector](python/index.md) · [Django](python/django.md) · [Flask, SQLAlchemy and raw WSGI](python/flask.md) |
 | **PHP (PSR-7/PSR-15, front controller)** | `entrypoint php "public/index.php"`, on the host's NTS `libphp` (one shim per minor the [install table](../install.md#one-package-per-language-version) lists) | `blastit` + `libphp` | [Connector](php/index.md) · [Symfony](php/symfony.md) · [Laravel](php/laravel.md) |
+| **Vite & Node** | `entrypoint node "dist/server/handler.mjs"` | `blastit` + Node 22 or later | [Vite & Node](node/index.md) |
 | **Static & SPA** | `static "/"` with a `root`, and no `entrypoint` | `blastit` | [Static sites and SPAs](static-and-spa.md) |
 
 ## What each interface answers
@@ -49,5 +50,5 @@ names and which files it may read.
 
 ## Where next
 
-* [Python (WSGI)](python/index.md) · [PHP](php/index.md) · [Static & SPA](static-and-spa.md)
+* [Python (WSGI)](python/index.md) · [PHP](php/index.md) · [Static & SPA](static-and-spa.md) · [Vite & Node](node/index.md)
 * [Deployments](../deploy/index.md) · [CI/CD](../ci.md) · [The Blastfile](../blastfile.md)
