@@ -236,6 +236,7 @@ impl Config {
             self.env_strip.clone().map_or(Value::Null, Value::from),
         );
         object.insert("seccomp".into(), Value::from(self.seccomp));
+        object.insert("production".into(), Value::from(self.production));
         object.insert(
             "graceful_timeout_ms".into(),
             Value::from(millis(self.graceful_timeout)),

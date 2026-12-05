@@ -95,6 +95,9 @@ struct WireConfig {
     proxy_max_connections: Option<ConnCaps<ProxyMaxConnectionsField>>,
     env_strip: OptText<EnvStripField>,
     seccomp: Bool<SeccompField>,
+    /// The boot mode stage 0 settled on (#378): a missing member is a refusal, never
+    /// `false`, because `false` is the mode in which a runaway view is not recycled.
+    production: Bool<ProductionField>,
     graceful_timeout_ms: Ms<GracefulTimeoutMsField>,
     warmup: OptText<WarmupField>,
     frame_max: WireUsize<FrameMaxField>,
@@ -188,6 +191,7 @@ impl WireConfig {
         config.health_path = self.health_path.0;
         config.env_strip = self.env_strip.0;
         config.seccomp = self.seccomp.0;
+        config.production = self.production.0;
         config.graceful_timeout = self.graceful_timeout_ms.0;
         config.warmup = self.warmup.0;
         config.frame_max = self.frame_max.0;
