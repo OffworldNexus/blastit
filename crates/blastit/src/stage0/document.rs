@@ -67,51 +67,8 @@ pub(super) fn probe_timeout() -> Result<Option<Duration>, String> {
     Ok(Some(Duration::from_millis(millis)))
 }
 
-/// The test-only rendezvous that gives `critical_php_embed`'s
-/// inode-pin legs a deterministic window between stage 0's record and stage 1's
-/// re-open.
-///
-/// This is a **test seam, not a setting**. It exists only in a
-/// `debug_assertions` build — every `cargo test` binary — and the constant
-/// itself does not exist in a release build, so a shipped artifact has no name
-/// to read: `scripts/build-standalone.sh` measures that absence on the
-/// packaged binary instead of trusting the gate.
-///
-/// It is read *here*, in the composition root, because the stage 0→1 `execve`
-/// hands stage 1 an environment from which `blastit-env` has stripped every
-/// `BLASTIT_*` variable (`R12`). The value therefore crosses the barrier in the
-/// configuration document, exactly as [`PROBE_TIMEOUT_VAR`] does — and for the
-/// same reason a route process never sees either name.
-#[cfg(debug_assertions)]
-pub(crate) const TEST_SWAP_POINT_VAR: &str = "BLASTIT_TEST_SWAP_POINT";
-
-/// The debug-only fault seam that makes the live-reload boot
-/// take a ladder row on purpose.
-///
-/// `BLASTIT_TEST_RELOAD_FAULT=open` makes stage 1's watcher construction fail
-/// `EPERM`, so `critical_dev_reload` can witness "exactly one
-/// `dev.reload.unavailable`, then serve" against real processes. Read here, in
-/// the composition root, because `blastit-env` strips every `BLASTIT_*`
-/// variable before stage 1 — it travels in the configuration document exactly
-/// as [`TEST_SWAP_POINT_VAR`] does, and exists only in a `debug_assertions`
-/// build.
-#[cfg(debug_assertions)]
-pub(crate) const TEST_RELOAD_FAULT_VAR: &str = "BLASTIT_TEST_RELOAD_FAULT";
-
-/// The configuration document member [`TEST_RELOAD_FAULT_VAR`] travels under.
-#[cfg(debug_assertions)]
-pub(crate) const TEST_RELOAD_FAULT_MEMBER: &str = "test_reload_fault";
-
-/// The configuration document member [`TEST_SWAP_POINT_VAR`] travels under.
-///
-/// Stage 1 reads it back (`stage1::read_config`) and pauses at
-/// [`blastit_view_php::pinning::await_test_swap`]; a release build has neither constant,
-/// so the member is never written and never honoured.
-#[cfg(debug_assertions)]
-pub(crate) const TEST_SWAP_POINT_MEMBER: &str = "test_swap_point";
-
-/// The configuration document stage 1 boots from, with the probe timeout — and,
-/// in a debug build, the test-only swap point — folded in.
+/// The configuration document stage 1 boots from, with the probe timeout
+/// folded in.
 ///
 /// # Errors
 ///
@@ -126,29 +83,6 @@ pub(super) fn config_document(config: &Config) -> Result<serde_json::Value, Stri
         object.insert(
             PROBE_TIMEOUT_MEMBER.to_string(),
             serde_json::Value::from(millis),
-        );
-    }
-    // A path a test owns, carried across the `execve` for the same
-    // reason the probe timeout is. Compiled out of every release build, so the
-    // variable cannot name anything a shipped binary would act on.
-    #[cfg(debug_assertions)]
-    if let Some(point) = std::env::var_os(TEST_SWAP_POINT_VAR)
-        && let Some(object) = value.as_object_mut()
-    {
-        object.insert(
-            TEST_SWAP_POINT_MEMBER.to_string(),
-            serde_json::Value::from(point.to_string_lossy().into_owned()),
-        );
-    }
-    // The reload ladder's fault seam, carried the same way and
-    // compiled out of every release build.
-    #[cfg(debug_assertions)]
-    if let Some(fault) = std::env::var_os(TEST_RELOAD_FAULT_VAR)
-        && let Some(object) = value.as_object_mut()
-    {
-        object.insert(
-            TEST_RELOAD_FAULT_MEMBER.to_string(),
-            serde_json::Value::from(fault.to_string_lossy().into_owned()),
         );
     }
     Ok(value)

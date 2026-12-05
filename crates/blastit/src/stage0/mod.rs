@@ -52,8 +52,6 @@ pub use dev::run_dev;
 pub(crate) use document::{
     PROBE_TIMEOUT_DEFAULT, PROBE_TIMEOUT_MEMBER, PROBE_WALL_MEMBER, RESTART_MEMBER,
 };
-#[cfg(debug_assertions)]
-pub(crate) use document::{TEST_RELOAD_FAULT_MEMBER, TEST_SWAP_POINT_MEMBER};
 #[cfg(feature = "php")]
 pub use gates::deployment_boot_check;
 #[cfg(not(feature = "php"))]

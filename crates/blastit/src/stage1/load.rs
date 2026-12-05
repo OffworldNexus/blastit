@@ -109,7 +109,7 @@ struct Paths {
 
 /// `libpython` + the shim, prepare the interpreter, gate the paths and preload.
 ///
-/// `py_fds` are the descriptors stage 1 re-verified after `test_swap_pause`.
+/// `py_fds` are the descriptors stage 1 re-verified before anything was loaded.
 ///
 /// # Errors
 ///

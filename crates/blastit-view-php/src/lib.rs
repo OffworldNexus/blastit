@@ -28,9 +28,9 @@
 //! * [`worker`] — [`PhpEmbedRuntime`], [`PhpRuntimeConfig`], the single-request
 //!   `view.chan` loop ([`serve_forever`]) and the concrete `ChanIo` request
 //!   transport the shim writes through.
-//! * [`pinning`] — [`PhpBinding`], [`EntryPin`], `boot_bindings`, `pin_entry`,
-//!   `verify_entry`, and the debug-only swap-point rendezvous `stage 1` pauses
-//!   at so an inode leg has a deterministic window.
+//! * [`pinning`] — [`PhpBinding`], [`EntryPin`], `boot_bindings`, `pin_entry` and
+//!   `verify_entry`: the `(st_dev, st_ino)` pins stage 1 re-checks before it
+//!   loads anything, and the entry record each request is verified against.
 //! * [`probe`] — `PhpProbeBoot`, `probe_bindings` and the probe child: one
 //!   contained process per file that runs `php_module_startup` before anything
 //!   listens.
