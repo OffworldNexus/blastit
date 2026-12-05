@@ -833,14 +833,15 @@ if [ -s "$scratch/members" ]; then
             scripts/check-portable-elf.sh --allow-origin-rpath \
                 --max-glibc "$wheel_floor" "$extracted"
         fi
-        # `MB.3.67`: the seam measurement, on the same file the portable-ELF
-        # assertion just read. A release binary that an environment variable can
-        # pause before it binds is the denial-of-service surface the archive's
-        # binary is checked for in `scripts/build-standalone.sh`.
-        for seam in BLASTIT_TEST_SWAP_POINT BLASTIT_TEST_RELOAD_FAULT; do
+        # `MB.3.67`: the removed-seam measurement, on the same file the portable-ELF
+        # assertion just read. A shipped binary that an environment variable can
+        # pause or fault is the denial-of-service surface the archive's binary is
+        # checked for in `scripts/build-standalone.sh`.
+        for seam in BLASTIT_TEST_SWAP_POINT BLASTIT_TEST_RELOAD_FAULT BLASTIT_TEST_RELOAD_PAUSE; do
             if grep -a -q -F -- "$seam" "$extracted"; then
-                echo "error: $member carries the test-only seam $seam: this wheel ships" >&2
-                echo "  a boot an environment variable can hold open before it binds" >&2
+                echo "error: $member carries the removed test seam $seam: this wheel ships" >&2
+                echo "  a binary that an environment variable can pause or fault" >&2
+                echo "  delete the reference; do not re-add the name in any build profile" >&2
                 exit 1
             fi
         done

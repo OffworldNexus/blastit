@@ -77,7 +77,7 @@ use std::path::{Path, PathBuf};
 #[cfg(any(feature = "python", feature = "php"))]
 use std::process::Child;
 use std::process::{Command, Stdio};
-#[cfg(any(feature = "python", feature = "php"))]
+#[cfg(feature = "php")]
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(any(feature = "python", feature = "php"))]
@@ -291,10 +291,9 @@ fn announced_ready(stdout: &str) -> bool {
 // legs: a zero-feature build has no view to boot, so the whole harness is gated
 // with them instead of failing closed on dead code.
 
-/// A `libphp` and shim to move under a boot paused at the test rendezvous.
-#[cfg(any(feature = "python", feature = "php"))]
+/// A byte-identical spare to rename over a `libphp` or shim path mid-boot.
+#[cfg(feature = "php")]
 struct Swap {
-    point: PathBuf,
     from: PathBuf,
     to: PathBuf,
 }
@@ -314,15 +313,10 @@ struct Boot {
 #[cfg(any(feature = "python", feature = "php"))]
 impl Boot {
     fn start(dir: &Path, env: &[(&str, &str)]) -> Self {
-        Self::launch(dir, env, None)
+        Self::launch(dir, env)
     }
 
-    #[cfg(feature = "php")]
-    fn start_swapping(dir: &Path, env: &[(&str, &str)], swap: Swap) -> Self {
-        Self::launch(dir, env, Some(swap))
-    }
-
-    fn launch(dir: &Path, env: &[(&str, &str)], swap: Option<Swap>) -> Self {
+    fn launch(dir: &Path, env: &[(&str, &str)]) -> Self {
         let port = free_port();
         let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
         command
@@ -338,11 +332,6 @@ impl Boot {
         for (name, value) in env {
             command.env(name, value);
         }
-        if let Some(swap) = &swap {
-            // Stage 0 reads this before the `execve` that strips every
-            // `BLASTIT_*` and carries it in the configuration document.
-            command.env("BLASTIT_TEST_SWAP_POINT", &swap.point);
-        }
         let mut child = command.spawn().expect("spawning `blastit dev`");
         let stdout = Arc::new(Mutex::new(Vec::new()));
         let stderr = Arc::new(Mutex::new(Vec::new()));
@@ -353,29 +342,6 @@ impl Boot {
         if let Some(pipe) = child.stderr.take() {
             readers.push(spawn_reader(pipe, Arc::clone(&stderr)));
         }
-        let swapped = swap.as_ref().map(|_| Arc::new(AtomicBool::new(false)));
-        if let Some((swap, done)) = swap.zip(swapped.clone()) {
-            // The rendezvous: stage 1 creates `<point>.ready` once stage 0's
-            // record exists and before it re-opens either object; this side
-            // renames, then writes `<point>.go`. Neither can be early, so the
-            // window does not depend on how fast the runner is.
-            readers.push(std::thread::spawn(move || {
-                let ready = sidecar(&swap.point, "ready");
-                let go = sidecar(&swap.point, "go");
-                let deadline = Instant::now() + BOOT;
-                while !ready.exists() {
-                    if Instant::now() > deadline {
-                        let _ = fs::write(&go, b"go\n");
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-                if fs::rename(&swap.from, &swap.to).is_ok() {
-                    done.store(true, Ordering::SeqCst);
-                }
-                let _ = fs::write(&go, b"go\n");
-            }));
-        }
         Self {
             child,
             port,
@@ -383,8 +349,31 @@ impl Boot {
             stderr,
             readers,
             #[cfg(feature = "php")]
-            swapped,
+            swapped: None,
         }
+    }
+
+    /// Starts a boot and renames `swap.from` over `swap.to` as soon as stage 1's
+    /// argv is visible in `/proc/<pid>/cmdline`.
+    ///
+    /// Stage 0 records the `libphp` and shim pins before its `execve`, and only
+    /// that `execve` puts `--stage=1` in the argv (the pid is the same). So the
+    /// rename can never precede the record. Whether it lands before stage 1
+    /// re-opens the object is a race: a boot that wins it serves, and the caller
+    /// retries.
+    #[cfg(feature = "php")]
+    fn start_racing_swap(dir: &Path, env: &[(&str, &str)], swap: Swap) -> Self {
+        let mut boot = Self::launch(dir, env);
+        let pid = boot.pid();
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&done);
+        boot.readers.push(std::thread::spawn(move || {
+            if await_stage1(pid) && fs::rename(&swap.from, &swap.to).is_ok() {
+                flag.store(true, Ordering::SeqCst);
+            }
+        }));
+        boot.swapped = Some(done);
+        boot
     }
 
     fn pid(&self) -> u32 {
@@ -530,13 +519,26 @@ fn spawn_reader(
     })
 }
 
-/// `<point>.<suffix>`, the two halves of the swap rendezvous.
-#[cfg(any(feature = "python", feature = "php"))]
-fn sidecar(point: &Path, suffix: &str) -> PathBuf {
-    let mut name = point.as_os_str().to_owned();
-    name.push(".");
-    name.push(suffix);
-    PathBuf::from(name)
+/// Polls `/proc/<pid>/cmdline` until the argv carries `--stage=1`, the token
+/// only stage 0's `execve` puts there. `false` once the process is gone (a
+/// refusal before that `execve`, or a boot already reaped) or the window ends.
+#[cfg(feature = "php")]
+fn await_stage1(pid: u32) -> bool {
+    let path = format!("/proc/{pid}/cmdline");
+    let deadline = Instant::now() + BOOT;
+    while Instant::now() < deadline {
+        let Ok(raw) = fs::read(&path) else {
+            return false;
+        };
+        if raw
+            .split(|byte| *byte == 0)
+            .any(|token| token == b"--stage=1")
+        {
+            return true;
+        }
+        std::thread::sleep(Duration::from_micros(50));
+    }
+    false
 }
 
 /// A boot that must never have served: no `ready`, nothing on the port.
@@ -2505,8 +2507,19 @@ fn a_probe_that_hangs_is_killed_by_its_timeout_and_reaped() {
     );
 }
 
+/// How many fresh boots a racing swap may take before the pin is called removed.
+#[cfg(feature = "php")]
+const SWAP_ATTEMPTS: usize = 20;
+
 /// §6/`ADR-0010` §3: a `libphp` or shim renamed between stage 0's record and
 /// stage 1's re-open is refused by the inode pin, before the listener binds.
+///
+/// The rename is synchronised on a real event, not a timing guess: stage 1 is
+/// the pid stage 0 `execve`d, and its `--stage=1` argv appears only after the
+/// pins were recorded. Whether stage 1 re-opens the object before the rename
+/// lands is a race, so a boot that serves lost it — a legitimate non-event — and
+/// the test boots again, stopping at the first refusal. It fails only when no
+/// attempt is refused, which is exactly what a removed pin would look like.
 #[cfg(feature = "php")]
 #[test]
 fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
@@ -2531,60 +2544,82 @@ fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
             &shim_source,
             &[("BT_MINOR", "804".to_string())],
         );
-        let (recorded, from) = if what == "libphp" {
-            (libphp.clone(), dir.path().join("spare-libphp.so"))
+        let recorded = if what == "libphp" {
+            libphp.clone()
         } else {
-            (shim.clone(), dir.path().join("spare-shim.so"))
+            shim.clone()
         };
-        fs::copy(&recorded, &from).expect("a byte-identical spare");
+        let from = dir.path().join(format!("spare-{what}.so"));
+        let libphp_text = libphp.to_string_lossy().into_owned();
+        let dir_text = dir.path().to_string_lossy().into_owned();
+        let env = [
+            ("BLASTIT_LIBPHP", libphp_text.as_str()),
+            ("BLASTIT_PHP_SHIM_DIR", dir_text.as_str()),
+        ];
 
-        let mut boot = Boot::start_swapping(
-            dir.path(),
-            &[
-                ("BLASTIT_LIBPHP", &libphp.to_string_lossy()),
-                ("BLASTIT_PHP_SHIM_DIR", &dir.path().to_string_lossy()),
-            ],
-            Swap {
-                point: dir.path().join("swap-point"),
-                from,
-                to: recorded.clone(),
-            },
-        );
-        let code = boot.await_boot();
-        let swapped = boot.swapped();
-        boot.stop();
-        let all = boot.all_text();
-        assert!(
-            swapped,
-            "{what}: stage 1 never reached the swap point, so nothing was renamed — the seam is a \
-             rendezvous, not a timing window:\n{all}"
-        );
-        assert_eq!(
-            code,
-            Some(Some(1)),
-            "{what}: a boot that served here means stage 1 no longer compares the re-opened \
-             object against stage 0's record — the regression this test exists to catch:\n{all}"
-        );
-        let pin = all
-            .lines()
-            .find(|line| line.contains("is not the file stage 0 inspected"))
-            .unwrap_or_else(|| panic!("{what}: not the inode pin's sentence:\n{all}"));
-        assert!(
-            pin.contains(&recorded.display().to_string()),
-            "{what}: the refusal names the file that moved: {pin}"
-        );
-        if what == "shim" {
-            assert!(
-                pin.contains("shim ") && !pin.contains(&libphp.display().to_string()),
-                "{what}: the refusal is the shim's comparison, not the library's: {pin}"
+        let mut refused = false;
+        let mut served = 0;
+        for _ in 0..SWAP_ATTEMPTS {
+            // Each attempt renames a fresh spare: the last one was moved over
+            // the recorded path.
+            fs::copy(&recorded, &from).expect("a byte-identical spare");
+            let mut boot = Boot::start_racing_swap(
+                dir.path(),
+                &env,
+                Swap {
+                    from: from.clone(),
+                    to: recorded.clone(),
+                },
             );
+            let code = boot.await_boot();
+            boot.stop();
+            // After `stop` the swap thread has been joined, so this is final.
+            let swapped = boot.swapped();
+            let all = boot.all_text();
+            assert!(
+                swapped,
+                "{what}: the rename never ran, so stage 1's argv was never seen or the spare \
+                 could not be moved:\n{all}"
+            );
+            if code.is_none() {
+                served += 1;
+                continue;
+            }
+            assert_eq!(
+                code,
+                Some(Some(1)),
+                "{what}: a refused boot must exit 1 before anything listens:\n{all}"
+            );
+            let pin = all
+                .lines()
+                .find(|line| line.contains("is not the file stage 0 inspected"))
+                .unwrap_or_else(|| panic!("{what}: not the inode pin's sentence:\n{all}"));
+            assert!(
+                pin.contains(&recorded.display().to_string()),
+                "{what}: the refusal names the file that moved: {pin}"
+            );
+            if what == "shim" {
+                assert!(
+                    pin.contains("shim ") && !pin.contains(&libphp.display().to_string()),
+                    "{what}: the refusal is the shim's comparison, not the library's: {pin}"
+                );
+            }
+            assert!(
+                pin.contains("restore the package and restart blastit"),
+                "{what}: and the fix: {pin}"
+            );
+            assert!(!announced_ready(&boot.stdout_text()), "{what}: {all}");
+            assert_never_served(&mut boot, what);
+            refused = true;
+            break;
         }
         assert!(
-            pin.contains("restore the package and restart blastit"),
-            "{what}: and the fix: {pin}"
+            refused,
+            "{what}: none of {SWAP_ATTEMPTS} boots was refused by the inode pin ({served} \
+             served, each re-opening the object before the rename landed). A moved {what} \
+             was loaded without a comparison, so the pin was removed — the regression this \
+             test exists to catch"
         );
-        assert!(!announced_ready(&boot.stdout_text()), "{what}: {all}");
-        assert_never_served(&mut boot, what);
     }
 }
 
