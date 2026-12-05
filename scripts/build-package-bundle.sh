@@ -93,6 +93,12 @@ die() {
     exit 1
 }
 
+# A bad argument is a usage error: exit `2`, as `usage` does.
+usage_error() {
+    echo "error: $*" >&2
+    exit 2
+}
+
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --out) [ "$#" -ge 2 ] || usage; out=$2; shift 2 ;;
@@ -113,10 +119,8 @@ done
 
 # The channel decides how many shims the bundle must carry (`MB.75`): a stable
 # bundle has no nightly-only shim, a nightly one does.
-case " $BLASTIT_LANGUAGES_CHANNELS " in
-    *" $BLASTIT_LANGUAGES_CHANNEL "*) ;;
-    *) die "--channel '$BLASTIT_LANGUAGES_CHANNEL' is not stable|nightly" ;;
-esac
+blastit_channel_is_valid "$BLASTIT_LANGUAGES_CHANNEL" ||
+    usage_error "--channel '$BLASTIT_LANGUAGES_CHANNEL' is not one of: ${BLASTIT_LANGUAGES_CHANNELS// /, }"
 # One shim per row of the table, per language family, for the selected channel.
 require_php=$(shim_count_of php)
 require_py=$(shim_count_of python)
