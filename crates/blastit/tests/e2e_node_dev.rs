@@ -401,11 +401,22 @@ fn send(
     headers: &[(&str, &str)],
     body: Option<&[u8]>,
 ) -> Option<Reply> {
+    send_within(port, method, path, headers, body, Duration::from_secs(60))
+}
+
+/// [`send`] with a read timeout of `read`: a poll that may land on a request the
+/// reload lost (#318) gives up after `read` and is retried by the caller.
+fn send_within(
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Option<&[u8]>,
+    read: Duration,
+) -> Option<Reply> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(60)))
-        .ok()?;
+    stream.set_read_timeout(Some(read)).ok()?;
     let mut head =
         format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
     for (name, value) in headers {
@@ -890,7 +901,7 @@ fn sveltekit_env_edits_restart_the_view_on_the_same_url_on_every_node_line() {
             format!("SECRET={CREDENTIAL}\nEXTRA=1\n"),
         )
         .expect("edit .env");
-        let after = await_new_pid(boot, before, line);
+        let after = await_new_pid(boot, before, ".env", line);
         assert_eq!(
             boot.get("/hot").text(),
             "hot-js-v1",
@@ -1047,11 +1058,26 @@ fn await_body(boot: &Boot, path: &str, want: &str, line: &str) {
     }
 }
 
-/// Polls `/pid` (bounded) until the view answers as a different process.
-fn await_new_pid(boot: &Boot, old: u32, line: &str) -> u32 {
+/// Polls `/pid` (bounded) until the view answers as a different process, after
+/// the save of `file` has finished reloading.
+///
+/// A `Blastfile` or `preload` save re-execs stage 1 and stops the scheduler once
+/// its views are gone (`ADR-0014` §4). A request the old scheduler still held
+/// then is never answered (#318), so the poll does not start until the scheduler
+/// has exited, and each poll has a short read timeout and is retried: a request
+/// lost to that race costs one short wait, not the whole deadline.
+fn await_new_pid(boot: &Boot, old: u32, file: &str, line: &str) -> u32 {
+    await_reload(boot, file, line);
+    let cycled = reloads_of(boot, file)
+        .last()
+        .is_some_and(|reload| matches!(reload["reason"].as_str(), Some("blastfile" | "preload")));
+    if cycled {
+        await_scheduler_exit(boot, line);
+    }
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        if let Some(reply) = send(boot.port, "GET", "/pid", &[], None)
+        if let Some(reply) =
+            send_within(boot.port, "GET", "/pid", &[], None, Duration::from_secs(10))
             && let Ok(pid) = reply.text().trim().parse::<u32>()
             && reply.status == 200
             && pid != old
@@ -1064,6 +1090,35 @@ fn await_new_pid(boot: &Boot, old: u32, line: &str) -> u32 {
             boot.log()
         );
         sleep(Duration::from_millis(200));
+    }
+}
+
+/// Polls (bounded) until the scheduler the latest reload stopped has exited: its
+/// `process.exited` names no route, and only the scheduler is signalled to stop
+/// (`SIGTERM`, `15`) on a cycle. Until then a request can still reach it.
+fn await_scheduler_exit(boot: &Boot, line: &str) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let all = events(boot);
+        let exited = all
+            .iter()
+            .rposition(|event| event["event"] == "dev.reload")
+            .is_some_and(|reload| {
+                all[reload..].iter().any(|event| {
+                    event["event"] == "process.exited"
+                        && event.get("route").is_none()
+                        && event["signal"] == 15
+                })
+            });
+        if exited {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{line}: the reload's scheduler never exited:\n{}",
+            boot.log()
+        );
+        sleep(Duration::from_millis(100));
     }
 }
 
@@ -1185,7 +1240,7 @@ fn sveltekit_config_and_package_edits_restart_the_view_on_the_same_url_on_every_
         let mut edited = fs::read_to_string(&config).expect("vite.config.js");
         edited.push_str("\n// edited by the test\n");
         fs::write(&config, edited).expect("edit vite.config.js");
-        let restarted = await_new_pid(boot, before, line);
+        let restarted = await_new_pid(boot, before, "vite.config.js", line);
         assert_eq!(
             boot.get("/hot").text(),
             "hot-js-v1",
@@ -1206,7 +1261,7 @@ fn sveltekit_config_and_package_edits_restart_the_view_on_the_same_url_on_every_
             ),
         )
         .expect("edit package.json");
-        let again = await_new_pid(boot, restarted, line);
+        let again = await_new_pid(boot, restarted, "package.json", line);
         assert_ne!(again, restarted, "{line}");
         assert_eq!(reloads_of(boot, "package.json").len(), 1, "{line}");
     });
@@ -1221,7 +1276,7 @@ fn sveltekit_blastfile_edits_reload_as_before_on_every_node_line() {
         let mut edited = fs::read_to_string(&blastfile).expect("Blastfile");
         edited.push_str("\n# edited by the test\n");
         fs::write(&blastfile, edited).expect("edit Blastfile");
-        let after = await_new_pid(boot, before, line);
+        let after = await_new_pid(boot, before, "Blastfile", line);
         assert_ne!(after, before, "{line}");
         assert_eq!(reloads_of(boot, "Blastfile").len(), 1, "{line}");
         assert_eq!(
@@ -1241,7 +1296,7 @@ fn hono_entry_edits_restart_the_view_where_no_vite_is_installed_on_every_node_li
         let mut edited = fs::read_to_string(&entry).expect("handler.mjs");
         edited.push_str("\n// edited by the test\n");
         fs::write(&entry, edited).expect("edit handler.mjs");
-        let after = await_new_pid(boot, before, line);
+        let after = await_new_pid(boot, before, "handler.mjs", line);
         assert_ne!(after, before, "{line}");
         assert_eq!(reloads_of(boot, "handler.mjs").len(), 1, "{line}");
     });
