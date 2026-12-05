@@ -182,6 +182,7 @@ dependencies = [
 name = "blastit-frame"
 version = "0.2.1"
 dependencies = [
+ "blastit-ws",
  "thiserror 2.0.21",
 ]
 
@@ -342,6 +343,10 @@ dependencies = [
  "rustix 1.1.5",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "blastit-ws"
+version = "0.2.1"
 
 [[package]]
 name = "block-buffer"

@@ -11,6 +11,10 @@
 use crate::error::FrameError;
 use crate::wire::{Reader, Sink, len_u32};
 
+/// The close-code table and the reason limit are the RFC 6455 codec's, in
+/// `blastit-ws`: one table for the wire and for `view.chan`.
+pub use blastit_ws::{WS_CLOSE_REASON_MAX, is_valid_close_code as is_wire_close_code};
+
 /// The `kind` of a text message, on `WS_RECV` and `WS_SEND`.
 const KIND_TEXT: u8 = 0;
 /// The `kind` of a binary message, on `WS_RECV` and `WS_SEND`.
@@ -20,12 +24,6 @@ const KIND_CLOSE: u8 = 2;
 
 /// The start of every handshake header: `http` writes these, never a view.
 const HANDSHAKE_PREFIX: &[u8] = b"sec-websocket-";
-
-/// The longest reason a close may carry, in bytes.
-///
-/// A control frame's payload is at most 125 bytes (RFC 6455 §5.5), and the
-/// close code takes two of them.
-pub const WS_CLOSE_REASON_MAX: usize = 123;
 
 /// One websocket message: text, which is valid UTF-8 by construction, or bytes.
 #[derive(Clone, PartialEq, Eq)]
@@ -48,16 +46,6 @@ pub enum WsOutput {
         /// At most [`WS_CLOSE_REASON_MAX`] bytes of UTF-8.
         reason: String,
     },
-}
-
-/// Whether `code` may appear on the wire in a close or a disconnect (RFC 6455
-/// §7.4).
-///
-/// `1005`, `1006` and `1015` are reserved for local use and never sent. `1004`,
-/// `0..=999`, `1016..=2999` and `5000` upwards are not defined. `1012..=1014`
-/// are the registered service codes; `1013` is the close a debt cap sends.
-pub const fn is_wire_close_code(code: u16) -> bool {
-    matches!(code, 1000..=1003 | 1007..=1014 | 3000..=4999)
 }
 
 /// Refuse a close code the wire does not carry.

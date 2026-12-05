@@ -12,3 +12,4 @@ workspace = true
 
 [dependencies]
 thiserror = "2.0.21"
+blastit-ws = { version = "0.2.1", path = "../blastit-ws" }
