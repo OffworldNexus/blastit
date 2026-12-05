@@ -2,13 +2,13 @@
 // points 1-5). `blastit-view-node` embeds this file, writes it 0444 into a 0555
 // directory at spawn, and pins it, so the application's tree never supplies it.
 //
-// Run as: node --disable-proto=delete <bootstrap>/view.mjs --view-fd=N --shim=<.node> --entry=<module> --mode=serve|vite
+// Run as: node --disable-proto=delete <bootstrap>/view.mjs --view-fd=N --shim=<.node> --entry=<module> --mode=serve|vite --frame-max=<bytes>
 // The flags come from the spawn, never from the environment.
 //
 // It reads view.chan through net.Socket({ fd }) and hands the bytes to the
 // sans-IO shim. Each stream gets an IncomingMessage/ServerResponse pair (or a
-// fetch Request/Response bridge). Every websocket upgrade is answered 403 (#174).
-// There is no per-flow accounting in this file (#220).
+// fetch Request/Response bridge). A websocket gets the facade in upgrade.mjs
+// (ADR-0018 point 8). There is no per-flow accounting in this file (#220).
 //
 // `--mode=vite` (blastit dev, ADR-0018 point 6) runs Vite in middleware mode in
 // this process: every request passes through `vite.middlewares` first, and the
@@ -20,8 +20,9 @@ import { EventEmitter, once } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import { createRequire } from 'node:module';
 import { existsSync, readdirSync, readFileSync, readSync, writeSync } from 'node:fs';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Upgrades } from './upgrade.mjs';
 
 // blastit-frame's INITIAL_WINDOW: the body credit each stream starts with.
 const INITIAL_WINDOW = 1024 * 1024;
@@ -53,10 +54,16 @@ function parseFlags(args) {
 
 const flags = parseFlags(process.argv.slice(2));
 if (flags.mode !== 'serve' && flags.mode !== 'vite') fatal('--mode must be serve or vite');
+// BLASTIT_FRAME_MAX, from the spawn (the one source of the limit, never the environment).
+const frameMax = Number(flags['frame-max']);
+if (!Number.isInteger(frameMax) || frameMax <= 0) fatal('--frame-max must be the frame limit in bytes');
 const require = createRequire(import.meta.url);
 const shim = require(flags.shim);
 const { Codec, encodeReady, encodeRespHead, encodeRespBody, encodeRespEnd, encodeRespAbort, encodeDone, encodeWindow } = shim;
 
+// Vite's HMR socket rides this emitter (ADR-0018 point 6): the upgrade facade emits
+// `upgrade` for a `vite-hmr` request, and Vite's own WebSocketServer answers it.
+const hmrServer = new EventEmitter();
 // The entry is imported before READY, so its startup code runs first.
 // `adapter-node` reads its origin protocol from the request header named by
 // PROTOCOL_HEADER (ADR-0018 F5). That header is carried from REQ_HEAD's scheme, so
@@ -89,7 +96,24 @@ const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock
 const entry = vite === null ? await import(pathToFileURL(flags.entry).href) : null;
 
 const streams = new Map(); // stream id -> { req, res }
-const codec = new Codec();
+const codec = new Codec(frameMax);
+// Every websocket of this view (upgrade.mjs): the scheduler's WS_* frames and the app's upgrade.
+const upgrades = new Upgrades({
+  shim,
+  maxFrame: frameMax,
+  send: (bytes) => sock.write(bytes),
+  fault: fatal,
+  log: (message) => process.stderr.write(`blastit view: ${message}\n`),
+  busy: (id) => streams.has(id),
+  makeRequest: (frame) => {
+    const req = new IncomingMessage(frame);
+    req.endBody();
+    return req;
+  },
+  entryName: basename(flags.entry),
+  hmr: vite === null ? null : hmrServer,
+  loadModule: vite === null ? async () => entry : loadViteModule,
+});
 let sock = null;
 let chosen = null; // serve mode's export; vite mode loads the entry on demand
 
@@ -140,7 +164,16 @@ function onData(chunk) {
   } catch (err) {
     fatal(`view.chan: ${err.message}`);
   }
-  for (const frame of frames) dispatch(frame);
+  for (const frame of frames) {
+    // A frame the facade or a handler cannot take ends the view with a plain line, not
+    // a stack trace: the scheduler recycles it as it does any fault.
+    try {
+      dispatch(frame);
+    } catch (err) {
+      const what = frame.kind.startsWith('WS_') ? 'a websocket message' : 'a request message';
+      fatal(`${what} failed: ${err?.name ?? 'error'}`);
+    }
+  }
 }
 
 function dispatch(frame) {
@@ -152,9 +185,15 @@ function dispatch(frame) {
     case 'REQ_END':
       return streams.get(frame.id)?.req.endBody();
     case 'CANCEL':
+      if (upgrades.has(frame.id)) return upgrades.cancel(frame.id);
       return cancel(frame.id);
     case 'WINDOW':
+      if (upgrades.has(frame.id)) return upgrades.grant(frame.id, frame.bytes);
       return streams.get(frame.id)?.res.grant(frame.bytes);
+    case 'WS_CONNECT':
+    case 'WS_RECV':
+    case 'WS_DISCONNECT':
+      return upgrades.frame(frame);
     default:
       return fatal(`unexpected ${frame.kind}`);
   }
@@ -174,9 +213,9 @@ function settle(id, send) {
 // `node_modules`, where the project's dependencies resolve. `blastit dev` only
 // runs it on a project with Vite installed (`node_view.rs`), and a production
 // or `check` boot never calls this (ADR-0018 point 6).
-// No socket is opened: Vite's server is created but `listen()` is never called,
-// and `ws: false` / `hmr: false` keep its HMR socket out until the upgrade facade
-// feeds `hmr.server`. It is not `middlewareMode`, because React Router installs
+// No socket is opened: Vite's server is created but `listen()` is never called, and
+// its HMR socket runs on `hmrServer`, the emitter the upgrade facade feeds (ADR-0018
+// point 6), so nothing binds a port (#283). It is not `middlewareMode`, because React Router installs
 // its dev SSR middleware only outside it (`@react-router/dev`'s `configureServer`);
 // `vite.middlewares` is still the one stack every request enters.
 // `watch: null` runs no watcher; the `fs` allow-list is strict, and `.env*` is
@@ -198,8 +237,7 @@ async function startVite(root) {
     logLevel: 'warn',
     server: {
       middlewareMode: false,
-      ws: false,
-      hmr: false,
+      hmr: { server: hmrServer },
       watch: null,
       fs: { strict: true, deny: ['.env*'] },
     },
@@ -223,9 +261,20 @@ function importTarget(value) {
 // request, so a fixed file serves without a restart. Its message goes to stderr,
 // because a dev boot's terminal is the operator's own.
 let appLoad = null;
-function loadViteApp() {
-  appLoad ??= vite
+let appModule = null;
+// The entry's module namespace, which the upgrade export is read from too.
+function loadViteModule() {
+  appModule ??= vite
     .ssrLoadModule(`/${relative(process.cwd(), flags.entry).split(sep).join('/')}`)
+    .catch((err) => {
+      appModule = null;
+      throw err;
+    });
+  return appModule;
+}
+
+function loadViteApp() {
+  appLoad ??= loadViteModule()
     .then((module) => {
       const app = pick(module);
       if (app === null) {
@@ -436,11 +485,14 @@ function invalidateFile(file) {
     }
   }
   appLoad = null;
+  appModule = null;
 }
 
 function isUpgrade(req) {
   return req.headers.upgrade !== undefined;
 }
+
+// The websocket streams are upgrade.mjs's: `upgrades` takes their WS_* frames.
 
 function onRequest(frame) {
   drainNotices();
@@ -474,7 +526,8 @@ function onRequest(frame) {
     res.end();
     return;
   }
-  // A websocket upgrade never reaches the application: #174 owns that path.
+  // A plain request that asks for an upgrade is refused. A real websocket arrives as
+  // WS_CONNECT, which upgrade.mjs answers, so this is only the request-shaped case.
   if (isUpgrade(req)) {
     res.writeHead(403, { 'content-length': '0' });
     res.end();

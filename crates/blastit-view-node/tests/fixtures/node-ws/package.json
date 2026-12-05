@@ -1,0 +1,11 @@
+{
+  "name": "blastit-node-ws-fixture",
+  "private": true,
+  "type": "module",
+  "description": "The websocket libraries the Node view's upgrade facade must run unchanged: ws and @hono/node-ws over Hono.",
+  "dependencies": {
+    "@hono/node-ws": "1.3.2",
+    "hono": "4.12.2",
+    "ws": "8.23.1"
+  }
+}

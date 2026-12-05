@@ -72,16 +72,29 @@ pub(crate) fn check_close_code(code: u16) -> Result<(), FrameError> {
     }
 }
 
+/// The message framing headers of an HTTP response, which `http` writes for the
+/// `101` itself, or which a `101` must not carry (RFC 9110 §6.4, RFC 9112 §6).
+const FRAMING_HEADERS: &[&[u8]] = &[
+    b"content-length",
+    b"transfer-encoding",
+    b"trailer",
+    b"keep-alive",
+    b"te",
+    b"proxy-connection",
+];
+
 /// Refuse a `WS_ACCEPT` header that is `http`'s to write.
 ///
-/// `http` writes the `101` itself, with its `Upgrade` and `Connection` headers
-/// and every `Sec-WebSocket-*` header that carries the handshake. A view that
-/// sends one of those is refused rather than believed.
+/// `http` writes the `101` itself, with its `Upgrade` and `Connection` headers,
+/// every `Sec-WebSocket-*` header that carries the handshake, and no message
+/// framing (`Content-Length`, `Transfer-Encoding`, `Trailer`, `Keep-Alive`, `TE`,
+/// `Proxy-Connection`). A view that sends one of those is refused rather than
+/// believed.
 pub(crate) fn check_accept_headers(headers: &[(Vec<u8>, Vec<u8>)]) -> Result<(), FrameError> {
     if headers.iter().any(|(name, _)| is_handshake_header(name)) {
         return Err(FrameError::OutOfRange {
             field: "headers",
-            detail: "Upgrade, Connection and Sec-WebSocket-* headers belong to http",
+            detail: "Upgrade, Connection, Sec-WebSocket-* and framing headers belong to http",
         });
     }
     Ok(())
@@ -90,6 +103,9 @@ pub(crate) fn check_accept_headers(headers: &[(Vec<u8>, Vec<u8>)]) -> Result<(),
 fn is_handshake_header(name: &[u8]) -> bool {
     name.eq_ignore_ascii_case(b"upgrade")
         || name.eq_ignore_ascii_case(b"connection")
+        || FRAMING_HEADERS
+            .iter()
+            .any(|framing| name.eq_ignore_ascii_case(framing))
         || name
             .get(..HANDSHAKE_PREFIX.len())
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case(HANDSHAKE_PREFIX))

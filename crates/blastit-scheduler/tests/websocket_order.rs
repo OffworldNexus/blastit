@@ -298,6 +298,78 @@ async fn a_websocket_frame_on_a_plain_request_faults_the_request_as_502() {
     assert_eq!(status_of(&frames), Some(502), "{frames:?}");
 }
 
+/// A message of `len` bytes, as a view sends it.
+fn bytes_message(len: usize) -> Frame {
+    Frame::WsSend(WsOutput::Message(WsMessage::Bytes(vec![7; len])))
+}
+
+/// 600 KiB: one message fits http's first window of 1 MiB, and two do not.
+const BIG: usize = 600 * 1024;
+
+#[tokio::test(start_paused = true)]
+async fn a_view_that_floods_ws_send_without_window_is_cut_1013_and_the_scheduler_keeps_serving() {
+    // The second 600 KiB message is past the 1 MiB http granted: it is not sent, the
+    // socket closes 1013, and the scheduler answers the next request all the same.
+    let holds = Arc::new(Semaphore::new(0));
+    let frames = vec![accept(""), bytes_message(BIG), bytes_message(BIG)];
+    let mut world = World::start(two_routes(ws(frames), &holds));
+    connect(&mut world, 1, &[]).await;
+    assert_eq!(world.http.next_frame(1).await, accept(""));
+    assert_eq!(world.http.next_frame(1).await, bytes_message(BIG));
+    let cut = world.http.next_frame(1).await;
+    assert!(
+        matches!(cut, Frame::WsSend(WsOutput::Close { code: 1013, .. })),
+        "a flood was not cut 1013: {cut:?}"
+    );
+    world
+        .until(|w| view_got(w, 0, &Frame::WsDisconnect { code: 1013 }))
+        .await;
+    get(&mut world, 2, PEER, "/page").await;
+    holds.add_permits(1);
+    world
+        .until(|w| w.requests().iter().any(|r| r.path() == "/page"))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_window_from_http_pays_for_a_message_that_follows() {
+    // After the first 600 KiB, 434 KiB of credit is left: the next 600 KiB message is
+    // paid for only once http grants the window that the first one used.
+    let script = Script::Ws {
+        on_connect: vec![accept(""), bytes_message(BIG)],
+        raw_on_connect: Vec::new(),
+        on_recv: vec![bytes_message(BIG)],
+        on_disconnect: Vec::new(),
+        done_on_disconnect: true,
+        gate: None,
+        on_gate: Vec::new(),
+    };
+    let mut world = World::start(node(script));
+    connect(&mut world, 1, &[]).await;
+    assert_eq!(world.http.next_frame(1).await, accept(""));
+    assert_eq!(world.http.next_frame(1).await, bytes_message(BIG));
+    world
+        .http
+        .send(1, &Frame::Window { bytes: BIG as u32 })
+        .await;
+    world.http.send(1, &text("go")).await;
+    assert_eq!(world.http.next_frame(1).await, bytes_message(BIG));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_response_body_before_the_accept_faults_the_upgrade_as_502() {
+    let script = ws(vec![Frame::RespBody(b"x".to_vec()), accept("")]);
+    let mut world = World::start(node(script));
+    connect(&mut world, 1, &[]).await;
+    let frames = world.http.response(1).await;
+    assert_eq!(status_of(&frames), Some(502), "{frames:?}");
+    settle().await;
+    assert!(
+        !world.http.has_frame(1),
+        "a WS_ACCEPT after a fault reached http"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_upgrade_to_a_method_the_route_does_not_take_is_405() {
     let mut world = World::start(Options::new().blastfile(POST_ONLY));

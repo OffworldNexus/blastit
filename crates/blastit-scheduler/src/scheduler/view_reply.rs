@@ -134,7 +134,9 @@ impl Scheduler {
         Ok(())
     }
 
-    /// `RESP_HEAD` from a view.
+    /// `RESP_HEAD` from a view. On a websocket, only the head that refuses the
+    /// upgrade before accept is an answer: any other head breaks the order
+    /// (ADR-0018 point 8).
     pub(super) fn view_head(
         &mut self,
         key: ViewKey,
@@ -145,6 +147,25 @@ impl Scheduler {
             self.dropped += 1;
             return Ok(());
         };
+        match self.ws_phase(stream_id) {
+            None => self.forward_head(stream_id, head),
+            Some(WsPhase::Connecting) => self.ws_refusal(key, id, head),
+            Some(_) => self.ws_violation(key, id),
+        }
+    }
+
+    /// Whether a response frame from a view may reach http on `stream_id`: a plain
+    /// request's, or the response of a websocket it refused before accept.
+    fn response_frame_allowed(&self, stream_id: u32) -> bool {
+        matches!(self.ws_phase(stream_id), None | Some(WsPhase::Refused))
+    }
+
+    /// Forwards a view's head to http, once per stream.
+    pub(super) fn forward_head(
+        &mut self,
+        stream_id: u32,
+        head: RespHead,
+    ) -> Result<(), SchedulerError> {
         let forward = match self.requests.get(&stream_id) {
             Some(request) => !request.complete && !request.head_sent,
             None => false,
@@ -174,6 +195,9 @@ impl Scheduler {
             self.dropped += 1;
             return Ok(());
         };
+        if !self.response_frame_allowed(stream_id) {
+            return self.ws_violation(key, id);
+        }
         let (forward, credit) = match self.requests.get(&stream_id) {
             Some(request) => (
                 !request.complete && request.head_sent,
@@ -228,6 +252,9 @@ impl Scheduler {
             self.dropped += 1;
             return Ok(());
         };
+        if !self.response_frame_allowed(stream_id) {
+            return self.ws_violation(key, id);
+        }
         let forward = match self.requests.get(&stream_id) {
             Some(request) => !request.complete && request.head_sent,
             None => false,

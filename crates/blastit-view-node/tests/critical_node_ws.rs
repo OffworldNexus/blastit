@@ -1,0 +1,980 @@
+//! Critical: the Node view's websocket facade, frame by frame (ADR-0018 point 8).
+//!
+//! Real `node`, the real shim and the real bootstrap answer real `blastit-frame`
+//! websocket frames over a `UnixStream::pair()`. `ws` and `@hono/node-ws` run
+//! unchanged: they are installed from the locked fixture in `tests/fixtures/node-ws`
+//! by `npm ci`, the way the e2e suites install theirs. Each case is an allowed path
+//! (an accept, a message, a clean close) or a denied one (a refusal, a frame the
+//! facade refuses, an out-of-order frame, a replaced module), and the view answers
+//! the decisions ws.rs and upgrade.mjs document.
+
+mod common;
+
+use std::fs;
+use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use blastit_frame::{DoneOutcome, Frame, Limits, ReqHead, Scheme, WsMessage, WsOutput};
+use blastit_view_node::{NodeError, NodeMode};
+use common::{Case, Host, Launched};
+
+const CASES: &[(&str, Case)] = &[
+    (
+        "ws_echoes_text_and_binary_then_closes_cleanly",
+        ws_echoes_text_and_binary_then_closes_cleanly,
+    ),
+    (
+        "hono_node_ws_echoes_text_and_binary",
+        hono_node_ws_echoes_text_and_binary,
+    ),
+    (
+        "no_upgrade_export_refuses_the_connect_with_403",
+        no_upgrade_export_refuses_the_connect_with_403,
+    ),
+    (
+        "a_handler_that_throws_before_accept_is_a_500_refusal",
+        a_handler_that_throws_before_accept_is_a_500_refusal,
+    ),
+    (
+        "an_explicit_refusal_written_to_the_socket_is_the_refusal",
+        an_explicit_refusal_written_to_the_socket_is_the_refusal,
+    ),
+    (
+        "a_101_is_accepted_with_its_subprotocol_and_no_handshake_header",
+        a_101_is_accepted_with_its_subprotocol_and_no_handshake_header,
+    ),
+    (
+        "an_app_ping_is_refused_with_1003_and_the_view_survives",
+        an_app_ping_is_refused_with_1003_and_the_view_survives,
+    ),
+    (
+        "an_app_pong_is_dropped_and_the_next_message_is_sent",
+        an_app_pong_is_dropped_and_the_next_message_is_sent,
+    ),
+    (
+        "a_fragmented_message_is_refused_with_1003",
+        a_fragmented_message_is_refused_with_1003,
+    ),
+    (
+        "a_continuation_frame_is_refused_with_1003",
+        a_continuation_frame_is_refused_with_1003,
+    ),
+    (
+        "an_outbound_frame_over_the_frame_limit_is_a_fault",
+        an_outbound_frame_over_the_frame_limit_is_a_fault,
+    ),
+    (
+        "a_ws_recv_before_accept_is_a_fault_that_exits_cleanly",
+        a_ws_recv_before_accept_is_a_fault_that_exits_cleanly,
+    ),
+    (
+        "a_disconnect_for_a_stream_that_never_connected_is_a_fault",
+        a_disconnect_for_a_stream_that_never_connected_is_a_fault,
+    ),
+    (
+        "a_disconnect_with_a_code_the_wire_does_not_carry_is_a_decode_fault",
+        a_disconnect_with_a_code_the_wire_does_not_carry_is_a_decode_fault,
+    ),
+    (
+        "the_upgrade_module_is_pinned_like_the_bootstrap",
+        the_upgrade_module_is_pinned_like_the_bootstrap,
+    ),
+    (
+        "vite_hmr_upgrade_is_answered_by_vites_own_socket_server",
+        vite_hmr_upgrade_is_answered_by_vites_own_socket_server,
+    ),
+    (
+        "a_disconnect_before_accept_aborts_with_done_and_the_view_keeps_serving",
+        a_disconnect_before_accept_aborts_with_done_and_the_view_keeps_serving,
+    ),
+    (
+        "a_cancel_while_connecting_aborts_and_names_the_timeout",
+        a_cancel_while_connecting_aborts_and_names_the_timeout,
+    ),
+    (
+        "a_cancel_while_the_handler_never_accepts_aborts_with_done",
+        a_cancel_while_the_handler_never_accepts_aborts_with_done,
+    ),
+    (
+        "a_cancel_after_accept_aborts_with_done",
+        a_cancel_after_accept_aborts_with_done,
+    ),
+    (
+        "a_window_lets_the_next_message_out",
+        a_window_lets_the_next_message_out,
+    ),
+    (
+        "a_websocket_message_after_done_is_a_fault",
+        a_websocket_message_after_done_is_a_fault,
+    ),
+    (
+        "a_failure_after_accept_closes_1011_with_the_failure_as_its_reason",
+        a_failure_after_accept_closes_1011_with_the_failure_as_its_reason,
+    ),
+    (
+        "a_bad_handshake_written_to_the_socket_ends_the_view_in_plain_words",
+        a_bad_handshake_written_to_the_socket_ends_the_view_in_plain_words,
+    ),
+    (
+        "serve_mode_never_loads_vite_even_when_vite_is_installed",
+        serve_mode_never_loads_vite_even_when_vite_is_installed,
+    ),
+];
+
+const BIG: usize = 600 * 1024;
+
+const PLAIN: &str = "export default function handler(req, res) {\n  res.end('alive');\n}\n";
+
+/// The `ws` echo: text and bytes come back as the kind they arrived as, and the
+/// close event's code is logged so a case can read what `ws` was handed.
+const WS_ECHO: &str = r#"import { WebSocketServer } from 'ws';
+const wss = new WebSocketServer({ noServer: true });
+wss.on('connection', (socket) => {
+  socket.on('message', (data, isBinary) => socket.send(data, { binary: isBinary }));
+  socket.on('close', (code) => process.stderr.write(`closed ${code}\n`));
+});
+export function upgrade(req, socket, head) {
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+/// `@hono/node-ws` over Hono: the same echo, through Hono's upgrade route.
+const HONO_ECHO: &str = r#"import { Hono } from 'hono';
+import { createNodeWebSocket } from '@hono/node-ws';
+import { EventEmitter } from 'node:events';
+const app = new Hono();
+const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
+app.get('/echo', upgradeWebSocket(() => ({
+  onMessage(event, ws) {
+    ws.send(event.data);
+  },
+  onClose(event) {
+    process.stderr.write(`closed ${event.code}\n`);
+  },
+})));
+const server = new EventEmitter();
+injectWebSocket(server);
+export function upgrade(req, socket, head) {
+  server.emit('upgrade', req, socket, head);
+}
+export default { fetch: (request) => app.fetch(request) };
+"#;
+
+const THROWS: &str = r#"export function upgrade() {
+  throw new Error('hunter2-credential in the message');
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+const EXPLICIT_401: &str = r#"export function upgrade(req, socket) {
+  socket.end('HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic\r\nContent-Length: 2\r\n\r\nno');
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+const RAW_101: &str = r#"export function upgrade(req, socket) {
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: x\r\nSec-WebSocket-Protocol: chat\r\nX-App: 1\r\n\r\n');
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+/// A `101` followed by one frame the view must refuse or drop, written as a single
+/// unmasked server frame. `FRAME` is the frame's bytes in JavaScript.
+fn raw_frame(frame: &str) -> String {
+    format!(
+        "export function upgrade(req, socket) {{\n  socket.write('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\n\\r\\n');\n  socket.write(Buffer.from({frame}));\n}}\nexport default function handler(req, res) {{\n  res.end('alive');\n}}\n"
+    )
+}
+
+/// The app's refused frames, one case each.
+const PING: &str = "[0x89, 0x00]";
+const PONG_THEN_TEXT: &str = "[0x8a, 0x00, 0x81, 0x01, 0x78]";
+const FRAGMENT: &str = "[0x01, 0x01, 0x78]";
+const CONTINUATION: &str = "[0x80, 0x01, 0x78]";
+/// A header declaring 2 MiB of payload, which the frame limit refuses before any of it arrives.
+const OVERSIZE: &str = "[0x82, 127, 0, 0, 0, 0, 0, 0x20, 0, 0]";
+
+const SILENT: &str = "export function upgrade() {}\nexport default function handler(req, res) {\n  res.end('alive');\n}\n";
+
+fn main() {
+    match common::host() {
+        Ok(host) => common::run(CASES, &host),
+        Err(reason) => {
+            println!("FAIL host: {reason}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Boots `source` as the entry of a fresh project.
+fn boot(host: &Host, name: &str, source: &str) -> Result<Launched, String> {
+    let root = common::scratch(name)?;
+    let entry = root.join("app/entry.mjs");
+    common::write_file(&entry, source)?;
+    boot_entry(host, &root, &entry)
+}
+
+/// Boots the module at `entry`, with its imports resolved from where it lives.
+fn boot_entry(host: &Host, root: &Path, entry: &Path) -> Result<Launched, String> {
+    let runtime = common::prepare(host, &root.join("boot"), entry)?;
+    let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
+    launched.wire.ready()?;
+    Ok(launched)
+}
+
+/// The directory `ws` and `@hono/node-ws` are installed in.
+fn libs_dir() -> Result<PathBuf, String> {
+    install_fixture("node-ws", "node_modules/@hono/node-ws/package.json")
+}
+
+/// The locked fixture `name`, installed by `npm ci` into the run's scratch space,
+/// once per run. `marker` is a file the install is complete when it exists.
+fn install_fixture(name: &str, marker: &str) -> Result<PathBuf, String> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-install"));
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    if !dir.join(marker).is_file() {
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
+        for name in ["package.json", "package-lock.json"] {
+            fs::copy(fixture.join(name), dir.join(name))
+                .map_err(|err| format!("copy {name}: {err}"))?;
+        }
+        let status = Command::new("npm")
+            .args(["ci", "--no-audit", "--no-fund"])
+            .current_dir(&dir)
+            .status()
+            .map_err(|err| format!("run npm: {err}"))?;
+        if !status.success() {
+            return Err(format!("npm ci failed in {}", dir.display()));
+        }
+    }
+    Ok(dir)
+}
+
+/// Vite's HMR socket is `vite-hmr` on the `hmr.server` emitter the upgrade facade
+/// feeds (ADR-0018 point 6): a `vite-hmr` upgrade is accepted by Vite's own
+/// WebSocketServer, with the subprotocol the client asked for, and nothing binds a
+/// port. A real Vite 6 runs in the view's middleware mode.
+fn vite_hmr_upgrade_is_answered_by_vites_own_socket_server(host: &Host) -> Result<(), String> {
+    let project = install_fixture("node-vite", "node_modules/vite/package.json")?;
+    let root = common::scratch("vite-hmr")?;
+    let entry = project.join("app-entry.mjs");
+    common::write_file(&entry, PLAIN)?;
+    let runtime = common::prepare_in(host, &root.join("boot"), &entry, NodeMode::Vite)?;
+    let mut launched = common::launch(&runtime, &project, common::swapped_env())?;
+    launched.wire.ready()?;
+    // The client asks for `vite-hmr` in its own header as well as in the offer: Vite's
+    // listener takes the upgrade by that header. Its own host check admits the
+    // loopback names a `blastit dev` browser sends, and no other.
+    let mut hmr = connect("/", &["vite-hmr"]);
+    if let Frame::WsConnect { head, .. } = &mut hmr {
+        head.headers.retain(|(name, _)| name != b"host");
+        head.headers.push((b"host".to_vec(), b"localhost".to_vec()));
+        head.headers
+            .push((b"sec-websocket-protocol".to_vec(), b"vite-hmr".to_vec()));
+    }
+    let accepted = launched
+        .wire
+        .send(&hmr, 1)
+        .and_then(|()| expect_accept(&mut launched, 1, "vite-hmr"));
+    // Vite's client greets over the new socket first: its `connected` message.
+    let greeted = accepted.and_then(|_| expect_send(&mut launched, 1).map(|_| ()));
+    let outcome = greeted.and_then(|()| {
+        launched
+            .wire
+            .send(&Frame::WsDisconnect { code: 1000 }, 1)
+            .and_then(|()| expect_done(&mut launched, 1))
+    });
+    common::kill_and_reap(launched.pid);
+    let stderr = common::stderr_text(launched.stderr);
+    let outcome = outcome.map_err(|err| format!("{err}; the view said: {stderr}"))?;
+    if outcome != DoneOutcome::Completed {
+        return Err("DONE after the HMR disconnect was not completed".to_owned());
+    }
+    if !stderr.contains("vite dev server in the view") {
+        return Err(format!("the view did not start Vite in the view: {stderr}"));
+    }
+    Ok(())
+}
+
+/// Boots `source` as `file` in the libraries' directory, so its imports resolve.
+fn boot_libs(host: &Host, name: &str, file: &str, source: &str) -> Result<Launched, String> {
+    let entry = libs_dir()?.join(file);
+    common::write_file(&entry, source)?;
+    boot_entry(host, &common::scratch(name)?, &entry)
+}
+
+/// A `WS_CONNECT` for `target`, offering `subprotocols`.
+fn connect(target: &str, subprotocols: &[&str]) -> Frame {
+    Frame::WsConnect {
+        head: ReqHead {
+            method: b"GET".to_vec(),
+            target: target.as_bytes().to_vec(),
+            headers: vec![
+                (b"host".to_vec(), b"app.test".to_vec()),
+                (b"upgrade".to_vec(), b"websocket".to_vec()),
+                (b"connection".to_vec(), b"Upgrade".to_vec()),
+                (b"sec-websocket-version".to_vec(), b"13".to_vec()),
+                (
+                    b"sec-websocket-key".to_vec(),
+                    b"dGhlIHNhbXBsZSBub25jZQ==".to_vec(),
+                ),
+            ],
+            remote_addr: "203.0.113.7".to_owned(),
+            scheme: Scheme::Http,
+            server_name: "app.test".to_owned(),
+            server_port: 80,
+            peer_addr: "127.0.0.1:50000".to_owned(),
+        },
+        subprotocols: subprotocols.iter().map(|name| (*name).to_owned()).collect(),
+    }
+}
+
+/// The next frame of stream `id`, skipping every other stream's. A read that fails
+/// names the view's own stderr, which is the reason the view went quiet.
+fn next(launched: &mut Launched, id: u32) -> Result<Frame, String> {
+    loop {
+        let (got, frame) = match launched.wire.recv() {
+            Ok(next) => next,
+            Err(err) => return Err(format!("{err}; the view said: {}", diagnose(launched))),
+        };
+        if got == id {
+            return Ok(frame);
+        }
+    }
+}
+
+/// The view's stderr, once the view is gone: it is stopped first if it still runs.
+fn diagnose(launched: &Launched) -> String {
+    if common::wait_exit(launched.pid, Duration::from_secs(5)).is_err() {
+        common::kill_and_reap(launched.pid);
+    }
+    let mut text = String::new();
+    if let Ok(mut file) = launched.stderr.try_clone() {
+        let _ = file.read_to_string(&mut text);
+    }
+    text
+}
+
+/// A header list as `blastit-frame` carries it: name and value bytes.
+type Headers = Vec<(Vec<u8>, Vec<u8>)>;
+
+/// `WS_ACCEPT` with `subprotocol`; its headers are returned as the view sent them.
+fn expect_accept(launched: &mut Launched, id: u32, subprotocol: &str) -> Result<Headers, String> {
+    match next(launched, id)? {
+        Frame::WsAccept {
+            subprotocol: got,
+            headers,
+        } if got == subprotocol => Ok(headers),
+        other => Err(format!(
+            "expected WS_ACCEPT with {subprotocol:?}, got {other:?}"
+        )),
+    }
+}
+
+/// The next `WS_SEND` of stream `id`. Nothing else may come first: the view returns
+/// no `WINDOW` for a message it was handed (the scheduler already credited it).
+fn expect_send(launched: &mut Launched, id: u32) -> Result<WsOutput, String> {
+    match next(launched, id)? {
+        Frame::WsSend(output) => Ok(output),
+        other => Err(format!("expected WS_SEND, got {other:?}")),
+    }
+}
+
+/// The next `WS_SEND` of stream `id`, which must be `want`.
+fn expect_output(launched: &mut Launched, id: u32, want: WsOutput) -> Result<(), String> {
+    let got = expect_send(launched, id)?;
+    if got == want {
+        Ok(())
+    } else {
+        Err(format!("expected {want:?}, got {got:?}"))
+    }
+}
+
+/// The `DONE` that closes stream `id`, and nothing before it.
+fn expect_done(launched: &mut Launched, id: u32) -> Result<DoneOutcome, String> {
+    match next(launched, id)? {
+        Frame::Done { outcome } => Ok(outcome),
+        other => Err(format!("expected DONE, got {other:?}")),
+    }
+}
+
+/// The view's `WS_SEND` close: a refused frame, and its close code.
+fn expect_close(launched: &mut Launched, id: u32, code: u16) -> Result<(), String> {
+    match expect_send(launched, id)? {
+        WsOutput::Close { code: got, .. } if got == code => Ok(()),
+        other => Err(format!("expected a {code} close, got {other:?}")),
+    }
+}
+
+/// Refuses a stream that reached `status` before accept, and checks the refusal
+/// ends with `DONE` completed.
+fn expect_refusal(launched: &mut Launched, id: u32, status: u16) -> Result<Vec<u8>, String> {
+    let reply = launched.wire.reply(id)?;
+    if reply.status != status {
+        return Err(format!("refused with {}, not {status}", reply.status));
+    }
+    if reply.done != Some(DoneOutcome::Completed) {
+        return Err(format!("the refusal's DONE was {:?}", reply.done));
+    }
+    Ok(reply.body)
+}
+
+fn ws_echoes_text_and_binary_then_closes_cleanly(host: &Host) -> Result<(), String> {
+    let mut launched = boot_libs(host, "ws-echo", "ws-echo.mjs", WS_ECHO)?;
+    launched.wire.send(&connect("/echo", &[]), 1)?;
+    expect_accept(&mut launched, 1, "")?;
+    launched
+        .wire
+        .send(&Frame::WsRecv(WsMessage::Text("hello".to_owned())), 1)?;
+    expect_output(
+        &mut launched,
+        1,
+        WsOutput::Message(WsMessage::Text("hello".to_owned())),
+    )?;
+    launched
+        .wire
+        .send(&Frame::WsRecv(WsMessage::Bytes(vec![1, 2, 3])), 1)?;
+    expect_output(
+        &mut launched,
+        1,
+        WsOutput::Message(WsMessage::Bytes(vec![1, 2, 3])),
+    )?;
+    // The scheduler's disconnect with 1001 (a dropped client): `ws` sees a clean close.
+    launched.wire.send(&Frame::WsDisconnect { code: 1001 }, 1)?;
+    let outcome = expect_done(&mut launched, 1)?;
+    launched
+        .wire
+        .send(&common::head("GET", "/", &[("host", "app.test")]), 2)?;
+    let after = launched.wire.reply(2)?;
+    common::kill_and_reap(launched.pid);
+    let stderr = common::stderr_text(launched.stderr);
+    if outcome != DoneOutcome::Completed {
+        return Err(format!("DONE after the disconnect was {outcome:?}"));
+    }
+    if !stderr.contains("closed 1001") {
+        return Err(format!("ws did not read a 1001 close: {stderr}"));
+    }
+    if after.body != b"alive" {
+        return Err("the view did not serve after the websocket closed".to_owned());
+    }
+    Ok(())
+}
+
+fn hono_node_ws_echoes_text_and_binary(host: &Host) -> Result<(), String> {
+    let mut launched = boot_libs(host, "hono-echo", "hono-echo.mjs", HONO_ECHO)?;
+    launched.wire.send(&connect("/echo", &[]), 1)?;
+    expect_accept(&mut launched, 1, "")?;
+    launched
+        .wire
+        .send(&Frame::WsRecv(WsMessage::Text("ping me".to_owned())), 1)?;
+    expect_output(
+        &mut launched,
+        1,
+        WsOutput::Message(WsMessage::Text("ping me".to_owned())),
+    )?;
+    launched
+        .wire
+        .send(&Frame::WsRecv(WsMessage::Bytes(vec![9, 8, 7])), 1)?;
+    expect_output(
+        &mut launched,
+        1,
+        WsOutput::Message(WsMessage::Bytes(vec![9, 8, 7])),
+    )?;
+    launched.wire.send(&Frame::WsDisconnect { code: 1000 }, 1)?;
+    let outcome = expect_done(&mut launched, 1)?;
+    // The app's close event runs just after DONE: a request after it gives the event
+    // loop the turn that runs it before the view is stopped.
+    launched
+        .wire
+        .send(&common::head("GET", "/", &[("host", "app.test")]), 2)?;
+    let _ = launched.wire.reply(2)?;
+    common::kill_and_reap(launched.pid);
+    let stderr = common::stderr_text(launched.stderr);
+    if outcome != DoneOutcome::Completed {
+        return Err(format!("DONE after the disconnect was {outcome:?}"));
+    }
+    if !stderr.contains("closed 1000") {
+        return Err(format!("@hono/node-ws did not read a 1000 close: {stderr}"));
+    }
+    Ok(())
+}
+
+fn no_upgrade_export_refuses_the_connect_with_403(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "no-upgrade", PLAIN)?;
+    launched.wire.send(&connect("/echo", &[]), 1)?;
+    let body = expect_refusal(&mut launched, 1, 403);
+    common::kill_and_reap(launched.pid);
+    if !body?.is_empty() {
+        return Err("the 403 carried a body".to_owned());
+    }
+    let stderr = common::stderr_text(launched.stderr);
+    if !stderr.contains("no upgrade export in entry.mjs, so this websocket is refused with 403") {
+        return Err(format!("the 403 names no cause: {stderr}"));
+    }
+    Ok(())
+}
+
+fn a_handler_that_throws_before_accept_is_a_500_refusal(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "throws", THROWS)?;
+    launched.wire.send(&connect("/echo", &[]), 1)?;
+    let body = expect_refusal(&mut launched, 1, 500);
+    common::kill_and_reap(launched.pid);
+    let stderr = common::stderr_text(launched.stderr);
+    if body? != b"handler failed" {
+        return Err("the 500 carried more than the fixed body".to_owned());
+    }
+    if !stderr.contains("the upgrade handler failed: Error") {
+        return Err(format!("the failure is not named in plain words: {stderr}"));
+    }
+    if stderr.contains("hunter2") {
+        return Err(format!(
+            "the error text reached the view's stderr: {stderr}"
+        ));
+    }
+    if !stderr.contains("failed: Error") {
+        return Err(format!("the failure names no class: {stderr}"));
+    }
+    Ok(())
+}
+
+fn an_explicit_refusal_written_to_the_socket_is_the_refusal(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "explicit-401", EXPLICIT_401)?;
+    launched.wire.send(&connect("/echo", &[]), 1)?;
+    let reply = launched.wire.reply(1);
+    common::kill_and_reap(launched.pid);
+    let reply = reply?;
+    if reply.status != 401 || reply.body != b"no" {
+        return Err(format!("status {} body {:?}", reply.status, reply.body));
+    }
+    if !reply
+        .headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("www-authenticate"))
+    {
+        return Err("the refusal's own header was dropped".to_owned());
+    }
+    Ok(())
+}
+
+fn a_101_is_accepted_with_its_subprotocol_and_no_handshake_header(
+    host: &Host,
+) -> Result<(), String> {
+    let mut launched = boot(host, "accept-101", RAW_101)?;
+    launched
+        .wire
+        .send(&connect("/chat", &["chat", "other"]), 1)?;
+    let headers = expect_accept(&mut launched, 1, "chat")?;
+    launched.wire.send(&Frame::WsDisconnect { code: 1000 }, 1)?;
+    let outcome = expect_done(&mut launched, 1);
+    common::kill_and_reap(launched.pid);
+    if outcome? != DoneOutcome::Completed {
+        return Err("DONE after the disconnect was not completed".to_owned());
+    }
+    let names: Vec<(String, Vec<u8>)> = headers
+        .iter()
+        .map(|(name, value)| (String::from_utf8_lossy(name).into_owned(), value.clone()))
+        .collect();
+    match names.as_slice() {
+        [(name, value)] if name.eq_ignore_ascii_case("x-app") && value == b"1" => Ok(()),
+        other => Err(format!(
+            "WS_ACCEPT carried {other:?}: only the app's own header belongs there"
+        )),
+    }
+}
+
+/// An app ping is refused with 1003; the view answers the scheduler's disconnect and
+/// serves the next request.
+fn an_app_ping_is_refused_with_1003_and_the_view_survives(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "ping", &raw_frame(PING))?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    expect_accept(&mut launched, 1, "")?;
+    expect_close(&mut launched, 1, 1003)?;
+    launched.wire.send(&Frame::WsDisconnect { code: 1003 }, 1)?;
+    let outcome = expect_done(&mut launched, 1)?;
+    launched
+        .wire
+        .send(&common::head("GET", "/", &[("host", "app.test")]), 2)?;
+    let after = launched.wire.reply(2)?;
+    common::kill_and_reap(launched.pid);
+    if outcome != DoneOutcome::Completed || after.body != b"alive" {
+        return Err("the view did not survive a refused ping".to_owned());
+    }
+    Ok(())
+}
+
+/// An unsolicited pong is dropped: the next message is the first frame sent.
+fn an_app_pong_is_dropped_and_the_next_message_is_sent(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "pong", &raw_frame(PONG_THEN_TEXT))?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    expect_accept(&mut launched, 1, "")?;
+    let result = expect_output(
+        &mut launched,
+        1,
+        WsOutput::Message(WsMessage::Text("x".to_owned())),
+    );
+    common::kill_and_reap(launched.pid);
+    result
+}
+
+fn a_fragmented_message_is_refused_with_1003(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "fragment", &raw_frame(FRAGMENT))?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    expect_accept(&mut launched, 1, "")?;
+    let result = expect_close(&mut launched, 1, 1003);
+    common::kill_and_reap(launched.pid);
+    result
+}
+
+fn a_continuation_frame_is_refused_with_1003(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "continuation", &raw_frame(CONTINUATION))?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    expect_accept(&mut launched, 1, "")?;
+    let result = expect_close(&mut launched, 1, 1003);
+    common::kill_and_reap(launched.pid);
+    result
+}
+
+/// A message over the frame limit is a fault: the view ends, and sends no part of it.
+fn an_outbound_frame_over_the_frame_limit_is_a_fault(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "oversize", &raw_frame(OVERSIZE))?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    expect_accept(&mut launched, 1, "")?;
+    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let stderr = common::stderr_text(launched.stderr);
+    if status.code() != Some(1) {
+        return Err(format!("expected exit 1, got {status}: {stderr}"));
+    }
+    if !stderr.contains("over the") {
+        return Err(format!("the fault names no limit: {stderr}"));
+    }
+    Ok(())
+}
+
+/// `WS_RECV` before accept is out of order: the view exits cleanly, and no panic.
+fn a_ws_recv_before_accept_is_a_fault_that_exits_cleanly(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "early-recv", SILENT)?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    launched
+        .wire
+        .send(&Frame::WsRecv(WsMessage::Text("early".to_owned())), 1)?;
+    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let stderr = common::stderr_text(launched.stderr);
+    if status.code() != Some(1) {
+        return Err(format!("expected exit 1, got {status}: {stderr}"));
+    }
+    if !stderr.contains("the scheduler sent a websocket message on a socket that is connecting") {
+        return Err(format!("the fault names no state: {stderr}"));
+    }
+    Ok(())
+}
+
+fn a_disconnect_for_a_stream_that_never_connected_is_a_fault(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "stray-disconnect", PLAIN)?;
+    launched.wire.send(&Frame::WsDisconnect { code: 1001 }, 7)?;
+    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let stderr = common::stderr_text(launched.stderr);
+    if status.code() != Some(1)
+        || !stderr.contains("the scheduler closed upgrade 7, which is not open")
+    {
+        return Err(format!("expected a named exit 1, got {status}: {stderr}"));
+    }
+    Ok(())
+}
+
+/// A close code the wire does not carry (1005) is a decode fault: the view exits
+/// with the codec's reason, and nothing else.
+fn a_disconnect_with_a_code_the_wire_does_not_carry_is_a_decode_fault(
+    host: &Host,
+) -> Result<(), String> {
+    let mut launched = boot(host, "bad-code", RAW_101)?;
+    launched.wire.send(&connect("/chat", &["chat"]), 1)?;
+    expect_accept(&mut launched, 1, "chat")?;
+    let mut bytes = Vec::new();
+    Limits::default()
+        .encode(&Frame::WsDisconnect { code: 1001 }, 1, &mut bytes)
+        .map_err(|err| err.to_string())?;
+    let len = bytes.len();
+    bytes[len - 2..].copy_from_slice(&1005_u16.to_le_bytes());
+    launched.wire.send_raw(&bytes)?;
+    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let stderr = common::stderr_text(launched.stderr);
+    if status.code() != Some(1) || !stderr.contains("view.chan") {
+        return Err(format!(
+            "expected a view.chan exit 1, got {status}: {stderr}"
+        ));
+    }
+    Ok(())
+}
+
+/// Two 600 KiB binary messages, each in one unmasked frame, after the `101`: the second
+/// is past the first download window once the first is sent.
+const TWO_BIG: &str = r#"export function upgrade(req, socket) {
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
+  const big = Buffer.alloc(600 * 1024, 7);
+  const header = Buffer.alloc(10);
+  header[0] = 0x82;
+  header[1] = 127;
+  header.writeBigUInt64BE(BigInt(big.length), 2);
+  const frame = Buffer.concat([header, big]);
+  socket.write(frame);
+  socket.write(frame);
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+/// An upgrade that never accepts and never refuses: its promise stays pending.
+const NEVER_ACCEPTS: &str = r#"export async function upgrade() {
+  await new Promise(() => {});
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+/// Accepts, then throws: the socket is closed 1011 with the handler's failure as the
+/// reason, and the view keeps serving.
+const FAILS_AFTER_ACCEPT: &str = r#"export function upgrade(req, socket) {
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
+  throw new Error('after the accept');
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+/// A write that is not an HTTP head: the view ends with a plain line.
+const BAD_HANDSHAKE: &str = r#"export function upgrade(req, socket) {
+  socket.write('HTTPX nonsense\r\n\r\n');
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+/// Ends stream 1, which is still connecting, with `end`. The view answers DONE
+/// aborted, then serves stream 2. Returns the view's stderr.
+fn end_a_pending_upgrade(
+    host: &Host,
+    name: &str,
+    source: &str,
+    end: Frame,
+) -> Result<String, String> {
+    let mut launched = boot(host, name, source)?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    launched.wire.send(&end, 1)?;
+    let outcome = expect_done(&mut launched, 1);
+    launched
+        .wire
+        .send(&common::head("GET", "/", &[("host", "app.test")]), 2)?;
+    let after = launched.wire.reply(2);
+    common::kill_and_reap(launched.pid);
+    let stderr = common::stderr_text(launched.stderr);
+    if outcome? != DoneOutcome::Aborted {
+        return Err(format!("DONE after the end was not aborted: {stderr}"));
+    }
+    let after = after?;
+    if after.status != 200 || after.body != b"alive" {
+        return Err("the view did not serve after the upgrade was ended".to_owned());
+    }
+    Ok(stderr)
+}
+
+/// The client leaves before accept: DONE aborted, no head written, and the view keeps serving.
+fn a_disconnect_before_accept_aborts_with_done_and_the_view_keeps_serving(
+    host: &Host,
+) -> Result<(), String> {
+    let stderr = end_a_pending_upgrade(
+        host,
+        "pre-accept-disconnect",
+        SILENT,
+        Frame::WsDisconnect { code: 1013 },
+    )?;
+    if !stderr.contains("the client left before the upgrade was accepted") {
+        return Err(format!("the client leaving is not named: {stderr}"));
+    }
+    Ok(())
+}
+
+/// The scheduler's timeout (CANCEL) for an upgrade that never accepted: aborted, and
+/// the timeout is named.
+fn a_cancel_while_connecting_aborts_and_names_the_timeout(host: &Host) -> Result<(), String> {
+    let stderr = end_a_pending_upgrade(host, "cancel-connecting", SILENT, Frame::Cancel)?;
+    if !stderr.contains("the upgrade handler did not accept or refuse in time") {
+        return Err(format!("the timeout is not named: {stderr}"));
+    }
+    Ok(())
+}
+
+/// A CANCEL while a handler awaits forever: the handler's socket is abandoned.
+fn a_cancel_while_the_handler_never_accepts_aborts_with_done(host: &Host) -> Result<(), String> {
+    let stderr = end_a_pending_upgrade(host, "cancel-never", NEVER_ACCEPTS, Frame::Cancel)?;
+    if !stderr.contains("the upgrade handler did not accept or refuse in time") {
+        return Err(format!("the timeout is not named: {stderr}"));
+    }
+    Ok(())
+}
+
+/// A CANCEL after accept is an abort too: DONE aborted, and the view serves on.
+fn a_cancel_after_accept_aborts_with_done(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "cancel-open", RAW_101)?;
+    launched.wire.send(&connect("/chat", &["chat"]), 1)?;
+    expect_accept(&mut launched, 1, "chat")?;
+    launched.wire.send(&Frame::Cancel, 1)?;
+    let outcome = expect_done(&mut launched, 1);
+    launched
+        .wire
+        .send(&common::head("GET", "/", &[("host", "app.test")]), 2)?;
+    let after = launched.wire.reply(2);
+    common::kill_and_reap(launched.pid);
+    if outcome? != DoneOutcome::Aborted {
+        return Err("DONE after a CANCEL on an open socket was not aborted".to_owned());
+    }
+    if after?.body != b"alive" {
+        return Err("the view did not serve after a CANCEL on an open socket".to_owned());
+    }
+    Ok(())
+}
+
+/// A WINDOW from the scheduler pays for the message held behind it: the second 600 KiB
+/// message is sent only once the credit is granted, and then it is sent whole.
+fn a_window_lets_the_next_message_out(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "window-grant", TWO_BIG)?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    expect_accept(&mut launched, 1, "")?;
+    let message = WsOutput::Message(WsMessage::Bytes(vec![7; BIG]));
+    expect_output(&mut launched, 1, message.clone())?;
+    launched
+        .wire
+        .send(&Frame::Window { bytes: BIG as u32 }, 1)?;
+    let second = expect_output(&mut launched, 1, message);
+    common::kill_and_reap(launched.pid);
+    second
+}
+
+/// A `WS_RECV` after the stream's DONE is out of order: the view ends with a plain line.
+fn a_websocket_message_after_done_is_a_fault(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "message-after-done", RAW_101)?;
+    launched.wire.send(&connect("/chat", &["chat"]), 1)?;
+    expect_accept(&mut launched, 1, "chat")?;
+    launched.wire.send(&Frame::WsDisconnect { code: 1000 }, 1)?;
+    expect_done(&mut launched, 1)?;
+    launched
+        .wire
+        .send(&Frame::WsRecv(WsMessage::Text("late".to_owned())), 1)?;
+    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let stderr = common::stderr_text(launched.stderr);
+    if status.code() != Some(1) || !stderr.contains("which has ended") {
+        return Err(format!("expected a named exit 1, got {status}: {stderr}"));
+    }
+    Ok(())
+}
+
+/// A handler that throws after accept closes its client 1011 with its failure as the
+/// reason, and the view names the failure in plain words.
+fn a_failure_after_accept_closes_1011_with_the_failure_as_its_reason(
+    host: &Host,
+) -> Result<(), String> {
+    let mut launched = boot(host, "fails-after-accept", FAILS_AFTER_ACCEPT)?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    expect_accept(&mut launched, 1, "")?;
+    let closed = expect_output(
+        &mut launched,
+        1,
+        WsOutput::Close {
+            code: 1011,
+            reason: "handler failed".to_owned(),
+        },
+    );
+    launched.wire.send(&Frame::WsDisconnect { code: 1011 }, 1)?;
+    let outcome = expect_done(&mut launched, 1);
+    common::kill_and_reap(launched.pid);
+    let stderr = common::stderr_text(launched.stderr);
+    closed?;
+    if outcome? != DoneOutcome::Completed {
+        return Err("DONE after the failed socket was not completed".to_owned());
+    }
+    if !stderr.contains("the upgrade handler failed: Error") {
+        return Err(format!("the failure is not named: {stderr}"));
+    }
+    Ok(())
+}
+
+/// A socket written something that is not a handshake ends the view with a plain line.
+fn a_bad_handshake_written_to_the_socket_ends_the_view_in_plain_words(
+    host: &Host,
+) -> Result<(), String> {
+    let mut launched = boot(host, "bad-handshake", BAD_HANDSHAKE)?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let stderr = common::stderr_text(launched.stderr);
+    if status.code() != Some(1) || !stderr.contains("wrote a bad handshake or body") {
+        return Err(format!("expected a named exit 1, got {status}: {stderr}"));
+    }
+    Ok(())
+}
+
+/// `serve` mode never loads Vite, even with Vite installed beside the entry.
+fn serve_mode_never_loads_vite_even_when_vite_is_installed(host: &Host) -> Result<(), String> {
+    let project = install_fixture("node-vite", "node_modules/vite/package.json")?;
+    let entry = project.join("serve-entry.mjs");
+    common::write_file(&entry, PLAIN)?;
+    let root = common::scratch("serve-no-vite")?;
+    let runtime = common::prepare(host, &root.join("boot"), &entry)?;
+    let mut launched = common::launch(&runtime, &project, common::swapped_env())?;
+    launched.wire.ready()?;
+    launched
+        .wire
+        .send(&common::head("GET", "/", &[("host", "app.test")]), 1)?;
+    let reply = launched.wire.reply(1);
+    common::kill_and_reap(launched.pid);
+    let stderr = common::stderr_text(launched.stderr);
+    if reply?.body != b"alive" {
+        return Err("serve mode did not answer the entry".to_owned());
+    }
+    if stderr.contains("vite") {
+        return Err(format!("serve mode named Vite: {stderr}"));
+    }
+    Ok(())
+}
+
+/// The websocket facade is pinned with the bootstrap: a rewrite is refused, and it
+/// names `upgrade`.
+fn the_upgrade_module_is_pinned_like_the_bootstrap(host: &Host) -> Result<(), String> {
+    let root = common::scratch("upgrade-pin")?;
+    let entry = root.join("app/entry.mjs");
+    common::write_file(&entry, PLAIN)?;
+    let runtime = common::prepare(host, &root.join("boot"), &entry)?;
+    runtime.verify_pins().map_err(|err| err.to_string())?;
+    let upgrade = runtime.bootstrap_path().with_file_name("upgrade.mjs");
+    let dir = upgrade
+        .parent()
+        .ok_or("the upgrade module has no directory")?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).map_err(|err| err.to_string())?;
+    fs::set_permissions(&upgrade, fs::Permissions::from_mode(0o644))
+        .map_err(|err| err.to_string())?;
+    common::write_file(&upgrade, "export class UpgradeSocket {}\n")?;
+    match runtime.verify_pins() {
+        Err(NodeError::Replaced {
+            what: "upgrade", ..
+        }) => Ok(()),
+        Ok(()) => Err("a rewritten upgrade module passed its pin".to_owned()),
+        Err(err) => Err(format!("a rewritten upgrade module was refused as {err}")),
+    }
+}

@@ -389,6 +389,54 @@ fn text_must_be_valid_utf8_in_both_directions() {
 }
 
 #[test]
+fn a_view_may_not_write_message_framing_headers_on_its_101() {
+    // A `101` has no body, so `http` owns every framing header: a view that names
+    // one is refused in both directions, like the handshake headers.
+    let names: [&[u8]; 6] = [
+        b"Content-Length",
+        b"transfer-encoding",
+        b"Trailer",
+        b"Keep-Alive",
+        b"TE",
+        b"proxy-connection",
+    ];
+    for name in names {
+        let frame = Frame::WsAccept {
+            subprotocol: String::new(),
+            headers: vec![(name.to_vec(), b"0".to_vec())],
+        };
+        assert!(
+            matches!(
+                encode(&frame, 4, &mut Vec::new()),
+                Err(FrameError::OutOfRange {
+                    field: "headers",
+                    ..
+                })
+            ),
+            "{} was encoded",
+            String::from_utf8_lossy(name)
+        );
+        let on_the_wire = frame_with_payload(TypeCode::WsAccept, &accept_payload(name));
+        assert!(
+            matches!(
+                decode(&on_the_wire),
+                Err(FrameError::OutOfRange {
+                    field: "headers",
+                    ..
+                })
+            ),
+            "{} was decoded",
+            String::from_utf8_lossy(name)
+        );
+    }
+    let ordinary = Frame::WsAccept {
+        subprotocol: String::new(),
+        headers: vec![(b"x-app".to_vec(), b"1".to_vec())],
+    };
+    assert!(encode(&ordinary, 4, &mut Vec::new()).is_ok());
+}
+
+#[test]
 fn a_view_may_not_write_the_handshake_headers() {
     // `http` writes the `101`, its `Upgrade` and `Connection` headers and every
     // `Sec-WebSocket-*`, so a view that names one is refused in both directions.

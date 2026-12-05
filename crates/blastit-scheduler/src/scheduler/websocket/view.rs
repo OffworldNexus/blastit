@@ -4,7 +4,7 @@
 use blastit_frame::{RespHead, WsOutput};
 
 use super::super::*;
-use super::{WS_FAULT, WsPhase};
+use super::{WS_FAULT, WsPhase, message_len};
 
 impl Scheduler {
     /// A `RESP_HEAD` before the accept. A `3xx`–`5xx` head is the refusal, an
@@ -24,7 +24,7 @@ impl Scheduler {
             return self.ws_fault(stream_id);
         }
         self.set_ws_phase(stream_id, WsPhase::Refused);
-        self.view_head(key, id, head)
+        self.forward_head(stream_id, head)
     }
 
     /// `WS_ACCEPT` from a view: the handshake's answer reaches http, the stream
@@ -100,6 +100,14 @@ impl Scheduler {
                 Ok(())
             }
             (WsPhase::Open, output) => {
+                // A message is paid for from http's download credit, as a body is
+                // (§3.1). A view that sends beyond it gets its socket cut `1013`:
+                // the flood is the view's, and the scheduler keeps serving.
+                if let WsOutput::Message(message) = &output
+                    && !self.spend_download(stream_id, message_len(message))
+                {
+                    return self.ws_cancel(stream_id, Outcome::ViewDied);
+                }
                 let close = matches!(output, WsOutput::Close { .. });
                 self.http_push(stream_id, Frame::WsSend(output))?;
                 if close {
@@ -126,6 +134,21 @@ impl Scheduler {
             (WsPhase::Connecting | WsPhase::Refused, WsOutput::Message(_))
             | (WsPhase::Refused, WsOutput::Close { .. }) => self.ws_fault(stream_id),
         }
+    }
+
+    /// Charges `bytes` of http's download credit to a websocket message, as
+    /// `RESP_BODY` is charged. `false`, with nothing charged, when the credit does
+    /// not cover it.
+    fn spend_download(&mut self, stream_id: u32, bytes: u32) -> bool {
+        let Some(request) = self.requests.get_mut(&stream_id) else {
+            return false;
+        };
+        if bytes > request.download_credit {
+            return false;
+        }
+        request.download_credit -= bytes;
+        request.bytes_out += u64::from(bytes);
+        true
     }
 
     /// A websocket frame from a view that the stream cannot take: a fault when

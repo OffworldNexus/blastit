@@ -4,7 +4,7 @@
 //! are free functions that return the bytes to write, so libuv does all the I/O
 //! and this crate never touches a descriptor.
 
-use blastit_frame::{Decoder, DoneOutcome, Frame, Limits, RespHead};
+use blastit_frame::{Decoder, DoneOutcome, Frame, Limits, RespHead, WsMessage, WsOutput};
 
 /// Whether `frame` is one the scheduler sends to a view. Anything else on the
 /// inbound half of `view.chan` is a protocol error.
@@ -17,6 +17,9 @@ pub const fn is_inbound(frame: &Frame) -> bool {
             | Frame::ReqEnd
             | Frame::Cancel
             | Frame::Window { .. }
+            | Frame::WsConnect { .. }
+            | Frame::WsRecv(_)
+            | Frame::WsDisconnect { .. }
     )
 }
 
@@ -35,8 +38,15 @@ impl Channel {
     /// A channel with the default 1 MiB frame ceiling.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_limits(Limits::default())
+    }
+
+    /// A channel whose frames are limited by `limits`: the view's `BLASTIT_FRAME_MAX`,
+    /// as the spawn passes it.
+    #[must_use]
+    pub fn with_limits(limits: Limits) -> Self {
         Self {
-            decoder: Decoder::new(Limits::default()),
+            decoder: Decoder::new(limits),
         }
     }
 
@@ -99,6 +109,51 @@ pub fn done_outcome(code: u32) -> Result<DoneOutcome, String> {
     DoneOutcome::from_code(code).map_err(|err| err.to_string())
 }
 
+/// `WS_ACCEPT`: the subprotocol the view chose (empty for none) and the headers of
+/// its `101`, as a flat `name, value, …` list. `http` writes the handshake itself.
+///
+/// # Errors
+///
+/// An odd header list. The canonical codec refuses `Sec-WebSocket-*` headers when
+/// the frame is encoded.
+pub fn ws_accept(subprotocol: &str, flat: &[String]) -> Result<Frame, String> {
+    Ok(Frame::WsAccept {
+        subprotocol: subprotocol.to_owned(),
+        headers: pairs(flat)?,
+    })
+}
+
+/// `WS_SEND` carrying one message: text, which must be valid UTF-8, or bytes.
+///
+/// # Errors
+///
+/// Text that is not valid UTF-8. The message names the rule, not the bytes.
+pub fn ws_message(binary: bool, data: &[u8]) -> Result<Frame, String> {
+    let message = if binary {
+        WsMessage::Bytes(data.to_vec())
+    } else {
+        WsMessage::Text(
+            String::from_utf8(data.to_vec())
+                .map_err(|_| "a text message is not valid UTF-8".to_owned())?,
+        )
+    };
+    Ok(Frame::WsSend(WsOutput::Message(message)))
+}
+
+/// `WS_SEND` carrying a close: a code the wire carries and a reason of at most 123
+/// bytes.
+///
+/// # Errors
+///
+/// A code outside the wire's set, or a code that does not fit `u16`.
+pub fn ws_close(code: u32, reason: &str) -> Result<Frame, String> {
+    let code = u16::try_from(code).map_err(|_| "close code does not fit u16".to_owned())?;
+    Ok(Frame::WsSend(WsOutput::Close {
+        code,
+        reason: reason.to_owned(),
+    }))
+}
+
 /// The flat `name, value, …` list as byte pairs, in arrival order.
 ///
 /// # Errors
@@ -116,7 +171,10 @@ pub fn pairs(flat: &[String]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Channel, done_outcome, encode, is_inbound, pairs, resp_head};
+    use super::{
+        Channel, done_outcome, encode, is_inbound, pairs, resp_head, ws_accept, ws_close,
+        ws_message,
+    };
     use blastit_frame::{Frame, ReqHead, Scheme};
 
     fn head() -> ReqHead {
@@ -175,6 +233,30 @@ mod tests {
         };
         assert!(encode(&abort, 1).is_ok_and(|bytes| !bytes.is_empty()));
         assert!(encode(&Frame::Ready, 0).is_ok());
+    }
+
+    #[test]
+    fn websocket_frames_refuse_what_the_canonical_codec_refuses() {
+        let handshake = ws_accept("", &["Sec-WebSocket-Accept".to_owned(), "x".to_owned()]);
+        assert!(handshake.is_ok_and(|f| encode(&f, 4).is_err()));
+        let accept = ws_accept("chat", &["x-app".to_owned(), "1".to_owned()]);
+        assert!(accept.is_ok_and(|f| encode(&f, 4).is_ok()));
+        assert!(ws_message(false, &[0xFF]).is_err());
+        assert!(ws_message(true, &[0xFF]).is_ok_and(|f| encode(&f, 4).is_ok()));
+        assert!(ws_close(1005, "").is_ok_and(|f| encode(&f, 4).is_err()));
+        assert!(ws_close(1001, "bye").is_ok_and(|f| encode(&f, 4).is_ok()));
+        assert!(ws_close(70_000, "").is_err());
+    }
+
+    #[test]
+    fn websocket_frames_from_the_scheduler_are_inbound() {
+        let wire = encode(&Frame::WsDisconnect { code: 1001 }, 9).unwrap_or_default();
+        let mut channel = Channel::new();
+        channel.feed(&wire);
+        assert!(matches!(
+            channel.next_inbound(),
+            Ok(Some((9, Frame::WsDisconnect { code: 1001 })))
+        ));
     }
 
     #[test]
