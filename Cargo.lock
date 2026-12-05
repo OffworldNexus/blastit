@@ -130,6 +130,7 @@ dependencies = [
  "blastit-sqlpolicy",
  "blastit-sys",
  "blastit-view",
+ "blastit-view-node",
  "blastit-view-php",
  "libc",
  "rustix 1.1.5",
@@ -292,6 +293,18 @@ version = "0.2.1"
 dependencies = [
  "blastit-frame",
  "blastit-sys",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "blastit-view-node"
+version = "0.2.1"
+dependencies = [
+ "blastit-frame",
+ "blastit-http",
+ "blastit-sys",
+ "blastit-view",
+ "rustix 1.1.5",
  "thiserror 2.0.21",
 ]
 

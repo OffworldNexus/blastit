@@ -16,11 +16,10 @@
 #   1b. the two console scripts design §6.1 names exist and are executable:
 #      `blastit` and `blastit-lsp` (which had no entry point at all before the
 #      repack) — a `bindings = "bin"` wheel shipped none;
-#   1c. the embedded `blastit/_bin/blastit` carries no test-only boot seam
+#   1c. the embedded `blastit/_bin/blastit` carries no removed test seam
 #      (`MB.3.67`): the wheel is the release artifact a `pip install blastit`
-#      gets, so the file `pip` installed is measured for
-#      `BLASTIT_TEST_SWAP_POINT` exactly as `scripts/build-standalone.sh`
-#      measures the archive's binary;
+#      gets, so the file `pip` installed is measured for the removed seam names
+#      exactly as `scripts/build-standalone.sh` measures the archive's binary;
 #   2. `blastit/_bin/` holds exactly one program: `_bin/blastit` is it, it is
 #      executable, and no second one travels beside it — the credentials-holding
 #      role is that same file as `--role=dbproxy`, so a wheel that also ships a
@@ -120,7 +119,7 @@ printf '%s\n' "$usage" | grep -q "stage 0" || {
 }
 echo "wheel-smoke: blastit --help ok"
 
-# 1b/1c. The installed binary carries no test-only boot seam (`MB.3.67`) and is
+# 1b/1c. The installed binary carries no removed test seam (`MB.3.67`) and is
 # executable — `pip` drops the wheel's modes, so the repack's 0755 is what makes
 # this true, and a `_bin/blastit` installed 0644 would be a wheel that cannot run.
 binary=$("$python" - <<'PY'
@@ -135,15 +134,15 @@ if [ ! -x "$binary" ]; then
     echo "  travel at blastit/_bin/blastit with mode 0755" >&2
     exit 1
 fi
-for seam in BLASTIT_TEST_SWAP_POINT BLASTIT_TEST_RELOAD_FAULT; do
+for seam in BLASTIT_TEST_SWAP_POINT BLASTIT_TEST_RELOAD_FAULT BLASTIT_TEST_RELOAD_PAUSE; do
     if grep -a -q -F -- "$seam" "$binary"; then
-        echo "error: $binary carries the test-only boot seam $seam: a wheel that ships" >&2
-        echo "  a boot an environment variable can hold open before it binds is a" >&2
-        echo "  denial-of-service surface; build the wheel with \`--release\`" >&2
+        echo "error: $binary carries the removed test seam $seam: a wheel that ships a" >&2
+        echo "  binary an environment variable can pause or fault is a denial-of-service" >&2
+        echo "  surface; the name was deleted from the source and must not come back" >&2
         exit 1
     fi
 done
-echo "wheel-smoke: $binary carries no test seam"
+echo "wheel-smoke: $binary carries no removed test seam"
 
 # 2. `_bin/` holds exactly the wheel's payload: the one program `blastit` (every
 # role, the credentials-holding one as `--role=dbproxy`), `blastit-lsp` and the

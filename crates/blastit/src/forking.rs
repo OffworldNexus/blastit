@@ -31,7 +31,7 @@
 use std::io;
 
 use blastit_sys::Fork;
-#[cfg(feature = "php")]
+#[cfg(any(feature = "php", feature = "node"))]
 use blastit_view::spawn::ForkProtocol;
 
 use crate::py::PyForkHooks;
@@ -54,7 +54,7 @@ use crate::py::PyForkHooks;
 ///
 /// Only the PHP view fork calls this, so a build without `php` has no caller and
 /// compiles it out.
-#[cfg(feature = "php")]
+#[cfg(any(feature = "php", feature = "node"))]
 pub fn fork_for(protocol: ForkProtocol, hooks: Option<PyForkHooks<'_>>) -> io::Result<Fork> {
     agrees(protocol, hooks.is_some())?;
     fork(hooks)
@@ -64,7 +64,7 @@ pub fn fork_for(protocol: ForkProtocol, hooks: Option<PyForkHooks<'_>>) -> io::R
 ///
 /// The pure half of [`fork_for`], so both refusals are unit-tested without a
 /// fork (a case that forks would leave a child that never returns).
-#[cfg(feature = "php")]
+#[cfg(any(feature = "php", feature = "node"))]
 fn agrees(protocol: ForkProtocol, interpreter_live: bool) -> io::Result<()> {
     match protocol {
         ForkProtocol::InterpreterLive => {

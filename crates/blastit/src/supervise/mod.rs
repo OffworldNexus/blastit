@@ -43,6 +43,8 @@ pub use reload::open_preload_report;
 pub use reload::{announce_reload, boot_reload};
 pub(crate) use reload::{reload_stopped, reload_unavailable};
 use shutdown::Shutdown;
+#[cfg(feature = "node")]
+pub(crate) use spawn::Forked;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
@@ -58,7 +60,7 @@ use blastit_sys::{SignalFd, SignalMask};
 use crate::config::Config;
 use crate::dev_reload::Reload;
 use crate::logs::{Emitter, LineBuffer, Pipe};
-#[cfg(feature = "php")]
+#[cfg(any(feature = "php", feature = "node"))]
 use crate::py::PyForkHooks;
 #[cfg(feature = "python")]
 use crate::py::PyRuntime;
@@ -148,6 +150,9 @@ pub struct Parts<'a> {
     /// One entry per manifest route, in routing order: whether its view may
     /// reach the network (§7.3).
     pub egress: Vec<bool>,
+    /// The Node half of this boot (`ADR-0018`), when the file declares a Node view.
+    #[cfg(feature = "node")]
+    pub node: Option<crate::node_view::NodeBoot>,
     /// One entry per manifest route, in routing order: the identity and the
     /// filter its view child is forked with (`view-crates-architecture` §4.4
     /// D1), decided by stage 1 where the boot mode exists. Laid out in every
@@ -224,6 +229,9 @@ pub struct Supervisor<'a> {
     /// Whether each route's view may reach the network: only the view fork
     /// reads it, and only a build with an interpreter forks one.
     egress: Vec<bool>,
+    /// The Node half of this boot: the pinned `node`, shim, bootstrap and entry.
+    #[cfg(feature = "node")]
+    node: Option<crate::node_view::NodeBoot>,
     /// The identity and the filter each route's view child is forked with
     /// (`view-crates-architecture` §4.4 D1), from stage 1 — the only place the
     /// boot mode exists. Read by the WSGI fork alone.
@@ -235,7 +243,7 @@ pub struct Supervisor<'a> {
     runtime: Option<PyRuntime<'a>>,
     /// The live interpreter's fork protocol, injected by stage 1 (§1.2.1);
     /// `None` for a PHP/static image. Only the PHP view fork reads it.
-    #[cfg(feature = "php")]
+    #[cfg(any(feature = "php", feature = "node"))]
     hooks: Option<PyForkHooks<'a>>,
     emitter: &'a Emitter,
     ctl: Option<OwnedFd>,
@@ -392,14 +400,16 @@ impl<'a> Supervisor<'a> {
             #[cfg(feature = "php")]
             php: parts.php,
             egress: parts.egress,
+            #[cfg(feature = "node")]
+            node: parts.node,
             plans: parts.plans,
             #[cfg(feature = "python")]
             runtime: parts.runtime,
             // One owner: the hooks are the runtime's own three pointers (§1.2.1).
             // A build with no interpreter loaded none, so it has none.
-            #[cfg(all(feature = "php", feature = "python"))]
+            #[cfg(all(any(feature = "php", feature = "node"), feature = "python"))]
             hooks: parts.runtime.map(|runtime| runtime.hooks),
-            #[cfg(all(feature = "php", not(feature = "python")))]
+            #[cfg(all(any(feature = "php", feature = "node"), not(feature = "python")))]
             hooks: None,
             emitter,
             ctl: Some(parts.ctl),

@@ -14,10 +14,6 @@ publish = false
 # searches upward from here, past the excluded root, into the owner checkout's workspace.
 [workspace]
 
-# SPIKE (ADR-0018 S0), not shipped. The throwaway napi-rs evidence crate for the
-# Node view: nothing in `crates/blastit` depends on it and no release artifact
-# carries it. It has no threads and no async runtime (`napi` is built without
-# its default features, so no `tokio_rt`).
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
@@ -31,30 +27,15 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
-# The Node-API addon: the `.node` the bootstrap `require()`s. Off by default,
-# because a test or a plain binary that links napi's `napi_*` symbols cannot be
-# linked outside a Node process. `e2e/node-spike/run.py` builds it with this.
+# The Node-API addon the view bootstrap `require()`s: the `.node` file that
+# `make node-shim` ships as `libblastit_node-<arch>-<libc>.node`. Off by default, so
+# the codec's tests run in a plain `cargo test` without a Node process to link into.
 node = ["dep:napi", "dep:napi-derive"]
-# The S0 supervisor driver (`examples/spike_driver.rs`): it forks a View child
-# with blastit-sys and speaks view.chan to it. It includes `spike_wire.rs` by
-# path and never links this library, so it needs neither `node` nor napi.
-spike = ["dep:blastit-sys", "dep:libc", "dep:serde_json", "dep:sha1", "dep:base64"]
 
 [dependencies]
 blastit-frame = { version = "0.2.1", path = "../blastit-frame" }
 napi = { version = "3", default-features = false, features = ["napi9"], optional = true }
 napi-derive = { version = "3", optional = true }
-rustix = { version = "1.1.5", features = ["fs", "process", "time"] }
-blastit-sys = { version = "0.2.1", path = "../blastit-sys", optional = true }
-libc = { version = "0.2.191", optional = true }
-serde_json = { version = "1.0.154", optional = true }
-sha1 = { version = "0.10", optional = true }
-base64 = { version = "0.22", optional = true }
 
 [build-dependencies]
 napi-build = "2"
-
-[[example]]
-name = "spike_driver"
-path = "examples/spike_driver.rs"
-required-features = ["spike"]

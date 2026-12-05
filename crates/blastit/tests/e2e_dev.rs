@@ -551,18 +551,19 @@ impl Dev {
     }
 
     /// [`Dev::start`] with live reload on, under a seccomp filter that answers
-    /// `fanotify_init` with `EPERM` inside the boot process itself, the way a
-    /// container profile does. No environment seam: the refusal is the kernel's.
+    /// `fanotify_init` with `errno` inside the boot process itself (`EPERM` is a
+    /// container profile's refusal, `ENOSYS` a kernel without fanotify). No
+    /// environment seam: the refusal is the kernel's.
     #[cfg(all(
         feature = "python",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
-    fn start_denying_fanotify_init(project: &Project, extra: &[(&str, &str)]) -> Self {
+    fn start_denying_fanotify_init(project: &Project, extra: &[(&str, &str)], errno: i32) -> Self {
         use std::os::unix::process::CommandExt;
 
         let port = free_port();
         let mut command = dev_command(&project.dir, port, extra, &[]);
-        let program = deny_fanotify_init();
+        let program = deny_fanotify_init(errno);
         // SAFETY: the closure runs in the forked child before `exec`. It makes
         // two raw syscalls on memory it already owns, allocates nothing and takes
         // no lock, which is what a `pre_exec` hook must do.
@@ -2561,14 +2562,14 @@ fn wait_for_line(dev: &Dev, needle: &str) -> String {
     }
 }
 
-/// The filter a boot runs under in the seccomp test: `fanotify_init` answers
-/// `EPERM`, every other call is allowed, and a foreign syscall architecture is
+/// The filter a boot runs under in the seccomp tests: `fanotify_init` answers
+/// `errno`, every other call is allowed, and a foreign syscall architecture is
 /// killed rather than waved through.
 #[cfg(all(
     feature = "python",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
-fn deny_fanotify_init() -> Vec<libc::sock_filter> {
+fn deny_fanotify_init(errno: i32) -> Vec<libc::sock_filter> {
     // `struct seccomp_data`: `nr` at offset 0, `arch` at offset 4.
     const NR_AT: u32 = 0;
     const ARCH_AT: u32 = 4;
@@ -2600,8 +2601,8 @@ fn deny_fanotify_init() -> Vec<libc::sock_filter> {
         branch(AUDIT_ARCH, 1, 0), // our architecture: skip the kill; any other: kill
         statement(RETURN, KILL_PROCESS),
         statement(LOAD_WORD, NR_AT),
-        branch(libc::SYS_fanotify_init as u32, 0, 1), // fanotify_init: EPERM; else: allow
-        statement(RETURN, ERRNO | libc::EPERM as u32),
+        branch(libc::SYS_fanotify_init as u32, 0, 1), // fanotify_init: errno; else: allow
+        statement(RETURN, ERRNO | errno as u32),
         statement(RETURN, ALLOW),
     ]
 }
@@ -2667,7 +2668,7 @@ fn seccomp_denied_fanotify_init_names_the_seccomp_cause_and_keeps_serving() {
 
     // The human sentence, in the default format.
     {
-        let mut dev = Dev::start_denying_fanotify_init(&project, &[]);
+        let mut dev = Dev::start_denying_fanotify_init(&project, &[], libc::EPERM);
         let dev = StopOnDrop(&mut dev);
         dev.0.wait_ready("/");
         let line = wait_for_line(dev.0, "reload disabled");
@@ -2691,7 +2692,11 @@ fn seccomp_denied_fanotify_init_names_the_seccomp_cause_and_keeps_serving() {
 
     // The machine form: one event, with the errno and the cause.
     {
-        let mut dev = Dev::start_denying_fanotify_init(&project, &[("BLASTIT_LOG_FORMAT", "json")]);
+        let mut dev = Dev::start_denying_fanotify_init(
+            &project,
+            &[("BLASTIT_LOG_FORMAT", "json")],
+            libc::EPERM,
+        );
         let dev = StopOnDrop(&mut dev);
         dev.0.wait_ready("/");
         dev.0.wait_event("ready");
@@ -2704,6 +2709,76 @@ fn seccomp_denied_fanotify_init_names_the_seccomp_cause_and_keeps_serving() {
         );
         assert_eq!(unavailable[0]["errno"], "EPERM");
         assert_eq!(unavailable[0]["cause"], "seccomp");
+        assert_eq!(
+            dev.0.get("/").status,
+            200,
+            "the app serves without live reload:\n{}",
+            dev.0.text()
+        );
+    }
+}
+
+/// The same ladder with `fanotify_init` answering `ENOSYS`, the shape of a kernel
+/// built without fanotify. `ENOSYS` is not an `EPERM`, so no cause is read and
+/// none is named: the event carries the errno alone, the sentence names no seccomp
+/// or capability remedy, and the app serves `200` throughout.
+#[cfg(all(
+    feature = "python",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[test]
+fn enosys_fanotify_init_names_the_kernel_with_no_cause_and_keeps_serving() {
+    let project = Project::new("enosys-watch");
+    project.write("Blastfile", RELOAD_MANIFEST);
+    project.write("app.py", RELOAD_APP);
+    project.write("models.py", "VERSION = 1\n");
+
+    // The human sentence, in the default format.
+    {
+        let mut dev = Dev::start_denying_fanotify_init(&project, &[], libc::ENOSYS);
+        let dev = StopOnDrop(&mut dev);
+        dev.0.wait_ready("/");
+        let line = wait_for_line(dev.0, "reload disabled");
+        eprintln!("{line}");
+        assert!(
+            line.contains("(ENOSYS on ") && line.contains("fanotify is not available here"),
+            "the sentence names the missing kernel feature and its errno: {line}"
+        );
+        assert!(
+            !line.contains("seccomp") && !line.contains("CAP_SYS_ADMIN"),
+            "with no cause shown, the sentence names no cause's remedy: {line}"
+        );
+        assert_eq!(
+            dev.0.get("/").status,
+            200,
+            "the app serves without live reload:\n{}",
+            dev.0.text()
+        );
+    }
+
+    // The machine form: one event, the errno, and no `cause` member at all.
+    {
+        let mut dev = Dev::start_denying_fanotify_init(
+            &project,
+            &[("BLASTIT_LOG_FORMAT", "json")],
+            libc::ENOSYS,
+        );
+        let dev = StopOnDrop(&mut dev);
+        dev.0.wait_ready("/");
+        dev.0.wait_event("ready");
+        let unavailable = dev.0.events_named("dev.reload.unavailable");
+        assert_eq!(
+            unavailable.len(),
+            1,
+            "exactly one `dev.reload.unavailable`:\n{}",
+            dev.0.text()
+        );
+        assert_eq!(unavailable[0]["errno"], "ENOSYS");
+        assert!(
+            unavailable[0].get("cause").is_none(),
+            "ENOSYS explains no EPERM cause, so the event omits `cause`: {}",
+            unavailable[0]
+        );
         assert_eq!(
             dev.0.get("/").status,
             200,

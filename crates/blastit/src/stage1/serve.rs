@@ -70,9 +70,7 @@ pub(super) fn boot_and_seed_reload<T>(
     between: impl FnOnce(Option<&mut Reload>) -> T,
 ) -> (Option<Reload>, T) {
     let mut reload = match serving.dev.is_some() && serving.dev_reload {
-        true => {
-            crate::supervise::boot_reload(&serving.config, emitter, serving.reload_fault.as_deref())
-        }
+        true => crate::supervise::boot_reload(&serving.config, emitter),
         false => None,
     };
     // A view reports its files in its first batch, and that batch is
@@ -223,6 +221,8 @@ pub(super) fn serve(emitter: &Emitter, mut serving: Serving) -> ! {
             routes: serving.routes,
             #[cfg(feature = "php")]
             php: serving.php,
+            #[cfg(feature = "node")]
+            node: serving.node,
             egress: serving.egress,
             plans: serving.plans,
             runtime,

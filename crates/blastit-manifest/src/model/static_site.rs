@@ -240,6 +240,18 @@ pub struct PhpPolicy {
     pub workers: Option<u32>,
 }
 
+/// The `entrypoint node` handler a Node view runs (`ADR-0018` §5).
+///
+/// The file is relative to the manifest's own directory and is never built by
+/// blastit: production and `check` refuse a stale or missing build before any
+/// listener binds (`ADR-0018` §6). The spelling is checked here, in the parser's
+/// lowering, so a path that escapes the directory is refused at parse time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodePolicy {
+    /// The built module, exactly as written: `dist/server/handler.mjs`.
+    pub entry: String,
+}
+
 /// The fixed reason for a root that is a file: the design pins the phrases so a
 /// test never depends on `strerror` (`R2`).
 pub(super) const NOT_A_DIRECTORY: &str = "not a directory";

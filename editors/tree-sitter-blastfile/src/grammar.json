@@ -113,6 +113,10 @@
         {
           "type": "STRING",
           "value": "php"
+        },
+        {
+          "type": "STRING",
+          "value": "node"
         }
       ]
     },

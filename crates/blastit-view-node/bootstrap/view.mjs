@@ -1,0 +1,776 @@
+// The view bootstrap: the one module a Blastit-spawned `node` runs (ADR-0018
+// points 1-5). `blastit-view-node` embeds this file, writes it 0444 into a 0555
+// directory at spawn, and pins it, so the application's tree never supplies it.
+//
+// Run as: node --disable-proto=delete <bootstrap>/view.mjs --view-fd=N --shim=<.node> --entry=<module> --mode=serve|vite
+// The flags come from the spawn, never from the environment.
+//
+// It reads view.chan through net.Socket({ fd }) and hands the bytes to the
+// sans-IO shim. Each stream gets an IncomingMessage/ServerResponse pair (or a
+// fetch Request/Response bridge). Every websocket upgrade is answered 403 (#174).
+// There is no per-flow accounting in this file (#220).
+//
+// `--mode=vite` (blastit dev, ADR-0018 point 6) runs Vite in middleware mode in
+// this process: every request passes through `vite.middlewares` first, and the
+// entry is loaded through Vite's module graph on a request Vite passes on. Vite
+// is imported in that mode only; `serve` never reaches `startVite`.
+
+import net from 'node:net';
+import { EventEmitter, once } from 'node:events';
+import { Readable, Writable } from 'node:stream';
+import { createRequire } from 'node:module';
+import { existsSync, readdirSync, readFileSync, readSync, writeSync } from 'node:fs';
+import { isAbsolute, join, relative, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// blastit-frame's INITIAL_WINDOW: the body credit each stream starts with.
+const INITIAL_WINDOW = 1024 * 1024;
+// One RESP_BODY frame, well under the 1 MiB frame ceiling.
+const CHUNK = 256 * 1024;
+// The DONE outcomes the scheduler reads (blastit-frame's DoneOutcome codes).
+const OUTCOME = { completed: 0, aborted: 1, errored: 2 };
+// The header that carries the scheme http terminated the connection with. A client
+// cannot set it: any copy a request sends is dropped by `framedHeaders`, and the one
+// the application sees is written from REQ_HEAD.
+const SCHEME_HEADER = 'x-blastit-scheme';
+// Hop-by-hop and framing headers a fetch Request must not carry from the facade.
+const DROPPED = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'host', 'content-length', 'te', 'trailer', 'proxy-connection']);
+
+function fatal(message) {
+  process.stderr.write(`blastit view: ${message}\n`);
+  process.exit(1);
+}
+
+function parseFlags(args) {
+  return Object.fromEntries(
+    args.map((arg) => {
+      const match = /^--([a-z-]+)=(.*)$/s.exec(arg);
+      if (match === null) fatal(`bad argument ${JSON.stringify(arg.slice(0, 40))}`);
+      return [match[1], match[2]];
+    }),
+  );
+}
+
+const flags = parseFlags(process.argv.slice(2));
+if (flags.mode !== 'serve' && flags.mode !== 'vite') fatal('--mode must be serve or vite');
+const require = createRequire(import.meta.url);
+const shim = require(flags.shim);
+const { Codec, encodeReady, encodeRespHead, encodeRespBody, encodeRespEnd, encodeRespAbort, encodeDone, encodeWindow } = shim;
+
+// The entry is imported before READY, so its startup code runs first.
+// `adapter-node` reads its origin protocol from the request header named by
+// PROTOCOL_HEADER (ADR-0018 F5). That header is carried from REQ_HEAD's scheme, so
+// a form's CSRF origin is the `http://` or `https://` the client really used.
+process.env.PROTOCOL_HEADER = SCHEME_HEADER;
+// `serve` imports the entry before READY, so its startup code runs first. `vite`
+// imports Vite instead and leaves the entry to Vite (see loadViteApp).
+const vite = flags.mode === 'vite' ? await startVite(process.cwd()) : null;
+// The dev loaded-file report (ADR-0014): `FD:SOURCE`, absent when the boot does not reload.
+const report = flags.report === undefined ? null : parseReport(flags.report);
+// Its wire layout is blastit_view::loaded's, version 1: one datagram per batch,
+// little-endian, `u8 version, u8 flags, u16 source, u32 seq, u16 count, count *
+// { u16 len, bytes }`. Flags: 1 boot, 2 resync, 4 hot (a Vite module-graph file).
+// A supervisor notice comes back on the same descriptor as `u8 version, u8 'H', u16
+// count, count * { u16 len, bytes }`. Declared here, before the first report, so
+// the boot path never reads a constant that is not yet initialised.
+const REPORT_VERSION = 1;
+const REPORT_BOOT = 1;
+const REPORT_RESYNC = 2;
+const REPORT_HOT = 4;
+const REPORT_MAX_PATHS = 64;
+// blastit_view::loaded's MAX_BATCH_BYTES and HEADER_BYTES: a batch is cut at either.
+const REPORT_MAX_BATCH_BYTES = 32 * 1024;
+const REPORT_HEADER_BYTES = 1 + 1 + 2 + 4 + 2;
+const REPORT_MAX_PATH = 4096;
+const SVELTE_CONFIGS = ['svelte.config.js', 'svelte.config.ts', 'svelte.config.mjs'];
+const NOTICE_HOT = 0x48; // 'H'
+const NOTICE_BUFFER = Buffer.alloc(REPORT_MAX_PATHS * (REPORT_MAX_PATH + 2) + 4);
+const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
+const entry = vite === null ? await import(pathToFileURL(flags.entry).href) : null;
+
+const streams = new Map(); // stream id -> { req, res }
+const codec = new Codec();
+let sock = null;
+let chosen = null; // serve mode's export; vite mode loads the entry on demand
+
+// The export that serves requests: `handler` wins over `default`, and each must
+// be a (req, res) function or an object with `fetch`. Anything else is null.
+function pick(module) {
+  for (const name of ['handler', 'default']) {
+    const value = module[name];
+    if (value === undefined) continue;
+    if (typeof value === 'function') return { name, app: value, fetchStyle: false };
+    if (value !== null && typeof value === 'object' && typeof value.fetch === 'function') {
+      return { name, app: value, fetchStyle: true };
+    }
+    return null;
+  }
+  return null;
+}
+
+// READY is the barrier: the entry is loaded and the channel is up. The export
+// check comes after it, so a bad entry is a refusal the supervisor reads.
+sock = new net.Socket({ fd: Number(flags['view-fd']), readable: true, writable: true });
+sock.write(encodeReady());
+if (vite === null) {
+  chosen = pick(entry);
+  if (chosen === null) {
+    const found = Object.keys(entry);
+    fatal(`the entry exports ${found.length === 0 ? 'nothing' : found.join(', ')}; need handler(req, res), default, or an object with fetch`);
+  }
+  process.stderr.write(`blastit view: serving the ${chosen.name} export\n`);
+} else {
+  process.stderr.write('blastit view: vite dev server in the view; the entry loads on the first request Vite passes on\n');
+}
+startReport();
+sock.on('data', onData);
+sock.on('error', finish);
+sock.on('end', finish);
+
+// The end of the channel is the supervisor closing it: leave.
+function finish() {
+  process.exit(0);
+}
+
+function onData(chunk) {
+  codec.feed(chunk);
+  let frames;
+  try {
+    frames = codec.drain();
+  } catch (err) {
+    fatal(`view.chan: ${err.message}`);
+  }
+  for (const frame of frames) dispatch(frame);
+}
+
+function dispatch(frame) {
+  switch (frame.kind) {
+    case 'REQ_HEAD':
+      return onRequest(frame);
+    case 'REQ_BODY':
+      return streams.get(frame.id)?.req.pushBody(frame.body);
+    case 'REQ_END':
+      return streams.get(frame.id)?.req.endBody();
+    case 'CANCEL':
+      return cancel(frame.id);
+    case 'WINDOW':
+      return streams.get(frame.id)?.res.grant(frame.bytes);
+    default:
+      return fatal(`unexpected ${frame.kind}`);
+  }
+}
+
+// Runs `send` once for a stream that is still open. A stream that already
+// finished or was cancelled gets nothing more.
+function settle(id, send) {
+  if (!streams.has(id)) return;
+  streams.delete(id);
+  send();
+}
+
+// ---- HTTP -----------------------------------------------------------------
+
+// Vite is the project's own: its `vite` (6 or later) from the project's
+// `node_modules`, where the project's dependencies resolve. `blastit dev` only
+// runs it on a project with Vite installed (`node_view.rs`), and a production
+// or `check` boot never calls this (ADR-0018 point 6).
+// No socket is opened: Vite's server is created but `listen()` is never called,
+// and `ws: false` / `hmr: false` keep its HMR socket out until the upgrade facade
+// feeds `hmr.server`. It is not `middlewareMode`, because React Router installs
+// its dev SSR middleware only outside it (`@react-router/dev`'s `configureServer`);
+// `vite.middlewares` is still the one stack every request enters.
+// `watch: null` runs no watcher; the `fs` allow-list is strict, and `.env*` is
+// denied beside Vite's own deny list.
+async function startVite(root) {
+  const manifest = JSON.parse(readFileSync(join(root, 'node_modules/vite/package.json'), 'utf8'));
+  if (!(Number(String(manifest.version).split('.')[0]) >= 6)) {
+    fatal(`vite ${manifest.version} is installed; blastit dev needs vite 6 or later`);
+  }
+  const target = importTarget(manifest.exports?.['.']) ?? manifest.module ?? manifest.main;
+  if (typeof target !== 'string') fatal('vite has no ESM entry');
+  const { createServer } = await import(pathToFileURL(join(root, 'node_modules/vite', target)).href);
+  // The phase line, in the format `blastit`'s own phase lines use (`logs::refuse`).
+  process.stderr.write(`  ${'vite'.padEnd(10)} starting in the view\n`);
+  const server = await createServer({
+    root,
+    appType: 'custom',
+    clearScreen: false,
+    logLevel: 'warn',
+    server: {
+      middlewareMode: false,
+      ws: false,
+      hmr: false,
+      watch: null,
+      fs: { strict: true, deny: ['.env*'] },
+    },
+  });
+  // Vite starts its plugins when it listens, and this server never does, so the
+  // one start it would run (`buildStart`) runs here, before the first request.
+  const container = server.environments?.client?.pluginContainer ?? server.pluginContainer;
+  await container.buildStart({});
+  return server;
+}
+
+// The `import` target of a package.json `exports` value, through its conditions.
+function importTarget(value) {
+  if (typeof value === 'string') return value;
+  if (value !== null && typeof value === 'object') return importTarget(value.import ?? value.default);
+  return undefined;
+}
+
+// The entry, loaded through Vite's module graph (source transforms, HMR tracking)
+// on the first request Vite passes on. A failed load is retried by the next
+// request, so a fixed file serves without a restart. Its message goes to stderr,
+// because a dev boot's terminal is the operator's own.
+let appLoad = null;
+function loadViteApp() {
+  appLoad ??= vite
+    .ssrLoadModule(`/${relative(process.cwd(), flags.entry).split(sep).join('/')}`)
+    .then((module) => {
+      const app = pick(module);
+      if (app === null) {
+        throw new Error(`the entry exports ${Object.keys(module).join(', ') || 'nothing'}; need handler(req, res), default, or an object with fetch`);
+      }
+      return app;
+    })
+    .catch((err) => {
+      appLoad = null;
+      process.stderr.write(`blastit view: the entry did not load: ${String(err?.message ?? err).split('\n')[0]}\n`);
+      throw err;
+    });
+  return appLoad;
+}
+
+// Runs the application's export for one request. A microtask, so a synchronous
+// throw becomes a failed stream instead of a dead bootstrap.
+function serve(id, req, res, app) {
+  Promise.resolve()
+    .then(async () => {
+      const target = app ?? (await loadViteApp());
+      return target.fetchStyle ? serveFetch(req, res, target.app) : target.app(req, res);
+    })
+    .catch((err) => failStream(id, err));
+}
+
+function parseReport(text) {
+  const [fd, source] = text.split(':').map(Number);
+  if (!Number.isInteger(fd) || !Number.isInteger(source)) fatal(`bad --report ${JSON.stringify(text)}`);
+  return { fd, source, seq: 0, resync: false, reported: new Set() };
+}
+
+// Files a restart is for: the ones a view reads outside the module graph, which
+// `watch: null` leaves to nobody (ADR-0018 point 6). In a Vite project: the config
+// and what it imports, the `.env*` files of the root and of `envDir`, the
+// `svelte.config.*` files, and the package and lock files. Without Vite: the entry.
+function coldFiles() {
+  const root = process.cwd();
+  const files = [join(root, 'package.json'), ...LOCKFILES.map((name) => join(root, name))];
+  if (vite === null) {
+    files.push(flags.entry);
+  } else {
+    const { configFile, configFileDependencies = [], envDir } = vite.config;
+    files.push(configFile, ...configFileDependencies, ...SVELTE_CONFIGS.map((name) => join(root, name)));
+    files.push(...envFiles(root), ...envFiles(envDir ?? root));
+  }
+  return [...new Set(files)].filter((file) => typeof file === 'string' && existsSync(file));
+}
+
+// The `.env` and `.env.<mode>` files of one directory.
+function envFiles(dir) {
+  try {
+    return readdirSync(dir).filter((name) => name === '.env' || name.startsWith('.env.')).map((name) => join(dir, name));
+  } catch {
+    return [];
+  }
+}
+
+// The batches `paths` is sent as: blastit_view::loaded::chunks cuts them, at most
+// REPORT_MAX_PATHS paths and REPORT_MAX_BATCH_BYTES encoded bytes per batch, so a
+// batch the supervisor would refuse whole is never sent.
+function reportChunks(paths) {
+  const chunks = [];
+  let chunk = [];
+  let bytes = REPORT_HEADER_BYTES;
+  for (const path of paths) {
+    const size = 2 + Buffer.byteLength(path, 'utf8');
+    if (chunk.length > 0 && (chunk.length >= REPORT_MAX_PATHS || bytes + size > REPORT_MAX_BATCH_BYTES)) {
+      chunks.push(chunk);
+      chunk = [];
+      bytes = REPORT_HEADER_BYTES;
+    }
+    chunk.push(path);
+    bytes += size;
+  }
+  if (chunk.length > 0) chunks.push(chunk);
+  return chunks;
+}
+
+// Sends one stream of batches: the boot batch (empty, or the first chunk) starts it.
+// A refused write leaves its paths unreported, so the next scan sends them again, and
+// the batch after says `resync`.
+function sendReport(paths, boot, hot) {
+  if (report === null) return;
+  // A path the supervisor would refuse (empty, or longer than a path may be) is not sent.
+  const admitted = paths.filter((path) => path.length > 0 && Buffer.byteLength(path, 'utf8') <= REPORT_MAX_PATH);
+  const chunks = reportChunks(admitted);
+  if (chunks.length === 0) chunks.push([]);
+  for (const [index, chunk] of chunks.entries()) {
+    const flags = (boot && index === 0 ? REPORT_BOOT : 0) | (report.resync ? REPORT_RESYNC : 0) | (hot ? REPORT_HOT : 0);
+    try {
+      writeSync(report.fd, encodeBatch(report.seq, flags, chunk));
+    } catch (err) {
+      process.stderr.write(`blastit view: report: ${err?.code ?? err?.name ?? 'error'}\n`);
+      report.resync = true;
+      continue;
+    }
+    report.seq += 1;
+    report.resync = false;
+    for (const path of chunk) report.reported.add(path);
+  }
+}
+
+function encodeBatch(seq, flags, paths) {
+  const head = Buffer.alloc(10);
+  head[0] = REPORT_VERSION;
+  head[1] = flags;
+  head.writeUInt16LE(report.source, 2);
+  head.writeUInt32LE(seq, 4);
+  head.writeUInt16LE(paths.length, 8);
+  const parts = [head];
+  for (const path of paths) {
+    const bytes = Buffer.from(path, 'utf8');
+    const len = Buffer.alloc(2);
+    len.writeUInt16LE(bytes.length, 0);
+    parts.push(len, bytes);
+  }
+  return Buffer.concat(parts);
+}
+
+// The boot's first batch, then the cold files. Hot files follow as the graph loads them.
+function startReport() {
+  sendReport([], true, false);
+  sendReport(coldFiles(), false, false);
+}
+
+// The module graph's files inside the project and outside `node_modules`, as
+// Vite loaded them: the hot set. Every environment's graph is read, so an SSR
+// module and a client one are both watched.
+function graphFiles() {
+  const files = new Set();
+  for (const environment of Object.values(vite.environments ?? {})) {
+    for (const mod of environment.moduleGraph.idToModuleMap.values()) {
+      const file = mod.file;
+      // A virtual module has no file on disk, and a dependency under node_modules is
+      // not the project's. A module outside the project root (a monorepo package) is.
+      if (typeof file !== 'string' || !isAbsolute(file) || file.includes('\0')) continue;
+      if (file.includes(`${sep}node_modules${sep}`)) continue;
+      files.add(file);
+    }
+  }
+  return [...files];
+}
+
+// Runs after each request: the modules that request loaded are reported, so a save
+// to any of them after this point is watched.
+function afterRequest() {
+  if (report === null || vite === null) return;
+  try {
+    const fresh = graphFiles().filter((file) => !report.reported.has(file));
+    if (fresh.length > 0) sendReport(fresh, false, true);
+  } catch (err) {
+    process.stderr.write(`blastit view: report: ${err?.name ?? 'error'}\n`);
+  }
+}
+
+// Drains the supervisor's notices before a request is dispatched, so a save the
+// supervisor has already announced is what this request renders. The descriptor is
+// non-blocking: an empty one reads EAGAIN, which ends the drain.
+function drainNotices() {
+  if (report === null || vite === null) return;
+  for (;;) {
+    let read;
+    try {
+      read = readSync(report.fd, NOTICE_BUFFER, 0, NOTICE_BUFFER.length, null);
+    } catch {
+      return;
+    }
+    if (read === 0) return;
+    applyNotice(NOTICE_BUFFER.subarray(0, read));
+  }
+}
+
+function applyNotice(buf) {
+  try {
+    if (buf[0] !== REPORT_VERSION || buf[1] !== NOTICE_HOT) {
+      process.stderr.write('blastit view: an unknown supervisor notice was ignored\n');
+      return;
+    }
+    const count = buf.readUInt16LE(2);
+    let at = 4;
+    for (let i = 0; i < count; i++) {
+      const len = buf.readUInt16LE(at);
+      at += 2;
+      invalidateFile(buf.toString('utf8', at, at + len));
+      at += len;
+    }
+  } catch (err) {
+    process.stderr.write(`blastit view: notice: ${err?.name ?? 'error'}\n`);
+  }
+}
+
+// Vite's own file-change rule, applied here because this view runs no watcher: the
+// file's modules, and every module that imports one, are invalidated in each
+// environment, so the next request evaluates the new code. The memoised entry is
+// loaded again as well, because it may have imported the file.
+function invalidateFile(file) {
+  for (const environment of Object.values(vite.environments ?? {})) {
+    const graph = environment.moduleGraph;
+    const stack = [...(graph.getModulesByFile(file) ?? [])];
+    const seen = new Set();
+    while (stack.length > 0) {
+      const mod = stack.pop();
+      if (seen.has(mod)) continue;
+      seen.add(mod);
+      graph.invalidateModule(mod);
+      stack.push(...mod.importers);
+    }
+  }
+  appLoad = null;
+}
+
+function isUpgrade(req) {
+  return req.headers.upgrade !== undefined;
+}
+
+function onRequest(frame) {
+  drainNotices();
+  const req = new IncomingMessage(frame);
+  const res = new OutgoingResponse(frame.id);
+  // Node's ServerResponse carries its request and socket. @remix-run/node-fetch-server
+  // (React Router's listener) reads `res.req.httpVersionMajor` and `res.req.method`.
+  res.req = req;
+  res.socket = req.socket;
+  res.connection = req.socket;
+  streams.set(frame.id, { req, res });
+  res.on('finish', () =>
+    settle(frame.id, () => {
+      sock.write(encodeRespEnd(frame.id));
+      sock.write(encodeDone(frame.id, OUTCOME.completed));
+    }),
+  );
+  res.on('close', () =>
+    settle(frame.id, () => {
+      if (res.headersSent) sock.write(encodeRespAbort(frame.id));
+      sock.write(encodeDone(frame.id, OUTCOME.aborted));
+    }),
+  );
+  res.on('error', (err) => failStream(frame.id, err));
+  res.on('finish', afterRequest);
+  res.on('close', afterRequest);
+  // A target that is not an origin-form path names no path on this origin, so the
+  // application never sees it.
+  if (req.url === null) {
+    res.writeHead(400, { 'content-length': '0' });
+    res.end();
+    return;
+  }
+  // A websocket upgrade never reaches the application: #174 owns that path.
+  if (isUpgrade(req)) {
+    res.writeHead(403, { 'content-length': '0' });
+    res.end();
+    return;
+  }
+  if (vite === null) {
+    serve(frame.id, req, res, chosen);
+    return;
+  }
+  // Vite's middleware sees the request first: one it answers never reaches the
+  // application, and one it passes on (`next()`) does. A microtask, as above.
+  Promise.resolve()
+    .then(() => vite.middlewares(req, res, (err) => (err ? failStream(frame.id, err) : serve(frame.id, req, res, null))))
+    .catch((err) => failStream(frame.id, err));
+}
+
+async function serveFetch(req, res, app) {
+  const headers = new Headers();
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    const name = req.rawHeaders[i].toLowerCase();
+    if (!DROPPED.has(name)) headers.append(name, req.rawHeaders[i + 1]);
+  }
+  // The scheme is the one http terminated the connection with, never a default.
+  const scheme = req.socket.encrypted ? 'https' : 'http';
+  const host = req.headers.host ?? 'localhost';
+  // The host is the client's Host header, and the path is `req.url`, already an
+  // origin-form path: a target such as `//evil.example/x` cannot move the host.
+  const url = new URL(`${scheme}://${host}${req.url}`);
+  const init = { method: req.method, headers };
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    init.body = Readable.toWeb(req);
+    init.duplex = 'half';
+  }
+  const response = await app.fetch(new Request(url, init));
+  res.statusCode = response.status;
+  res.statusMessage = response.statusText;
+  for (const [name, value] of response.headers) res.appendHeader(name, value);
+  if (response.body !== null) {
+    for await (const chunk of response.body) {
+      if (!res.write(chunk)) await once(res, 'drain');
+    }
+  }
+  res.end();
+}
+
+// A failure before the head went out is a 500 with no detail. One after it can
+// only break the response off: RESP_ABORT, then DONE errored. The error text is
+// never sent to the client, and only its class name reaches stderr.
+function failStream(id, err) {
+  const stream = streams.get(id);
+  if (stream === undefined) return;
+  process.stderr.write(`blastit view: stream ${id} failed: ${err?.name ?? 'error'}\n`);
+  const { res } = stream;
+  if (!res.headersSent) {
+    res.statusCode = 500;
+    res.end('handler failed');
+    return;
+  }
+  settle(id, () => {
+    sock.write(encodeRespAbort(id));
+    sock.write(encodeDone(id, OUTCOME.errored));
+  });
+  res.destroy();
+}
+
+// CANCEL from the scheduler: the client is gone. The scheduler already knows, so
+// nothing goes back but DONE.
+function cancel(id) {
+  const stream = streams.get(id);
+  if (stream === undefined) return;
+  streams.delete(id);
+  stream.req.destroy();
+  stream.res.destroy();
+  sock.write(encodeDone(id, OUTCOME.aborted));
+}
+
+// blastit-http de-chunks a chunked request and drops `Transfer-Encoding` as
+// hop-by-hop (its contract, pinned by `http_framing`), so a body-carrying request
+// reaches the view with no framing header. HTTP/1.1 with neither length nor
+// encoding means "no body" to Node apps (SvelteKit's `adapter-node` reads it that
+// way), so a body method is re-stated as chunked here. Any other method, and a
+// request that names its length, passes through untouched (ADR-0018 F6).
+const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+// The request target as an origin-form path (`/a?b`), with a run of leading slashes
+// folded into one. Any other target (absolute form, `*`) is `null`: it names no path
+// on this origin. The fold matters: `new URL('//host/x', base)`, which adapters use to
+// build the request URL, takes its host from the target, so a request could name its
+// own host.
+function originForm(target) {
+  if (!target.startsWith('/')) return null;
+  return `/${target.replace(/^\/+/, '')}`;
+}
+
+function framedHeaders(frame) {
+  const raw = frame.headers ?? [];
+  const kept = [];
+  const names = new Set();
+  for (let i = 0; i < raw.length; i += 2) {
+    const name = raw[i].toLowerCase();
+    if (name === SCHEME_HEADER) continue;
+    names.add(name);
+    kept.push(raw[i], raw[i + 1]);
+  }
+  kept.push(SCHEME_HEADER, frame.scheme === 'https' ? 'https' : 'http');
+  if (BODY_METHODS.has(frame.method) && !names.has('content-length') && !names.has('transfer-encoding')) {
+    kept.push('Transfer-Encoding', 'chunked');
+  }
+  return kept;
+}
+
+function headerMap(rawHeaders) {
+  const headers = {};
+  for (let i = 0; i < rawHeaders.length; i += 2) {
+    const name = rawHeaders[i].toLowerCase();
+    const value = rawHeaders[i + 1];
+    const previous = headers[name];
+    headers[name] = previous === undefined ? value : `${previous}${name === 'cookie' ? '; ' : ', '}${value}`;
+  }
+  return headers;
+}
+
+// The request body is pulled, not pushed. A chunk reaches the application only
+// when it asks for data, and its credit goes back to the scheduler then, so the
+// buffer never holds more than the application asked for.
+class IncomingMessage extends Readable {
+  constructor(frame) {
+    super({ highWaterMark: CHUNK });
+    this.id = frame.id;
+    this.pending = [];
+    this.bodyEnded = false;
+    this.wanted = false;
+    this.method = frame.method;
+    this.url = originForm(frame.target);
+    this.httpVersion = '1.1';
+    this.httpVersionMajor = 1;
+    this.httpVersionMinor = 1;
+    this.rawHeaders = framedHeaders(frame);
+    this.headers = headerMap(this.rawHeaders);
+    this.socket = new SocketStub(frame);
+    this.connection = this.socket;
+    this.complete = false;
+  }
+
+  _read() {
+    this.wanted = true;
+    this.hand();
+  }
+
+  pushBody(chunk) {
+    this.pending.push(chunk);
+    this.hand();
+  }
+
+  endBody() {
+    this.bodyEnded = true;
+    this.hand();
+  }
+
+  hand() {
+    while (this.wanted && this.pending.length > 0) {
+      const chunk = this.pending.shift();
+      if (chunk.length === 0) continue;
+      this.wanted = false;
+      sock.write(encodeWindow(this.id, chunk.length));
+      this.push(chunk);
+      return;
+    }
+    if (this.wanted && this.bodyEnded) {
+      this.wanted = false;
+      this.push(null);
+    }
+  }
+}
+
+class SocketStub extends EventEmitter {
+  constructor(frame) {
+    super();
+    this.remoteAddress = frame.remoteAddr;
+    this.remotePort = Number(String(frame.peerAddr ?? '').split(':').pop()) || 0;
+    this.encrypted = frame.scheme === 'https';
+    this.localPort = frame.serverPort;
+    this.readable = true;
+    this.writable = true;
+  }
+
+  setTimeout() { return this; }
+  setNoDelay() { return this; }
+  setKeepAlive() { return this; }
+  ref() { return this; }
+  unref() { return this; }
+  destroy() { return this; }
+}
+
+// The response's head goes out with its first write, and each body chunk is
+// sent only while the client's credit covers it. A write past the credit waits
+// for WINDOW, which fires `drain` through Writable's own bookkeeping.
+class OutgoingResponse extends Writable {
+  constructor(id) {
+    super({ highWaterMark: CHUNK });
+    this.id = id;
+    this.statusCode = 200;
+    this.statusMessage = '';
+    this.headersSent = false;
+    this.headerList = [];
+    this.credit = INITIAL_WINDOW;
+    this.held = null;
+  }
+
+  setHeader(name, value) {
+    const key = String(name).toLowerCase();
+    this.headerList = this.headerList.filter(([n]) => n !== key);
+    for (const v of [value].flat()) this.headerList.push([key, String(v)]);
+    return this;
+  }
+
+  appendHeader(name, value) {
+    this.headerList.push([String(name).toLowerCase(), String(value)]);
+    return this;
+  }
+
+  getHeader(name) {
+    const values = this.headerList.filter(([n]) => n === String(name).toLowerCase()).map(([, v]) => v);
+    if (values.length === 0) return undefined;
+    return values.length === 1 ? values[0] : values;
+  }
+
+  hasHeader(name) {
+    return this.getHeader(name) !== undefined;
+  }
+
+  removeHeader(name) {
+    const key = String(name).toLowerCase();
+    this.headerList = this.headerList.filter(([n]) => n !== key);
+  }
+
+  getHeaderNames() {
+    return [...new Set(this.headerList.map(([n]) => n))];
+  }
+
+  writeHead(status, ...rest) {
+    this.statusCode = status;
+    let headers;
+    for (const arg of rest) {
+      if (typeof arg === 'string') this.statusMessage = arg;
+      else if (arg) headers = arg;
+    }
+    if (headers !== undefined) {
+      const entries = Array.isArray(headers) ? headers : Object.entries(headers);
+      for (const [name, value] of entries) this.setHeader(name, value);
+    }
+    this.flushHead();
+    return this;
+  }
+
+  flushHead() {
+    if (this.headersSent) return;
+    this.headersSent = true;
+    sock.write(encodeRespHead(this.id, this.statusCode, this.statusMessage, this.headerList.flat()));
+  }
+
+  flushHeaders() {
+    this.flushHead();
+  }
+
+  _write(chunk, _encoding, callback) {
+    this.flushHead();
+    this.sendBody(chunk, 0, callback);
+  }
+
+  sendBody(chunk, offset, callback) {
+    let at = offset;
+    while (at < chunk.length) {
+      if (this.credit <= 0) {
+        this.held = () => this.sendBody(chunk, at, callback);
+        return;
+      }
+      const n = Math.min(CHUNK, this.credit, chunk.length - at);
+      sock.write(encodeRespBody(this.id, chunk.subarray(at, at + n)));
+      this.credit -= n;
+      at += n;
+    }
+    callback();
+  }
+
+  grant(bytes) {
+    this.credit += bytes;
+    const held = this.held;
+    if (held) {
+      this.held = null;
+      held();
+    }
+  }
+
+  _final(callback) {
+    this.flushHead();
+    callback();
+  }
+}

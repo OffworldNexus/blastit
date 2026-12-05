@@ -338,7 +338,7 @@ impl Policy {
                 continue;
             }
             let joined = event.dir.join(OsStr::from_bytes(&event.name));
-            if is_skipped(&joined) || is_cached(&joined, &self.cfg.root) {
+            if is_skipped(&self.cfg.root, &joined) || is_cached(&joined, &self.cfg.root) {
                 continue;
             }
             if self.reports.union().contains_key(&joined) {
@@ -388,7 +388,7 @@ impl Policy {
         if now < due {
             return Vec::new();
         }
-        vec![Effect::Reload(self.fire(now))]
+        vec![self.fire(now)]
     }
 
     /// `max(last_fire + 500 ms, min(last + 50 ms, first + 250 ms))` (§4.5).
@@ -413,8 +413,32 @@ impl Policy {
     }
 
     /// Takes the accumulated set, deduplicated and sorted, and clears it.
-    fn fire(&mut self, now: Instant) -> Fire {
+    fn fire(&mut self, now: Instant) -> Effect {
         let files: Vec<PathBuf> = std::mem::take(&mut self.changed).into_iter().collect();
+        // Only Vite module-graph files of views changed: those views refresh in
+        // place, and nothing restarts (`ADR-0018` point 6). An overflow means the
+        // changed set is unknown, so it is never this.
+        let hot_only = !self.overflow
+            && !files.is_empty()
+            && files.iter().all(|path| {
+                self.reports
+                    .union()
+                    .get(path)
+                    .is_some_and(|entry| entry.class == Class::Hot)
+            });
+        if hot_only {
+            // A refused notice is no hot refresh: the view may be serving code it was
+            // not told changed, so this window falls through to the all-views reload.
+            let notified = self.reports.notify_hot(&files);
+            if !notified.failed {
+                self.phase = Phase::Idle;
+                self.last_fire = Some(now);
+                return Effect::Hot {
+                    files,
+                    sources: notified.sources,
+                };
+            }
+        }
         let mut class = Class::Loaded;
         // The action and the reason word are decided separately (§4.5): the
         // reason says what changed (`blastfile` > `preload` > `loaded`), while
@@ -434,11 +458,11 @@ impl Policy {
         self.overflow = false;
         self.phase = Phase::Idle;
         self.last_fire = Some(now);
-        Fire {
+        Effect::Reload(Fire {
             files,
             reason,
             cycle,
-        }
+        })
     }
 
     /// The one-shot gap closure after a reload `execve` (§4.6 step 7).

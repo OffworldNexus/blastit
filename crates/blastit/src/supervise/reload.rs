@@ -24,8 +24,13 @@ impl<'a> Supervisor<'a> {
     /// says what the reload replaced, and the frame carries no route at all:
     /// there is no per-view restart to name.
     pub(super) fn reload_all(&mut self, fire: &dev_reload::Fire) {
+        self.reload_everything(fire.files.as_slice(), fire.reason);
+    }
+
+    /// The all-views transaction for `files`: one event, then `Ctl::Reload`.
+    fn reload_everything(&mut self, files: &[PathBuf], reason: ReloadReason) {
         let routes: Vec<String> = self.routes.iter().map(|route| route.name.clone()).collect();
-        self.emit_reload(&routes, fire.files.as_slice(), fire.reason);
+        self.emit_reload(&routes, files, reason);
         // The file every worker will run was just saved, so the
         // boot's `EntryPin` is stale by definition. Re-record it **before** the
         // old workers are retired: a replacement worker forked from the old pin
@@ -33,7 +38,38 @@ impl<'a> Supervisor<'a> {
         // which is `500` for a save that is exactly what dev promises to serve.
         #[cfg(feature = "php")]
         self.repin_php_bindings();
+        // The same for a Node view's entry (`ADR-0018` point 6): the restarted views
+        // pin what is saved now, and a refusal is one warning with the old pin kept.
+        #[cfg(feature = "node")]
+        self.repin_node_entry();
         self.send_ctl(&Ctl::Reload);
+    }
+
+    /// Re-records a Node boot's entry after a save (`ADR-0018` point 6). A refusal
+    /// is one `manifest.warning`, and the old pin keeps refusing the path.
+    #[cfg(feature = "node")]
+    fn repin_node_entry(&mut self) {
+        if self.dev.is_none() || self.reload.is_none() {
+            return;
+        }
+        if let Some(boot) = self.node.as_mut()
+            && let Err(message) = boot.repin_entry()
+        {
+            self.warn(message);
+        }
+    }
+
+    /// The hot path (`ADR-0018` point 6): each view that holds one of `files` is
+    /// told which changed, and no view restarts. Only the views the notice reached
+    /// are named in the event. A refused notice falls back to the all-views
+    /// reload, so no view is left serving code it was not told changed.
+    pub(super) fn reload_hot(&mut self, files: &[PathBuf], sources: &[u16]) {
+        let routes: Vec<String> = sources
+            .iter()
+            .filter_map(|source| self.routes.get(usize::from(*source)))
+            .map(|route| route.name.clone())
+            .collect();
+        self.emit_reload(&routes, files, ReloadReason::Loaded);
     }
 
     /// Re-records every PHP slot's `entrypoint php` after a save (§4.6).
@@ -93,7 +129,7 @@ impl<'a> Supervisor<'a> {
 /// retry and no second watcher (§4.7). Production, `check` and a dev boot with
 /// reload off never call it.
 #[must_use]
-pub fn boot_reload(cfg: &Config, emitter: &Emitter, fault: Option<&str>) -> Option<Reload> {
+pub fn boot_reload(cfg: &Config, emitter: &Emitter) -> Option<Reload> {
     use std::os::unix::ffi::OsStringExt;
 
     // The union is absolute-only (§4.4): the app root comes from the `dev` boot
@@ -107,22 +143,6 @@ pub fn boot_reload(cfg: &Config, emitter: &Emitter, fault: Option<&str>) -> Opti
     let filesystem = blastit_sys::fanotify::filesystem_type(&root)
         .unwrap_or("unknown")
         .to_string();
-    // The debug-only fault seam: `BLASTIT_TEST_RELOAD_FAULT=open`
-    // makes the boot take the ladder's `EPERM` row, so a critical test can
-    // witness "one `dev.reload.unavailable`, then serve" against real
-    // processes. Stage 0 read the variable before the environment was stripped
-    // and carried it in the configuration document; a release build has
-    // neither the name nor the member.
-    if fault == Some(FAULT_OPEN) {
-        // An injected errno is not this process's refusal: no `/proc` read.
-        let why = dev_reload::Unavailable {
-            errno: libc::EPERM,
-            filesystem,
-            cause: None,
-        };
-        reload_unavailable(emitter, &why);
-        return None;
-    }
     let (watcher, poll) = match dev_reload::open() {
         Ok(pair) => pair,
         Err(err) => {
@@ -181,14 +201,6 @@ pub fn open_preload_report(
     write.set_nonblocking(true)?;
     Ok(write)
 }
-
-/// The one fault the debug-only reload seam injects (§4.6 step 5, `T31`).
-#[cfg(debug_assertions)]
-pub const FAULT_OPEN: &str = "open";
-
-/// The fault seam in a release build can never match: it has no name.
-#[cfg(not(debug_assertions))]
-pub const FAULT_OPEN: &str = "\u{0}release-has-no-seam";
 
 /// The live-reload boot line, as an event (§4.7 `reload`).
 ///

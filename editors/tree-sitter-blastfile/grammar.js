@@ -48,7 +48,7 @@ module.exports = grammar({
 
     app_decl: $ => seq('app', $.string),
     entrypoint_decl: $ => seq('entrypoint', $.language, $.string, optional($.block)),
-    language: $ => choice('python', 'php'),
+    language: $ => choice('python', 'php', 'node'),
     store_decl: $ => seq('postgres', optional($.name), choice($.env_var, $.block)),
     env_var: $ => /\$[A-Z_][A-Z0-9_]*/,
     trait_decl: $ => seq('trait', $.name, $.block),

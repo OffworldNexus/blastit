@@ -68,7 +68,7 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// `entrypoint → 'entrypoint' ( python | php )`.
+    /// `entrypoint → 'entrypoint' ( python | php | node )`.
     pub(super) fn entrypoint(&mut self) -> Result<(), ManifestError> {
         if let Some(first) = self.entrypoint {
             return Err(ManifestError::DuplicateEntrypoint {
@@ -91,8 +91,12 @@ impl<'a> Parser<'a> {
                 self.bump()?;
                 self.string_token("a `\"…\"` path")?;
             }
+            Some("node") => {
+                self.bump()?;
+                self.string_token("a `\"…\"` file")?;
+            }
             Some("workers") => return Err(ManifestError::WorkersRemoved { at: self.at() }),
-            Some(_) | None => return Err(self.unexpected("`python` or `php`")),
+            Some(_) | None => return Err(self.unexpected("`python`, `php` or `node`")),
         }
         self.builder.finish();
         Ok(())
