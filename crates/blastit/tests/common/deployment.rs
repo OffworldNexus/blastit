@@ -23,9 +23,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::ports::free_port;
+use crate::ports::{boot_on_free_port, lost_the_port};
 use crate::{ROOT_RUNNER, require_root};
 
 /// The keep-or-remove guard both fixtures end with (see `scratch.rs`).
@@ -176,6 +177,8 @@ pub struct Deployment {
     port: u16,
     stdout: Arc<Mutex<Vec<String>>>,
     stderr: Arc<Mutex<Vec<String>>>,
+    /// The pipe readers, joined (bounded) before an exit is read.
+    readers: Vec<JoinHandle<()>>,
     _fixture: Fixture,
     _binary: StagedBinary,
 }
@@ -194,56 +197,72 @@ impl Deployment {
         args: &[&str],
     ) -> Self {
         require_root("a deployment boot");
-        let fixture = Fixture::new(tag);
-        let staged = StagedBinary::new(tag);
-        let manifest_path = fixture.write("Blastfile", manifest);
-        for (name, contents) in files {
-            fixture.write(name, contents);
-        }
-        let port = free_port();
-        let mut command = Command::new(staged.path());
-        command
-            .args(args)
-            .env_clear()
-            .env("PORT", port.to_string())
-            .env("BLASTIT_APP", "app:application")
-            .env("BLASTIT_MANIFEST", &manifest_path)
-            .env("PYTHONPATH", fixture.path.to_string_lossy().into_owned())
-            .env("BLASTIT_UID_BASE", uid_base.to_string())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        for (name, value) in env {
-            command.env(name, value);
-        }
-        if let Some(path) = library_path() {
-            command.env("LD_LIBRARY_PATH", path);
-        }
-        let mut child = command.spawn().expect("the blastit binary starts");
-        let stdout = Arc::new(Mutex::new(Vec::new()));
-        let stderr = Arc::new(Mutex::new(Vec::new()));
-        if let Some(pipe) = child.stdout.take() {
-            spawn_reader(pipe, Arc::clone(&stdout));
-        }
-        if let Some(pipe) = child.stderr.take() {
-            spawn_reader(pipe, Arc::clone(&stderr));
-        }
-        let mut deployment = Self {
-            child,
-            port,
-            stdout,
-            stderr,
-            _fixture: fixture,
-            _binary: staged,
-        };
-        deployment.await_ready();
-        deployment
+        boot_on_free_port(
+            |port| {
+                // Each attempt has its own fixture: a lost port's attempt is
+                // dropped (its fixture removed) before the next one starts.
+                let fixture = Fixture::new(tag);
+                let staged = StagedBinary::new(tag);
+                let manifest_path = fixture.write("Blastfile", manifest);
+                for (name, contents) in files {
+                    fixture.write(name, contents);
+                }
+                let mut command = Command::new(staged.path());
+                command
+                    .args(args)
+                    .env_clear()
+                    .env("PORT", port.to_string())
+                    .env("BLASTIT_APP", "app:application")
+                    .env("BLASTIT_MANIFEST", &manifest_path)
+                    .env("PYTHONPATH", fixture.path.to_string_lossy().into_owned())
+                    .env("BLASTIT_UID_BASE", uid_base.to_string())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                for (name, value) in env {
+                    command.env(name, value);
+                }
+                if let Some(path) = library_path() {
+                    command.env("LD_LIBRARY_PATH", path);
+                }
+                let mut child = command.spawn().expect("the blastit binary starts");
+                let stdout = Arc::new(Mutex::new(Vec::new()));
+                let stderr = Arc::new(Mutex::new(Vec::new()));
+                let mut readers = Vec::new();
+                if let Some(pipe) = child.stdout.take() {
+                    readers.push(spawn_reader(pipe, Arc::clone(&stdout)));
+                }
+                if let Some(pipe) = child.stderr.take() {
+                    readers.push(spawn_reader(pipe, Arc::clone(&stderr)));
+                }
+                let mut deployment = Self {
+                    child,
+                    port,
+                    stdout,
+                    stderr,
+                    readers,
+                    _fixture: fixture,
+                    _binary: staged,
+                };
+                match deployment.await_ready() {
+                    Ok(()) => Ok(deployment),
+                    // A lost port is the one failure a fresh attempt cures.
+                    Err(text) if lost_the_port(&text) => Err(text),
+                    // Any other failure panics here, so the fixture is kept on
+                    // unwind as before.
+                    Err(text) => panic!("{text}"),
+                }
+            },
+            |booted: &Result<Self, String>| booted.as_ref().is_err_and(|text| lost_the_port(text)),
+        )
+        .unwrap_or_else(|text| panic!("{text}"))
     }
 
     /// Waits for the `ready` event — the ordered signal, not a port probe. Both
     /// log formats are read, because a leg that is *about* the format asks for
-    /// `pretty` and the two spellings share nothing.
-    fn await_ready(&mut self) {
+    /// `pretty` and the two spellings share nothing. `Err` is the boot's exit
+    /// (or its silence past [`READY`]), with both of its streams.
+    fn await_ready(&mut self) -> Result<(), String> {
         let deadline = Instant::now() + READY;
         while Instant::now() < deadline {
             if self
@@ -251,22 +270,33 @@ impl Deployment {
                 .iter()
                 .any(|line| line.contains("\"event\":\"ready\"") || line.contains("INFO  ready"))
             {
-                return;
+                return Ok(());
             }
             if let Some(status) = self.child.try_wait().ok().flatten() {
-                panic!(
+                self.drain_readers();
+                return Err(format!(
                     "the boot exited with {status} before `ready`\nstdout:\n{}\nstderr:\n{}",
                     self.stdout_text(),
                     self.stderr_text()
-                );
+                ));
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        panic!(
+        Err(format!(
             "the boot was not ready within {READY:?}\nstdout:\n{}\nstderr:\n{}",
             self.stdout_text(),
             self.stderr_text()
-        );
+        ))
+    }
+
+    /// Waits, for at most a second, for the readers of an exited child to reach
+    /// end of file, so its transcript is complete. Bounded, so a grandchild that
+    /// still holds a pipe cannot wedge the wait.
+    fn drain_readers(&self) {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline && !self.readers.iter().all(JoinHandle::is_finished) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Every complete line stdout has produced so far.
@@ -390,8 +420,8 @@ impl Response {
     }
 }
 
-/// Reads a child's pipe into a shared list, one line at a time.
-fn spawn_reader(pipe: impl Read + Send + 'static, sink: Arc<Mutex<Vec<String>>>) {
+/// Reads a child's pipe into a shared list, one line at a time, on its own thread.
+fn spawn_reader(pipe: impl Read + Send + 'static, sink: Arc<Mutex<Vec<String>>>) -> JoinHandle<()> {
     std::thread::spawn(move || {
         let mut reader = std::io::BufReader::new(pipe);
         let mut line = String::new();
@@ -405,7 +435,7 @@ fn spawn_reader(pipe: impl Read + Send + 'static, sink: Arc<Mutex<Vec<String>>>)
                     .push(line.trim_end_matches('\n').to_owned()),
             }
         }
-    });
+    })
 }
 
 /// The real uid of `pid`, from `/proc/<pid>/status`; `None` when it is gone.

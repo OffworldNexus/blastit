@@ -28,7 +28,7 @@
 //! confusing refusal. Colour is only observable through a terminal, so that one
 //! story runs the real binary under `script(1)`'s pty.
 
-use std::fs;
+use std::fs::{self, File};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -45,7 +45,7 @@ mod exec;
 #[path = "common/ports.rs"]
 mod ports;
 
-use ports::free_port;
+use ports::{boot_on_free_port, output_lost_the_port};
 
 /// The binary cargo built for this suite.
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
@@ -1294,48 +1294,74 @@ fn an_explicit_blastit_bin_that_is_this_image_is_not_refused() {
     .expect("write the manifest");
     fs::create_dir_all(project.path("site")).expect("create the static root");
     fs::write(project.path("site/index.html"), "hello from the fixture\n").expect("write the page");
-    let port = free_port();
-
-    let mut command = Command::new(&runnable);
-    command
-        .args(["dev", "--port", &port.to_string()])
-        .current_dir(&project.dir)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin:/usr/local/bin")
-        .env("BLASTIT_BIN", &named)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    exec::inherit(&mut command, &[]);
-    let mut child = exec::spawn(&mut command).expect("start the running image");
-    let mut serving = false;
-    for _ in 0..400 {
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            serving = true;
-            break;
-        }
-        if child.try_wait().expect("poll the run").is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    let pid = child.id();
-    // The file the serving image was `exec`ed from. `argv[0]` cannot serve
-    // here: `dev` re-execs itself with `/proc/self/exe`, so every `dev` image
-    // names that literal string, whichever file it came from.
-    let image = fs::read_link(format!("/proc/{pid}/exe"))
-        .expect("the serving image is inspectable through /proc");
-    let _ = child.kill();
-    let output = child.wait_with_output().expect("collect the run");
+    // One run per port `boot_on_free_port` takes: a run that lost its port to
+    // another process is retried on a fresh one.
+    let (port, pid, serving, image, output) = boot_on_free_port(
+        |port| {
+            let stdout_path = project.path("run.stdout.log");
+            let stderr_path = project.path("run.stderr.log");
+            let mut command = Command::new(&runnable);
+            command
+                .args(["dev", "--port", &port.to_string()])
+                .current_dir(&project.dir)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin:/usr/local/bin")
+                .env("BLASTIT_BIN", &named)
+                .stdin(Stdio::null())
+                .stdout(File::create(&stdout_path).expect("the run's stdout capture"))
+                .stderr(File::create(&stderr_path).expect("the run's stderr capture"));
+            exec::inherit(&mut command, &[]);
+            let mut child = exec::spawn(&mut command).expect("start the running image");
+            let mut serving = false;
+            for _ in 0..400 {
+                // Ready is the run's own line, not a connect: a foreign listener on
+                // the port would accept one while this run exits on EADDRINUSE.
+                let announced = [&stdout_path, &stderr_path].into_iter().any(|path| {
+                    let text = fs::read_to_string(path).unwrap_or_default();
+                    text.contains("\"event\":\"ready\"") || text.contains("INFO  ready")
+                });
+                if announced {
+                    serving = true;
+                    break;
+                }
+                if child.try_wait().expect("poll the run").is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            let pid = child.id();
+            // The file the serving image was `exec`ed from. `argv[0]` cannot
+            // serve here: `dev` re-execs itself with `/proc/self/exe`, so every
+            // `dev` image names that literal string, whichever file it came from.
+            // A run that exited before it was ready has no image to read; the
+            // assertions below report that as a mismatch.
+            let image = serving
+                .then(|| fs::read_link(format!("/proc/{pid}/exe")).ok())
+                .flatten();
+            let _ = child.kill();
+            let status = child.wait().expect("collect the run");
+            let output = Output {
+                status,
+                stdout: fs::read(&stdout_path).unwrap_or_default(),
+                stderr: fs::read(&stderr_path).unwrap_or_default(),
+            };
+            (port, pid, serving, image, output)
+        },
+        |(_, _, _, _, output): &(u16, u32, bool, Option<PathBuf>, Output)| {
+            output_lost_the_port(output)
+        },
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
     let started = fs::canonicalize(&runnable).ok();
 
     assert!(
         serving,
-        "the started image must answer on 127.0.0.1:{port}: {stderr}"
+        "the started image must announce `ready` on 127.0.0.1:{port}: {stderr}"
     );
     assert_eq!(
-        fs::canonicalize(&image).ok(),
+        image
+            .as_ref()
+            .and_then(|image| fs::canonicalize(image).ok()),
         started,
         "the image that served the run is not the one that was started: \
          /proc/{pid}/exe names the candidate ({}) instead of {}\n{stderr}",

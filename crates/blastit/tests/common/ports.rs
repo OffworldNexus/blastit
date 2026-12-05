@@ -16,19 +16,19 @@
 //!
 //! What remains open is a process that takes no reservation, such as a program
 //! outside the suites, or a test process of another user, that binds a free
-//! port between [`free_port`] returning and the child's `bind`. A boot that
-//! serves through [`boot_on_free_port`] (or [`boot_on_ports`], which takes its
-//! port chooser as an argument) retries on a fresh port when it lost that race
-//! (`EADDRINUSE`); any other failure fails the test at once. The node and dev
-//! suites, the prod-refusal serving boots, `check_cli::dev_serves` and
-//! `e2e_dev`'s `Dev::wait` all boot this way. The racing-swap boot in
-//! `e2e_prod_refusals` takes its port from [`free_port`] in its caller's loop,
-//! which starts a fresh attempt when that boot lost the port. `e2e_reload_queue`'s relaunch in
-//! `wait_until` keeps a loop of its own. Boots that take a port with
-//! [`free_port`] alone and have no retry yet (`e2e_cli`, `e2e_fair_queue`,
-//! `e2e_cancel_secret`, `e2e_body_framing`, `e2e_config_removed`'s direct
-//! boots, `common/deployment`) are exposed to that race. A boot that only
-//! refuses never binds, so it cannot lose a port to `EADDRINUSE`.
+//! port between [`free_port`] returning and the child's `bind`. Every serving
+//! boot retries on a fresh port when it lost that race (`EADDRINUSE`): it goes
+//! through [`boot_on_free_port`], or through [`boot_on_ports`] with a chooser
+//! of its own, and any other failure fails the test at once. The node, dev and
+//! prod-refusal suites, `check_cli::dev_serves`, `e2e_cli`, `e2e_fair_queue`,
+//! `e2e_body_framing`, `e2e_reload_queue` and `common/deployment` all boot this
+//! way. `e2e_dev`'s `Dev::wait` retries through [`boot_on_ports`], and the
+//! racing-swap boots of `e2e_prod_refusals` take a fresh port from their
+//! caller's loop when they lost one. The bare [`free_port`] calls that remain
+//! do not serve. A boot that only refuses exits before it binds, so it cannot
+//! lose a port to `EADDRINUSE` (`e2e_config_removed`'s refusals and
+//! `e2e_prod_refusals`' must-stay-closed ports). The dbproxy upstream ports in
+//! `e2e_cancel_secret` are closed on purpose, so no child binds them.
 //!
 //! Within one test binary the cursor is a process-local `AtomicU32`, so
 //! concurrent tests never probe the same offset in one lap. Each process starts
