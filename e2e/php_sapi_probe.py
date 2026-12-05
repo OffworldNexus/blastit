@@ -267,8 +267,12 @@ def leg(minor, libc="gnu", arch=None):
     return fields
 
 
-def build(image, minor, libc="gnu"):
-    """Builds the image from the repo root; returns `(ok, report)`."""
+def build(image, minor, libc="gnu", php_suites=""):
+    """Builds the image from the repo root; returns `(ok, report)`.
+
+    `php_suites` is the Makefile's `PHP_SUITES` (the one list of test targets
+    with PHP legs); the image compiles and records one executable for each.
+    """
     spec = leg(minor, libc)
     # `matrix.suites` decides whether this image compiles the two protected
     # suites at all (`MB.3.58` review): a leg whose pair the boot refuses would
@@ -307,6 +311,8 @@ def build(image, minor, libc="gnu"):
             f"EXTRA_REPO={spec.get('extra_repo', '')}",
             "--build-arg",
             f"PHP_SAPI_SUITES={suites}",
+            "--build-arg",
+            f"PHP_SUITES={php_suites}",
             # The Dockerfile's own defaults are the shipped bounds; passing them
             # explicitly is what lets a test shrink one (`MB.76`).
             "--build-arg",
@@ -717,6 +723,12 @@ def main(argv=None):
         "--keep", action="store_true", help="do not remove the image afterwards"
     )
     parser.add_argument(
+        "--suites",
+        default=os.environ.get("PHP_SUITES", ""),
+        help="the Makefile's PHP_SUITES: space-separated test targets whose PHP "
+        "legs the image compiles (`make php-sapi-e2e` passes it)",
+    )
+    parser.add_argument(
         "--print-legs",
         action="store_true",
         help="print the derived probe legs from packaging/languages.tsv and exit",
@@ -736,7 +748,7 @@ def main(argv=None):
         # a buffered line is exactly the "no output at all" this node fixes.
         flush=True,
     )
-    ok, log = build(args.image, args.minor, args.libc)
+    ok, log = build(args.image, args.minor, args.libc, args.suites)
     if not ok:
         print("php-sapi-e2e: FAIL the image did not build", file=sys.stderr)
         print(log, file=sys.stderr)

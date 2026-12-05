@@ -122,7 +122,10 @@ jobs:
       # The PHP legs (`e2e_dev`, `e2e_prod_refusals`, `e2e_check_fmt`) boot the real
       # pair and fail, not skip, without a libphp and its shim. This runner installs
       # PHP 8.3's embed SAPI (Ubuntu 24.04's packages) and builds that shim with
-      # `make php-sapi`; each PHP minor is proved per leg by `php-sapi.yml`.
+      # `make php-sapi`. `php-sapi.yml` re-proves every target the Makefile's
+      # `PHP_SUITES` lists per PHP minor (`e2e_prod_refusals`' PHP legs are uid-0
+      # `make e2e-root` legs, and `e2e_check_fmt` needs the `python` feature, so
+      # the `php,static` image cannot run either).
       - name: Install the PHP embed SAPI and build its shim
         run: |
           set -euo pipefail
