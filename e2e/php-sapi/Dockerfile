@@ -64,6 +64,10 @@ ARG RUST_TOOLCHAIN=stable
 # out of the image entirely (`MB.3.58` review). The shim and the probe are built
 # either way: they are what the leg proves.
 ARG PHP_SAPI_SUITES=1
+# The test targets whose PHP legs this image compiles: the Makefile's `PHP_SUITES`,
+# handed in by `e2e/php_sapi_probe.py --suites`. No default on purpose: a second
+# list here is exactly how a new PHP leg went unrun (#305).
+ARG PHP_SUITES=
 
 # The bounded-acquire settings (`MB.76`). `Acquire::ForceIPv4=true` also skips a
 # blackholed v6 path, which is the usual CI stall: a v6 route that never answers
@@ -257,7 +261,8 @@ RUN extra=""; \
  && RUSTFLAGS="$extra" cargo build --locked -p blastit-php-sapi --features probe --bin php-sapi-probe \
  && RUSTFLAGS="$extra" cargo build --release --manifest-path e2e/php-sapi/seccomp-exec/Cargo.toml
 
-# The protected suites (`MB.3.39`, `MB.23.4.2`) are compiled **here**, and the
+# The protected suites (`MB.3.39`, `MB.23.4.2`; every `PHP_SUITES` target of the
+# Makefile, one recorded executable each) are compiled **here**, and the
 # binaries are recorded where `make rs-test-php-image` runs them, because a
 # container may only execute a binary it built itself (`MB.3.58`): the runner is
 # Ubuntu 24.04 (glibc 2.39) and this leg is `debian:bookworm` (2.36), so a
@@ -299,13 +304,28 @@ RUN bash -euo pipefail -c '\
             fi; \
             export LIBCLANG_PATH=$(dirname "$clang_lib"); \
         fi; \
-        RUSTFLAGS="$extra" cargo test --locked -p blastit --test e2e_dev --no-default-features --features php,static --no-run \
+        if [ -z "${PHP_SUITES}" ]; then \
+            echo "PHP_SUITES is empty: pass the Makefile list (php_sapi_probe.py --suites)" >&2; \
+            exit 1; \
+        fi; \
+        test_args=""; \
+        for suite in ${PHP_SUITES}; do test_args="$test_args --test $suite"; done; \
+        RUSTFLAGS="$extra" cargo test --locked -p blastit $test_args --no-default-features --features php,static --no-run \
             2>&1 | tee /dev/stderr \
             | sed -n "s/^[[:space:]]*Executable [^(]*(\(.*\))\$/\\1/p" \
             > /src/target/php-suite-executables; \
-        count=$(wc -l < /src/target/php-suite-executables); \
-        if [ "$count" -ne 1 ]; then \
-            echo "expected 1 suite executable (e2e_dev), recorded $count:" >&2; \
+        for suite in ${PHP_SUITES}; do \
+            count=$(grep -c "/${suite}-[0-9a-f]*\$" /src/target/php-suite-executables || true); \
+            if [ "$count" -ne 1 ]; then \
+                echo "expected 1 executable for suite $suite, recorded $count:" >&2; \
+                cat /src/target/php-suite-executables >&2; \
+                exit 1; \
+            fi; \
+        done; \
+        total=$(wc -l < /src/target/php-suite-executables); \
+        set -- ${PHP_SUITES}; \
+        if [ "$total" -ne "$#" ]; then \
+            echo "expected $# suite executables (${PHP_SUITES}), recorded $total:" >&2; \
             cat /src/target/php-suite-executables >&2; \
             exit 1; \
         fi' \
