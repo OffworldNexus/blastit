@@ -6,8 +6,8 @@
 //! millisecond, and a quantum too small for the debt ceiling is raised, each
 //! with a warning at boot.
 //!
-//! Each case boots a static-only project, waits until the port answers, and
-//! reads what the boot wrote. The boot is a configuration check, so it is killed
+//! Each case boots a static-only project, waits until the boot announces
+//! `ready`, and reads what the boot wrote. The boot is a configuration check, so it is killed
 //! once it serves.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -22,10 +22,9 @@ mod ports;
 #[path = "common/project.rs"]
 mod project;
 
-use ports::free_port;
+use ports::{boot_on_free_port, lost_the_port};
 
 use std::fs::{self, File};
-use std::net::TcpStream;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -41,12 +40,22 @@ const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 const BLASTFILE: &str = "static \"/\" {\n  root \"public\"\n}\n";
 
 /// Boots `blastit dev` with `extra` in its environment, waits until it answers,
-/// and returns everything it wrote on stdout and stderr up to then.
+/// and returns everything it wrote on stdout and stderr up to then. A boot that
+/// lost its port to another process is retried on a fresh one.
 fn boot(tag: &str, extra: &[(&str, &str)]) -> String {
     let project = Project::new(tag);
     project.write("Blastfile", BLASTFILE);
     project.write("public/index.html", "ok\n");
-    let port = free_port();
+    let served = boot_on_free_port(
+        |port| serve_on(&project, port, extra),
+        |booted: &Result<String, String>| booted.as_ref().is_err_and(|text| lost_the_port(text)),
+    );
+    served.unwrap_or_else(|text| panic!("{text}"))
+}
+
+/// One boot on `port`: `Ok` with what it wrote before it answered, or `Err` with
+/// what it wrote when it exited first.
+fn serve_on(project: &Project, port: u16, extra: &[(&str, &str)]) -> Result<String, String> {
     let stdout = project.path("stdout.txt");
     let stderr = project.path("stderr.txt");
 
@@ -69,28 +78,39 @@ fn boot(tag: &str, extra: &[(&str, &str)]) -> String {
     }
     let mut child = command.spawn().expect("spawn `blastit dev`");
 
+    // Ready is the child's own line, not a connect: a foreign listener on the
+    // port would accept one while this boot exits on EADDRINUSE.
     let deadline = Instant::now() + BOOT_TIMEOUT;
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+    while !announced_ready(&stdout, &stderr) {
         if let Ok(Some(status)) = child.try_wait() {
-            panic!(
-                "blastit dev exited before serving ({status}): {}",
+            return Err(format!(
+                "blastit dev exited before ready ({status}): {}{}",
+                read(&stdout),
                 read(&stderr)
-            );
+            ));
         }
         assert!(
             Instant::now() < deadline,
-            "blastit dev did not answer on port {port}"
+            "blastit dev was not ready on port {port}"
         );
         std::thread::sleep(Duration::from_millis(25));
     }
     let _ = child.kill();
     let _ = child.wait();
-    format!("{}{}", read(&stdout), read(&stderr))
+    Ok(format!("{}{}", read(&stdout), read(&stderr)))
 }
 
 /// What a capture file holds, or nothing when it does not exist yet.
 fn read(path: &std::path::Path) -> String {
     fs::read_to_string(path).unwrap_or_default()
+}
+
+/// Whether a boot has printed `ready` on either capture, in JSON or pretty form.
+fn announced_ready(stdout: &std::path::Path, stderr: &std::path::Path) -> bool {
+    [stdout, stderr].into_iter().any(|path| {
+        let text = read(path);
+        text.contains("\"event\":\"ready\"") || text.contains("INFO  ready")
+    })
 }
 
 #[test]

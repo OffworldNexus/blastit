@@ -609,6 +609,9 @@ struct Dev {
     dir: PathBuf,
     extra: Vec<(String, String)>,
     flags: Vec<String>,
+    /// The `errno` a seccomp filter answers `fanotify_init` with in every launch
+    /// of this boot, relaunches included, or `None` for a plain boot.
+    deny: Option<i32>,
     /// The boot's own process (it `execve`s into stage 1 in place, so the pid is
     /// stable).
     child: Child,
@@ -636,6 +639,7 @@ impl Dev {
                 .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
                 .collect(),
             flags.iter().map(|flag| (*flag).to_owned()).collect(),
+            None,
             free_port(),
             boot_lock(),
         )
@@ -650,38 +654,46 @@ impl Dev {
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
     fn start_denying_fanotify_init(project: &Project, extra: &[(&str, &str)], errno: i32) -> Self {
-        use std::os::unix::process::CommandExt;
+        Self::start_denying_fanotify_init_on(project, extra, errno, free_port())
+    }
 
-        let port = free_port();
-        let mut command = dev_command(&project.dir, port, extra, &[]);
-        let program = deny_fanotify_init(errno);
-        // SAFETY: the closure runs in the forked child before `exec`. It makes
-        // two raw syscalls on memory it already owns, allocates nothing and takes
-        // no lock, which is what a `pre_exec` hook must do.
-        unsafe { command.pre_exec(move || install_filter(&program)) };
-        let owned = extra
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-            .collect();
-        Self::launch(
-            command,
+    /// [`Dev::start_denying_fanotify_init`] on `port`.
+    #[cfg(all(
+        feature = "python",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    fn start_denying_fanotify_init_on(
+        project: &Project,
+        extra: &[(&str, &str)],
+        errno: i32,
+        port: u16,
+    ) -> Self {
+        Self::spawn(
             project.dir.clone(),
-            owned,
+            extra
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
             Vec::new(),
+            Some(errno),
             port,
             boot_lock(),
         )
     }
 
-    /// One spawn at `port`: the process, both readers, and the one-boot lock.
+    /// One launch at `port`: the process, under `deny`'s filter when there is
+    /// one, its two streams collected, and the one-boot lock. The one place a
+    /// boot's process, its readers and its lock come into being, so a relaunch
+    /// is the same launch as the first.
     fn spawn(
         dir: PathBuf,
         extra: Vec<(String, String)>,
         flags: Vec<String>,
+        deny: Option<i32>,
         port: u16,
         serial: std::sync::MutexGuard<'static, ()>,
     ) -> Self {
-        let command = {
+        let mut command = {
             let pairs: Vec<(&str, &str)> = extra
                 .iter()
                 .map(|(name, value)| (name.as_str(), value.as_str()))
@@ -689,19 +701,7 @@ impl Dev {
             let names: Vec<&str> = flags.iter().map(String::as_str).collect();
             dev_command(&dir, port, &pairs, &names)
         };
-        Self::launch(command, dir, extra, flags, port, serial)
-    }
-
-    /// Spawns `command` and collects its two streams: the one place a boot's
-    /// process, its readers and its lock come into being.
-    fn launch(
-        mut command: Command,
-        dir: PathBuf,
-        extra: Vec<(String, String)>,
-        flags: Vec<String>,
-        port: u16,
-        serial: std::sync::MutexGuard<'static, ()>,
-    ) -> Self {
+        confine(&mut command, deny);
         let mut child = command.spawn().expect("spawn `blastit dev`");
         let stdout = Arc::new(Mutex::new(Vec::new()));
         let stderr = Arc::new(Mutex::new(Vec::new()));
@@ -728,6 +728,7 @@ impl Dev {
             dir,
             extra,
             flags,
+            deny,
             child,
             port,
             stdout,
@@ -839,7 +840,7 @@ impl Dev {
         let dir = self.dir.clone();
         let extra = std::mem::take(&mut self.extra);
         let flags = std::mem::take(&mut self.flags);
-        *self = Self::spawn(dir, extra, flags, port, serial);
+        *self = Self::spawn(dir, extra, flags, self.deny, port, serial);
     }
 
     /// One request, or `None` while the boot does not answer.
@@ -2711,6 +2712,32 @@ fn deny_fanotify_init(errno: i32) -> Vec<libc::sock_filter> {
     ]
 }
 
+/// Runs `command` under the filter that answers `fanotify_init` with `deny`'s
+/// errno, when `deny` is `Some`.
+#[cfg(all(
+    feature = "python",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn confine(command: &mut Command, deny: Option<i32>) {
+    use std::os::unix::process::CommandExt;
+
+    let Some(errno) = deny else { return };
+    let program = deny_fanotify_init(errno);
+    // SAFETY: the closure runs in the forked child before `exec`. It makes two
+    // raw syscalls on memory it already owns, allocates nothing and takes no
+    // lock, which is what a `pre_exec` hook must do.
+    unsafe { command.pre_exec(move || install_filter(&program)) };
+}
+
+/// Builds that cannot install the filter never ask for one.
+#[cfg(not(all(
+    feature = "python",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+fn confine(_command: &mut Command, deny: Option<i32>) {
+    assert!(deny.is_none(), "this build cannot install a seccomp filter");
+}
+
 /// Sets `no_new_privs` and installs `program` in the calling process. Only
 /// `prctl` and `seccomp(2)` run here, over memory the child already holds, so
 /// it is sound between `fork` and `exec`.
@@ -2890,6 +2917,59 @@ fn enosys_fanotify_init_names_the_kernel_with_no_cause_and_keeps_serving() {
             dev.0.text()
         );
     }
+}
+
+/// A denying boot that loses its port to another process is relaunched on a
+/// fresh one, and the relaunch runs under the same filter: the machine form still
+/// carries the filter's `EPERM` and its `seccomp` cause. A relaunch that dropped
+/// the filter would see the host's real `fanotify_init` and stop testing a
+/// refusal at all. The first port is a real loopback listener this test owns, so
+/// the first boot's `EADDRINUSE` is its own bind failing against it.
+#[cfg(all(
+    feature = "python",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[test]
+fn a_denying_boot_that_loses_its_port_is_relaunched_under_the_same_filter() {
+    let project = Project::new("seccomp-port-race");
+    project.write("Blastfile", RELOAD_MANIFEST);
+    project.write("app.py", RELOAD_APP);
+    project.write("models.py", "VERSION = 1\n");
+
+    let held = std::net::TcpListener::bind(("127.0.0.1", free_port())).expect("hold the port");
+    let held_port = held.local_addr().expect("the held port").port();
+    // The held listener keeps the port busy for the whole test, and every
+    // connection it accepts is dropped at once: a probe of the held port reads
+    // EOF straight away instead of waiting out the request timeout.
+    std::thread::spawn(move || {
+        for stream in held.incoming() {
+            drop(stream);
+        }
+    });
+    let mut dev = Dev::start_denying_fanotify_init_on(
+        &project,
+        &[("BLASTIT_LOG_FORMAT", "json")],
+        libc::EPERM,
+        held_port,
+    );
+    let dev = StopOnDrop(&mut dev);
+    dev.0.wait_ready("/");
+    dev.0.wait_event("ready");
+    assert_ne!(
+        dev.0.port,
+        held_port,
+        "the boot was relaunched on a fresh port:\n{}",
+        dev.0.text()
+    );
+    let unavailable = dev.0.events_named("dev.reload.unavailable");
+    assert_eq!(
+        unavailable.len(),
+        1,
+        "the relaunch runs under the filter, so it emits one `dev.reload.unavailable`:\n{}",
+        dev.0.text()
+    );
+    assert_eq!(unavailable[0]["errno"], "EPERM");
+    assert_eq!(unavailable[0]["cause"], "seccomp");
 }
 
 /// §4: a `Blastfile` or preloaded module that does not parse prints the
