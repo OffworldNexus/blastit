@@ -42,7 +42,8 @@ flowchart LR
   `CHANGELOG.md` heading. They add their user-visible lines under `## Unreleased` at the top of
   `CHANGELOG.md`.
 - **Release PRs** are the only PRs on `release/<version>` branches (the publish workflow requires
-  that name). They contain only the version bump (`Cargo.toml`, `Cargo.lock`) and the dated
+  that name). They contain only the version bump (`Cargo.toml`, `Cargo.lock`,
+  `e2e/php-sapi/seccomp-exec/Cargo.lock`) and the dated
   `CHANGELOG.md` heading that renames `## Unreleased`. Merging one publishes the release.
 - Agents **never** push to `develop`, force-push, delete remote branches, push tags, run `git tag`,
   or run `gh pr merge` directly (all denied in `.opencode/opencode.jsonc`).
