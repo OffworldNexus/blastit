@@ -13,30 +13,34 @@ impl Scheduler {
             });
         };
         for stream_id in self.queue.ids() {
-            if let Some(since) = self
+            let due = self
                 .requests
                 .get(&stream_id)
                 .and_then(|request| request.queued_since)
-            {
-                take(since + self.cfg.queue_timeout);
+                .and_then(|since| since.checked_add(self.cfg.queue_timeout));
+            if let Some(at) = due {
+                take(at);
             }
         }
         // A structured body still being collected, and an unrouted `--learn`
         // request waiting for the single fallback slot, both age the same way.
         for request in self.requests.values() {
-            if !request.body_ready
-                && let Some(since) = request.queued_since
-            {
-                take(since + self.cfg.queue_timeout);
+            let due = request
+                .queued_since
+                .filter(|_| !request.body_ready)
+                .and_then(|since| since.checked_add(self.cfg.queue_timeout));
+            if let Some(at) = due {
+                take(at);
             }
         }
         for stream_id in &self.learn_fallback_queue {
-            if let Some(since) = self
+            let due = self
                 .requests
                 .get(stream_id)
                 .and_then(|request| request.queued_since)
-            {
-                take(since + self.cfg.queue_timeout);
+                .and_then(|since| since.checked_add(self.cfg.queue_timeout));
+            if let Some(at) = due {
+                take(at);
             }
         }
         for request in self.requests.values() {
@@ -79,6 +83,26 @@ impl Scheduler {
         {
             take(deadline);
         }
+        // ADR-0018 point 7: an idle view's unowned CPU is read once, when its debt
+        // TTL elapses.
+        for pool in self.pools.values() {
+            for view in pool.views.values() {
+                let checked = self
+                    .view_cpu
+                    .get(&view.key)
+                    .and_then(|cpu| cpu.unowned_checked);
+                if view.ready
+                    && view.inflight == 0
+                    && let Some(since) = view.idle_since
+                    && checked != Some(since)
+                {
+                    // A TTL too long to add to the clock is never due.
+                    if let Some(at) = since.checked_add(self.cfg.fair.debt_ttl) {
+                        take(at);
+                    }
+                }
+            }
+        }
         // §8 Sizing: the memory watermark is checked on its own cadence.
         if let Some(at) = self.memory_check_at {
             take(at);
@@ -97,11 +121,13 @@ impl Scheduler {
         self.backoff.retain(|_, until| *until > now);
         self.expire_spawns();
         self.expire_queue()?;
+        self.expire_ws()?;
         self.reject_unserved(false)?;
         self.pump_learn_fallback()?;
         self.dispatch_queued()?;
         self.expire_requests()?;
         self.expire_exited_views();
+        self.expire_unowned(now)?;
         self.retire_finished_views()?;
         self.check_memory()?;
         self.collect_flows(now);

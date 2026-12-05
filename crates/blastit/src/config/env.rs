@@ -83,6 +83,7 @@ impl Config {
         let settings = Settings { preset: chosen };
         let mut config = Self::default();
         config.log_format = default_log_format;
+        config.production = matches!(mode, BootMode::Production);
         config.manifest = manifest_path()?;
         config.manifest_dir = manifest_dir(&config.manifest);
         config.port = settings

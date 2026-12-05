@@ -6,6 +6,7 @@ use time::OffsetDateTime;
 
 use crate::{
     Component, Outcome, PgRefuseReason, RejectReason, ReloadReason, RetireReason, SqlKind, Stream,
+    UnownedAction,
 };
 
 /// A member of the object, whatever it is.
@@ -172,6 +173,7 @@ pub(super) fn parse_outcome(text: &str) -> Option<Outcome> {
         "view_died" => Outcome::ViewDied,
         "bailed" => Outcome::Bailed,
         "client_gone" => Outcome::ClientGone,
+        "debt_cap" => Outcome::DebtCap,
         _ => return None,
     })
 }
@@ -213,6 +215,16 @@ pub(super) fn parse_reject_reason(text: &str) -> RejectReason {
         "upgrade_unsupported" => RejectReason::UpgradeUnsupported,
         other => RejectReason::Other(other.to_string()),
     }
+}
+
+/// The action word of `process.unowned`; `None` for a word this build does not
+/// know, so the line is refused rather than guessed.
+pub(super) fn parse_unowned_action(text: &str) -> Option<UnownedAction> {
+    Some(match text {
+        "recycled" => UnownedAction::Recycled,
+        "warned" => UnownedAction::Warned,
+        _ => return None,
+    })
 }
 
 pub(super) fn parse_retire_reason(text: &str) -> RetireReason {

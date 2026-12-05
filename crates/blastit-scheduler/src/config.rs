@@ -297,6 +297,10 @@ pub struct SchedulerConfig {
     /// [`SchedulerConfig::manifest_dir`] before the first request, and a request
     /// path is matched against the mounts before any view (§9.2).
     pub mounts: Vec<StaticMount>,
+    /// Whether this is production `blastit`. A production view whose unowned CPU
+    /// stays past `BLASTIT_FQ_MAX_DEBT` is recycled; `blastit dev` only warns
+    /// (ADR-0018 point 7). Off by default, so nothing is recycled unless asked.
+    pub production: bool,
 }
 
 impl Default for SchedulerConfig {
@@ -336,6 +340,7 @@ impl Default for SchedulerConfig {
             #[cfg(not(feature = "static"))]
             static_max_bytes: 0,
             mounts: Vec::new(),
+            production: false,
         }
     }
 }

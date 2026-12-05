@@ -13,7 +13,8 @@ pub enum Outcome {
     Unmatched,
     /// The admission queue was full, `503`.
     QueueFull,
-    /// The queue wait exceeded `BLASTIT_QUEUE_TIMEOUT`, `503`.
+    /// The queue wait exceeded `BLASTIT_QUEUE_TIMEOUT`, `503`. Requests only: a
+    /// websocket is never given this outcome.
     QueueTimeout,
     /// `BLASTIT_REQUEST_TIMEOUT` expired first, `504`.
     Timeout,
@@ -30,6 +31,9 @@ pub enum Outcome {
     Bailed,
     /// The client went away before the response was complete.
     ClientGone,
+    /// The flow spent its debt cap (`BLASTIT_FQ_MAX_DEBT`) while another request
+    /// waited, so its websocket was closed `1013` (ADR-0018 point 8).
+    DebtCap,
 }
 
 impl Outcome {
@@ -44,6 +48,7 @@ impl Outcome {
             Self::ViewDied => "view_died",
             Self::Bailed => "bailed",
             Self::ClientGone => "client_gone",
+            Self::DebtCap => "debt_cap",
         }
     }
 }

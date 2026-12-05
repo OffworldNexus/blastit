@@ -37,8 +37,9 @@ a file and leaving `(unmatched)` for a path nothing claimed:
 | `sql.denied` | a statement was rejected | `route`, `pid`, `proxy`, `kind`, `sql` (normalised), `sqlstate`, `in_transaction`, `reason` |
 | `pg.refused` | a connection to a proxy was refused | `route`, `proxy`, `reason` (`credentials_mismatch`, `upstream_unreachable`, …) |
 | `http.rejected` | a request was refused before the scheduler | `remote_addr`, `status` (`400`, `413`, `431`, `501`…), `reason` |
-| `process.spawned` / `process.exited` / `process.retired` | view process lifecycle | `route`, `pid`, `uid`, `fork_ms`, `status` or `signal`, `reason` (`idle`, `max_requests`, `stuck_threads`, `memory_pressure`, `reload`) |
+| `process.spawned` / `process.exited` / `process.retired` | view process lifecycle | `route`, `pid`, `uid`, `fork_ms`, `status` or `signal`, `reason` (`idle`, `max_requests`, `stuck_threads`, `memory_pressure`, `reload`, `cpu_without_request`) |
 | `process.cap` | the measured cost or the live cap changed | `estimate_bytes`, `cap` |
+| `process.unowned` | a view held CPU with no request open past `BLASTIT_FQ_MAX_DEBT` after `BLASTIT_FQ_DEBT_TTL` idle | `pid`, `unowned_ns`, `cap_ns`, `action` (`recycled` in production, `warned` in `dev`) |
 | `app.output` | the app or a library printed something | `stream`, `line`, `part`, `parts` |
 | `boot`, `ready`, `shutdown` | the server's lifecycle | see below |
 | `runtime` | what the entrypoint resolved to, at boot and after a change that alters it | `entrypoint` (`php`, `python`, `static`), and only the fields its row lists — see below |
@@ -57,7 +58,8 @@ symbolic name (`"EPERM"`), `filesystem` the filesystem type (`"xfs"`); `cause` i
 production has no reload at all.
 
 `outcome` is one of `ok`, `unmatched`, `queue_full`, `queue_timeout`, `timeout`,
-`view_died`, `bailed`, `client_gone`. `bailed` — the handler exited, died or
+`view_died`, `bailed`, `client_gone`, `debt_cap` (a websocket closed `1013` because its
+flow spent its debt cap while another request waited). `bailed` — the handler exited, died or
 fataled out of a `5xx` it had answered: it answered before it went away, which
 is not a death mid-request. A `503` a drain answers (body `draining`: a `blastit dev` save or
 a shutdown found no worker left for the queued request) is logged as `queue_full`.

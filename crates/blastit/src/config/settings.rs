@@ -73,6 +73,10 @@ pub struct Config {
     pub script_name: Option<String>,
     /// `BLASTIT_LOG_FORMAT`.
     pub log_format: LogFormat,
+    /// Whether this is production `blastit`, which recycles a view whose CPU with no
+    /// request open passes its cap. `blastit dev` and `check` only warn (ADR-0018
+    /// point 7). Set from the boot mode, never from the environment.
+    pub production: bool,
     /// `BLASTIT_LOG_LEVEL`: the minimum level printed.
     pub log_level: Level,
     /// `BLASTIT_UID_BASE`: base of the uid layout.
@@ -283,6 +287,7 @@ impl Default for Config {
             app_env: BTreeMap::new(),
             script_name: None,
             log_format: LogFormat::Json,
+            production: false,
             log_level: Level::Info,
             uid_base: 20_000,
             max_workers: 16,

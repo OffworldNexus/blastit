@@ -57,6 +57,7 @@ pub(super) fn scheduler_config(
         // `dev --learn`: an unrouted request is served by the first route's
         // view instead of `404` (`R26`).
         learn_mode: learn,
+        production: config.production,
         max_workers: config.max_workers,
         view_max_workers: config.view_max_workers,
         queue_size: config.queue_size,

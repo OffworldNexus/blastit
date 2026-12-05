@@ -15,6 +15,7 @@
 
 mod admit;
 mod begin;
+mod expire;
 mod view;
 
 use blastit_frame::{WsMessage, WsOutput};
@@ -27,6 +28,14 @@ pub(super) const WS_KEY: u32 = 1 << 31;
 
 /// The `reason` a view is recycled with when it breaks the websocket order.
 pub(super) const WS_FAULT: &str = "websocket_fault";
+
+/// The close code of a socket the scheduler ends because it cannot serve it now:
+/// the client's `1013`, "try again later" (RFC 6455 §7.4.1, ADR-0018 point 8).
+pub(super) const TRY_AGAIN_LATER: u16 = 1013;
+
+/// The reason a `1013` close carries. It is at most 123 UTF-8 bytes (RFC 6455
+/// §5.5.1 limits a control frame to 125 bytes, and the close code takes two).
+pub(super) const TRY_AGAIN_REASON: &str = "blastit: view busy, try again";
 
 /// Where a websocket stream is in its life (ADR-0018 point 8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

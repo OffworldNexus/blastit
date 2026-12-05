@@ -28,6 +28,9 @@ pub(super) struct ViewCpu {
     /// trusted while the pid still names that process; `None` means it could
     /// not be read then, and the floor is never trusted.
     pub(super) started: Option<u64>,
+    /// The idle period (the view's `idle_since`) whose unowned CPU was read at its
+    /// debt TTL, so each idle period is read once ([`Scheduler::expire_unowned`]).
+    pub(super) unowned_checked: Option<Instant>,
 }
 
 impl Scheduler {

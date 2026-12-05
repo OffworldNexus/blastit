@@ -357,6 +357,16 @@ impl FairQueue {
         self.settle(outer, inner);
     }
 
+    /// Whether `flow`'s surplus sits at the `-BLASTIT_FQ_MAX_DEBT` floor: it has
+    /// spent its whole debt cap, the most a flow can owe.
+    pub(crate) fn at_debt_floor(&self, flow: &FlowRef) -> bool {
+        let floor = -self.cfg.max_debt_ns();
+        self.outers
+            .get(&flow.outer)
+            .and_then(|outer| outer.inners.get(&flow.inner))
+            .is_some_and(|inner| inner.surplus <= floor)
+    }
+
     /// Charge a flow for one request (see [`Cost`] and the module documentation).
     ///
     /// Both levels are charged the full cost, and each is floored at

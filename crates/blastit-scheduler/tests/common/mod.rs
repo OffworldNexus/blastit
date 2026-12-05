@@ -101,6 +101,18 @@ pub enum Script {
         /// Frames sent when the gate opens.
         on_gate: Vec<Frame>,
     },
+    /// A websocket view that also answers plain requests (ADR-0018 points 6 and
+    /// 8): it accepts each upgrade, sends `on_recv` for each `WS_RECV`, answers
+    /// `DONE` to `WS_DISCONNECT`, and answers every request with `200` and `body`.
+    /// `on_disconnect` is sent before that `DONE`.
+    WsAndHttp {
+        /// Frames sent for each `WS_RECV`.
+        on_recv: Vec<Frame>,
+        /// Frames sent for `WS_DISCONNECT`, before its `DONE`.
+        on_disconnect: Vec<Frame>,
+        /// The body every request is answered with.
+        body: Vec<u8>,
+    },
 }
 
 impl Script {
@@ -163,6 +175,10 @@ pub enum ViewProcess {
     /// Spends CPU and exits, like a view that burned its request's time before
     /// it bailed out. Its CPU total is what the kernel floor charges.
     Burn,
+    /// Sleeps until a line arrives on its stdin, then spends CPU and exits: a
+    /// view that burns while idle, after its last request closed (ADR-0018
+    /// point 7's unowned CPU). See [`World::tell_to_burn`].
+    BurnWhenTold,
 }
 
 /// The fake client's end of `http.chan`.
@@ -485,9 +501,21 @@ pub fn spawn_process(kind: ViewProcess) -> Child {
                 .arg("i=0; while [ $i -lt 400000 ]; do i=$((i+1)); done");
             command
         }
+        ViewProcess::BurnWhenTold => {
+            let mut command = Command::new("sh");
+            command
+                .arg("-c")
+                .arg("read go; i=0; while [ $i -lt 3000000 ]; do i=$((i+1)); done");
+            command
+        }
+    };
+    let stdin = if kind == ViewProcess::BurnWhenTold {
+        Stdio::piped()
+    } else {
+        Stdio::null()
     };
     command
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     command.spawn().expect("a process for the fake view")
@@ -647,6 +675,24 @@ impl World {
     /// [`Ctl::Drain`] is what a reload cycle or a shutdown sends.
     pub fn ctl_send(&self, message: Ctl) {
         let _ = self.to_scheduler.send((message, None));
+    }
+
+    /// Makes the [`ViewProcess::BurnWhenTold`] process `pid` spend its CPU, by
+    /// writing the line its script reads from stdin.
+    pub fn tell_to_burn(&self, pid: u32) {
+        use std::io::Write as _;
+        let mut log = self.log.lock().expect("log lock");
+        let (_, child) = log
+            .processes
+            .iter_mut()
+            .find(|(seen, _)| *seen == pid)
+            .expect("the view's process");
+        child
+            .stdin
+            .as_mut()
+            .expect("a piped stdin")
+            .write_all(b"go\n")
+            .expect("the process reads its stdin");
     }
 
     /// Moves the paused clock forward, then lets the scheduler settle.
@@ -837,6 +883,29 @@ fn close_view(log: &Arc<Mutex<Log>>, route: usize, pid: u32) {
     log.closed_by_process.push((route, pid));
 }
 
+/// Whether `pid` has exited and is not yet reaped: a zombie keeps its counters
+/// in `/proc`, and nothing else changes them.
+fn is_zombie(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let Some(end) = stat.rfind(')') else {
+        return false;
+    };
+    stat[end + 1..].trim_start().starts_with('Z')
+}
+
+/// Waits in real time until the process `pid` has finished spending CPU.
+pub fn wait_until_finished(pid: u32) {
+    for _ in 0..4_000 {
+        if is_zombie(pid) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("process {pid} never finished");
+}
+
 /// Stops the fake view task of `pid`, which drops its end of `view.chan` — the
 /// ordered close a real killed process produces.
 fn stop_view(log: &Arc<Mutex<Log>>, pid: u32) {
@@ -996,6 +1065,35 @@ impl Script {
                     }
                 }
             }
+            Script::WsAndHttp {
+                on_recv,
+                on_disconnect,
+                body,
+            } => match frame {
+                Frame::WsConnect { .. } => {
+                    let accept = Frame::WsAccept {
+                        subprotocol: String::new(),
+                        headers: Vec::new(),
+                    };
+                    send_frame(write, id, &accept).await;
+                }
+                Frame::WsRecv(_) => {
+                    for frame in on_recv.clone() {
+                        send_frame(write, id, &frame).await;
+                    }
+                }
+                Frame::WsDisconnect { .. } => {
+                    for frame in on_disconnect.clone() {
+                        send_frame(write, id, &frame).await;
+                    }
+                    let done = Frame::Done {
+                        outcome: DoneOutcome::Completed,
+                    };
+                    send_frame(write, id, &done).await;
+                }
+                Frame::ReqHead(_) => answer(write, id, body, true).await,
+                _ => {}
+            },
         }
         Step::Continue
     }

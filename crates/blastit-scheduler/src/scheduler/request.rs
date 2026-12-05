@@ -1,6 +1,6 @@
 //! Requests: the record each one keeps, and the client's cancel, window and credit events.
 
-use super::websocket::WsStream;
+use super::websocket::{TRY_AGAIN_LATER, WsPhase, WsStream};
 use super::*;
 
 /// The parts of a request head the scheduler itself reads.
@@ -254,7 +254,7 @@ impl Scheduler {
         }
         let view = request.view;
         if let Some((key, id)) = view {
-            self.view_push(key, id, Frame::Cancel)?;
+            self.cancel_at_view(stream_id, key, id)?;
         }
         if let Some(request) = self.requests.get_mut(&stream_id) {
             request.cancelled = true;
@@ -281,6 +281,33 @@ impl Scheduler {
             self.release(stream_id);
         }
         Ok(())
+    }
+
+    /// Tells a view its request is over because the client went away. A socket's
+    /// view gets `WS_DISCONNECT 1013`, the final frame of its stream, and nothing
+    /// else follows it (ADR-0018 point 8); any other request gets `CANCEL`.
+    fn cancel_at_view(
+        &mut self,
+        stream_id: u32,
+        key: ViewKey,
+        id: u32,
+    ) -> Result<(), SchedulerError> {
+        match self.ws_phase(stream_id) {
+            None => self.view_push(key, id, Frame::Cancel),
+            // Already told, or ended by the scheduler: the view heard enough.
+            Some(WsPhase::Disconnected | WsPhase::Ended) => Ok(()),
+            Some(_) => {
+                self.set_ws_phase(stream_id, WsPhase::Ended);
+                self.close_intake(stream_id);
+                self.view_push(
+                    key,
+                    id,
+                    Frame::WsDisconnect {
+                        code: TRY_AGAIN_LATER,
+                    },
+                )
+            }
+        }
     }
 
     /// http granted the stream more response-body credit (§3.1): the view gets

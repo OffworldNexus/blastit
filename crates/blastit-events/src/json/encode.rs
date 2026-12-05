@@ -96,6 +96,12 @@ pub(super) fn encode_into_with(out: &mut Vec<u8>, event: &Event, truncated: &[&'
             push_u64_member(out, "estimate_bytes", info.estimate_bytes);
             push_u64_member(out, "cap", u64::from(info.cap));
         }
+        EventKind::ProcessUnowned(info) => {
+            push_u64_member(out, "pid", u64::from(info.pid));
+            push_u64_member(out, "unowned_ns", info.unowned_ns);
+            push_u64_member(out, "cap_ns", info.cap_ns);
+            push_str_member(out, "action", info.action.as_str());
+        }
         EventKind::AppOutput(output) => {
             push_str_member(out, "stream", output.stream.as_str());
             push_str_member(out, "line", &output.line);
