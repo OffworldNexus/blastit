@@ -1,11 +1,11 @@
-//! The http side of a websocket stream, and its admission: `WS_RECV` waits in
-//! the fair queue as an item of its flow, and `WS_DISCONNECT` ends the view's
-//! side (ADR-0018 point 8).
+//! The http side of a websocket stream, and its admission: `WS_RECV` and the
+//! pong that answers a ping wait in the fair queue as items of their flow, and
+//! `WS_DISCONNECT` ends the view's side (ADR-0018 point 8).
 
-use blastit_frame::{WS_INBOUND_MESSAGES, WsMessage};
+use blastit_frame::{Frame, WS_INBOUND_MESSAGES};
 
 use super::super::*;
-use super::{WsPhase, message_len, ws_route_key};
+use super::{Inbound, WsPhase, ws_route_key};
 
 impl Scheduler {
     /// A websocket frame http sent for `stream_id`, judged by the stream's phase.
@@ -30,10 +30,15 @@ impl Scheduler {
                 self.dropped += 1;
                 Ok(())
             }
-            (WsPhase::Open, Frame::WsRecv(message)) => self.queue_message(stream_id, message),
-            // The view closed first: a message the client sent before it learned
-            // of the close is legal, and nothing takes it.
-            (WsPhase::Closed, Frame::WsRecv(_)) => {
+            (WsPhase::Open, Frame::WsRecv(message)) => {
+                self.queue_inbound(stream_id, Inbound::Message(message))
+            }
+            (WsPhase::Open, Frame::WsPong(data)) => {
+                self.queue_inbound(stream_id, Inbound::Pong(data))
+            }
+            // The view closed first: a message or a pong the client sent before it
+            // learned of the close is legal, and nothing takes it.
+            (WsPhase::Closed, Frame::WsRecv(_) | Frame::WsPong(_)) => {
                 self.dropped += 1;
                 Ok(())
             }
@@ -46,12 +51,12 @@ impl Scheduler {
         }
     }
 
-    /// Takes one inbound message from http, and queues it for the view.
+    /// Takes one inbound item from http, and queues it for the view.
     ///
     /// The bytes count against http's upload credit until the view takes them,
-    /// so a held message holds its window as well.
-    fn queue_message(&mut self, stream_id: u32, message: WsMessage) -> Result<(), SchedulerError> {
-        // A flood of messages the view cannot take is the socket's fault, and it
+    /// so a held item holds its window as well.
+    fn queue_inbound(&mut self, stream_id: u32, item: Inbound) -> Result<(), SchedulerError> {
+        // A flood of items the view cannot take is the socket's fault, and it
         // is closed rather than queued without bound. A front end that honours
         // its credit stops at the same count, so this never fires for it.
         let backlog = self
@@ -62,7 +67,7 @@ impl Scheduler {
         if backlog >= WS_INBOUND_MESSAGES {
             return self.ws_cancel(stream_id, Outcome::WsBacklog);
         }
-        let bytes = message_len(&message);
+        let bytes = item.credit();
         let Some(request) = self.requests.get_mut(&stream_id) else {
             return Ok(());
         };
@@ -71,7 +76,7 @@ impl Scheduler {
         }
         request.upload_credit -= bytes;
         if let Some(ws) = request.ws.as_mut() {
-            ws.inbound.push_back(message);
+            ws.inbound.push_back(item);
         }
         if !self.queue.contains(stream_id) {
             self.queue_ws(stream_id);
@@ -89,13 +94,13 @@ impl Scheduler {
         self.queue.push(stream_id, route, flow, Instant::now());
     }
 
-    /// Admits the oldest waiting message of an open stream to its view, as a
-    /// `WS_RECV`, and grants http the window that message used.
+    /// Admits the oldest waiting item of an open stream to its view, as a
+    /// `WS_RECV` (a message or a pong), and grants http the window that item used.
     pub(in crate::scheduler) fn ws_admit(&mut self, stream_id: u32) -> Result<(), SchedulerError> {
         if self.ws_phase(stream_id) != Some(WsPhase::Open) {
             return Ok(());
         }
-        let (message, more, view) = {
+        let (item, more, view) = {
             let Some(request) = self.requests.get_mut(&stream_id) else {
                 return Ok(());
             };
@@ -103,22 +108,22 @@ impl Scheduler {
             let Some(ws) = request.ws.as_mut() else {
                 return Ok(());
             };
-            let Some(message) = ws.inbound.pop_front() else {
+            let Some(item) = ws.inbound.pop_front() else {
                 return Ok(());
             };
             let more = !ws.inbound.is_empty();
-            request.upload_credit = request.upload_credit.saturating_add(message_len(&message));
-            (message, more, view)
+            request.upload_credit = request.upload_credit.saturating_add(item.credit());
+            (item, more, view)
         };
         if more {
             self.queue_ws(stream_id);
         }
-        let bytes = message_len(&message);
+        // Every admitted item is granted back, at least one byte: the front end
+        // counts these grants to know how many of its items are still waiting.
+        let bytes = item.credit();
         if let Some((key, id)) = view {
-            self.view_push(key, id, Frame::WsRecv(message))?;
+            self.view_push(key, id, item.into_frame())?;
         }
-        // Every admitted message is granted back, at least one byte: the front end
-        // counts these grants to know how many of its messages are still waiting.
         self.http_push(stream_id, Frame::Window { bytes })?;
         Ok(())
     }

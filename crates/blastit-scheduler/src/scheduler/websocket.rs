@@ -18,7 +18,7 @@ mod begin;
 mod expire;
 mod view;
 
-use blastit_frame::{WsMessage, WsOutput};
+use blastit_frame::{Frame, WsMessage, WsOutput};
 
 use super::*;
 
@@ -62,8 +62,8 @@ pub(super) struct WsStream {
     pub(super) phase: WsPhase,
     /// The subprotocols the client offered, byte for byte.
     pub(super) offered: Vec<String>,
-    /// Inbound messages waiting for admission, oldest first.
-    pub(super) inbound: VecDeque<WsMessage>,
+    /// Inbound items waiting for admission, oldest first.
+    pub(super) inbound: VecDeque<Inbound>,
 }
 
 impl WsStream {
@@ -86,6 +86,50 @@ pub(super) fn ws_route_key(route: usize) -> u32 {
 /// and never less than one byte (see [`WsMessage::credit`]).
 pub(super) fn message_len(message: &WsMessage) -> u32 {
     message.credit()
+}
+
+/// The credit a ping or a pong costs: its application data, and never less than
+/// one byte, as a message's does. Ping data is flow control, never a charge.
+pub(super) fn payload_len(data: &[u8]) -> u32 {
+    u32::try_from(data.len()).unwrap_or(u32::MAX).max(1)
+}
+
+/// The download credit an outbound frame spends, which `http` restores on the
+/// client's side: a message or a ping for its bytes. A close spends none.
+pub(super) fn spent_by(output: &WsOutput) -> Option<u32> {
+    match output {
+        WsOutput::Message(message) => Some(message_len(message)),
+        WsOutput::Ping(data) => Some(payload_len(data)),
+        WsOutput::Close { .. } => None,
+    }
+}
+
+/// One inbound item waiting for admission: a client message, or the pong that
+/// answers a ping the view sent. A pong is `WS_RECV` kind `4`, and it is never a
+/// message to the view.
+pub(super) enum Inbound {
+    /// A text or binary message.
+    Message(WsMessage),
+    /// A pong's application data.
+    Pong(Vec<u8>),
+}
+
+impl Inbound {
+    /// The credit the item costs, which is what `WINDOW` grants back.
+    pub(super) fn credit(&self) -> u32 {
+        match self {
+            Self::Message(message) => message_len(message),
+            Self::Pong(data) => payload_len(data),
+        }
+    }
+
+    /// The frame that carries the item to the view.
+    pub(super) fn into_frame(self) -> Frame {
+        match self {
+            Self::Message(message) => Frame::WsRecv(message),
+            Self::Pong(data) => Frame::WsPong(data),
+        }
+    }
 }
 
 impl Scheduler {

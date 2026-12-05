@@ -198,6 +198,7 @@ function dispatch(frame) {
       return streams.get(frame.id)?.res.grant(frame.bytes);
     case 'WS_CONNECT':
     case 'WS_RECV':
+    case 'WS_PONG':
     case 'WS_DISCONNECT':
       return upgrades.frame(frame);
     default:

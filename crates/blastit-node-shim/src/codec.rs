@@ -5,6 +5,7 @@
 //! and this crate never touches a descriptor.
 
 use blastit_frame::{Decoder, DoneOutcome, Frame, Limits, RespHead, WsMessage, WsOutput};
+use blastit_ws::CONTROL_PAYLOAD_MAX;
 
 /// Whether `frame` is one the scheduler sends to a view. Anything else on the
 /// inbound half of `view.chan` is a protocol error.
@@ -19,6 +20,7 @@ pub const fn is_inbound(frame: &Frame) -> bool {
             | Frame::Window { .. }
             | Frame::WsConnect { .. }
             | Frame::WsRecv(_)
+            | Frame::WsPong(_)
             | Frame::WsDisconnect { .. }
     )
 }
@@ -140,6 +142,19 @@ pub fn ws_message(binary: bool, data: &[u8]) -> Result<Frame, String> {
     Ok(Frame::WsSend(WsOutput::Message(message)))
 }
 
+/// `WS_SEND` carrying a ping: its application data, at most 125 bytes, never
+/// checked as UTF-8.
+///
+/// # Errors
+///
+/// Data over 125 bytes, which a control frame cannot carry.
+pub fn ws_ping(data: &[u8]) -> Result<Frame, String> {
+    if u64::try_from(data.len()).is_ok_and(|len| len > CONTROL_PAYLOAD_MAX) {
+        return Err("a ping is at most 125 bytes".to_owned());
+    }
+    Ok(Frame::WsSend(WsOutput::Ping(data.to_vec())))
+}
+
 /// `WS_SEND` carrying a close: a code the wire carries and a reason of at most 123
 /// bytes.
 ///
@@ -173,7 +188,7 @@ pub fn pairs(flat: &[String]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> {
 mod tests {
     use super::{
         Channel, done_outcome, encode, is_inbound, pairs, resp_head, ws_accept, ws_close,
-        ws_message,
+        ws_message, ws_ping,
     };
     use blastit_frame::{Frame, ReqHead, Scheme};
 
@@ -246,6 +261,8 @@ mod tests {
         assert!(ws_close(1005, "").is_ok_and(|f| encode(&f, 4).is_err()));
         assert!(ws_close(1001, "bye").is_ok_and(|f| encode(&f, 4).is_ok()));
         assert!(ws_close(70_000, "").is_err());
+        assert!(ws_ping(&[7; 125]).is_ok_and(|f| encode(&f, 4).is_ok()));
+        assert!(ws_ping(&[7; 126]).is_err());
     }
 
     #[test]
@@ -257,6 +274,8 @@ mod tests {
             channel.next_inbound(),
             Ok(Some((9, Frame::WsDisconnect { code: 1001 })))
         ));
+        // A pong is inbound: it is the answer to a ping the view sent.
+        assert!(is_inbound(&Frame::WsPong(b"p".to_vec())));
     }
 
     #[test]

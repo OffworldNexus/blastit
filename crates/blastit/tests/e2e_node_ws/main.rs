@@ -10,6 +10,8 @@
 //! * `echo`: the `ws` and `@hono/node-ws` echoes, the drop and app-ended closes.
 //! * `malformed`: unmasked, oversized and non-UTF-8 frames, on the real wire.
 //! * `flood`: a noisy neighbour on the same view as a quiet route.
+//! * `heartbeat`: a `ws` server's ping and terminate, answered and silent clients, and
+//!   an oversize ping from the app.
 //! * `hmr`: Vite's HMR socket, edits, and a plugin that refuses a change.
 //! * `refusals`: `403` for a module with no upgrade export, `--learn` routing, and
 //!   `501` for WSGI and PHP.
@@ -38,6 +40,8 @@ mod ws_wire;
 mod echo;
 #[cfg(feature = "node")]
 mod flood;
+#[cfg(feature = "node")]
+mod heartbeat;
 #[cfg(feature = "node")]
 mod hmr;
 #[cfg(feature = "node")]

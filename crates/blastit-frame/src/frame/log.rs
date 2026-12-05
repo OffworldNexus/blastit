@@ -74,6 +74,7 @@ impl core::fmt::Debug for Frame {
                 .field("headers", &HeaderNames(headers))
                 .finish_non_exhaustive(),
             Self::WsRecv(message) => f.debug_tuple("WsRecv").field(message).finish(),
+            Self::WsPong(data) => f.debug_struct("WsPong").field("len", &data.len()).finish(),
             Self::WsSend(output) => f.debug_tuple("WsSend").field(output).finish(),
             Self::WsDisconnect { code } => {
                 f.debug_struct("WsDisconnect").field("code", code).finish()
@@ -103,6 +104,7 @@ impl core::fmt::Debug for WsOutput {
                 .field("code", code)
                 .field("reason_len", &reason.len())
                 .finish(),
+            Self::Ping(data) => f.debug_struct("Ping").field("len", &data.len()).finish(),
         }
     }
 }

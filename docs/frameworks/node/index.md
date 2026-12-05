@@ -90,7 +90,7 @@ export function upgrade(req, socket, head) {
 }
 ```
 
-Every Node view takes upgrades, and nothing is declared in the Blastfile. Static, Python and PHP routes answer `501`, and a Node view with no `upgrade` export answers a websocket `403`. Blastit answers the client's pings itself, so they never reach your handler. Do not call `ws.ping()` from the server: the socket is closed with code `1003` (unsupported data), and the usual `ws` heartbeat recipe does exactly that. Let the client send the pings. For Hono, run `npm install @hono/node-ws` once and replace the `ws` lines with these, where `app` is your Hono app and its WebSocket routes come from `upgradeWebSocket`:
+Every Node view takes upgrades, and nothing is declared in the Blastfile. Static, Python and PHP routes answer `501`, and a Node view with no `upgrade` export answers a websocket `403`. Heartbeats work as `ws` documents them: a `ws.ping()` on the server reaches the client, and the client's pong comes back to your socket's `pong` event, so a `ws` heartbeat keeps a connection that answers its pings open. Ping more often than `BLASTIT_KEEPALIVE_TIMEOUT` (75 s by default); the usual 30 s interval does. A client that stops answering is disconnected when your heartbeat calls `ws.terminate()`, which closes it with code `1001` (going away). Blastit answers the client's own pings, so they never reach your handler. For Hono, run `npm install @hono/node-ws` once and replace the `ws` lines with these, where `app` is your Hono app and its WebSocket routes come from `upgradeWebSocket`:
 
 ```js title="handler.mjs"
 import { createServer } from "node:http";
@@ -119,7 +119,7 @@ Run `npm run build` first: `check` never builds or loads Vite. Your tests send t
 |---|---|
 | Vite dev server (pages and modules from source) | yes, in `blastit dev`; a save reaches the open browser through Vite's HMR socket |
 | SSR via `adapter-node`, Hono, React Router; streamed responses | yes, through `handler`, `default` or the three-line module |
-| Websockets (`ws`, `@hono/node-ws`) | yes, through an `upgrade` export; no `permessage-deflate`; Static, Python and PHP routes answer `501`; a Node view with no `upgrade` export answers `403` |
+| Websockets (`ws`, `@hono/node-ws`) | yes, through an `upgrade` export; no `permessage-deflate`; `ws.ping()` heartbeats work with nothing to configure if they run more often than `BLASTIT_KEEPALIVE_TIMEOUT` (75 s); `ws.terminate()` closes with `1001`; Static, Python and PHP routes answer `501`; a Node view with no `upgrade` export answers `403` |
 | An app that calls `listen()` | no: the view has no network listener |
 | `blastit check` | audits every statement your tests make |
 

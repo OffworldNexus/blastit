@@ -15,8 +15,8 @@
 //!   carries `Sec-WebSocket-Extensions` (permessage-deflate is not negotiated);
 //! * a client that drops its TCP connection without a close frame reaches the app
 //!   as a `close` with `1001`, never `1006`, and the view keeps serving;
-//! * the app ends its own accepted socket: the client is closed `1011` and the view
-//!   keeps the same process.
+//! * the app ends its own accepted socket with `ws.terminate()`: the client is closed
+//!   `1001` (going away), and the view keeps the same process.
 //!
 //! The boot is an unprivileged `blastit dev` in serve mode (no Vite config): the same
 //! route and upgrade code a deployment runs, without its uid isolation. The root
@@ -148,9 +148,9 @@ fn drop_leg(boot: &Boot, node: &NodeUnderTest, path: &str) {
 }
 
 /// The app ends its own accepted socket (`ws.terminate()`): the client is closed
-/// `1011`, and the view keeps serving on the same process.
+/// `1001` (going away), and the view keeps serving on the same process.
 #[test]
-fn ws_an_app_ended_socket_closes_1011_and_the_view_keeps_serving() {
+fn ws_an_app_ended_socket_closes_1001_and_the_view_keeps_serving() {
     for_each_node(
         "node-ws",
         "ws-terminate",
@@ -163,8 +163,8 @@ fn ws_an_app_ended_socket_closes_1011_and_the_view_keeps_serving() {
             socket.send_text("terminate").unwrap();
             assert_eq!(
                 socket.expect_close().unwrap(),
-                1011,
-                "{line}: the view closes the client 1011"
+                1001,
+                "{line}: `ws.terminate()` closes the client 1001 (going away)"
             );
             let after = boot.get("/pid");
             assert_eq!(after.status, 200, "{line}: {}", boot.log());

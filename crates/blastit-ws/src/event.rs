@@ -11,8 +11,8 @@ pub enum Event {
     Text(String),
     /// A binary message.
     Binary(Vec<u8>),
-    /// A ping's payload. Only a client's pings are read: the server profile refuses
-    /// them.
+    /// A ping's payload, at most 125 bytes. Both roles read a ping, and the caller
+    /// answers it.
     Ping(Vec<u8>),
     /// A pong's payload. An unsolicited pong is legal (RFC 6455 §5.5.3), so a caller
     /// that sent no ping drops it.

@@ -131,6 +131,12 @@ fn every_ws_frame() -> Vec<(TypeCode, Frame)> {
                 reason: "bye".to_owned(),
             }),
         ),
+        (
+            TypeCode::WsSend,
+            Frame::WsSend(WsOutput::Ping(b"beat".to_vec())),
+        ),
+        (TypeCode::WsSend, Frame::WsSend(WsOutput::Ping(Vec::new()))),
+        (TypeCode::WsRecv, Frame::WsPong(vec![0, 255, 7])),
         (TypeCode::WsDisconnect, Frame::WsDisconnect { code: 1013 }),
     ]
 }
@@ -643,4 +649,77 @@ fn debug_never_prints_a_websocket_message_or_a_handshake_value() {
     );
     assert!(!accept.contains("hidden-value"), "{accept}");
     assert!(accept.contains("x-app"), "{accept}");
+}
+
+#[test]
+fn a_ping_and_a_pong_carry_at_most_125_bytes_both_ways() {
+    let full = vec![7_u8; 125];
+    let over = vec![7_u8; 126];
+    for frame in [
+        Frame::WsSend(WsOutput::Ping(full.clone())),
+        Frame::WsPong(full.clone()),
+    ] {
+        assert_eq!(
+            decode(&wire(&frame, 3)).expect("decodes"),
+            Some((3, frame.clone()))
+        );
+    }
+    assert!(matches!(
+        encode(
+            &Frame::WsSend(WsOutput::Ping(over.clone())),
+            3,
+            &mut Vec::new()
+        ),
+        Err(FrameError::OutOfRange { field: "data", .. })
+    ));
+    assert!(matches!(
+        encode(&Frame::WsPong(over.clone()), 3, &mut Vec::new()),
+        Err(FrameError::OutOfRange { field: "data", .. })
+    ));
+    let ping = frame_with_payload(TypeCode::WsSend, &kind_and_data(3, &over));
+    assert!(matches!(
+        decode(&ping),
+        Err(FrameError::OutOfRange { field: "data", .. })
+    ));
+    let pong = frame_with_payload(TypeCode::WsRecv, &kind_and_data(4, &over));
+    assert!(matches!(
+        decode(&pong),
+        Err(FrameError::OutOfRange { field: "data", .. })
+    ));
+}
+
+#[test]
+fn a_ping_is_not_utf8_checked_and_each_kind_travels_one_way() {
+    let ping = frame_with_payload(TypeCode::WsSend, &kind_and_data(3, &[0xff, 0xfe]));
+    assert!(decode(&ping).expect("decodes").is_some());
+
+    let pong_on_send = frame_with_payload(TypeCode::WsSend, &kind_and_data(4, b"p"));
+    assert!(matches!(
+        decode(&pong_on_send),
+        Err(FrameError::BadEnum { field: "kind", .. })
+    ));
+    let ping_on_recv = frame_with_payload(TypeCode::WsRecv, &kind_and_data(3, b"p"));
+    assert!(matches!(
+        decode(&ping_on_recv),
+        Err(FrameError::BadEnum { field: "kind", .. })
+    ));
+
+    // A pong on `WS_RECV` is the pong, never a message.
+    let pong = frame_with_payload(TypeCode::WsRecv, &kind_and_data(4, b"p"));
+    assert!(matches!(
+        decode(&pong).expect("decodes"),
+        Some((_, Frame::WsPong(data))) if data == b"p"
+    ));
+}
+
+#[test]
+fn debug_never_prints_a_ping_or_pong_payload() {
+    let ping = format!(
+        "{:?}",
+        Frame::WsSend(WsOutput::Ping(b"s3cret-ping".to_vec()))
+    );
+    let pong = format!("{:?}", Frame::WsPong(b"s3cret-pong".to_vec()));
+    assert!(!ping.contains("s3cret"), "{ping}");
+    assert!(!pong.contains("s3cret"), "{pong}");
+    assert!(pong.contains("len"), "{pong}");
 }

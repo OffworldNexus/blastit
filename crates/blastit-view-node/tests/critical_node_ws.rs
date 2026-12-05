@@ -47,12 +47,28 @@ const CASES: &[(&str, Case)] = &[
         a_101_is_accepted_with_its_subprotocol_and_no_handshake_header,
     ),
     (
-        "an_app_ping_is_refused_with_1003_and_the_view_survives",
-        an_app_ping_is_refused_with_1003_and_the_view_survives,
+        "an_app_ping_is_sent_as_a_ws_send_ping_and_the_view_survives",
+        an_app_ping_is_sent_as_a_ws_send_ping_and_the_view_survives,
     ),
     (
         "an_app_pong_is_dropped_and_the_next_message_is_sent",
         an_app_pong_is_dropped_and_the_next_message_is_sent,
+    ),
+    (
+        "an_oversize_hand_written_ping_is_refused_1002",
+        an_oversize_hand_written_ping_is_refused_1002,
+    ),
+    (
+        "a_fin_clear_hand_written_ping_is_refused_1002",
+        a_fin_clear_hand_written_ping_is_refused_1002,
+    ),
+    (
+        "a_terminate_after_accept_closes_1001",
+        a_terminate_after_accept_closes_1001,
+    ),
+    (
+        "empty_pings_spend_a_byte_each_and_a_message_waits_for_its_window",
+        empty_pings_spend_a_byte_each_and_a_message_waits_for_its_window,
     ),
     (
         "a_fragmented_message_is_refused_with_1003",
@@ -168,6 +184,16 @@ export default { fetch: (request) => app.fetch(request) };
 
 const THROWS: &str = r#"export function upgrade() {
   throw new Error('hunter2-credential in the message');
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+/// A `101`, then the socket destroyed with no error: what `ws.terminate()` does.
+const RAW_TERMINATE: &str = r#"export function upgrade(req, socket) {
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
+  socket.destroy();
 }
 export default function handler(req, res) {
   res.end('alive');
@@ -597,14 +623,14 @@ fn a_101_is_accepted_with_its_subprotocol_and_no_handshake_header(
     }
 }
 
-/// An app ping is refused with 1003; the view answers the scheduler's disconnect and
-/// serves the next request.
-fn an_app_ping_is_refused_with_1003_and_the_view_survives(host: &Host) -> Result<(), String> {
+/// An app ping goes out as a `WS_SEND` ping, and the view answers the scheduler's
+/// disconnect and serves the next request.
+fn an_app_ping_is_sent_as_a_ws_send_ping_and_the_view_survives(host: &Host) -> Result<(), String> {
     let mut launched = boot(host, "ping", &raw_frame(PING))?;
     launched.wire.send(&connect("/", &[]), 1)?;
     expect_accept(&mut launched, 1, "")?;
-    expect_close(&mut launched, 1, 1003)?;
-    launched.wire.send(&Frame::WsDisconnect { code: 1003 }, 1)?;
+    expect_output(&mut launched, 1, WsOutput::Ping(Vec::new()))?;
+    launched.wire.send(&Frame::WsDisconnect { code: 1000 }, 1)?;
     let outcome = expect_done(&mut launched, 1)?;
     launched
         .wire
@@ -612,7 +638,7 @@ fn an_app_ping_is_refused_with_1003_and_the_view_survives(host: &Host) -> Result
     let after = launched.wire.reply(2)?;
     common::kill_and_reap(launched.pid);
     if outcome != DoneOutcome::Completed || after.body != b"alive" {
-        return Err("the view did not survive a refused ping".to_owned());
+        return Err("the view did not survive a sent ping".to_owned());
     }
     Ok(())
 }
@@ -626,6 +652,82 @@ fn an_app_pong_is_dropped_and_the_next_message_is_sent(host: &Host) -> Result<()
         &mut launched,
         1,
         WsOutput::Message(WsMessage::Text("x".to_owned())),
+    );
+    common::kill_and_reap(launched.pid);
+    result
+}
+
+/// A ping over 125 bytes, written by hand, is a malformed control frame: the view
+/// closes `1002`, never `1003`.
+fn an_oversize_hand_written_ping_is_refused_1002(host: &Host) -> Result<(), String> {
+    let zeros = vec!["0"; 126].join(", ");
+    let frame = format!("[0x89, 126, 0, 126, {zeros}]");
+    let mut launched = boot(host, "ping-oversize", &raw_frame(&frame))?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    expect_accept(&mut launched, 1, "")?;
+    let result = expect_close(&mut launched, 1, 1002);
+    common::kill_and_reap(launched.pid);
+    result
+}
+
+/// A ping with FIN clear, written by hand, is a fragmented control frame: `1002`.
+fn a_fin_clear_hand_written_ping_is_refused_1002(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "ping-fin-clear", &raw_frame("[0x09, 0x00]"))?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    expect_accept(&mut launched, 1, "")?;
+    let result = expect_close(&mut launched, 1, 1002);
+    common::kill_and_reap(launched.pid);
+    result
+}
+
+/// `ws.terminate()` on an accepted socket is a destroy without an error, so the
+/// client is closed `1001` (going away), not `1011`.
+fn a_terminate_after_accept_closes_1001(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "terminate", RAW_TERMINATE)?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    expect_accept(&mut launched, 1, "")?;
+    let result = expect_close(&mut launched, 1, 1001);
+    common::kill_and_reap(launched.pid);
+    result
+}
+
+/// Twenty empty pings, then a message 1 048 560 bytes long. The shim's credit is one
+/// window (1 048 576 bytes) less what its frames spent: an empty ping costs one byte,
+/// as the scheduler charges it, so 1 048 556 is left, and the message waits for the
+/// window. A shim that charged a ping 0 bytes would send it at once, a byte further
+/// than the scheduler can pay for, and the scheduler would close the socket `1013`.
+const EMPTY_PINGS: &str = "import { WebSocketServer } from 'ws';
+const wss = new WebSocketServer({ noServer: true });
+wss.on('connection', (ws) => {
+  for (let i = 0; i < 20; i++) ws.ping();
+  ws.send(Buffer.alloc(1048560, 7));
+});
+export function upgrade(req, socket, head) {
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+";
+
+/// Empty pings spend one byte each, so a message past what they leave waits for its
+/// window, and the scheduler's `WINDOW` releases it.
+fn empty_pings_spend_a_byte_each_and_a_message_waits_for_its_window(
+    host: &Host,
+) -> Result<(), String> {
+    let mut launched = boot_libs(host, "empty-pings", "empty-pings.mjs", EMPTY_PINGS)?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    expect_accept(&mut launched, 1, "")?;
+    for _ in 0..20 {
+        expect_output(&mut launched, 1, WsOutput::Ping(Vec::new()))?;
+    }
+    // Held: nothing reaches the scheduler until the window grants the message's bytes.
+    launched.wire.quiet_for(Duration::from_millis(500))?;
+    launched.wire.send(&Frame::Window { bytes: 4 }, 1)?;
+    let result = expect_output(
+        &mut launched,
+        1,
+        WsOutput::Message(WsMessage::Bytes(vec![7; 1_048_560])),
     );
     common::kill_and_reap(launched.pid);
     result
