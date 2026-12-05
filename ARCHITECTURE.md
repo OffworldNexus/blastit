@@ -290,6 +290,7 @@ and its channel to the scheduler.
   status line, headers and body chunks; they never write raw bytes to the
   client.
 * Turns a client disconnect into `CANCEL` towards the scheduler.
+* Terminates WebSockets for Node views. It validates the RFC 6455 §4.2.1 handshake and computes `Sec-WebSocket-Accept`, and its framing runs through `blastit-ws`, a sans-IO RFC 6455 codec. The view sees whole messages only, as `WS_CONNECT`, `WS_ACCEPT`, `WS_RECV`, `WS_SEND` and `WS_DISCONNECT` (`0x0E`–`0x12`) on `view.chan`, with credit per message through `WINDOW`. Masks, opcodes, RSV bits, fragments, pings and UTF-8 checks never reach the view, `permessage-deflate` is never negotiated, and a socket over the debt cap (§2.4) is closed `1013`.
 
 ### 2.4 scheduler
 
@@ -640,7 +641,7 @@ artifact needs neither.
 | `blastit-sys` | the OS surface: fork/exec, uids, capabilities, seccomp, signals, `fanotify`, `/proc`, `elf`, `pin` (verified fd-pinning) | `libc`, `rustix`, `thiserror` | Linux |
 | `blastit-dbproxy` | the PostgreSQL broker library: per-route listener, the query allowlist (`blastit --role=dbproxy`) | `async-trait`, `blastit-events`, `blastit-sqlpolicy`, `blastit-sys`, `pregresql`, `rustix`, `serde`, `serde_json`, `thiserror`, `tokio`, `zeroize`, `tokio-postgres` (dev) | Linux |
 | `blastit-scheduler` | the routing table, the worker budget, fair queuing, the static mount's admission and dispatch (`static` feature) | `blastit-events`, `blastit-frame`, `blastit-ingress`, `blastit-manifest`, `blastit-view`, optional `blastit-view-static` (`static`, default here), `rustix`, `serde_json`, `thiserror`, `tokio` | Linux |
-| `blastit-http` | HTTP/1.1 head parsing, the listener, the client-address resolver | `blastit-events`, `blastit-frame`, `httparse`, `thiserror`, `tokio` | Linux (`#[cfg(unix)]`) |
+| `blastit-http` | HTTP/1.1 head parsing, the listener, the client-address resolver, the WebSocket handshake and framing (client-side terminator) | `base64`, `blastit-events`, `blastit-frame`, `blastit-ws`, `httparse`, `ring`, `thiserror`, `tokio` | Linux (`#[cfg(unix)]`) |
 | `blastit-view` | **transport only**: `wire`, `flow`, `stream`, `loaded`, `error`, `config`, `sync`, `path` (the one request-target decoder) and `spawn` (the fork seam); no worker, no `pyo3`, no SAPI | `blastit-frame`, `blastit-sys`, `thiserror` | Linux |
 | `blastit-view-python` | the WSGI worker: `environ`, `input`, `request`, `response`, `serve` (the pool), `loaded` (the Python tracker), `immortal`, `zygote` (the fork and child half) | `blastit-frame`, `blastit-sys`, `blastit-view`, `pyo3` | Linux; linked by `blastit-py-shim` only |
 | `blastit-py-sapi` | stage-0 Python discovery (`pyvenv.cfg`/ELF gate), `blastit_py_abi_v1` types, and the stage-1 `dlopen` loader (zero `pyo3`) | `blastit-manifest`, `blastit-sys`, `rustix`, `serde`, `serde_json`, `thiserror` | Linux; `blastit` feature `python` |
@@ -653,6 +654,7 @@ artifact needs neither.
 | `blastit-sqlpolicy` | the SQL policy: `pg_query` parse, `parameterize`, table grants | `pg_query`, `serde`, `serde_json` | any |
 | `blastit-ingress` | body codecs and the ingress policy type | `percent-encoding`, `serde`, `serde_json`, `thiserror`, `url` | any |
 | `blastit-frame` | the internal frame codec (`RawFrame`, `Ctl`) | `thiserror` | any |
+| `blastit-ws` | the sans-IO RFC 6455 codec: frame decode and encode, masks, close codes and UTF-8 checks, with no I/O; shared by `blastit-http` (the client-side terminator) and the Node shim | none | any |
 | `blastit-events` | the log and event shapes | `serde_json`, `thiserror`, `time` | any |
 | **`blastit-lsp`** | the **editor surface** only: the LSP 3.17 subset on stdin/stdout for `Blastfile`s — bin `blastit-lsp`, lib `blastit_lsp::run()` | **exactly** `blastit-manifest` and `serde_json` | **Linux, macOS, Windows** — five targets |
 
@@ -1453,7 +1455,7 @@ view fallback "/*" {}                           # catch-all: the app renders its
 | If this is compromised… | …the attacker gets | …and cannot |
 |---|---|---|
 | a view (request-time RCE) | that view's allowlisted statements; its scratch dir; egress only if granted; other processes' `environ`/`cmdline`/`maps` (which hold no secrets, §7.2) | run other statements; read real DB credentials; read or ptrace other processes' memory; connect to other views' pg sockets; reach other views' channels; hold more threads than its `RLIMIT_NPROC` |
-| http | the raw bytes of in-flight HTTP traffic | reach the DB (its uid isn't in the table); run Python; spawn processes |
+| http | the raw bytes of in-flight HTTP and WebSocket traffic | reach the DB (its uid isn't in the table); run Python; spawn processes |
 | scheduler | it can send any request to any view | do anything a view couldn't already be made to do by an HTTP request |
 | dbproxy | the real DB credentials | — this is the crown jewel. It runs no app code, is not dumpable, and is the smallest Rust component we can make it |
 | init | everything | — it runs only blastit code after stage 1 imports, and handles no external input |

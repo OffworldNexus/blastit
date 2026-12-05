@@ -93,7 +93,8 @@ pub fn request_with(
     parse(&String::from_utf8_lossy(&raw))
 }
 
-/// The status and body of one raw response.
+/// The status and body of one raw response. A chunked body is decoded, so the body a
+/// leg reads is the application's bytes whatever framing the view chose.
 fn parse(raw: &str) -> Option<Response> {
     let (head, body) = raw.split_once("\r\n\r\n")?;
     let status = head
@@ -103,10 +104,30 @@ fn parse(raw: &str) -> Option<Response> {
         .nth(1)?
         .parse()
         .ok()?;
-    Some(Response {
-        status,
-        body: body.to_owned(),
-    })
+    let chunked = head
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked");
+    let body = if chunked {
+        dechunk(body)?
+    } else {
+        body.to_owned()
+    };
+    Some(Response { status, body })
+}
+
+/// The body of a chunked response with its chunk framing removed, or `None` when the
+/// framing is malformed.
+fn dechunk(mut rest: &str) -> Option<String> {
+    let mut out = String::new();
+    loop {
+        let (size_line, after) = rest.split_once("\r\n")?;
+        let size = usize::from_str_radix(size_line.trim(), 16).ok()?;
+        if size == 0 {
+            return Some(out);
+        }
+        out.push_str(after.get(..size)?);
+        rest = after.get(size..)?.strip_prefix("\r\n")?;
+    }
 }
 
 /// The client half of a boot: only the port, so request threads need no lock on

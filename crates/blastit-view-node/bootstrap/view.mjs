@@ -92,6 +92,12 @@ const REPORT_MAX_PATH = 4096;
 const SVELTE_CONFIGS = ['svelte.config.js', 'svelte.config.ts', 'svelte.config.mjs'];
 const NOTICE_HOT = 0x48; // 'H'
 const NOTICE_BUFFER = Buffer.alloc(REPORT_MAX_PATHS * (REPORT_MAX_PATH + 2) + 4);
+// The notice poll: its timer, and whether the report end has died (see drainNotices).
+let noticeTimer = null;
+let noticesDead = false;
+// A Vite view reads the supervisor's notices on the event loop as well as before each
+// request: an HMR client sends no request, so a save it waits on is read here.
+if (report !== null && vite !== null) watchNotices();
 const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
 const entry = vite === null ? await import(pathToFileURL(flags.entry).href) : null;
 
@@ -431,16 +437,29 @@ function afterRequest() {
   }
 }
 
-// Drains the supervisor's notices before a request is dispatched, so a save the
-// supervisor has already announced is what this request renders. The descriptor is
-// non-blocking: an empty one reads EAGAIN, which ends the drain.
+// The report end is a datagram socket (one notice per datagram), which Node's `net`
+// cannot adopt from a descriptor, so the end is polled: a 25 ms timer runs
+// `drainNotices`, and each request runs it too, so a save the supervisor has already
+// announced is what that request renders. The timer is unref'd, so it never keeps the
+// view alive.
+function watchNotices() {
+  noticeTimer = setInterval(drainNotices, 25);
+  noticeTimer.unref();
+}
+
+// Drains the supervisor's notices: each read takes one datagram. A read that finds
+// nothing queued (EAGAIN, the descriptor being non-blocking) ends the drain. A
+// zero-length datagram also ends it (`readSync` returns 0): no notice is empty, so the
+// rest of the queue waits for the next drain. Any other read error means the report
+// end is gone: it is logged once, by name, and the poll stops for good.
 function drainNotices() {
-  if (report === null || vite === null) return;
+  if (report === null || vite === null || noticesDead) return;
   for (;;) {
     let read;
     try {
       read = readSync(report.fd, NOTICE_BUFFER, 0, NOTICE_BUFFER.length, null);
-    } catch {
+    } catch (err) {
+      if (err?.code !== 'EAGAIN') stopNotices(err);
       return;
     }
     if (read === 0) return;
@@ -448,23 +467,42 @@ function drainNotices() {
   }
 }
 
+function stopNotices(err) {
+  noticesDead = true;
+  if (noticeTimer !== null) clearInterval(noticeTimer);
+  noticeTimer = null;
+  process.stderr.write(`blastit view: notices: ${err?.code ?? err?.name ?? 'error'}; no more supervisor notices are read\n`);
+}
+
+// One supervisor notice: `u8 version, u8 'H', u16 count, count * { u16 len, bytes }`.
+// Every length is checked against the datagram, so a truncated path is never applied.
 function applyNotice(buf) {
   try {
-    if (buf[0] !== REPORT_VERSION || buf[1] !== NOTICE_HOT) {
+    if (buf.length < 4 || buf[0] !== REPORT_VERSION) {
+      process.stderr.write('blastit view: an unknown supervisor notice was ignored\n');
+      return;
+    }
+    if (buf[1] !== NOTICE_HOT) {
       process.stderr.write('blastit view: an unknown supervisor notice was ignored\n');
       return;
     }
     const count = buf.readUInt16LE(2);
     let at = 4;
     for (let i = 0; i < count; i++) {
+      if (at + 2 > buf.length) return noticeMalformed();
       const len = buf.readUInt16LE(at);
       at += 2;
+      if (at + len > buf.length) return noticeMalformed();
       invalidateFile(buf.toString('utf8', at, at + len));
       at += len;
     }
   } catch (err) {
     process.stderr.write(`blastit view: notice: ${err?.name ?? 'error'}\n`);
   }
+}
+
+function noticeMalformed() {
+  process.stderr.write('blastit view: a supervisor notice is malformed and was ignored\n');
 }
 
 // Vite's own file-change rule, applied here because this view runs no watcher: the
@@ -486,6 +524,23 @@ function invalidateFile(file) {
   }
   appLoad = null;
   appModule = null;
+  // Vite's own change listeners run the update: `onFileChange` in each environment, then
+  // `handleHMRUpdate`, which sends it on the client environment's hot channel, the
+  // `hmr.server` socket a browser holds. Each listener is async, so its rejection is
+  // caught here: a plugin that refuses a change logs once and the view keeps serving.
+  // The importer walk above runs before any listener's first await, so a request cannot
+  // memoise the stale entry in between.
+  for (const listener of vite.watcher.listeners('change')) {
+    try {
+      Promise.resolve(listener(file)).catch(logChangeFailure);
+    } catch (err) {
+      logChangeFailure(err);
+    }
+  }
+}
+
+function logChangeFailure(err) {
+  process.stderr.write(`blastit view: change: ${err?.name ?? 'error'}\n`);
 }
 
 function isUpgrade(req) {

@@ -136,6 +136,12 @@ impl LearnRun {
         {
             return;
         }
+        // An `unmatched` request never reached a view: the scheduler refused it before
+        // the fallback (an upgrade, `request_begin.rs`, is answered `404` that way), so
+        // there is nothing the fallback served to propose a route for.
+        if value.get("outcome").and_then(serde_json::Value::as_str) == Some("unmatched") {
+            return;
+        }
         let method = value
             .get("method")
             .and_then(serde_json::Value::as_str)
