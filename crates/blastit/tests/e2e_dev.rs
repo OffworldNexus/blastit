@@ -550,6 +550,37 @@ impl Dev {
         )
     }
 
+    /// [`Dev::start`] with live reload on, under a seccomp filter that answers
+    /// `fanotify_init` with `EPERM` inside the boot process itself, the way a
+    /// container profile does. No environment seam: the refusal is the kernel's.
+    #[cfg(all(
+        feature = "python",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    fn start_denying_fanotify_init(project: &Project, extra: &[(&str, &str)]) -> Self {
+        use std::os::unix::process::CommandExt;
+
+        let port = free_port();
+        let mut command = dev_command(&project.dir, port, extra, &[]);
+        let program = deny_fanotify_init();
+        // SAFETY: the closure runs in the forked child before `exec`. It makes
+        // two raw syscalls on memory it already owns, allocates nothing and takes
+        // no lock, which is what a `pre_exec` hook must do.
+        unsafe { command.pre_exec(move || install_filter(&program)) };
+        let owned = extra
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        Self::launch(
+            command,
+            project.dir.clone(),
+            owned,
+            Vec::new(),
+            port,
+            boot_lock(),
+        )
+    }
+
     /// One spawn at `port`: the process, both readers, and the one-boot lock.
     fn spawn(
         dir: PathBuf,
@@ -558,14 +589,28 @@ impl Dev {
         port: u16,
         serial: std::sync::MutexGuard<'static, ()>,
     ) -> Self {
-        let pairs: Vec<(&str, &str)> = extra
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .collect();
-        let names: Vec<&str> = flags.iter().map(String::as_str).collect();
-        let mut child = dev_command(&dir, port, &pairs, &names)
-            .spawn()
-            .expect("spawn `blastit dev`");
+        let command = {
+            let pairs: Vec<(&str, &str)> = extra
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect();
+            let names: Vec<&str> = flags.iter().map(String::as_str).collect();
+            dev_command(&dir, port, &pairs, &names)
+        };
+        Self::launch(command, dir, extra, flags, port, serial)
+    }
+
+    /// Spawns `command` and collects its two streams: the one place a boot's
+    /// process, its readers and its lock come into being.
+    fn launch(
+        mut command: Command,
+        dir: PathBuf,
+        extra: Vec<(String, String)>,
+        flags: Vec<String>,
+        port: u16,
+        serial: std::sync::MutexGuard<'static, ()>,
+    ) -> Self {
+        let mut child = command.spawn().expect("spawn `blastit dev`");
         let stdout = Arc::new(Mutex::new(Vec::new()));
         let stderr = Arc::new(Mutex::new(Vec::new()));
         let mut readers = Vec::with_capacity(2);
@@ -2456,33 +2501,215 @@ fn require_live_reload(dev: &Dev, what: &str) {
     panic!(
         "{what}: the boot could not watch every directory it needs (`dev.reload.unavailable`: \
          {errno} on {filesystem}), so this leg cannot grade a reload. {}",
-        reload_remedy(errno)
+        reload_remedy(errno, unavailable["cause"].as_str())
     );
 }
 
-/// The remedy for one `dev.reload.unavailable` errno, one clause each. The words
-/// mirror `fix_for` in `blastit-sys`, which is private to that crate.
+/// The remedy for one `dev.reload.unavailable`, one clause per errno, and for
+/// `EPERM` one per `cause` the event names. The words mirror the sentences in
+/// `blastit-events`' `pretty.rs`, which this suite reads from the binary.
 #[cfg(any(feature = "python", feature = "php"))]
-fn reload_remedy(errno: &str) -> &'static str {
-    match errno {
-        "EPERM" => {
-            "The container's seccomp profile denies `fanotify_init`: allow it (`--security-opt \
-             seccomp=unconfined`, as `make rs-test-php-image` runs it), or run the suite on the \
+fn reload_remedy(errno: &str, cause: Option<&str>) -> &'static str {
+    match (errno, cause) {
+        ("EPERM", Some("seccomp")) => {
+            "`fanotify_init` was refused and a seccomp filter is active: allow it \
+             (`--security-opt seccomp=unconfined`, as `make rs-test-php-image` runs it), or run \
+             the suite on the host or a CI runner."
+        }
+        ("EPERM", Some("capability")) => {
+            "This kernel (< 5.13) needs `CAP_SYS_ADMIN` for the file-handle group: `--cap-add \
+             SYS_ADMIN`, or run the suite on the host or a CI runner."
+        }
+        ("EPERM", _) => {
+            "`fanotify_init` was refused and no cause is visible from here: run the suite on the \
              host or a CI runner."
         }
-        "ENOSYS" | "EINVAL" => {
+        ("ENOSYS" | "EINVAL", _) => {
             "This kernel is too old for the file-handle watch group: run the suite on a newer \
              kernel, or on the host or a CI runner."
         }
-        "EOPNOTSUPP" => {
+        ("EOPNOTSUPP", _) => {
             "The filesystem has no file handles: set `TMPDIR` to a path on a bind-mounted host \
              or tmpfs/ext4 volume, then rerun."
         }
-        "ENOSPC" => {
+        ("ENOSPC", _) => {
             "The fanotify mark limit is spent: raise `fs.fanotify.max_user_marks`, then rerun."
         }
-        "EMFILE" => "The process is out of file descriptors: raise `ulimit -n`, then rerun.",
+        ("EMFILE", _) => "The process is out of file descriptors: raise `ulimit -n`, then rerun.",
         _ => "Run the suite on the host or a CI runner that can watch for saves.",
+    }
+}
+
+/// The first transcript line containing `needle`, or a bounded failure that
+/// prints the whole transcript.
+#[cfg(all(
+    feature = "python",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn wait_for_line(dev: &Dev, needle: &str) -> String {
+    let deadline = Instant::now() + BOOT_TIMEOUT;
+    loop {
+        let text = dev.text();
+        if let Some(line) = text.lines().find(|line| line.contains(needle)) {
+            return line.to_owned();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no line containing `{needle}`:\n{text}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// The filter a boot runs under in the seccomp test: `fanotify_init` answers
+/// `EPERM`, every other call is allowed, and a foreign syscall architecture is
+/// killed rather than waved through.
+#[cfg(all(
+    feature = "python",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn deny_fanotify_init() -> Vec<libc::sock_filter> {
+    // `struct seccomp_data`: `nr` at offset 0, `arch` at offset 4.
+    const NR_AT: u32 = 0;
+    const ARCH_AT: u32 = 4;
+    const AUDIT_ARCH: u32 = if cfg!(target_arch = "x86_64") {
+        0xc000_003e // AUDIT_ARCH_X86_64
+    } else {
+        0xc000_00b7 // AUDIT_ARCH_AARCH64
+    };
+    const LOAD_WORD: u16 = (libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16;
+    const JUMP_IF_EQUAL: u16 = (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16;
+    const RETURN: u16 = (libc::BPF_RET | libc::BPF_K) as u16;
+    const KILL_PROCESS: u32 = 0x8000_0000;
+    const ALLOW: u32 = 0x7fff_0000;
+    const ERRNO: u32 = 0x0005_0000;
+    let statement = |code: u16, k: u32| libc::sock_filter {
+        code,
+        jt: 0,
+        jf: 0,
+        k,
+    };
+    let branch = |k: u32, jt: u8, jf: u8| libc::sock_filter {
+        code: JUMP_IF_EQUAL,
+        jt,
+        jf,
+        k,
+    };
+    vec![
+        statement(LOAD_WORD, ARCH_AT),
+        branch(AUDIT_ARCH, 1, 0), // our architecture: skip the kill; any other: kill
+        statement(RETURN, KILL_PROCESS),
+        statement(LOAD_WORD, NR_AT),
+        branch(libc::SYS_fanotify_init as u32, 0, 1), // fanotify_init: EPERM; else: allow
+        statement(RETURN, ERRNO | libc::EPERM as u32),
+        statement(RETURN, ALLOW),
+    ]
+}
+
+/// Sets `no_new_privs` and installs `program` in the calling process. Only
+/// `prctl` and `seccomp(2)` run here, over memory the child already holds, so
+/// it is sound between `fork` and `exec`.
+#[cfg(all(
+    feature = "python",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn install_filter(program: &[libc::sock_filter]) -> std::io::Result<()> {
+    let len = u16::try_from(program.len())
+        .map_err(|_| std::io::Error::other("the seccomp program is longer than u16::MAX"))?;
+    let fprog = libc::sock_fprog {
+        len,
+        filter: program.as_ptr().cast_mut(),
+    };
+    // SAFETY: `prctl` takes integers only and reads no memory from this process.
+    if unsafe {
+        libc::prctl(
+            libc::PR_SET_NO_NEW_PRIVS,
+            1 as libc::c_ulong,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+        )
+    } != 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the kernel copies the program out during the call, and `fprog`
+    // and the slice it points at both outlive it.
+    let installed = unsafe {
+        libc::syscall(
+            libc::SYS_seccomp,
+            libc::SECCOMP_SET_MODE_FILTER as libc::c_long,
+            0 as libc::c_long,
+            std::ptr::addr_of!(fprog),
+        )
+    };
+    if installed != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// `blastit dev` under a real seccomp filter that refuses `fanotify_init` with
+/// `EPERM`, the shape a container profile gives. The boot names the `seccomp`
+/// cause and its remedy in the one human sentence, which blames no filesystem;
+/// it emits exactly one `dev.reload.unavailable` that carries the cause; and it
+/// serves `200` throughout.
+#[cfg(all(
+    feature = "python",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[test]
+fn seccomp_denied_fanotify_init_names_the_seccomp_cause_and_keeps_serving() {
+    let project = Project::new("seccomp-watch");
+    project.write("Blastfile", RELOAD_MANIFEST);
+    project.write("app.py", RELOAD_APP);
+    project.write("models.py", "VERSION = 1\n");
+
+    // The human sentence, in the default format.
+    {
+        let mut dev = Dev::start_denying_fanotify_init(&project, &[]);
+        let dev = StopOnDrop(&mut dev);
+        dev.0.wait_ready("/");
+        let line = wait_for_line(dev.0, "reload disabled");
+        eprintln!("{line}");
+        let cause_clause = line.split("(EPERM").next().unwrap_or_default();
+        assert!(
+            cause_clause.contains("seccomp") && cause_clause.contains("seccomp=unconfined"),
+            "the sentence names the seccomp cause and its remedy: {line}"
+        );
+        assert!(
+            line.contains("(EPERM on ") && !cause_clause.contains("overlayfs"),
+            "the sentence blames no filesystem for the refusal: {line}"
+        );
+        assert_eq!(
+            dev.0.get("/").status,
+            200,
+            "the app serves without live reload:\n{}",
+            dev.0.text()
+        );
+    }
+
+    // The machine form: one event, with the errno and the cause.
+    {
+        let mut dev = Dev::start_denying_fanotify_init(&project, &[("BLASTIT_LOG_FORMAT", "json")]);
+        let dev = StopOnDrop(&mut dev);
+        dev.0.wait_ready("/");
+        dev.0.wait_event("ready");
+        let unavailable = dev.0.events_named("dev.reload.unavailable");
+        assert_eq!(
+            unavailable.len(),
+            1,
+            "exactly one `dev.reload.unavailable`:\n{}",
+            dev.0.text()
+        );
+        assert_eq!(unavailable[0]["errno"], "EPERM");
+        assert_eq!(unavailable[0]["cause"], "seccomp");
+        assert_eq!(
+            dev.0.get("/").status,
+            200,
+            "the app serves without live reload:\n{}",
+            dev.0.text()
+        );
     }
 }
 

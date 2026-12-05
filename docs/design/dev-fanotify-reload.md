@@ -56,7 +56,7 @@ at boot, and serving continues" is the failure ladder of §4.7.
 | Event | Level | Fields |
 |---|---|---|
 | `dev.reload` | `info` | `routes` (every route serving after the reload), `files` (absolute paths), `reason` (`loaded`, `preload`, `blastfile`, `overflow`) |
-| `dev.reload.unavailable` | `warn` | `errno` (symbolic, `"EPERM"`), `filesystem` (type, `"overlayfs"`) |
+| `dev.reload.unavailable` | `warn` | `errno` (symbolic, `"EPERM"`), `filesystem` (type, `"xfs"`), `cause` (`"seccomp"` or `"capability"`, `EPERM` only) |
 
 plus `reload` in `process.retired`'s `reason` list. §4.9 freezes the payload and both
 encodings; the names, levels, field domains and the four `reason` words are exactly the
@@ -64,9 +64,10 @@ page's.
 
 **Local — `docs/troubleshooting.md`.**
 
-> `reload disabled` … `EPERM` (`dev.reload.unavailable`) → live reload is not permitted
-> here: a container security profile, an older kernel, or a filesystem without file
-> handles. The server serves either way; …
+> `reload disabled` … `EPERM` (`dev.reload.unavailable`) → a seccomp filter refuses
+> `fanotify_init` (`cause` `seccomp`), or, on a kernel before 5.13, `CAP_SYS_ADMIN` is
+> missing (`cause` `capability`); with no cause shown only the errno is, and a
+> filesystem without file handles is `EOPNOTSUPP`. The server serves either way; …
 
 The human line keeps the words `reload disabled` and shows the errno; §4.7 is its one
 template. The `filesystem` value names the **filesystem**; the errno distinguishes the
@@ -715,13 +716,13 @@ reload disabled: <cause clause> (<ERRNO> on <filesystem>); serving without live 
 
 with one cause clause per ladder row, so every errno the ladder lists has its own sentence:
 `ENOSYS` — `fanotify is not available here: this kernel has no fanotify`; `EPERM` —
-`fanotify is not permitted here: a container security profile`; `EINVAL` — `fanotify
+for `seccomp` `fanotify_init was refused and a seccomp filter is active, so allow it`; for `capability` `this kernel (< 5.13) needs CAP_SYS_ADMIN for the file-handle group`; with no cause `fanotify_init was refused and no cause is visible from here`; `EINVAL` — `fanotify
 refused this boot's flags: this kernel does not accept the file-handle group`; `EOPNOTSUPP`
 — `this filesystem has no file handles: bind-mount the project from the host`; `ENOSPC` —
 `no marks left: the reloads already marked keep working`; `EMFILE` — `no fanotify group is
 left: close another one and restart`. The words `reload disabled` and the errno symbol are
 always present; the JSON shape is `{"event":"dev.reload.unavailable","level":"warn",
-"errno":"EPERM","filesystem":"overlayfs"}`. `errno` is the symbolic name; anything outside
+"errno":"EPERM","filesystem":"xfs","cause":"seccomp"}`. `errno` is the symbolic name; anything outside
 the ladder renders `E<number>`. `--no-reload` emits neither event. A successful boot prints one
 pretty-only line, `reload: on (N directories)`; it is not an event, so the machine contract
 stays at two events. `EAGAIN`/`EINTR` are idle/retry-in-place and are never events.
@@ -783,7 +784,7 @@ dropped. That keeps the committed page true and the wider pre-fork case explicit
 `dev.reload.unavailable` — `Component::Init`, level `warn`:
 
 ```json
-{"event":"dev.reload.unavailable","level":"warn","errno":"EPERM","filesystem":"overlayfs"}
+{"event":"dev.reload.unavailable","level":"warn","errno":"EPERM","filesystem":"xfs","cause":"seccomp"}
 ```
 
 `process.retired`: the existing event, with `RetireReason::Reload` whose `as_str()` is

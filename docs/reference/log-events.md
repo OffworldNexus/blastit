@@ -44,7 +44,7 @@ a file and leaving `(unmatched)` for a path nothing claimed:
 | `runtime` | what the entrypoint resolved to, at boot and after a change that alters it | `entrypoint` (`php`, `python`, `static`), and only the fields its row lists — see below |
 | `manifest.warning` | the manifest is usable but has a problem | `message` |
 | `dev.reload` | `blastit dev` replaced every view after a save | `routes` (all of them), `files` (what changed), `reason` (`loaded`, `preload`, `blastfile`, `overflow`) |
-| `dev.reload.unavailable` | `blastit dev` could not watch anything at boot; the server serves | `errno`, `filesystem` |
+| `dev.reload.unavailable` | `blastit dev` could not watch anything at boot; the server serves | `errno`, `filesystem`, `cause` (`EPERM` only) |
 
 `dev.reload` is `info`: one reload of every view, never a subset. On any tracked
 change `routes` lists every route serving after the reload, `files` the absolute
@@ -52,7 +52,7 @@ paths that triggered it, and `reason` is `loaded` (a file the app loaded), `prel
 (a `preload` module), `blastfile` (the `Blastfile`) or `overflow` (changes were
 dropped, so it reloads all). `dev.reload.unavailable` is a `warn` at boot:
 watching is a dev convenience, so the server serves without it; `errno` is the
-symbolic name (`"EPERM"`), `filesystem` the filesystem type (`"overlayfs"`).
+symbolic name (`"EPERM"`), `filesystem` the filesystem type (`"xfs"`); `cause` is set only on an `"EPERM"` whose reason the process shows, as `"seccomp"` or `"capability"`.
 `--no-reload` emits neither, `blastit check` and `blastit test` never watch, and
 production has no reload at all.
 

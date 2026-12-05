@@ -59,7 +59,7 @@ mod split;
 mod sql;
 
 pub use app::AppOutput;
-pub use dev::{DevReload, DevReloadUnavailable, ReloadBoot, ReloadReason};
+pub use dev::{DevReload, DevReloadUnavailable, PermissionCause, ReloadBoot, ReloadReason};
 pub use json::{decode_json, encode_json, encode_json_into, restamp_json_into};
 pub use level::Level;
 pub use lifecycle::{Lifecycle, ManifestWarning};

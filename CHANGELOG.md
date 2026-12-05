@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- `blastit dev` names the cause of a live-reload `EPERM` (seccomp filter, or a missing capability on kernels < 5.13), and only the errno otherwise; `dev.reload.unavailable` gains an optional `cause`.
 - `blastit dev --learn` and `blastit check --learn` (including `--dry-run`) no longer refuse a correct grant insertion into a view whose endpoint declares its own `body` (`POST "/upload/" { body json }`): the edit's postcondition now keeps who declared the `body`.
 - `blastit dev` no longer stops with `File name too long` when `TMPDIR` is deep and `XDG_RUNTIME_DIR` is unset: its private runtime root moves to `/tmp` when a postgres socket below `TMPDIR` would not fit a Unix socket path, and is removed on exit.
 - `blastit check` no longer stops with `path must be shorter than SUN_LEN` when `TMPDIR` is deep: only its postgres socket directory moves to a short private `0700` directory under `/tmp`, removed on exit; everything else stays under `TMPDIR`.
