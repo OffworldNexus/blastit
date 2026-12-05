@@ -29,7 +29,7 @@ const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 fn a_path_swapped_during_the_busy_retry_never_runs() {
     let project = Project::new("swap-busy");
     let shim = project.path(".venv/bin/blastit");
-    std::fs::create_dir_all(shim.parent().expect("the shim's directory")).expect("venv bin");
+    exec::create_parent(&shim);
     let ran = project.path("verified-ran.txt");
     let swapped = project.path("swapped-ran.txt");
     let holder = hold_shim_open(

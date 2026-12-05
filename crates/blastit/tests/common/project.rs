@@ -1,11 +1,15 @@
 //! A temporary project root, shared by every `blastit dev` fixture.
 
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 /// The keep-or-remove guard a case's scratch ends with (see `scratch.rs`).
 #[path = "scratch.rs"]
 pub mod scratch;
+
+/// Directory creation with an explicit mode (see `mkdir.rs`).
+#[path = "mkdir.rs"]
+#[allow(clippy::duplicate_mod, dead_code)]
+mod mkdir;
 
 /// A temporary project: removed when a case passes, kept (with its files) when
 /// the case panics, so the evidence outlives the run.
@@ -24,13 +28,9 @@ impl Project {
     pub fn new(tag: &str) -> Self {
         let dir = scratch_root().join(tag);
         let _ = std::fs::remove_dir_all(&dir);
-        // Owner-only whatever the umask says: under `umask 002` a `create_dir_all`
-        // gives `0775`, and the handoff then refuses every binary below it.
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)
-            .expect("the fixture directory");
+        // Owner-only whatever the umask says: under `umask 002` a plain
+        // `create_dir_all` gives `0775`, and the handoff refuses every binary below it.
+        mkdir::create_private_dirs(&dir).expect("the fixture directory");
         Self { dir }
     }
 
@@ -43,7 +43,7 @@ impl Project {
     pub fn write(&self, relative: &str, contents: impl AsRef<[u8]>) -> PathBuf {
         let path = self.path(relative);
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).expect("a fixture parent directory");
+            mkdir::create_dirs(parent).expect("a fixture parent directory");
         }
         std::fs::write(&path, contents).expect("a fixture file");
         path
