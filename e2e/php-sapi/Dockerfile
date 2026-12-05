@@ -33,6 +33,16 @@
 # keeps the host's `target/`, `site/` and `plan/` out of it); `make php-sapi`
 # then has the workspace it needs.
 #
+# The git dependencies are not fetched in here (#341): cargo used to clone
+# `pregresql` from GitHub inside this build, unauthenticated and without a retry,
+# and two of the last hundred runs died in that clone. `e2e/php_sapi_probe.py`
+# runs `scripts/vendor_git_deps.py` on the host first; it writes them under
+# `e2e/php-sapi/vendor-git/`, and the `config.toml` there is copied into `/src/.cargo/`
+# below, so this image's cargo reads the vendored copies. Registry crates still
+# come from crates.io. A hand-run `docker build` needs the helper first:
+#   uv run --no-project scripts/vendor_git_deps.py --out e2e/php-sapi/vendor-git
+# and a `not found` on `vendor-git/config.toml` means it was not run.
+#
 # `make php-sapi-e2e PHP_MINOR=8.3` drives all of it (e2e/php_sapi_probe.py),
 # which reads this base/packages/libphp tuple from the matrix.
 #
@@ -247,6 +257,9 @@ WORKDIR /src
 # temp directory.
 COPY e2e/php-sapi/fixtures /fixtures
 COPY . /src
+# cargo's source replacement for the git dependencies: its `directory` is relative
+# to /src, the directory that holds `.cargo/` (written by `vendor_git_deps.py`).
+COPY e2e/php-sapi/vendor-git/config.toml /src/.cargo/config.toml
 
 # A musl build defaults to static-pie, and a static musl binary cannot `dlopen`
 # at all: musl answers `Dynamic loading not supported`, which is exactly the call
