@@ -2,11 +2,13 @@ use std::time::Duration;
 
 use crate::config::Config;
 
-/// The variable that tunes how long a stage-1 `entrypoint php` probe may take
-/// (`ADR-0010` §3).
+/// The variable that tunes how much **CPU time** a stage-1 `entrypoint php`
+/// probe child may spend (`ADR-0010` §3). A busy host or a cold page cache
+/// stretches the probe's wall time without costing it CPU, so wall time is not
+/// what this bounds.
 pub(crate) const PROBE_TIMEOUT_VAR: &str = "BLASTIT_PROBE_TIMEOUT_MS";
 
-/// Its default: `ADR-0010` §3's `5000` ms.
+/// Its default: `ADR-0010` §3's `5000` CPU ms (a healthy probe uses about 30).
 pub(crate) const PROBE_TIMEOUT_DEFAULT: Duration = Duration::from_millis(5000);
 
 /// The document member that carries the probe timeout across the `execve`.
@@ -15,6 +17,15 @@ pub(crate) const PROBE_TIMEOUT_DEFAULT: Duration = Duration::from_millis(5000);
 /// (`ADR-0010` §3), so the knob is read here and travels in the configuration
 /// document stage 0 writes — the same way `seccomp` and the warnings do.
 pub(crate) const PROBE_TIMEOUT_MEMBER: &str = "php_probe_timeout_ms";
+
+/// The optional document member that states the probe's **wall backstop** in
+/// milliseconds.
+///
+/// Stage 0 never writes it from the environment: absent, stage 1 derives the
+/// backstop from the CPU budget (`max(6 x budget, 30 s)`). It is the typed way a
+/// hand-built stage-1 document (a lab test) bounds a probe that sleeps forever
+/// without waiting 30 s.
+pub(crate) const PROBE_WALL_MEMBER: &str = "php_probe_wall_ms";
 
 /// The document member that carries the stage-1 **program prefix** across the
 /// `execve` (design §4.6 step 6).
@@ -43,8 +54,8 @@ pub(super) fn probe_timeout() -> Result<Option<Duration>, String> {
     let text = text.to_string_lossy();
     let millis: u64 = text.trim().parse().map_err(|_| {
         format!(
-            "{PROBE_TIMEOUT_VAR}={text:?} is not a whole number of milliseconds; set it to e.g. \
-             5000, or unset it for the default"
+            "{PROBE_TIMEOUT_VAR}={text:?} is not a whole number of CPU milliseconds; set it to \
+             e.g. 5000, or unset it for the default"
         )
     })?;
     if millis == 0 {

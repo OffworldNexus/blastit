@@ -2402,65 +2402,310 @@ fn a_relative_blastit_libphp_is_refused() {
     );
 }
 
-/// §6/`ADR-0010` §3: a probe child whose `worker_init` never returns is killed at
-/// `BLASTIT_PROBE_TIMEOUT_MS` — and the shape it wrote proves the containment
-/// the timeout killed (own process group, its uid, `AF_INET` `EPERM`), with the
-/// child reaped rather than parked.
+/// One `blastit --stage=1` boot of the PHP fixture in `dir`, as the stage-0
+/// document would have driven it.
 #[cfg(feature = "php")]
-#[test]
-fn a_probe_that_hangs_is_killed_by_its_timeout_and_reaped() {
-    const TIMEOUT_MS: u32 = 2_000;
-    let dir = Scratch::new("php-hang", PHP_MANIFEST);
-    dir.write("public/index.php", NORMAL_PHP);
-    let shape = dir.path().join("shape");
+struct PhpStageOne {
+    /// Stage 1's pid: the probe child's parent.
+    pid: u32,
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    elapsed: Duration,
+}
+
+#[cfg(feature = "php")]
+impl PhpStageOne {
+    fn all(&self) -> String {
+        format!("{}\n{}", self.stdout, self.stderr)
+    }
+}
+
+/// How a stage-1 PHP boot is limited: the probe's CPU budget in ms and, when a
+/// lab needs it shorter than the derived `max(6 x budget, 30 s)`, its wall
+/// backstop. Both travel in the configuration document, the typed way stage 0
+/// hands stage 1 everything else.
+#[cfg(feature = "php")]
+struct ProbeLimits {
+    cpu_ms: u64,
+    wall: Option<Duration>,
+}
+
+/// Runs `blastit --stage=1 --config-fd=N --dev-root=…` over a hand-built
+/// configuration document for the fixture in `dir` (`libphp8.4.so` and the
+/// 8.4 shim already compiled there), bounded by `bound`.
+///
+/// This is the one way to drive the probe's wall backstop without waiting its
+/// 30 s floor: stage 0 derives it from the CPU budget and never reads it from
+/// the environment, so only a document that states it can shorten it.
+#[cfg(feature = "php")]
+fn php_stage_one(dir: &Path, limits: &ProbeLimits, bound: Duration) -> PhpStageOne {
+    use blastit_view_php::{PhpRuntime, PhpVersion};
+    use std::os::fd::AsRawFd;
+
+    let root = dir.join("devroot");
+    for private in [root.clone(), root.join("views"), root.join("views/0")] {
+        fs::create_dir_all(&private).expect("the dev root");
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).expect("0700");
+    }
+    let libphp = dir.join("libphp8.4.so");
+    let shim = dir.join(php_host::shim_name(84));
+    let (libphp_meta, shim_meta) = (
+        fs::metadata(&libphp).expect("the libphp stub"),
+        fs::metadata(&shim).expect("the shim stub"),
+    );
+    let port = free_port();
+    let config = blastit::config::Config {
+        manifest: dir.join("Blastfile"),
+        manifest_dir: dir.to_path_buf(),
+        port,
+        server_port: port,
+        log_format: blastit::config::LogFormat::Json,
+        libphp: Some(libphp.clone()),
+        php_shim_dir: Some(dir.to_path_buf()),
+        php: Some(PhpRuntime {
+            libphp,
+            dev: libphp_meta.dev(),
+            ino: libphp_meta.ino(),
+            version: PhpVersion::new(8, 4),
+            shim,
+            shim_dev: shim_meta.dev(),
+            shim_ino: shim_meta.ino(),
+        }),
+        ..blastit::config::Config::default()
+    };
+    let mut document = config.to_json();
+    let object = document.as_object_mut().expect("the document is an object");
+    object.insert("php_probe_timeout_ms".into(), limits.cpu_ms.into());
+    if let Some(wall) = limits.wall {
+        let millis = u64::try_from(wall.as_millis()).expect("a short wall");
+        object.insert("php_probe_wall_ms".into(), millis.into());
+    }
+    let path = dir.join("stage1-config.json");
+    fs::write(&path, serde_json::to_vec(&document).expect("the document")).expect("write it");
+    let file = fs::File::open(&path).expect("open the configuration document");
+    rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::empty()).expect("clear FD_CLOEXEC");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
+    command
+        .arg("--stage=1")
+        .arg(format!("--config-fd={}", file.as_raw_fd()))
+        .arg(format!("--dev-root={}", root.display()))
+        .env_clear()
+        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    runtime_env(&mut command);
+    let started = Instant::now();
+    let mut child = command.spawn().expect("the blastit binary starts");
+    drop(file);
+    let pid = child.id();
+    let mut code = None;
+    while started.elapsed() < bound {
+        if let Some(status) = child.try_wait().expect("stage 1's exit status") {
+            code = status.code();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let elapsed = started.elapsed();
+    if code.is_none() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    let read = |pipe: Option<&mut dyn Read>| {
+        let mut text = String::new();
+        if let Some(pipe) = pipe {
+            let _ = pipe.read_to_string(&mut text);
+        }
+        text
+    };
+    let stdout = read(child.stdout.as_mut().map(|pipe| pipe as &mut dyn Read));
+    let stderr = read(child.stderr.as_mut().map(|pipe| pipe as &mut dyn Read));
+    PhpStageOne {
+        pid,
+        code,
+        stdout,
+        stderr,
+        elapsed,
+    }
+}
+
+/// A shim whose `worker_init` burns CPU forever: a probe that is busy, not
+/// blocked.
+#[cfg(feature = "php")]
+const SPIN_SHIM_STUB_C: &str = r#"
+unsigned blastit_php_abi_version(void) { return 1u; }
+unsigned blastit_php_minor(void) { return 804; }
+
+int blastit_php_worker_init(const void *config)
+{
+    (void)config;
+    volatile unsigned long n = 0;
+    for (;;) { n++; }
+}
+
+int blastit_php_request(const void *request, const void *sink, void *out)
+{
+    (void)request; (void)sink; (void)out;
+    return -1;
+}
+void blastit_php_worker_shutdown(void) {}
+"#;
+
+/// Compiles the 8.4 `libphp` stub and `shim_source` (with `BT_MINOR` 804) into
+/// `dir` for [`php_stage_one`] or a `blastit dev` boot, and returns the `libphp`.
+#[cfg(feature = "php")]
+fn php_pair(dir: &Path, shim_source: &str) -> PathBuf {
     let libphp_source = format!(
         "#define BT_CANARY {}\n#define BT_VERSION {}\n{}",
-        quote(&dir.path().join("libphp.canary").display().to_string()),
+        quote(&dir.join("libphp.canary").display().to_string()),
         quote("8.4.27"),
         LIBPHP_STUB_C
     );
-    let shim_source = format!(
-        "#define BT_SHAPE {}\n{}",
-        quote(&shape.display().to_string()),
-        HANG_SHIM_STUB_C
-    );
-    let libphp = compile(dir.path(), "libphp8.4.so", &libphp_source, &[]);
+    let libphp = compile(dir, "libphp8.4.so", &libphp_source, &[]);
     compile(
-        dir.path(),
+        dir,
         &php_host::shim_name(84),
-        &shim_source,
+        shim_source,
         &[("BT_MINOR", "804".to_string())],
     );
-    let route_uid = fs::metadata(dir.path()).expect("the fixture").uid();
+    libphp
+}
 
-    let started = Instant::now();
+/// `ADR-0010` §3 (#313): the probe's limit is **CPU time**, so a pair that loads
+/// is accepted however long the host takes to run it, and a child that only
+/// burns CPU is refused by that budget — whatever the load — with a sentence
+/// that says the budget, not the wall, tripped.
+#[cfg(feature = "php")]
+#[test]
+fn a_probe_that_spins_is_refused_by_its_cpu_budget() {
+    const CPU_MS: u64 = 400;
+    let dir = Scratch::new("php-spin", PHP_MANIFEST);
+    dir.write("public/index.php", NORMAL_PHP);
+    php_pair(dir.path(), SPIN_SHIM_STUB_C);
+
+    // The wall backstop is the generous 6 x budget / 30 s floor: only the CPU
+    // budget can end this child inside the bound.
+    let run = php_stage_one(
+        dir.path(),
+        &ProbeLimits {
+            cpu_ms: CPU_MS,
+            wall: None,
+        },
+        Duration::from_secs(25),
+    );
+    let all = run.all();
+    assert_eq!(run.code, Some(1), "{all}");
+    let refusal = refusal_of(&run.stdout, &run.stderr);
+    assert_php_refusal(&refusal, "probe cpu budget");
+    assert!(
+        refusal.contains(&format!("{CPU_MS} ms CPU budget"))
+            && refusal.contains("of CPU without loading `libphp`")
+            && refusal.contains("BLASTIT_PROBE_TIMEOUT_MS"),
+        "the refusal says the CPU budget tripped and names the knob: {refusal}"
+    );
+    assert!(
+        !refusal.contains("wall time"),
+        "a spinning child is not a wall-clock refusal: {refusal}"
+    );
+    assert!(
+        !announced_ready(&run.stdout),
+        "a refused boot is never ready: {all}"
+    );
+}
+
+/// §6/`ADR-0010` §3 (#313): a healthy pair is accepted under a small CPU budget
+/// (it needs milliseconds of CPU, not seconds), and the boot goes on to serve.
+#[cfg(feature = "php")]
+#[test]
+fn a_healthy_pair_is_accepted_within_its_cpu_budget() {
+    let dir = Scratch::new("php-healthy", PHP_MANIFEST);
+    dir.write("public/index.php", NORMAL_PHP);
+    let shim_source = format!(
+        "#define BT_CANARY {}\n{}",
+        quote(&dir.path().join("shim.canary").display().to_string()),
+        SHIM_STUB_C
+    );
+    let libphp = php_pair(dir.path(), &shim_source);
     let mut boot = Boot::start(
         dir.path(),
         &[
             ("BLASTIT_LIBPHP", &libphp.to_string_lossy()),
             ("BLASTIT_PHP_SHIM_DIR", &dir.path().to_string_lossy()),
-            ("BLASTIT_PROBE_TIMEOUT_MS", &TIMEOUT_MS.to_string()),
+            ("BLASTIT_PROBE_TIMEOUT_MS", "3000"),
         ],
     );
-    let init = boot.pid();
-    let code = boot
-        .await_within(Duration::from_secs(30))
-        .expect("a probe that never returns must refuse the boot, not hang it");
-    let elapsed = started.elapsed();
-    boot.stop();
+    let verdict = boot.await_boot();
     let all = boot.all_text();
-    assert_eq!(code, Some(1), "{all}");
+    boot.stop();
+    assert_eq!(verdict, None, "a healthy pair must boot and serve: {all}");
     assert!(
-        elapsed < Duration::from_secs(20),
-        "the {TIMEOUT_MS} ms timeout did not bound the boot: {elapsed:?}\n{all}"
+        !all.contains("CPU budget") && !all.contains("wall time"),
+        "no probe limit tripped: {all}"
     );
-    let refusal = boot.refusal();
-    assert_php_refusal(&refusal, "probe timeout");
+}
+
+/// §6/`ADR-0010` §3 (#313): a probe child that sleeps forever burns no CPU, so
+/// only the wall backstop can end it. It is killed there, the refusal says it
+/// is **blocked, not busy**, the shape it wrote proves the containment it was
+/// killed in (own process group, its uid, `AF_INET` `EPERM`), and the child is
+/// reaped rather than parked.
+#[cfg(feature = "php")]
+#[test]
+fn a_probe_that_sleeps_forever_is_killed_by_the_wall_backstop_and_reaped() {
+    const WALL_MS: u64 = 1_500;
+    let dir = Scratch::new("php-hang", PHP_MANIFEST);
+    dir.write("public/index.php", NORMAL_PHP);
+    let shape = dir.path().join("shape");
+    let shim_source = format!(
+        "#define BT_SHAPE {}\n{}",
+        quote(&shape.display().to_string()),
+        HANG_SHIM_STUB_C
+    );
+    php_pair(dir.path(), &shim_source);
+    let route_uid = fs::metadata(dir.path()).expect("the fixture").uid();
+
+    // The CPU budget stays at its 5000 ms default: only the wall backstop,
+    // stated by the document, can end a child that burns nothing.
+    let run = php_stage_one(
+        dir.path(),
+        &ProbeLimits {
+            cpu_ms: 5_000,
+            wall: Some(Duration::from_millis(WALL_MS)),
+        },
+        Duration::from_secs(25),
+    );
+    let init = run.pid;
+    let all = run.all();
+    assert_eq!(
+        run.code,
+        Some(1),
+        "a probe that never returns must refuse the boot, not hang it: {all}"
+    );
     assert!(
-        all.contains(&format!("{TIMEOUT_MS} ms")) && all.contains("BLASTIT_PROBE_TIMEOUT_MS"),
-        "the refusal names the timeout it applied and the knob: {all}"
+        run.elapsed < Duration::from_secs(20),
+        "the {WALL_MS} ms wall backstop did not bound the boot: {:?}\n{all}",
+        run.elapsed
     );
-    assert_never_served(&mut boot, "probe timeout");
+    let refusal = refusal_of(&run.stdout, &run.stderr);
+    assert_php_refusal(&refusal, "probe wall backstop");
+    for expected in [
+        format!("within {WALL_MS} ms of wall time"),
+        "under its 5000 ms CPU budget".to_string(),
+        "blocked, not busy".to_string(),
+        "BLASTIT_PROBE_TIMEOUT_MS (a CPU budget".to_string(),
+    ] {
+        assert!(
+            refusal.contains(&expected),
+            "the refusal says the wall backstop tripped (`{expected}`): {refusal}"
+        );
+    }
+    assert!(
+        !announced_ready(&run.stdout),
+        "a refused boot is never ready: {all}"
+    );
 
     let text = fs::read_to_string(&shape).unwrap_or_else(|err| {
         panic!(
