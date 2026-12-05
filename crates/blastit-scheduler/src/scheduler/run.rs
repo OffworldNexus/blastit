@@ -93,7 +93,6 @@ pub async fn run<C: CtlChannel + Send + 'static>(
     // `split`, not `into_split`: an owned write half shuts the socket down when it
     // is dropped, and `http` must outlive this scheduler (see `WriterEnd::Keep`).
     let (http_read, http_write) = tokio::io::split(http);
-    let (http_in_tx, mut http_in_rx) = mpsc::channel(HTTP_IN_CAPACITY);
     let (http_out, http_out_rx, http_pending) = Outbound::new(limits, HTTP_OUTBOUND_CAP);
     let (view_in_tx, mut view_in_rx) = mpsc::channel(VIEW_IN_CAPACITY);
     let (ctl_out, ctl_out_rx, ctl_pending) = Outbound::new(limits, CTL_OUTBOUND_CAP);
@@ -101,18 +100,11 @@ pub async fn run<C: CtlChannel + Send + 'static>(
     // http's frames are read without decoding: it is blastit's own Rust code,
     // so its bytes are well-formed by construction, and the request head is
     // forwarded to the view verbatim instead of being copied header by header.
+    // The read happens on this loop (see `HttpReader`), so no byte leaves the
+    // socket unless it is handled before this scheduler stops.
     // The view channel is read the strict way (see `view_spawned`); do not
-    // switch it to `read_raw_frames`.
-    tokio::spawn(read_raw_frames(
-        http_read,
-        limits,
-        http_in_tx.clone(),
-        |id, raw| HttpIn::Frame { id, raw },
-        |failure| match failure {
-            Some(error) => HttpIn::Failed(error),
-            None => HttpIn::Closed,
-        },
-    ));
+    // switch it to the raw reader.
+    let mut http_in = HttpReader::new(http_read, limits);
     tokio::spawn(write_peer(
         http_write,
         limits,
@@ -124,9 +116,6 @@ pub async fn run<C: CtlChannel + Send + 'static>(
     let (ctl_in_tx, mut ctl_in_rx) = mpsc::channel(CTL_IN_CAPACITY);
     tokio::spawn(ctl_task(ctl, ctl_in_tx, ctl_out_rx, ctl_pending, limits));
 
-    // Held for the whole run, so `http_in_rx` only ever ends with an explicit
-    // `HttpIn::Closed`.
-    let _keepalive = http_in_tx;
     // The static responder is compiled in: one root per mount is opened here as
     // the scheduler's uid and before a single request is served. A root that
     // cannot be opened is a broken declaration, not a degraded answer, so it
@@ -176,18 +165,17 @@ pub async fn run<C: CtlChannel + Send + 'static>(
                 Some(CtlIn::Failed(error)) => return Err(error),
                 None => return Err(SchedulerError::closed()),
             },
-            Some(event) = http_in_rx.recv() => scheduler.on_http(event)?,
+            event = http_in.next() => scheduler.on_http(event)?,
             Some(event) = view_in_rx.recv() => scheduler.on_view(event)?,
             Some(read) = static_in_rx.recv() => scheduler.on_static_read(read)?,
             () = sleep_until(deadline) => {}
         }
         scheduler.pump()?;
-        if scheduler.done() {
-            // Requests `http` already sent that were read off the channel but not
-            // yet handled would be lost with this run: handle them now, while the
-            // drain refuses them, and answer every request still unserved (a body
-            // still arriving, a queue behind a worker that left, or the deadline).
-            while let Ok(event) = http_in_rx.try_recv() {
+        if scheduler.done() && http_in.at_rest() {
+            // Frames already read off `http.chan` are handled now, while the drain
+            // refuses them. Bytes still in the socket are not read: they stay there
+            // for whichever scheduler serves the channel next (bug #323).
+            while let Some(event) = http_in.take_ready() {
                 scheduler.on_http(event)?;
                 scheduler.pump()?;
             }
