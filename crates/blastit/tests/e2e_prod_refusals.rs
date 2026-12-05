@@ -3365,11 +3365,11 @@ fn stage_one_refuses_a_document_without_the_production_member() {
         code.is_some_and(|code| code != 0),
         "a document without `production` must refuse:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
-    // The sentence a missing member gets today: `Bool` maps serde's missing-field
-    // error to "must be true or false" (wire/read.rs). The refusal is what matters.
+    // A missing member is serde's "missing field" error, which the reader passes
+    // through (wire/read.rs `bool_error`) and the document reports as absent.
     let refusal = refusal_of(&stdout, &stderr);
     assert!(
-        refusal.contains("production: must be true or false"),
+        refusal.contains("production: the field is missing"),
         "the refusal names the missing member: {refusal}\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
     assert!(
@@ -3377,6 +3377,38 @@ fn stage_one_refuses_a_document_without_the_production_member() {
         "a refused boot never announces `ready`: {stdout}"
     );
     assert_port_closed(port, "a document without the production member");
+}
+
+/// #378: a `production` that is present but is not a boolean is refused in the
+/// field's own words, never read as `false`, and the boot stops before it binds.
+#[cfg(feature = "python")]
+#[test]
+fn stage_one_refuses_a_document_with_a_non_boolean_production_member() {
+    let dir = Scratch::new("bad-production", "view all regex '.*' {}\n");
+    let port = free_port();
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&config_document(dir.path(), port)).expect("the document");
+    let replaced = value
+        .as_object_mut()
+        .and_then(|object| object.insert("production".to_string(), "yes".into()));
+    assert!(replaced.is_some(), "the document carries `production`");
+    let document = serde_json::to_vec(&value).expect("the document");
+
+    let (code, stdout, stderr) = stage_one(dir.path(), &document);
+    assert!(
+        code.is_some_and(|code| code != 0),
+        "a document with a non-boolean `production` must refuse:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let refusal = refusal_of(&stdout, &stderr);
+    assert!(
+        refusal.contains("production: must be true or false"),
+        "the refusal names the member and its type: {refusal}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        !announced_ready(&stdout),
+        "a refused boot never announces `ready`: {stdout}"
+    );
+    assert_port_closed(port, "a document with a non-boolean production member");
 }
 
 // ------------------------------------------------------- build without python
