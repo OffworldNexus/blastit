@@ -19,6 +19,11 @@ use std::time::{Duration, Instant};
 use crate::ports::free_port;
 use crate::views::{self, Response};
 
+/// Directory creation with an explicit mode (see `mkdir.rs`).
+#[path = "mkdir.rs"]
+#[allow(clippy::duplicate_mod, dead_code)]
+mod mkdir;
+
 /// The binary cargo built for the suite that includes this module.
 pub const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 /// The Node majors the legs are tested on (ADR-0018 §4).
@@ -170,13 +175,13 @@ fn remove_tree(dir: &Path) {
 }
 
 fn write_project(dir: &Path, blastfile: &str, files: &[(&str, &str)]) {
-    fs::create_dir_all(dir).expect("the project directory");
+    mkdir::create_dirs(dir).expect("the project directory");
     let mut all: Vec<(&str, &str)> = vec![("Blastfile", blastfile)];
     all.extend_from_slice(files);
     for (name, body) in all {
         let path = dir.join(name);
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("a project subdirectory");
+            mkdir::create_dirs(parent).expect("a project subdirectory");
         }
         fs::write(&path, body).expect("a project file");
         // The pins refuse a group- or other-writable entry (ADR-0018 §4).
@@ -187,7 +192,7 @@ fn write_project(dir: &Path, blastfile: &str, files: &[(&str, &str)]) {
 /// Copies a fixture's sources, leaving out what an install produces.
 #[cfg(feature = "node")]
 fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).expect("create the copy");
+    mkdir::create_dirs(to).expect("create the copy");
     for entry in fs::read_dir(from).expect("read the fixture") {
         let entry = entry.expect("read an entry");
         let name = entry.file_name();
@@ -279,7 +284,7 @@ impl Boot {
     ) -> Self {
         let port = free_port();
         let dir = target_tmp("node-ws-boots").join(format!("{tag}-{port}"));
-        fs::create_dir_all(&dir).expect("boot log directory");
+        mkdir::create_private_dirs(&dir).expect("boot log directory");
         let stdout = File::create(dir.join("stdout.txt")).expect("stdout log");
         let stderr = File::create(dir.join("stderr.txt")).expect("stderr log");
         let mut command = Command::new(BINARY);

@@ -21,6 +21,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+/// Directory creation with an explicit mode (see `mkdir.rs`).
+#[path = "mkdir.rs"]
+#[allow(clippy::duplicate_mod, dead_code)]
+mod mkdir;
+
 /// How long a refused exec may keep answering `ETXTBSY` before the error is real.
 const BUSY_DEADLINE: Duration = Duration::from_secs(5);
 /// How long a denied `/proc/<pid>/syscall` read is tolerated before it is a
@@ -175,10 +180,10 @@ pub fn uv_find(version: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// Creates the parent directories of `path`, if it has any.
+/// Creates the parent directories of `path`, if it has any, each `0755`.
 pub fn create_parent(path: &Path) {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
+        mkdir::create_dirs(parent)
             .unwrap_or_else(|err| panic!("create {}: {err}", parent.display()));
     }
 }
