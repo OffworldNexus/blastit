@@ -135,8 +135,14 @@ and after any compaction.
    4. the current sub-release's feature epics (the lowest open milestone, lowest version first:
       e.g. `0.2.2` Vite & Node before `0.2.3` JVM), docs-first slices before code slices;
    5. only when no feature work is actionable: refactors, tech-debt and follow-up tasks.
-   A lead is "running" if you launched it in this session and have not had its final report, or,
-   after a compaction, if its issue is `status:active` with a comment from the last 2 hours.
+   A lead is **running** if you launched it in this session and have no final report yet. For any other lead (after a compaction, a restart, or a stale background result), it is running only if its worktree shows live work, checked on disk (read-only). Validate `<branch>` against `^[0-9]+-[a-z0-9-]+$` before substituting it into any command:
+   - `find .worktrees/<branch> -mmin -10 -type f -not -path '*/target/*' -not -path '*/.git/*' -not -path '*/.venv/*' -not -path '*/.opencode/state/*' | head -1`
+      prints a file changed in the last 10 minutes;
+    - `pgrep -a -f '(^|/)(cargo|rustc|make|docker)( |$)' | cut -d' ' -f1 | xargs -r -I{} readlink /proc/{}/cwd | grep -E '/\.worktrees/<branch>(/|$)'`
+      prints a build or docker process running inside it.
+    Neither check prints anything → not running. Never start a second lead on a branch with a running one. A
+    `status:active` label or an old comment is not evidence: resume it (`lead` with `EPIC=#<n>`, which reuses the
+    worktree from on-disk state).
 2. **Map it:**
    - **A milestone with no open epics left and every epic PR merged:** comment
      `Escalated to strategist: milestone gate.` on the charter and spawn `strategist` in
