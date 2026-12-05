@@ -23,8 +23,9 @@
 //!   `entrypoint php` runs, and the roots are audited by an explicit call rather
 //!   than by validation;
 //! * [`Manifest::effective_grants`] unions the grants a route ends up with;
-//! * [`Manifest::equivalent`] compares two manifests without their source
-//!   positions, which is what a formatter or an editor's postcondition needs;
+//! * `Manifest`'s `==` compares two manifests by meaning (query sites are
+//!   source metadata and never compared), which is what a formatter or an
+//!   editor's postcondition needs;
 //! * [`blastfile::apply_edits`] and [`edit::write_atomic`] are how `--learn`
 //!   writes the manifest back without reformatting it;
 //! * [`UidLayout`] maps a route's sandbox to the uid its process runs under;
@@ -68,7 +69,7 @@
 //! assert!(manifest.php().is_none());
 //! assert_eq!(manifest.name(), None);
 //! assert_eq!(manifest.route(0).map(|route| route.sandbox()), Some(0));
-//! assert!(manifest.equivalent(&manifest.clone()));
+//! assert_eq!(manifest, manifest.clone());
 //! ```
 //!
 //! The executor kind table a backend registry checks at boot is the crate

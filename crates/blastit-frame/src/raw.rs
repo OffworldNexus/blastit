@@ -53,13 +53,6 @@ impl RawFrame {
         TypeCode::from_code(self.ty)
     }
 
-    /// Whether this is a `ctl.chan` message.
-    ///
-    /// A code this crate does not know is not a control message.
-    pub fn is_ctl(&self) -> bool {
-        self.type_code().map(TypeCode::is_ctl).unwrap_or(false)
-    }
-
     /// Whether this frame has no stream and must therefore carry id 0.
     ///
     /// A code this crate does not know is left alone: the raw layer exists to

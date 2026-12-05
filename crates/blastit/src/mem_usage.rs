@@ -71,32 +71,13 @@ pub struct Usage {
 }
 
 impl Usage {
-    /// A reading from its three figures: how much memory there is, the raw
-    /// usage, and how much of that usage the kernel can reclaim. [`Usage::used`]
-    /// and [`Usage::percent`] are arithmetic over them, so a caller that has
-    /// the figures — a test fixture, or a host whose files are not the ones
-    /// this module reads — gets exactly the production arithmetic.
-    pub const fn new(total: u64, raw: u64, reclaimable: u64) -> Self {
-        Self {
-            total,
-            raw,
-            reclaimable,
-        }
-    }
-
     /// The memory this process may use, in bytes: `min(MemTotal, cgroup
     /// limit)`.
     pub fn total(&self) -> u64 {
         self.total
     }
 
-    /// The figure the cgroup (or `/proc/meminfo`) calls "used", before the
-    /// reclaimable part is taken out.
-    pub fn raw(&self) -> u64 {
-        self.raw
-    }
-
-    /// The bytes [`Usage::raw`] counts that the kernel can reclaim on demand:
+    /// The bytes the raw usage counts that the kernel can reclaim on demand:
     /// the page cache that is not tmpfs and not mapped (`file − shmem −
     /// file_mapped`) plus `slab_reclaimable`, and zero when the cgroup cannot
     /// report them (see [`parse_reclaimable`]).

@@ -34,11 +34,7 @@ pub fn command(binary: &Path, dir: &Path, arguments: &[&str], env: &[(&str, &str
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for name in ["LD_LIBRARY_PATH", "PYTHONHOME"] {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
-    }
+    exec::inherit(&mut command, &["LD_LIBRARY_PATH", "PYTHONHOME"]);
     for (name, value) in env {
         command.env(name, value);
     }

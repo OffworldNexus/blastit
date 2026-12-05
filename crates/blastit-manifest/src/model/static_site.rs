@@ -80,8 +80,8 @@ pub(crate) enum Spelling {
 /// Equality is `(text, spelling)`: a quoted `"/a/*"` and `regex '/a/*'` share a
 /// compiled form but not a meaning — `*` is a tail crossing `/` in one and a
 /// repeat of the previous atom in the other — so they cache different paths and
-/// must not compare equal, or [`Manifest::equivalent`](crate::Manifest::equivalent) would accept a spelling
-/// flip that changes behaviour. A compiled program has no meaningful structural
+/// must not compare equal, or a manifest comparison would accept a spelling flip
+/// that changes behaviour. A compiled program has no meaningful structural
 /// equality, so it is never compared.
 #[derive(Clone, Debug)]
 pub struct StaticPattern {

@@ -4,11 +4,9 @@
 
 mod common;
 
-use common::{lowered, refusal};
+use common::{BASE, lowered, refusal};
 
-use blastit_manifest::{BodyCodec, Manifest, ManifestWarning, UidLayout};
-
-const BASE: u32 = UidLayout::DEFAULT_BASE;
+use blastit_manifest::{BodyCodec, Manifest, ManifestWarning};
 
 #[test]
 fn body_codecs_lower_and_raw_warns_at_boot() {

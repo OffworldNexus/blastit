@@ -6,7 +6,10 @@
 #![allow(dead_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use blastit_manifest::{Grant, Manifest, PgGrant, ProxyName};
+use blastit_manifest::{Grant, Manifest, PgGrant, ProxyName, Route, UidLayout};
+
+/// The uid base every suite lowers its `Blastfile`s with: the product default.
+pub const BASE: u32 = UidLayout::DEFAULT_BASE;
 
 /// The lowered manifest of `source`, through the non-validating entry point.
 pub fn lowered(source: &str) -> Manifest {
@@ -23,12 +26,14 @@ pub fn refusal(source: &str) -> String {
         .unwrap_or_else(|| "no error".to_owned())
 }
 
+/// The view of `manifest` named `name`, if it has one.
+pub fn route<'a>(manifest: &'a Manifest, name: &str) -> Option<&'a Route> {
+    manifest.routes().iter().find(|route| route.name() == name)
+}
+
 /// One view's lowered grant on one store.
 pub fn grant<'a>(manifest: &'a Manifest, view: &str, store: &str) -> &'a PgGrant {
-    manifest
-        .routes()
-        .iter()
-        .find(|route| route.name() == view)
+    route(manifest, view)
         .and_then(|route| route.grant(&ProxyName::from(store)))
         .and_then(Grant::as_postgresql)
         .unwrap_or_else(|| panic!("view {view} has a postgres grant on {store}"))

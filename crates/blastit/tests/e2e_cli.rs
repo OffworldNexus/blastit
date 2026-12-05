@@ -86,6 +86,7 @@ impl Cli {
             .env_clear()
             .env("PATH", "/usr/bin:/bin:/usr/local/bin")
             .stdin(Stdio::null());
+        exec::inherit(&mut command, &[]);
         for (name, value) in environment {
             command.env(name, value);
         }
@@ -389,6 +390,7 @@ fn run_in_pty(script: &Path, dir: &Path, command: &str, environment: &[(&str, &s
         .env_clear()
         .env("PATH", "/usr/bin:/bin:/usr/local/bin")
         .stdin(Stdio::null());
+    exec::inherit(&mut run, &[]);
     for (name, value) in environment {
         run.env(name, value);
     }
@@ -608,6 +610,7 @@ fn run_with(binary: &Path, dir: &Path, arguments: &[&str], environment: &[(&str,
         .env("PATH", "/usr/bin:/bin:/usr/local/bin")
         .env("BLASTIT_TEST_TOKEN", "one-token")
         .stdin(Stdio::null());
+    exec::inherit(&mut command, &[]);
     for (name, value) in environment {
         command.env(name, value);
     }
@@ -1303,6 +1306,7 @@ fn an_explicit_blastit_bin_that_is_this_image_is_not_refused() {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    exec::inherit(&mut command, &[]);
     let mut child = exec::spawn(&mut command).expect("start the running image");
     let mut serving = false;
     for _ in 0..400 {
