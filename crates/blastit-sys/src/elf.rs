@@ -77,6 +77,15 @@ pub const SHN_UNDEF: u16 = 0;
 /// being an allocation.
 pub const MAX_SECTION_BYTES: u64 = 64 * 1024 * 1024;
 
+/// The longest name a dynamic entry may point at (`DT_RPATH`, `DT_RUNPATH`,
+/// `DT_NEEDED`, `DT_SONAME`).
+///
+/// A dynamic walk never reads a whole string table: it reads the one
+/// NUL-terminated name each entry points at, at most this many bytes of it. A
+/// search-path element is a directory name and `PATH_MAX` is 4096, so a name
+/// with no NUL inside that window is refused, never read on.
+pub const MAX_DYNAMIC_STRING_BYTES: u64 = 4096;
+
 /// `SHF_WRITE`: the section is writable — never where a compile-time string is.
 pub const SHF_WRITE: u64 = 0x1;
 
@@ -462,56 +471,14 @@ impl<F: Read + Seek> Elf<F> {
     ///
     /// This is the one owner of the `SHT_DYNAMIC` array: `DT_SONAME`,
     /// `DT_RPATH` and `DT_RUNPATH` are the same walk with a different number.
-    /// `limit` is a byte budget applied to both sections.
+    /// `limit` bounds the `SHT_DYNAMIC` array; the string table is read one name
+    /// at a time (see [`Elf::dynamic_strings_any`]).
     ///
     /// # Errors
     ///
-    /// [`ElfError::NoDynamic`] for an object with no dynamic section,
-    /// [`ElfError::NoDynamicStringTable`] when its `sh_link` is not a string
-    /// table, [`ElfError::DynamicString`] when an entry's value is not a
-    /// NUL-terminated string inside `.dynstr`, and the section-read failures.
+    /// The same failures [`Elf::dynamic_strings_any`] reports.
     pub fn dynamic_strings(&mut self, tag: u64, limit: u64) -> Result<Vec<String>, ElfError> {
-        let Some(dynamic) = self.section_by_kind(SHT_DYNAMIC)? else {
-            return Err(ElfError::NoDynamic);
-        };
-        let strings = self.section(usize::try_from(dynamic.link).unwrap_or(usize::MAX))?;
-        if strings.kind != SHT_STRTAB {
-            return Err(ElfError::NoDynamicStringTable);
-        }
-        let names = self.section_bytes(&strings, limit)?;
-        let entries = self.section_bytes(&dynamic, limit)?;
-        let wide = self.class.is_64();
-        let minimum = if wide { 16 } else { 8 };
-        let entry = usize::try_from(dynamic.entsize).unwrap_or(0).max(minimum);
-        let mut found = Vec::new();
-        for chunk in entries.chunks_exact(entry) {
-            let entry_tag = if wide {
-                le_u64(chunk, 0)
-            } else {
-                le_u32(chunk, 0).map(u64::from)
-            };
-            // `DT_NULL` ends the array; everything after it is padding.
-            let Some(entry_tag) = entry_tag else { break };
-            if entry_tag == 0 {
-                break;
-            }
-            if entry_tag != tag {
-                continue;
-            }
-            let value = if wide {
-                le_u64(chunk, 8)
-            } else {
-                le_u32(chunk, 4).map(u64::from)
-            };
-            let Some(value) = value else { break };
-            let offset = usize::try_from(value).unwrap_or(usize::MAX);
-            let Some(text) = c_str(&names, offset) else {
-                return Err(ElfError::DynamicString);
-            };
-            let text = std::str::from_utf8(text).map_err(|_| ElfError::DynamicString)?;
-            found.push(text.to_owned());
-        }
-        Ok(found)
+        self.dynamic_strings_any(&[tag], limit)
     }
 
     /// Every dynamic entry whose `d_tag` is one of `tags`, in file order.
@@ -520,9 +487,18 @@ impl<F: Read + Seek> Elf<F> {
     /// `DT_RUNPATH` are read in the order the linker wrote them, not grouped by
     /// tag, so a refusal names the first entry the loader would read.
     ///
+    /// Only the `SHT_DYNAMIC` array is read whole, under `limit`. The string
+    /// table it links is never read whole: each matching entry reads the one
+    /// NUL-terminated name at its offset (see `string_at`), so a stock Node's
+    /// 7.8 MB `.dynstr` costs what its search path costs.
+    ///
     /// # Errors
     ///
-    /// The same failures [`Elf::dynamic_strings`] reports.
+    /// [`ElfError::NoDynamic`] for an object with no dynamic section,
+    /// [`ElfError::NoDynamicStringTable`] when its `sh_link` is not a string
+    /// table, [`ElfError::DynamicString`] when an entry's value is outside
+    /// `.dynstr`, has no NUL within [`MAX_DYNAMIC_STRING_BYTES`], or is not
+    /// UTF-8, and the section-read failures.
     pub fn dynamic_strings_any(
         &mut self,
         tags: &[u64],
@@ -535,7 +511,6 @@ impl<F: Read + Seek> Elf<F> {
         if strings.kind != SHT_STRTAB {
             return Err(ElfError::NoDynamicStringTable);
         }
-        let names = self.section_bytes(&strings, limit)?;
         let entries = self.section_bytes(&dynamic, limit)?;
         let wide = self.class.is_64();
         let minimum = if wide { 16 } else { 8 };
@@ -560,14 +535,50 @@ impl<F: Read + Seek> Elf<F> {
                 le_u32(chunk, 4).map(u64::from)
             };
             let Some(value) = value else { break };
-            let offset = usize::try_from(value).unwrap_or(usize::MAX);
-            let Some(text) = c_str(&names, offset) else {
-                return Err(ElfError::DynamicString);
-            };
-            let text = std::str::from_utf8(text).map_err(|_| ElfError::DynamicString)?;
-            found.push(text.to_owned());
+            found.push(self.string_at(&strings, value)?);
         }
         Ok(found)
+    }
+
+    /// The NUL-terminated name at `offset` in the string table `table`, read on
+    /// its own: the window is the name's own bytes, never the whole table.
+    ///
+    /// # Errors
+    ///
+    /// [`ElfError::DynamicString`] when `offset` is at or past the table's end,
+    /// when no NUL ends the name inside [`MAX_DYNAMIC_STRING_BYTES`] (or inside
+    /// the table, if that is shorter), or when it is not UTF-8;
+    /// [`ElfError::SectionPastEnd`] when the table runs past the file's end, and
+    /// [`ElfError::Io`] when the read fails.
+    fn string_at(&mut self, table: &SectionHeader, offset: u64) -> Result<String, ElfError> {
+        let table_end = table
+            .offset
+            .checked_add(table.size)
+            .ok_or(ElfError::SectionPastEnd)?;
+        if table_end > self.file_len {
+            return Err(ElfError::SectionPastEnd);
+        }
+        if offset >= table.size {
+            return Err(ElfError::DynamicString);
+        }
+        let window = table
+            .size
+            .saturating_sub(offset)
+            .min(MAX_DYNAMIC_STRING_BYTES);
+        let window = usize::try_from(window).map_err(|_| ElfError::DynamicString)?;
+        let at = table
+            .offset
+            .checked_add(offset)
+            .ok_or(ElfError::SectionPastEnd)?;
+        let bytes = self.read(at, window)?;
+        if !bytes.contains(&0) {
+            return Err(ElfError::DynamicString);
+        }
+        let Some(text) = c_str(&bytes, 0) else {
+            return Err(ElfError::DynamicString);
+        };
+        let text = std::str::from_utf8(text).map_err(|_| ElfError::DynamicString)?;
+        Ok(text.to_owned())
     }
 
     /// Every symbol in `.dynsym`, with `st_shndx` honoured: `defined` is false
