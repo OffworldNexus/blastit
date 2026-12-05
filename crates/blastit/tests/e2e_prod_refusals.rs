@@ -52,6 +52,30 @@ mod deployment;
 #[allow(dead_code)]
 mod burn;
 
+/// The Node discovery the heartbeat legs boot under: `BLASTIT_NODE`, else the
+/// `~/.nvm` installs, else `PATH`, shared with the dev suites.
+#[cfg(all(feature = "python", feature = "node"))]
+#[path = "common/node_boot.rs"]
+#[allow(dead_code)]
+mod node_boot;
+
+/// The HTTP client `node_boot` reads its boot's counters with.
+#[cfg(all(feature = "python", feature = "node"))]
+#[path = "common/views.rs"]
+#[allow(dead_code)]
+mod views;
+
+/// The websocket client the heartbeat legs speak the wire with.
+#[cfg(all(feature = "python", feature = "node"))]
+#[path = "common/ws_wire.rs"]
+#[allow(dead_code)]
+mod ws_wire;
+
+/// The heartbeat app, shared with the dev legs so both boot the same bytes.
+#[cfg(all(feature = "python", feature = "node"))]
+#[path = "common/heartbeat_app.rs"]
+mod heartbeat_app;
+
 /// The command that runs every uid-0 leg (the `#[ignore]`d ones) as root. It lives
 /// here, not in `deployment`, because a leg that runs on every build (the refusal
 /// that needs an unprivileged caller) names it too, and `deployment` is python-only.
@@ -2074,6 +2098,166 @@ fn a_production_view_that_burns_cpu_with_no_request_is_recycled() {
         "the view is retired for its unowned CPU:\n{}",
         deployment.stdout_text()
     );
+}
+
+// ------------------------------------------ websocket heartbeat, production (Node)
+// The three legs of `e2e_node_ws/heartbeat.rs`, on the production deployment: the
+// real binary, as root, forks the Node view under its own uid and that view runs the
+// heartbeat's `ws.ping()`. The app and the Node discovery are the dev suites' own.
+
+/// The `ws` install the heartbeat app runs on: the `node-ws` fixture's manifest and lock.
+#[cfg(all(feature = "python", feature = "node"))]
+const WS_PACKAGE: &str =
+    include_str!("../../blastit-view-node/tests/fixtures/node-ws/package.json");
+/// The lock `npm ci` installs [`WS_PACKAGE`] from.
+#[cfg(all(feature = "python", feature = "node"))]
+const WS_LOCK: &str =
+    include_str!("../../blastit-view-node/tests/fixtures/node-ws/package-lock.json");
+
+/// A production boot of the heartbeat app on `node`, as root.
+#[cfg(all(feature = "python", feature = "node"))]
+fn heartbeat_deployment(tag: &str, node: &node_boot::NodeUnderTest) -> deployment::Deployment {
+    deployment::Deployment::start_node(
+        tag,
+        DEPLOY_UID_BASE,
+        heartbeat_app::BLASTFILE,
+        &[
+            ("package.json", WS_PACKAGE),
+            ("package-lock.json", WS_LOCK),
+            // Written last, so the entry is never older than the sources `check` reads.
+            ("heartbeat.mjs", heartbeat_app::HEARTBEAT),
+        ],
+        &[],
+        &node.path,
+    )
+}
+
+/// The upgrade of `/` on a heartbeat boot, which must be accepted.
+#[cfg(all(feature = "python", feature = "node"))]
+fn heartbeat_connect(deployment: &deployment::Deployment, line: &str) -> ws_wire::Socket {
+    ws_wire::open_accepted(deployment.port(), "/", &[])
+        .unwrap_or_else(|err| panic!("{line}: upgrade /: {err}\n{}", boot_text(deployment)))
+}
+
+/// Both streams of a boot, for a failure's message.
+#[cfg(all(feature = "python", feature = "node"))]
+fn boot_text(deployment: &deployment::Deployment) -> String {
+    format!(
+        "--- stdout\n{}\n--- stderr\n{}",
+        deployment.stdout_text(),
+        deployment.stderr_text()
+    )
+}
+
+/// The heartbeat keeps a client that answers its pings: in production, the view stays
+/// connected past several intervals, and the socket still serves afterwards.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_ws_heartbeat_keeps_a_client_that_answers_its_pings() {
+    require_root("a_production_ws_heartbeat_keeps_a_client_that_answers_its_pings");
+    for node in node_boot::nodes_under_test() {
+        let line = node.version.as_str();
+        let deployment = heartbeat_deployment("heartbeat-answers", &node);
+        let mut socket = heartbeat_connect(&deployment, line);
+        socket
+            .answer_pings_for(Duration::from_millis(2500))
+            .unwrap_or_else(|err| {
+                panic!(
+                    "{line}: the answering client was closed while its pings were answered: \
+                     {err}\n{}",
+                    boot_text(&deployment)
+                )
+            });
+        socket
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        socket.send_text("still here").unwrap();
+        assert_eq!(
+            socket.next_answering().unwrap(),
+            ws_wire::Msg::Text("still here".into()),
+            "{line}: the connection still serves after its pings\n{}",
+            boot_text(&deployment)
+        );
+    }
+}
+
+/// A client that stops answering is closed `1001` by the production heartbeat, and the
+/// server shuts the TCP connection once its 5 s close wait is over.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_ws_heartbeat_closes_a_silent_client_with_1001() {
+    require_root("a_production_ws_heartbeat_closes_a_silent_client_with_1001");
+    for node in node_boot::nodes_under_test() {
+        let line = node.version.as_str();
+        let deployment = heartbeat_deployment("heartbeat-silent", &node);
+        let mut socket = heartbeat_connect(&deployment, line);
+        socket
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        // `next` answers no ping: the heartbeat finds no pong and terminates.
+        let code = match socket.next() {
+            Ok(ws_wire::Msg::Close(code, _)) => code,
+            other => panic!(
+                "{line}: expected the heartbeat's close, got {other:?}\n{}",
+                boot_text(&deployment)
+            ),
+        };
+        assert_eq!(
+            code,
+            1001,
+            "{line}: a missed pong closes 1001 (going away)\n{}",
+            boot_text(&deployment)
+        );
+        let closed = Instant::now();
+        socket
+            .wait_for_eof(Duration::from_secs(12))
+            .unwrap_or_else(|err| panic!("{line}: {err}\n{}", boot_text(&deployment)));
+        let waited = closed.elapsed();
+        assert!(
+            waited >= Duration::from_secs(3) && waited < Duration::from_secs(10),
+            "{line}: the connection closed after {waited:?}, not after the 5 s close wait\n{}",
+            boot_text(&deployment)
+        );
+    }
+}
+
+/// An oversize ping from the production app is a fault: the client is closed `1011`,
+/// the view is recycled, and the next connection is served.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_ws_oversize_ping_closes_1011_and_the_view_is_recycled() {
+    require_root("a_production_ws_oversize_ping_closes_1011_and_the_view_is_recycled");
+    for node in node_boot::nodes_under_test() {
+        let line = node.version.as_str();
+        let deployment = heartbeat_deployment("heartbeat-oversize", &node);
+        let mut socket = heartbeat_connect(&deployment, line);
+        socket
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        socket.send_text("boom").unwrap();
+        match socket.next_answering() {
+            Ok(ws_wire::Msg::Close(1011, _)) => {}
+            other => panic!(
+                "{line}: an oversize ping: expected a 1011 close, got {other:?}\n{}",
+                boot_text(&deployment)
+            ),
+        }
+        // The view is recycled: a fresh connection is served.
+        let mut fresh = heartbeat_connect(&deployment, line);
+        fresh
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        fresh.send_text("again").unwrap();
+        assert_eq!(
+            fresh.next_answering().unwrap(),
+            ws_wire::Msg::Text("again".into()),
+            "{line}: the next connection is served\n{}",
+            boot_text(&deployment)
+        );
+    }
 }
 
 // ------------------------------------------------------------------- PHP

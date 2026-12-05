@@ -143,13 +143,19 @@ impl StagedBinary {
             .expect("make the staged binary 0755");
         let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
         let mut shims = 0;
-        for sapi in ["py-sapi", "php-sapi"] {
+        // The Node view's addon is `.node` and `make node-shim` writes it; a Node boot
+        // finds it beside the executable, as the install lays it out.
+        for (sapi, suffix) in [
+            ("py-sapi", ".so"),
+            ("php-sapi", ".so"),
+            ("node-shim", ".node"),
+        ] {
             let Ok(entries) = fs::read_dir(target.join(sapi)) else {
                 continue;
             };
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with("libblastit_") && name.ends_with(".so") {
+                if name.starts_with("libblastit_") && name.ends_with(suffix) {
                     fs::copy(entry.path(), staged.dir.join(&name)).expect("copy a shim");
                     shims += 1;
                 }
@@ -157,9 +163,9 @@ impl StagedBinary {
         }
         assert!(
             shims > 0,
-            "no libblastit_*.so under target/py-sapi or target/php-sapi, so a deployment boot \
-             could not load a view runtime: run `make python-runtime php-sapi` (or `{ROOT_RUNNER}`, \
-             which builds them)"
+            "no libblastit_* shim under target/py-sapi, target/php-sapi or target/node-shim, so a \
+             deployment boot could not load a view runtime: run `make python-runtime php-sapi \
+             node-shim` (or `{ROOT_RUNNER}`, after those)"
         );
         staged
     }
@@ -176,6 +182,107 @@ impl Drop for StagedBinary {
     }
 }
 
+/// A root-owned copy of the test's Node 22+ and its npm, beside one boot.
+///
+/// A deployment refuses a `node` another uid owns (`ADR-0018` §4, `R7`), and the
+/// test's Node lives under the invoking user's home, so the leg copies it as root.
+/// npm is copied too: running the user's own npm as root would run code the user
+/// can write. `npm ci` then runs from the copy, with an empty environment except
+/// the copy's own `PATH` and a private `HOME` for npm's cache.
+pub struct StagedNode {
+    dir: PathBuf,
+}
+
+impl StagedNode {
+    /// Copies `node` and the npm installed under the same prefix (`<prefix>/bin/node`
+    /// and `<prefix>/lib/node_modules/npm`) into a fresh root-owned directory.
+    pub fn new(tag: &str, node: &Path) -> Self {
+        require_root("a staged Node binary");
+        let npm = node
+            .parent()
+            .and_then(Path::parent)
+            .map(|prefix| prefix.join("lib/node_modules/npm"))
+            .filter(|npm| npm.join("bin/npm-cli.js").is_file())
+            .unwrap_or_else(|| {
+                panic!(
+                    "no npm beside {}: the legs install `ws` with the npm of the Node they run",
+                    node.display()
+                )
+            });
+        let mut dir = fixture_root();
+        dir.push(format!(
+            "blastit-node-{}-{tag}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        mkdir::create_dirs(&dir).expect("create the staged Node directory");
+        // Owned before anything else can panic: `Drop` releases the copy.
+        let staged = Self { dir };
+        fs::set_permissions(&staged.dir, fs::Permissions::from_mode(0o755))
+            .expect("make the staged Node directory 0755");
+        copy_file(node, &staged.path());
+        copy_dir(&npm, &staged.dir.join("lib/node_modules/npm"));
+        staged
+    }
+
+    /// The staged `node` binary: the path `BLASTIT_NODE` names.
+    pub fn path(&self) -> PathBuf {
+        self.dir.join("node")
+    }
+
+    /// `npm ci` in `project` (the boot's fixture), run by the staged `node` and npm.
+    pub fn install(&self, project: &Path) {
+        let home = self.dir.join("home");
+        mkdir::create_dirs(&home).expect("npm's home directory");
+        let status = Command::new(self.path())
+            .arg(self.dir.join("lib/node_modules/npm/bin/npm-cli.js"))
+            .args(["ci", "--no-audit", "--no-fund"])
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", self.dir.display()))
+            .env("HOME", &home)
+            .env("npm_config_cache", home.join("cache"))
+            .env("npm_config_update_notifier", "false")
+            .current_dir(project)
+            .status()
+            .expect("run npm ci with the staged Node");
+        assert!(
+            status.success(),
+            "npm ci failed in {}: the heartbeat app installs `ws` from its lock",
+            project.display()
+        );
+    }
+}
+
+impl Drop for StagedNode {
+    fn drop(&mut self) {
+        scratch::release(&self.dir, &run_family("blastit-node"));
+    }
+}
+
+/// Copies one file and makes it `0755`, as an executable's copy must be.
+fn copy_file(from: &Path, to: &Path) {
+    fs::copy(from, to).unwrap_or_else(|err| panic!("copy {}: {err}", from.display()));
+    fs::set_permissions(to, fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|err| panic!("mode of {}: {err}", to.display()));
+}
+
+/// Copies a directory tree of regular files and directories. A symbolic link is left
+/// out: npm's own tree does not need one, and a link is a path outside this copy.
+fn copy_dir(from: &Path, to: &Path) {
+    mkdir::create_dirs(to).expect("a staged directory");
+    for entry in fs::read_dir(from).expect("read npm") {
+        let entry = entry.expect("an npm entry");
+        let file_type = entry.file_type().expect("an npm entry's type");
+        let target = to.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else if file_type.is_file() {
+            fs::copy(entry.path(), &target).expect("copy an npm file");
+        }
+    }
+}
+
 /// A running deployment boot, with both streams collected as they arrive.
 pub struct Deployment {
     child: Child,
@@ -186,6 +293,7 @@ pub struct Deployment {
     readers: Vec<JoinHandle<()>>,
     _fixture: Fixture,
     _binary: StagedBinary,
+    _node: Option<StagedNode>,
 }
 
 impl Deployment {
@@ -201,6 +309,36 @@ impl Deployment {
         env: &[(&str, &str)],
         args: &[&str],
     ) -> Self {
+        Self::boot(tag, uid_base, manifest, files, env, args, None)
+    }
+
+    /// [`Deployment::start`] for a Node entry. `files` carry the entry and the
+    /// `package.json` and lock its `ws` install is made from; `npm ci` runs in the
+    /// fixture as the staged `node` (see [`StagedNode`]), and the boot's `BLASTIT_NODE`
+    /// is that copy.
+    #[cfg(feature = "node")]
+    pub fn start_node(
+        tag: &str,
+        uid_base: u32,
+        manifest: &str,
+        files: &[(&str, &str)],
+        env: &[(&str, &str)],
+        node: &Path,
+    ) -> Self {
+        Self::boot(tag, uid_base, manifest, files, env, &[], Some(node))
+    }
+
+    /// The boot both entry points share: the fixture, the staged binary, and (for a
+    /// Node entry) the staged `node` that installs the fixture's dependencies.
+    fn boot(
+        tag: &str,
+        uid_base: u32,
+        manifest: &str,
+        files: &[(&str, &str)],
+        env: &[(&str, &str)],
+        args: &[&str],
+        node: Option<&Path>,
+    ) -> Self {
         require_root("a deployment boot");
         boot_on_free_port(
             |port| {
@@ -212,18 +350,30 @@ impl Deployment {
                 for (name, contents) in files {
                     fixture.write(name, contents);
                 }
+                let node_stage = node.map(|node| StagedNode::new(tag, node));
+                if let Some(stage) = &node_stage {
+                    stage.install(&fixture.path);
+                }
                 let mut command = Command::new(staged.path());
                 command
                     .args(args)
                     .env_clear()
                     .env("PORT", port.to_string())
-                    .env("BLASTIT_APP", "app:application")
                     .env("BLASTIT_MANIFEST", &manifest_path)
-                    .env("PYTHONPATH", fixture.path.to_string_lossy().into_owned())
                     .env("BLASTIT_UID_BASE", uid_base.to_string())
                     .stdin(Stdio::null())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped());
+                match &node_stage {
+                    Some(stage) => {
+                        command.env("BLASTIT_NODE", stage.path());
+                    }
+                    None => {
+                        command
+                            .env("BLASTIT_APP", "app:application")
+                            .env("PYTHONPATH", fixture.path.to_string_lossy().into_owned());
+                    }
+                }
                 for (name, value) in env {
                     command.env(name, value);
                 }
@@ -248,6 +398,7 @@ impl Deployment {
                     readers,
                     _fixture: fixture,
                     _binary: staged,
+                    _node: node_stage,
                 };
                 match deployment.await_ready() {
                     Ok(()) => Ok(deployment),
@@ -261,6 +412,12 @@ impl Deployment {
             |booted: &Result<Self, String>| booted.as_ref().is_err_and(|text| lost_the_port(text)),
         )
         .unwrap_or_else(|text| panic!("{text}"))
+    }
+
+    /// The loopback port the boot serves on (the Node legs connect to it).
+    #[cfg(feature = "node")]
+    pub fn port(&self) -> u16 {
+        self.port
     }
 
     /// Waits for the `ready` event — the ordered signal, not a port probe. Both
