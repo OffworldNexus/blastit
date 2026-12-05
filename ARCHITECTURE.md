@@ -851,7 +851,7 @@ sequenceDiagram
     S->>S: match the path against the file's patterns → view (404 if none)
     alt worker budget exhausted
         S->>S: wait in queue (BLASTIT_QUEUE_TIMEOUT)
-        S-->>H: 503 if the queue is full or the wait times out
+        S-->>H: 503 if the queue is full, the wait times out, or a drain finds no worker left
     end
     opt no live process for the view
         S->>S: SPAWN via init, see §4
@@ -1591,6 +1591,7 @@ manifest buys.
 | view process dies | scheduler answers its in-flight requests with `502`; the next request respawns it |
 | view thread exceeds `BLASTIT_REQUEST_TIMEOUT` | client gets `504`; the slot stays held until the thread exits; recycle once too many threads are stuck |
 | queue full, or queue wait exceeds `BLASTIT_QUEUE_TIMEOUT` | `503` with `Retry-After` |
+| a `DRAIN` (a `blastit dev` save, or `SIGTERM`) finds no worker left for a queued request | `503` with `Retry-After` (body `draining`), at once; a dispatched request finishes on its view |
 | a proxy at `BLASTIT_PROXY_<NAME>_MAX_CONNECTIONS` | the new connection is refused (`53300`, too many connections), which surfaces as a DB error in the view |
 | http, scheduler or dbproxy dies | fail fast: init kills everything and exits non-zero, and the platform restarts the container |
 | `SIGTERM` to PID 1 | http stops accepting and finishes in-flight requests until `BLASTIT_GRACEFUL_TIMEOUT`, then `SIGTERM` → `SIGKILL` to everyone, then exit |

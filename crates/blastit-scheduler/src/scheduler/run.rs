@@ -90,7 +90,9 @@ pub async fn run<C: CtlChannel + Send + 'static>(
         return Err(SchedulerError::StaticNotCompiled);
     }
     let limits = cfg.frame_limits;
-    let (http_read, http_write) = http.into_split();
+    // `split`, not `into_split`: an owned write half shuts the socket down when it
+    // is dropped, and `http` must outlive this scheduler (see `WriterEnd::Keep`).
+    let (http_read, http_write) = tokio::io::split(http);
     let (http_in_tx, mut http_in_rx) = mpsc::channel(HTTP_IN_CAPACITY);
     let (http_out, http_out_rx, http_pending) = Outbound::new(limits, HTTP_OUTBOUND_CAP);
     let (view_in_tx, mut view_in_rx) = mpsc::channel(VIEW_IN_CAPACITY);
@@ -111,7 +113,13 @@ pub async fn run<C: CtlChannel + Send + 'static>(
             None => HttpIn::Closed,
         },
     ));
-    tokio::spawn(write_peer(http_write, limits, http_out_rx, http_pending));
+    tokio::spawn(write_peer(
+        http_write,
+        limits,
+        http_out_rx,
+        Arc::clone(&http_pending),
+        WriterEnd::Keep,
+    ));
 
     let (ctl_in_tx, mut ctl_in_rx) = mpsc::channel(CTL_IN_CAPACITY);
     tokio::spawn(ctl_task(ctl, ctl_in_tx, ctl_out_rx, ctl_pending, limits));
@@ -175,6 +183,18 @@ pub async fn run<C: CtlChannel + Send + 'static>(
         }
         scheduler.pump()?;
         if scheduler.done() {
+            // Requests `http` already sent that were read off the channel but not
+            // yet handled would be lost with this run: handle them now, while the
+            // drain refuses them, and answer every request still unserved (a body
+            // still arriving, a queue behind a worker that left, or the deadline).
+            while let Ok(event) = http_in_rx.try_recv() {
+                scheduler.on_http(event)?;
+                scheduler.pump()?;
+            }
+            scheduler.reject_unserved(true)?;
+            // The answers must leave before this runtime, and the writer task it
+            // drives, is torn down.
+            flush_pending(&http_pending).await;
             return Ok(());
         }
     }
