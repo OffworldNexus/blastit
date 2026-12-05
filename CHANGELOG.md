@@ -22,6 +22,9 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
   and creates nothing.
 - dbproxy fails closed when `/dev/urandom` is unreadable: it refuses the connection with `dbproxy could not start this session` and names `/dev/urandom` on stderr, instead of building a cancel secret or a CA-bundle name from the clock and pid.
 - `blastit check` no longer fails a suite that pauses for more than 5 seconds before or between its database control operations (a slow interpreter start, a slow request): dbproxy kept a 5 s idle timer on its control channel, so the suite's next write died with `BrokenPipeError`.
+- **`entrypoint node "<file>"` serves Node views** on Node 22, 24 and 26 (`BLASTIT_NODE` pins the binary). Each view is its own Blastit-managed process under the View seccomp filter, with a swapped environment and pinned node, shim and entry file; `blastit fmt`, `blastit-lsp` and the Zed extension accept the entrypoint too ([Node](https://offworldnexus.github.io/blastit/frameworks/node/)).
+- **Production serves a prebuilt Node handler and refuses a stale one.** A missing or out-of-date build stops boot with exit `1` (`blastit check` exits `2`), naming the build command the lockfile selects.
+- **`blastit dev` runs Vite inside the Node view**, with hot reload on save and a restart when the Vite config, `package.json`, `.env` or `Blastfile` changes.
 
 ## 0.2.1 (2026-11-22)
 
