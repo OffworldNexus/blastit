@@ -21,4 +21,7 @@ app.get('/env', (c) =>
   c.json(Object.keys(process.env).filter((key) => key.startsWith('BLASTIT_') || key.startsWith('NODE_')))
 );
 
+// The view's process id: the reload legs read it to tell a restarted view from a refreshed one.
+app.get('/pid', (c) => c.text(String(process.pid)));
+
 export default app;

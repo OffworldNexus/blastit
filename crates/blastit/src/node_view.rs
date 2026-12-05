@@ -16,7 +16,7 @@ use blastit_manifest::Manifest;
 use blastit_scheduler::RouteInfo;
 use blastit_sys::SignalMask;
 use blastit_view::spawn::{ForkProtocol, Forker, SpawnContext};
-use blastit_view_node::{ForkedNodeView, NodeRuntime, NodeViewSpawn};
+use blastit_view_node::{ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn};
 
 use crate::child::Privileges;
 use crate::config::Config;
@@ -42,6 +42,9 @@ pub struct NodeBoot {
     /// The project root: the directory every Node view starts in (`ADR-0018` F1,
     /// SvelteKit resolves its configuration from the working directory).
     project: PathBuf,
+    /// Whether this boot's views run Vite (`ADR-0018` point 6): only `dev`, and
+    /// only on a project with Vite.
+    mode: NodeMode,
 }
 
 /// What one Node slot's fork is made from: the route, and the per-spawn decisions
@@ -65,6 +68,8 @@ pub(crate) struct NodeSlot<'a> {
     pub(crate) mask: SignalMask,
     /// CPython's fork hooks when an interpreter is live in this image.
     pub(crate) hooks: Option<PyForkHooks<'a>>,
+    /// The dev-only loaded-file report end, when this boot reloads (`ADR-0014`).
+    pub(crate) report: Option<blastit_view::LoadedReport>,
 }
 
 impl NodeBoot {
@@ -93,6 +98,7 @@ impl NodeBoot {
             limits,
             mask,
             hooks,
+            report,
         } = slot;
         let (Some(privileges), Some(filter)) = (
             plans.privileges.get(index).copied(),
@@ -126,7 +132,14 @@ impl NodeBoot {
             ForkProtocol::NoInterpreter
         };
         let forker = |protocol| crate::forking::fork_for(protocol, hooks);
-        self.fork(ctx, dir, protocol, &forker).map(Forked::from)
+        self.fork(ctx, dir, protocol, &forker, report)
+            .map(Forked::from)
+    }
+
+    /// Re-records the entry for a dev reload that restarts the views (see
+    /// [`NodeRuntime::repin_entry`]).
+    pub(crate) fn repin_entry(&mut self) -> Result<(), String> {
+        self.runtime.repin_entry().map_err(|err| err.to_string())
     }
 
     fn fork(
@@ -135,6 +148,7 @@ impl NodeBoot {
         dir: &Path,
         protocol: ForkProtocol,
         forker: Forker<'_>,
+        report: Option<blastit_view::LoadedReport>,
     ) -> io::Result<ForkedNodeView> {
         let mut env = self.env.clone();
         env.retain(|(key, _)| key != "HOME" && key != "TMPDIR");
@@ -148,6 +162,8 @@ impl NodeBoot {
                 working_dir: self.project.clone(),
                 env,
                 protocol,
+                mode: self.mode,
+                report,
             },
             forker,
         )
@@ -192,7 +208,14 @@ pub fn bind(
     let binary = absolute(&handoff.binary).map_err(|err| refuse(&err))?;
     let shim = absolute(&handoff.shim).map_err(|err| refuse(&err))?;
     let scratch = scratch_dir(dev).map_err(|err| refuse(&format!("scratch directory: {err}")))?;
-    let runtime = NodeRuntime::prepare(&scratch, &binary, &shim, &entry, privileges)
+    // `ADR-0018` point 6: Vite runs only under `dev`, and only where the project
+    // installs it. A production or `check` boot is `Serve` by construction.
+    let mode = if dev.is_some() && vite_project(&project) {
+        NodeMode::Vite
+    } else {
+        NodeMode::Serve
+    };
+    let runtime = NodeRuntime::prepare_in_mode(&scratch, &binary, &shim, &entry, privileges, mode)
         .map_err(|err| refuse(&err))?;
     Ok(Some(NodeBoot {
         runtime,
@@ -203,7 +226,19 @@ pub fn bind(
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect(),
         project,
+        mode,
     }))
+}
+
+/// Whether the project has Vite installed beside its `Blastfile` and a
+/// `vite.config.*` (`ADR-0018` point 6). The version is the bootstrap's to check
+/// (it names the version it found), so this asks only for the files.
+fn vite_project(project: &Path) -> bool {
+    const CONFIGS: [&str; 6] = ["js", "mjs", "cjs", "ts", "mts", "cts"];
+    project.join("node_modules/vite/package.json").is_file()
+        && CONFIGS
+            .iter()
+            .any(|ext| project.join(format!("vite.config.{ext}")).is_file())
 }
 
 impl From<ForkedNodeView> for Forked {

@@ -28,6 +28,30 @@ pub const BOOTSTRAP_SOURCE: &str = include_str!("../bootstrap/view.mjs");
 /// are 22, 24 and 26; an older `node` is refused before a view is spawned.
 pub const MIN_NODE_MAJOR: u32 = 22;
 
+/// How a view's bootstrap runs the application (`ADR-0018` point 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeMode {
+    /// The entry is imported and served as it is: `blastit`, `blastit check`, and
+    /// a `blastit dev` project without Vite.
+    Serve,
+    /// `blastit dev` on a project with Vite: the view runs Vite in middleware
+    /// mode, every request passes through it first, and the entry is loaded
+    /// through Vite's module graph. The entry is not pinned, because it is the
+    /// file the developer edits.
+    Vite,
+}
+
+impl NodeMode {
+    /// The word the bootstrap's `--mode=` flag takes.
+    #[must_use]
+    pub const fn flag(self) -> &'static str {
+        match self {
+            Self::Serve => "serve",
+            Self::Vite => "vite",
+        }
+    }
+}
+
 const BOOTSTRAP_DIR: &str = "bootstrap";
 const BOOTSTRAP_FILE: &str = "view.mjs";
 
@@ -50,12 +74,17 @@ pub struct NodeRuntime {
     node_pin: Pin,
     shim_pin: Pin,
     bootstrap_pin: Pin,
-    entry_pin: Pin,
+    /// `None` in [`NodeMode::Vite`]: Vite loads the entry, and its edits are the
+    /// developer's to make.
+    entry_pin: Option<Pin>,
+    entry: PathBuf,
+    mode: NodeMode,
+    privileges: Privileges,
 }
 
 impl NodeRuntime {
-    /// Pins `node`, the shim and the entry, writes the bootstrap into a new
-    /// `scratch/bootstrap` directory, and pins that too.
+    /// Pins `node`, the shim and (in [`NodeMode::Serve`]) the entry, writes the
+    /// bootstrap into a new `scratch/bootstrap` directory, and pins that too.
     ///
     /// `scratch` must exist and must not already hold a `bootstrap` directory:
     /// each boot writes its own, so a replaced bootstrap cannot be mistaken for
@@ -73,6 +102,24 @@ impl NodeRuntime {
         entry: &Path,
         privileges: Privileges,
     ) -> Result<Self, NodeError> {
+        Self::prepare_in_mode(scratch, node, shim, entry, privileges, NodeMode::Serve)
+    }
+
+    /// [`NodeRuntime::prepare`] for a boot that runs its views in `mode`: a
+    /// `blastit dev` project with Vite prepares in [`NodeMode::Vite`], where the
+    /// entry is not pinned.
+    ///
+    /// # Errors
+    ///
+    /// As [`NodeRuntime::prepare`].
+    pub fn prepare_in_mode(
+        scratch: &Path,
+        node: &Path,
+        shim: &Path,
+        entry: &Path,
+        privileges: Privileges,
+        mode: NodeMode,
+    ) -> Result<Self, NodeError> {
         require_absolute("scratch", scratch)?;
         require_absolute("node", node)?;
         require_absolute("shim", shim)?;
@@ -88,7 +135,10 @@ impl NodeRuntime {
             }
         })?;
         let shim_pin = Pin::record("shim", shim, privileges)?;
-        let entry_pin = Pin::record("entry", entry, privileges)?;
+        let entry_pin = match mode {
+            NodeMode::Serve => Some(Pin::record("entry", entry, privileges)?),
+            NodeMode::Vite => None,
+        };
         let bootstrap = write_bootstrap(scratch)?;
         let bootstrap_pin = Pin::record("bootstrap", &bootstrap, privileges)?;
         Ok(Self {
@@ -97,7 +147,25 @@ impl NodeRuntime {
             shim_pin,
             bootstrap_pin,
             entry_pin,
+            entry: entry.to_path_buf(),
+            mode,
+            privileges,
         })
+    }
+
+    /// Records the entry's identity again, for a `blastit dev` reload that restarts
+    /// the views: the entry was edited on purpose, so the views that start next
+    /// pin what is there now. The other pins are not re-recorded, and a production
+    /// boot never calls this.
+    ///
+    /// # Errors
+    ///
+    /// The refusal the entry's identity check gives, as for the boot's own pin.
+    pub fn repin_entry(&mut self) -> Result<(), NodeError> {
+        if let Some(pin) = self.entry_pin.as_mut() {
+            *pin = Pin::record("entry", &self.entry, self.privileges)?;
+        }
+        Ok(())
     }
 
     /// Re-checks every pin. A view is never started, and never dispatched to,
@@ -110,7 +178,17 @@ impl NodeRuntime {
         self.node_pin.verify()?;
         self.shim_pin.verify()?;
         self.bootstrap_pin.verify()?;
-        self.entry_pin.verify()
+        match &self.entry_pin {
+            Some(pin) => pin.verify(),
+            None => Ok(()),
+        }
+    }
+
+    /// The mode this boot was prepared in. A view forked from these objects runs
+    /// the bootstrap in this mode, and [`crate::fork_node_view`] checks it.
+    #[must_use]
+    pub const fn mode(&self) -> NodeMode {
+        self.mode
     }
 
     /// The absolute path of the bootstrap module this boot wrote.
@@ -128,7 +206,7 @@ impl NodeRuntime {
     /// The path of the application entry the bootstrap imports.
     #[must_use]
     pub fn entry_path(&self) -> &Path {
-        self.entry_pin.path()
+        &self.entry
     }
 
     /// The `node` descriptor the fork keeps, so the exec can name it.

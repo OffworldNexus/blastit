@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use blastit_events::ReloadReason;
 use blastit_view::loaded::{Sequence, decode};
 
-use super::config::{MAX_PATH_BYTES, is_skipped};
+use super::config::{MAX_PATH_BYTES, MAX_PATHS, is_skipped};
+use super::hot::{Notified, encode_hot_notice};
 
 /// The source of a loaded-file report: `PRELOAD_SOURCE`, or a route index.
 pub type Source = u16;
@@ -22,6 +23,10 @@ pub type Source = u16;
 /// wins over `Loaded` (§4.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Class {
+    /// A module of a Vite view's graph (`ADR-0018` point 6): a change refreshes
+    /// the views that hold it, in place, and retires none. It is the lowest class,
+    /// so a path any non-hot source also holds fires the all-views reload.
+    Hot,
     /// A file a worker or the `preload` phase loaded.
     Loaded,
     /// A file of a module the manifest's `preload` list names.
@@ -35,7 +40,7 @@ impl Class {
     #[must_use]
     pub fn reason(self) -> ReloadReason {
         match self {
-            Class::Loaded => ReloadReason::Loaded,
+            Class::Hot | Class::Loaded => ReloadReason::Loaded,
             Class::Preload => ReloadReason::Preload,
             Class::Blastfile => ReloadReason::Blastfile,
         }
@@ -196,6 +201,39 @@ impl ReportTable {
         self.ends.get(&fd).map(|end| end.source)
     }
 
+    /// Writes a hot notice to every view whose set holds one of `files`, naming
+    /// the ones it holds (`ADR-0018` point 6). Nothing is sent to a view that holds
+    /// none of them.
+    ///
+    /// The end is a `SOCK_DGRAM` pair, so the supervisor's write reaches the view's
+    /// own end. The write is non-blocking: a refused write is reported as
+    /// [`Notified::failed`], and the caller reloads every view rather than leave a
+    /// view serving code it was not told changed.
+    #[must_use]
+    pub fn notify_hot(&self, files: &[PathBuf]) -> Notified {
+        let mut notified = Notified::default();
+        for end in self.ends.values() {
+            let held: Vec<PathBuf> = files
+                .iter()
+                .filter(|file| end.paths.contains(*file))
+                .cloned()
+                .collect();
+            if held.is_empty() {
+                continue;
+            }
+            for chunk in held.chunks(MAX_PATHS) {
+                let notice = encode_hot_notice(chunk);
+                match rustix::net::send(&end.fd, &notice, rustix::net::SendFlags::DONTWAIT) {
+                    Ok(_) => {}
+                    Err(_) => notified.failed = true,
+                }
+            }
+            notified.sources.push(end.source);
+        }
+        notified.sources.sort_unstable();
+        notified
+    }
+
     /// Every live report end's descriptor, for the supervisor's poll set.
     pub fn sources(&self) -> impl Iterator<Item = RawFd> + '_ {
         self.ends.keys().copied()
@@ -245,18 +283,18 @@ impl ReportTable {
     #[must_use]
     pub fn dirs_to_mark(&self, root: &Path) -> Vec<PathBuf> {
         let mut dirs = BTreeSet::new();
-        if !is_skipped(root) {
+        if !is_skipped(root, root) {
             dirs.insert(root.to_path_buf());
         }
         for (path, entry) in &self.union {
-            if is_skipped(path) {
+            if is_skipped(root, path) {
                 continue;
             }
             if entry.is_dir {
                 dirs.insert(path.clone());
             }
             if let Some(parent) = path.parent()
-                && !is_skipped(parent)
+                && !is_skipped(root, parent)
             {
                 dirs.insert(parent.to_path_buf());
             }
@@ -274,7 +312,6 @@ impl ReportTable {
             return Report::Dropped(Drop::Mismatch);
         };
         let source = end.source;
-        let class = end.class;
         let pre_fork = end.pre_fork;
         let batch = match decode(bytes) {
             Ok(batch) => batch,
@@ -283,6 +320,9 @@ impl ReportTable {
         if batch.source != source {
             return Report::Dropped(Drop::Mismatch);
         }
+        // A hot batch says so per datagram, so one view's cold files and its
+        // module graph travel on the same socket and keep their own classes.
+        let class = if batch.hot { Class::Hot } else { end.class };
         let step = match self.ends.get_mut(&fd) {
             Some(end) => end.seq.accept(&batch),
             None => return Report::Dropped(Drop::Mismatch),

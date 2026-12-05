@@ -23,7 +23,9 @@ use blastit_frame::{Decoder, DoneOutcome, Frame, Limits, ReqHead, Scheme};
 use blastit_sys::child::{Filter, Privileges};
 use blastit_sys::{ExitStatus, Pid, Rlimits, SeccompRole, current_signal_mask, fork};
 use blastit_view::spawn::{ForkProtocol, SpawnContext};
-use blastit_view_node::{MIN_NODE_MAJOR, NodeRuntime, NodeViewSpawn, fork_node_view, node_major};
+use blastit_view_node::{
+    MIN_NODE_MAJOR, NodeMode, NodeRuntime, NodeViewSpawn, fork_node_view, node_major,
+};
 
 /// The host's `node` (at least 22) and the addon `make node-shim` built.
 pub struct Host {
@@ -211,6 +213,8 @@ pub fn launch(
             working_dir: work.to_path_buf(),
             env,
             protocol: ForkProtocol::NoInterpreter,
+            mode: NodeMode::Serve,
+            report: None,
         },
         &|_: ForkProtocol| fork(),
     )

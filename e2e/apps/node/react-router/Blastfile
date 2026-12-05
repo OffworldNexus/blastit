@@ -4,4 +4,6 @@ app "react-router"
 entrypoint node "server/handler.mjs"
 
 view site "/*" {
+    # The dev leg POSTs a body the route action reads, so the view takes raw bytes.
+    body raw unvalidated
 }

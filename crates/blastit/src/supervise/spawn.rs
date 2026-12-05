@@ -283,9 +283,8 @@ impl<'a> Supervisor<'a> {
             drop_privileges,
             report,
         } = spawn;
-        // `ADR-0018`: a Node slot is forked by its own module, which decides its
-        // identity, environment and fork protocol. The dev-only loaded-file report is
-        // not wired for it yet (`#283`), so the report end is dropped with `report`.
+        // `ADR-0018`: a Node slot is forked by its own module (identity, environment,
+        // protocol), and takes the report end as it is.
         #[cfg(feature = "node")]
         if let Some(boot) = self.node.as_ref().filter(|boot| boot.serves(index)) {
             let slot = crate::node_view::NodeSlot {
@@ -302,6 +301,7 @@ impl<'a> Supervisor<'a> {
                 limits: self.limits,
                 mask: self.mask,
                 hooks: self.hooks,
+                report,
             };
             return boot.fork_slot(slot).map_err(|err| {
                 std::io::Error::other(format!("forking the Node view for {:?}: {err}", info.name))

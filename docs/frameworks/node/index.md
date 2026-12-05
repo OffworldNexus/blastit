@@ -1,26 +1,51 @@
 # Vite & Node
 
-Your Vite-built app is one Node view. `blastit` serves the handler your build wrote, and `blastit dev` serves that same build on one URL.
+Your Vite-built app is one Node view. `blastit` serves the handler your build wrote, and `blastit dev` serves your source on one URL, with Vite inside that view.
 
 ```console
-$ npm install             # your project, no root
-$ npm run build           # writes the handler the Blastfile's entrypoint names
-$ blastit dev             # the Blastfile on http://127.0.0.1:8080
+$ npm install                       # your project, no root
+$ blastit dev                       # the Blastfile on http://127.0.0.1:8080
+$ curl -i http://127.0.0.1:8080/    # hello from your handler
 ```
 
-!!! warning "`blastit dev` serves the build, not your source"
+The quick start reads two files in the project root, both yours:
 
-    Vite does not run inside the view yet. An edit shows only after `npm run build` and a restart of `blastit dev`.
+```text title="Blastfile"
+app "site"
+
+entrypoint node "handler.mjs"
+
+view site "/*" {
+}
+```
+
+```js title="handler.mjs"
+export default {
+  fetch: () => new Response("hello from your handler", { headers: { "content-type": "text/plain" } }),
+};
+```
+
+In a project with Vite 6 or later in `node_modules` and a `vite.config.*` beside the `Blastfile`, `blastit dev` starts Vite inside the view: no second process and no second port. Every request passes through Vite's middleware first, so assets, `/@vite/*`, module transforms and your framework's dev server answer from your source. A request Vite passes on reaches the entry the Blastfile names. That entry is loaded on the first such request, not at boot, so a missing file shows as an error page, not a refusal: point the Blastfile at a source-level entry, or run `npm run build` first when it names `dist/`. Without Vite, the view is served as its entry, as before.
+
+!!! note "SvelteKit's form-origin check"
+
+    In `blastit dev` SvelteKit's own dev server does not enforce its form-origin check, as `npm run dev` does. `blastit` in production does.
+
+## Saving changes
+
+A save to a module Vite loaded from its module graph shows on the first request made after the watcher reports the save, about 50 ms after it, and up to 500 ms after an earlier reload. The view is not restarted: the same process answers. Browser-side hot module replacement is not in this build.
+
+A save to `vite.config.*` or a file it imports, a `.env*` file, `svelte.config.*`, `package.json`, the lockfile or the `Blastfile` restarts the view on the same URL, and the next request is served by the new process. Without Vite the watched set is the entry file, `package.json`, the lockfile and the `Blastfile`: a save to a module the entry imports does not reload.
 
 !!! warning "One uid, not a sandbox"
 
     Every view shares your uid here, so any process can read `.env`; use a throwaway database, and `--host` needs `BLASTIT_DEV_EXPOSE=1`.
 
-The same Blastfile serves `blastit` and `blastit dev`. The Node view starts from a secret-free environment: a `DATABASE_URL` names the proxy socket and carries no password.
+The Node view starts from a secret-free environment: a `DATABASE_URL` names the proxy socket and carries no password.
 
-## The Blastfile
+## A fuller Blastfile
 
-`entrypoint` names the built handler and is declared once. The `static` mount answers every file under `dist/client`, and each view holds its own grant. `api` sits above the catch-all because the first match wins; a statement a view is not granted fails with `42501`. Export `DATABASE_URL` before `blastit dev`: blastit reads the process environment only.
+`entrypoint` names the handler and is declared once: a source-level file as in the quick start, or your build's output such as `dist/server/handler.mjs`, which `npm run build` writes first. The `static` mount answers every file under `dist/client`, and each view holds its own grant. `api` sits above the catch-all because the first match wins; a statement a view is not granted fails with `42501`. Export `DATABASE_URL` before `blastit dev`: blastit reads the process environment only.
 
 ```text title="Blastfile"
 app "shop"
@@ -57,7 +82,7 @@ flowchart LR
 
 ## The handler
 
-The entry is a `.mjs`, `.js` or `.cjs` file exporting `handler`, which wins over `default`: a `(req, res)` function, as SvelteKit's `adapter-node` builds, or an object with `fetch`, as Hono exports. React Router has no such export, so you own a three-line `server/handler.mjs` that your build turns into `dist/server/handler.mjs`:
+The entry is a `.mjs`, `.js` or `.cjs` file exporting `handler`, which wins over `default`: a `(req, res)` function, as SvelteKit's `adapter-node` builds, or an object with `fetch`, as the quick start exports. React Router has no such export, so you own a three-line `server/handler.mjs` that your build turns into `dist/server/handler.mjs`:
 
 ```js title="server/handler.mjs"
 import { createRequestListener } from "@react-router/node";
@@ -87,9 +112,9 @@ Run `npm run build` first: `check` never builds or loads Vite. Your tests send t
 
 | You use | Status |
 |---|---|
-| Vite dev server with HMR | not yet: `blastit dev` serves the build |
+| Vite dev server (pages and modules from source) | yes, in `blastit dev`; a save shows on the next request, with no in-browser HMR |
 | SSR via `adapter-node`, Hono, React Router; streamed responses | yes, through `handler`, `default` or the three-line module |
-| Websockets (`ws`, `@hono/node-ws`) | not yet: an upgrade is answered `403` |
+| Websockets (`ws`, `@hono/node-ws`) | Not in this build: an upgrade is answered `403` |
 | An app that calls `listen()` | no: the view has no network listener |
 | `blastit check` | audits every statement your tests make |
 

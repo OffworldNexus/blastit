@@ -73,6 +73,16 @@ pub fn errno_symbol(errno: i32) -> String {
 pub enum Effect {
     /// One reload of every view, for these files and this reason.
     Reload(Fire),
+    /// Changed Vite module-graph files only (`ADR-0018` point 6), and every view
+    /// that holds them was sent a notice: `sources` are those views. No view
+    /// restarts. A cold file, the `Blastfile`, or a refused notice is a
+    /// [`Effect::Reload`] instead.
+    Hot {
+        /// The changed paths.
+        files: Vec<std::path::PathBuf>,
+        /// The sources that were notified.
+        sources: Vec<super::Source>,
+    },
     /// Marking ran out of room: the `ENOSPC` row of the ladder (§4.7).
     ///
     /// It is one `dev.reload.unavailable` and the boot keeps serving: the marks

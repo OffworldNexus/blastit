@@ -2,18 +2,25 @@
 // points 1-5). `blastit-view-node` embeds this file, writes it 0444 into a 0555
 // directory at spawn, and pins it, so the application's tree never supplies it.
 //
-// Run as: node --disable-proto=delete <bootstrap>/view.mjs --view-fd=N --shim=<.node> --entry=<module>
+// Run as: node --disable-proto=delete <bootstrap>/view.mjs --view-fd=N --shim=<.node> --entry=<module> --mode=serve|vite
 // The flags come from the spawn, never from the environment.
 //
 // It reads view.chan through net.Socket({ fd }) and hands the bytes to the
 // sans-IO shim. Each stream gets an IncomingMessage/ServerResponse pair (or a
 // fetch Request/Response bridge). Every websocket upgrade is answered 403 (#174).
 // There is no per-flow accounting in this file (#220).
+//
+// `--mode=vite` (blastit dev, ADR-0018 point 6) runs Vite in middleware mode in
+// this process: every request passes through `vite.middlewares` first, and the
+// entry is loaded through Vite's module graph on a request Vite passes on. Vite
+// is imported in that mode only; `serve` never reaches `startVite`.
 
 import net from 'node:net';
 import { EventEmitter, once } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import { createRequire } from 'node:module';
+import { existsSync, readdirSync, readFileSync, readSync, writeSync } from 'node:fs';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // blastit-frame's INITIAL_WINDOW: the body credit each stream starts with.
@@ -45,6 +52,7 @@ function parseFlags(args) {
 }
 
 const flags = parseFlags(process.argv.slice(2));
+if (flags.mode !== 'serve' && flags.mode !== 'vite') fatal('--mode must be serve or vite');
 const require = createRequire(import.meta.url);
 const shim = require(flags.shim);
 const { Codec, encodeReady, encodeRespHead, encodeRespBody, encodeRespEnd, encodeRespAbort, encodeDone, encodeWindow } = shim;
@@ -54,11 +62,36 @@ const { Codec, encodeReady, encodeRespHead, encodeRespBody, encodeRespEnd, encod
 // PROTOCOL_HEADER (ADR-0018 F5). That header is carried from REQ_HEAD's scheme, so
 // a form's CSRF origin is the `http://` or `https://` the client really used.
 process.env.PROTOCOL_HEADER = SCHEME_HEADER;
-const entry = await import(pathToFileURL(flags.entry).href);
+// `serve` imports the entry before READY, so its startup code runs first. `vite`
+// imports Vite instead and leaves the entry to Vite (see loadViteApp).
+const vite = flags.mode === 'vite' ? await startVite(process.cwd()) : null;
+// The dev loaded-file report (ADR-0014): `FD:SOURCE`, absent when the boot does not reload.
+const report = flags.report === undefined ? null : parseReport(flags.report);
+// Its wire layout is blastit_view::loaded's, version 1: one datagram per batch,
+// little-endian, `u8 version, u8 flags, u16 source, u32 seq, u16 count, count *
+// { u16 len, bytes }`. Flags: 1 boot, 2 resync, 4 hot (a Vite module-graph file).
+// A supervisor notice comes back on the same descriptor as `u8 version, u8 'H', u16
+// count, count * { u16 len, bytes }`. Declared here, before the first report, so
+// the boot path never reads a constant that is not yet initialised.
+const REPORT_VERSION = 1;
+const REPORT_BOOT = 1;
+const REPORT_RESYNC = 2;
+const REPORT_HOT = 4;
+const REPORT_MAX_PATHS = 64;
+// blastit_view::loaded's MAX_BATCH_BYTES and HEADER_BYTES: a batch is cut at either.
+const REPORT_MAX_BATCH_BYTES = 32 * 1024;
+const REPORT_HEADER_BYTES = 1 + 1 + 2 + 4 + 2;
+const REPORT_MAX_PATH = 4096;
+const SVELTE_CONFIGS = ['svelte.config.js', 'svelte.config.ts', 'svelte.config.mjs'];
+const NOTICE_HOT = 0x48; // 'H'
+const NOTICE_BUFFER = Buffer.alloc(REPORT_MAX_PATHS * (REPORT_MAX_PATH + 2) + 4);
+const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
+const entry = vite === null ? await import(pathToFileURL(flags.entry).href) : null;
 
 const streams = new Map(); // stream id -> { req, res }
 const codec = new Codec();
 let sock = null;
+let chosen = null; // serve mode's export; vite mode loads the entry on demand
 
 // The export that serves requests: `handler` wins over `default`, and each must
 // be a (req, res) function or an object with `fetch`. Anything else is null.
@@ -79,12 +112,17 @@ function pick(module) {
 // check comes after it, so a bad entry is a refusal the supervisor reads.
 sock = new net.Socket({ fd: Number(flags['view-fd']), readable: true, writable: true });
 sock.write(encodeReady());
-const chosen = pick(entry);
-if (chosen === null) {
-  const found = Object.keys(entry);
-  fatal(`the entry exports ${found.length === 0 ? 'nothing' : found.join(', ')}; need handler(req, res), default, or an object with fetch`);
+if (vite === null) {
+  chosen = pick(entry);
+  if (chosen === null) {
+    const found = Object.keys(entry);
+    fatal(`the entry exports ${found.length === 0 ? 'nothing' : found.join(', ')}; need handler(req, res), default, or an object with fetch`);
+  }
+  process.stderr.write(`blastit view: serving the ${chosen.name} export\n`);
+} else {
+  process.stderr.write('blastit view: vite dev server in the view; the entry loads on the first request Vite passes on\n');
 }
-process.stderr.write(`blastit view: serving the ${chosen.name} export\n`);
+startReport();
 sock.on('data', onData);
 sock.on('error', finish);
 sock.on('end', finish);
@@ -132,11 +170,280 @@ function settle(id, send) {
 
 // ---- HTTP -----------------------------------------------------------------
 
+// Vite is the project's own: its `vite` (6 or later) from the project's
+// `node_modules`, where the project's dependencies resolve. `blastit dev` only
+// runs it on a project with Vite installed (`node_view.rs`), and a production
+// or `check` boot never calls this (ADR-0018 point 6).
+// No socket is opened: Vite's server is created but `listen()` is never called,
+// and `ws: false` / `hmr: false` keep its HMR socket out until the upgrade facade
+// feeds `hmr.server`. It is not `middlewareMode`, because React Router installs
+// its dev SSR middleware only outside it (`@react-router/dev`'s `configureServer`);
+// `vite.middlewares` is still the one stack every request enters.
+// `watch: null` runs no watcher; the `fs` allow-list is strict, and `.env*` is
+// denied beside Vite's own deny list.
+async function startVite(root) {
+  const manifest = JSON.parse(readFileSync(join(root, 'node_modules/vite/package.json'), 'utf8'));
+  if (!(Number(String(manifest.version).split('.')[0]) >= 6)) {
+    fatal(`vite ${manifest.version} is installed; blastit dev needs vite 6 or later`);
+  }
+  const target = importTarget(manifest.exports?.['.']) ?? manifest.module ?? manifest.main;
+  if (typeof target !== 'string') fatal('vite has no ESM entry');
+  const { createServer } = await import(pathToFileURL(join(root, 'node_modules/vite', target)).href);
+  // The phase line, in the format `blastit`'s own phase lines use (`logs::refuse`).
+  process.stderr.write(`  ${'vite'.padEnd(10)} starting in the view\n`);
+  const server = await createServer({
+    root,
+    appType: 'custom',
+    clearScreen: false,
+    logLevel: 'warn',
+    server: {
+      middlewareMode: false,
+      ws: false,
+      hmr: false,
+      watch: null,
+      fs: { strict: true, deny: ['.env*'] },
+    },
+  });
+  // Vite starts its plugins when it listens, and this server never does, so the
+  // one start it would run (`buildStart`) runs here, before the first request.
+  const container = server.environments?.client?.pluginContainer ?? server.pluginContainer;
+  await container.buildStart({});
+  return server;
+}
+
+// The `import` target of a package.json `exports` value, through its conditions.
+function importTarget(value) {
+  if (typeof value === 'string') return value;
+  if (value !== null && typeof value === 'object') return importTarget(value.import ?? value.default);
+  return undefined;
+}
+
+// The entry, loaded through Vite's module graph (source transforms, HMR tracking)
+// on the first request Vite passes on. A failed load is retried by the next
+// request, so a fixed file serves without a restart. Its message goes to stderr,
+// because a dev boot's terminal is the operator's own.
+let appLoad = null;
+function loadViteApp() {
+  appLoad ??= vite
+    .ssrLoadModule(`/${relative(process.cwd(), flags.entry).split(sep).join('/')}`)
+    .then((module) => {
+      const app = pick(module);
+      if (app === null) {
+        throw new Error(`the entry exports ${Object.keys(module).join(', ') || 'nothing'}; need handler(req, res), default, or an object with fetch`);
+      }
+      return app;
+    })
+    .catch((err) => {
+      appLoad = null;
+      process.stderr.write(`blastit view: the entry did not load: ${String(err?.message ?? err).split('\n')[0]}\n`);
+      throw err;
+    });
+  return appLoad;
+}
+
+// Runs the application's export for one request. A microtask, so a synchronous
+// throw becomes a failed stream instead of a dead bootstrap.
+function serve(id, req, res, app) {
+  Promise.resolve()
+    .then(async () => {
+      const target = app ?? (await loadViteApp());
+      return target.fetchStyle ? serveFetch(req, res, target.app) : target.app(req, res);
+    })
+    .catch((err) => failStream(id, err));
+}
+
+function parseReport(text) {
+  const [fd, source] = text.split(':').map(Number);
+  if (!Number.isInteger(fd) || !Number.isInteger(source)) fatal(`bad --report ${JSON.stringify(text)}`);
+  return { fd, source, seq: 0, resync: false, reported: new Set() };
+}
+
+// Files a restart is for: the ones a view reads outside the module graph, which
+// `watch: null` leaves to nobody (ADR-0018 point 6). In a Vite project: the config
+// and what it imports, the `.env*` files of the root and of `envDir`, the
+// `svelte.config.*` files, and the package and lock files. Without Vite: the entry.
+function coldFiles() {
+  const root = process.cwd();
+  const files = [join(root, 'package.json'), ...LOCKFILES.map((name) => join(root, name))];
+  if (vite === null) {
+    files.push(flags.entry);
+  } else {
+    const { configFile, configFileDependencies = [], envDir } = vite.config;
+    files.push(configFile, ...configFileDependencies, ...SVELTE_CONFIGS.map((name) => join(root, name)));
+    files.push(...envFiles(root), ...envFiles(envDir ?? root));
+  }
+  return [...new Set(files)].filter((file) => typeof file === 'string' && existsSync(file));
+}
+
+// The `.env` and `.env.<mode>` files of one directory.
+function envFiles(dir) {
+  try {
+    return readdirSync(dir).filter((name) => name === '.env' || name.startsWith('.env.')).map((name) => join(dir, name));
+  } catch {
+    return [];
+  }
+}
+
+// The batches `paths` is sent as: blastit_view::loaded::chunks cuts them, at most
+// REPORT_MAX_PATHS paths and REPORT_MAX_BATCH_BYTES encoded bytes per batch, so a
+// batch the supervisor would refuse whole is never sent.
+function reportChunks(paths) {
+  const chunks = [];
+  let chunk = [];
+  let bytes = REPORT_HEADER_BYTES;
+  for (const path of paths) {
+    const size = 2 + Buffer.byteLength(path, 'utf8');
+    if (chunk.length > 0 && (chunk.length >= REPORT_MAX_PATHS || bytes + size > REPORT_MAX_BATCH_BYTES)) {
+      chunks.push(chunk);
+      chunk = [];
+      bytes = REPORT_HEADER_BYTES;
+    }
+    chunk.push(path);
+    bytes += size;
+  }
+  if (chunk.length > 0) chunks.push(chunk);
+  return chunks;
+}
+
+// Sends one stream of batches: the boot batch (empty, or the first chunk) starts it.
+// A refused write leaves its paths unreported, so the next scan sends them again, and
+// the batch after says `resync`.
+function sendReport(paths, boot, hot) {
+  if (report === null) return;
+  // A path the supervisor would refuse (empty, or longer than a path may be) is not sent.
+  const admitted = paths.filter((path) => path.length > 0 && Buffer.byteLength(path, 'utf8') <= REPORT_MAX_PATH);
+  const chunks = reportChunks(admitted);
+  if (chunks.length === 0) chunks.push([]);
+  for (const [index, chunk] of chunks.entries()) {
+    const flags = (boot && index === 0 ? REPORT_BOOT : 0) | (report.resync ? REPORT_RESYNC : 0) | (hot ? REPORT_HOT : 0);
+    try {
+      writeSync(report.fd, encodeBatch(report.seq, flags, chunk));
+    } catch (err) {
+      process.stderr.write(`blastit view: report: ${err?.code ?? err?.name ?? 'error'}\n`);
+      report.resync = true;
+      continue;
+    }
+    report.seq += 1;
+    report.resync = false;
+    for (const path of chunk) report.reported.add(path);
+  }
+}
+
+function encodeBatch(seq, flags, paths) {
+  const head = Buffer.alloc(10);
+  head[0] = REPORT_VERSION;
+  head[1] = flags;
+  head.writeUInt16LE(report.source, 2);
+  head.writeUInt32LE(seq, 4);
+  head.writeUInt16LE(paths.length, 8);
+  const parts = [head];
+  for (const path of paths) {
+    const bytes = Buffer.from(path, 'utf8');
+    const len = Buffer.alloc(2);
+    len.writeUInt16LE(bytes.length, 0);
+    parts.push(len, bytes);
+  }
+  return Buffer.concat(parts);
+}
+
+// The boot's first batch, then the cold files. Hot files follow as the graph loads them.
+function startReport() {
+  sendReport([], true, false);
+  sendReport(coldFiles(), false, false);
+}
+
+// The module graph's files inside the project and outside `node_modules`, as
+// Vite loaded them: the hot set. Every environment's graph is read, so an SSR
+// module and a client one are both watched.
+function graphFiles() {
+  const files = new Set();
+  for (const environment of Object.values(vite.environments ?? {})) {
+    for (const mod of environment.moduleGraph.idToModuleMap.values()) {
+      const file = mod.file;
+      // A virtual module has no file on disk, and a dependency under node_modules is
+      // not the project's. A module outside the project root (a monorepo package) is.
+      if (typeof file !== 'string' || !isAbsolute(file) || file.includes('\0')) continue;
+      if (file.includes(`${sep}node_modules${sep}`)) continue;
+      files.add(file);
+    }
+  }
+  return [...files];
+}
+
+// Runs after each request: the modules that request loaded are reported, so a save
+// to any of them after this point is watched.
+function afterRequest() {
+  if (report === null || vite === null) return;
+  try {
+    const fresh = graphFiles().filter((file) => !report.reported.has(file));
+    if (fresh.length > 0) sendReport(fresh, false, true);
+  } catch (err) {
+    process.stderr.write(`blastit view: report: ${err?.name ?? 'error'}\n`);
+  }
+}
+
+// Drains the supervisor's notices before a request is dispatched, so a save the
+// supervisor has already announced is what this request renders. The descriptor is
+// non-blocking: an empty one reads EAGAIN, which ends the drain.
+function drainNotices() {
+  if (report === null || vite === null) return;
+  for (;;) {
+    let read;
+    try {
+      read = readSync(report.fd, NOTICE_BUFFER, 0, NOTICE_BUFFER.length, null);
+    } catch {
+      return;
+    }
+    if (read === 0) return;
+    applyNotice(NOTICE_BUFFER.subarray(0, read));
+  }
+}
+
+function applyNotice(buf) {
+  try {
+    if (buf[0] !== REPORT_VERSION || buf[1] !== NOTICE_HOT) {
+      process.stderr.write('blastit view: an unknown supervisor notice was ignored\n');
+      return;
+    }
+    const count = buf.readUInt16LE(2);
+    let at = 4;
+    for (let i = 0; i < count; i++) {
+      const len = buf.readUInt16LE(at);
+      at += 2;
+      invalidateFile(buf.toString('utf8', at, at + len));
+      at += len;
+    }
+  } catch (err) {
+    process.stderr.write(`blastit view: notice: ${err?.name ?? 'error'}\n`);
+  }
+}
+
+// Vite's own file-change rule, applied here because this view runs no watcher: the
+// file's modules, and every module that imports one, are invalidated in each
+// environment, so the next request evaluates the new code. The memoised entry is
+// loaded again as well, because it may have imported the file.
+function invalidateFile(file) {
+  for (const environment of Object.values(vite.environments ?? {})) {
+    const graph = environment.moduleGraph;
+    const stack = [...(graph.getModulesByFile(file) ?? [])];
+    const seen = new Set();
+    while (stack.length > 0) {
+      const mod = stack.pop();
+      if (seen.has(mod)) continue;
+      seen.add(mod);
+      graph.invalidateModule(mod);
+      stack.push(...mod.importers);
+    }
+  }
+  appLoad = null;
+}
+
 function isUpgrade(req) {
   return req.headers.upgrade !== undefined;
 }
 
 function onRequest(frame) {
+  drainNotices();
   const req = new IncomingMessage(frame);
   const res = new OutgoingResponse(frame.id);
   // Node's ServerResponse carries its request and socket. @remix-run/node-fetch-server
@@ -158,6 +465,8 @@ function onRequest(frame) {
     }),
   );
   res.on('error', (err) => failStream(frame.id, err));
+  res.on('finish', afterRequest);
+  res.on('close', afterRequest);
   // A target that is not an origin-form path names no path on this origin, so the
   // application never sees it.
   if (req.url === null) {
@@ -171,9 +480,14 @@ function onRequest(frame) {
     res.end();
     return;
   }
-  // A microtask, so a synchronous throw becomes a failed stream instead of a dead bootstrap.
+  if (vite === null) {
+    serve(frame.id, req, res, chosen);
+    return;
+  }
+  // Vite's middleware sees the request first: one it answers never reaches the
+  // application, and one it passes on (`next()`) does. A microtask, as above.
   Promise.resolve()
-    .then(() => (chosen.fetchStyle ? serveFetch(req, res, chosen.app) : chosen.app(req, res)))
+    .then(() => vite.middlewares(req, res, (err) => (err ? failStream(frame.id, err) : serve(frame.id, req, res, null))))
     .catch((err) => failStream(frame.id, err));
 }
 

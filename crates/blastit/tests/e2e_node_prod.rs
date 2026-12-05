@@ -567,9 +567,42 @@ fn hono_denies_traversal_and_hides_a_throwing_handlers_detail() {
     });
 }
 
+/// Like [`for_each_node`], on the production-shaped project: the built adapter
+/// handler with no `vite.config.*` beside it, so `bind` picks `NodeMode::Serve`
+/// and the view answers from the built file, as `blastit` does. The leg's
+/// assertions are about SvelteKit's production form-origin check, which SvelteKit's
+/// own dev server does not enforce (`dev` mirrors `npm run dev` there).
+fn for_each_node_serving(app: &str, body: impl Fn(&Boot, &str)) {
+    let test = std::thread::current().name().unwrap_or("node").to_owned();
+    let nodes = nodes_under_test();
+    let project = prepared_app(app, &test, &nodes[0]);
+    fs::remove_file(project.join("vite.config.js"))
+        .expect("drop the Vite config: this leg is the serve path");
+    for node in &nodes {
+        let tag = format!("{app}-{}-{}", test, node.version);
+        let boot = Boot::start(&project, &node.path, &tag);
+        await_log(&boot, "serving the handler export");
+        body(&boot, &node.version);
+    }
+}
+
+/// Waits (bounded) until the boot's log names `needle`: the view writes its boot
+/// line before it serves, but the line reaches the boot's log a moment later.
+fn await_log(boot: &Boot, needle: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !boot.log().contains(needle) {
+        assert!(
+            Instant::now() < deadline,
+            "the boot never logged {needle:?}:\n{}",
+            boot.log()
+        );
+        sleep(Duration::from_millis(100));
+    }
+}
+
 #[test]
 fn sveltekit_adapter_node_form_post_passes_the_csrf_origin_check() {
-    for_each_node("sveltekit", |boot, line| {
+    for_each_node_serving("sveltekit", |boot, line| {
         let hello = boot.get("/hello");
         assert_eq!(hello.status, 200, "{line}: {}", boot.log());
         assert_eq!(hello.text(), "hello from sveltekit", "{line}");

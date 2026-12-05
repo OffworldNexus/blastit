@@ -37,14 +37,19 @@
 //! `blastit_sys::fanotify::Watcher`) and [`Clock`] (the real one).
 
 mod config;
+mod hot;
 mod reload;
 mod report;
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests;
 mod watch;
 
 pub use config::{
     FLOOR, MAX_PATH_BYTES, MAX_PATHS, MAX_WAIT, PRELOAD_SOURCE, QUIET, ReloadConfig, is_cached,
     is_skipped,
 };
+pub use hot::{Notified, encode_hot_notice};
 pub use reload::{Effect, MarkOutcome, Reload, Unavailable};
 pub use report::{Class, Drop, Entry, Report, ReportTable, Source, report_socket};
 pub use watch::{Clock, Fire, Policy, ReloadWatcher, SystemClock, open};
