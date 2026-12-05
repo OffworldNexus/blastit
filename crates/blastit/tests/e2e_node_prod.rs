@@ -125,7 +125,8 @@ fn probe_node(path: &Path, origin: &str) -> NodeUnderTest {
 }
 
 /// The directory a built app lives in for one test: a fresh copy of its source,
-/// built with `node`. Each test owns its own copy, so tests never share a build.
+/// installed and built for this run. Each test owns its own copy, so tests never
+/// share a build.
 fn prepared_app(app: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
     let dest = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("node-apps")
@@ -140,12 +141,18 @@ fn prepared_app(app: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
     match app {
         "react-router" => prepare_react_router(&dest, &source, &path),
         _ => {
-            // The sources are copied every run (so an edited fixture is what runs);
-            // `node_modules` and the build output are kept, and rebuilt below.
-            copy_tree(&source, &dest);
-            if !dest.join("node_modules").is_dir() {
-                npm(&dest, &path, &["ci", "--no-audit", "--no-fund"]);
+            // A fresh copy, installed and built for this run: a leftover from an
+            // earlier run (CI's cache restores `target/`) is never reused, so an
+            // incomplete `node_modules` cannot survive into the boot.
+            if let Err(err) = fs::remove_dir_all(&dest) {
+                assert!(
+                    err.kind() == std::io::ErrorKind::NotFound,
+                    "remove {}: {err}",
+                    dest.display()
+                );
             }
+            copy_tree(&source, &dest);
+            npm(&dest, &path, &["ci", "--no-audit", "--no-fund"]);
             // The SvelteKit build is `npm run build` (`vite build`, adapter-node);
             // the Hono app has no build, and its file is its own entry.
             if dest.join("vite.config.js").is_file() {
@@ -165,8 +172,11 @@ fn prepared_app(app: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
 }
 
 /// The official scaffold, its own dependencies and build, and the docs' handler.
+/// The scaffold is kept only while its build and its `node_modules` are both
+/// present; a leftover missing either is rebuilt from nothing.
 fn prepare_react_router(dest: &Path, source: &Path, path: &str) {
-    if !dest.join("build/server/index.js").is_file() {
+    let ready = dest.join("build/server/index.js").is_file() && dest.join("node_modules").is_dir();
+    if !ready {
         let _ = fs::remove_dir_all(dest);
         let parent = dest.parent().expect("a parent directory");
         fs::create_dir_all(parent).expect("create the app directory");

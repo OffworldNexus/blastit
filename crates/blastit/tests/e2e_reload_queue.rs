@@ -10,6 +10,14 @@
 //! the slot. Releasing A lets the cycle finish, and B must then get an answer:
 //! `200` from the replacement image, or `503` with `Retry-After`, well before
 //! its client gives up. Every wait is a deadline on an observable event or file.
+//!
+//! The exec window (bug #323) is covered too. Once B is answered, several
+//! clients keep asking `GET /app/after` while the image is re-executed, until
+//! the replacement serves one. Every request accepted in that window must be
+//! answered within `ANSWER_BOUND`, by the old image's drain (`503` with
+//! `Retry-After`) or by the replacement (`200`): none may be lost. A refused
+//! connection, a request with no answer or any other status fails the test,
+//! and the probe timeline names the request.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(feature = "python")]
@@ -18,6 +26,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -52,8 +61,9 @@ const ANSWER_BOUND: Duration = Duration::from_secs(10);
 /// The client's own read timeout: the wait the bug used to end in.
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// One attempt at the replacement image's first answer.
-const POLL_ATTEMPT: Duration = Duration::from_secs(2);
+/// How many clients keep asking across the exec window, so a request accepted
+/// while the scheduler is replaced cannot hide behind a later one.
+const CLIENTS: usize = 4;
 
 /// Two routes: `app` holds the worker under test, `other` gives the scheduler
 /// an idle worker whose retirement is the reload's observable footprint.
@@ -115,13 +125,8 @@ impl Raw {
 /// One request on its own connection, or `None` when no answer arrives: a
 /// refused connection, a reset, or a read that outlives [`READ_TIMEOUT`].
 fn fetch(port: u16, method: &str, path: &str) -> Option<Raw> {
-    fetch_within(port, method, path, READ_TIMEOUT)
-}
-
-/// [`fetch`] that gives up after `wait` instead of the client's full timeout.
-fn fetch_within(port: u16, method: &str, path: &str, wait: Duration) -> Option<Raw> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(wait)).ok()?;
+    stream.set_read_timeout(Some(READ_TIMEOUT)).ok()?;
     let request =
         format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).ok()?;
@@ -138,6 +143,70 @@ fn fetch_within(port: u16, method: &str, path: &str, wait: Duration) -> Option<R
         .ok()?;
     let body = String::from_utf8_lossy(&raw[split + 4..]).into_owned();
     Some(Raw { status, head, body })
+}
+
+/// One request across the exec window: when it was sent, how long its answer
+/// took, and the answer (`None`: nothing came back within the client timeout).
+struct Probe {
+    sent: Duration,
+    took: Duration,
+    answer: Option<Raw>,
+}
+
+/// Whether an answer is one a reload may owe a request: the replacement
+/// image's own `200`, or a `503` that names when to retry.
+fn is_reload_answer(answer: &Raw) -> bool {
+    match answer.status {
+        200 => answer.body.contains("reload:2"),
+        503 => answer
+            .header("Retry-After")
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some_and(|seconds| seconds >= 1),
+        _ => false,
+    }
+}
+
+/// Asks `/app/after` until the replacement image serves it, recording every
+/// answer. It stops at the first request that is refused, lost or answered
+/// with anything a reload may not owe, so the failure names that request.
+fn probe_until(port: u16, origin: Instant, served: &AtomicBool, deadline: Instant) -> Vec<Probe> {
+    let mut probes = Vec::new();
+    while !served.load(Ordering::Acquire) && Instant::now() < deadline {
+        let sent = Instant::now();
+        let answer = fetch(port, "GET", "/app/after");
+        let took = sent.elapsed();
+        let replaced = answer
+            .as_ref()
+            .is_some_and(|answer| answer.status == 200 && answer.body.contains("reload:2"));
+        let accepted = answer.as_ref().is_some_and(is_reload_answer);
+        probes.push(Probe {
+            sent: sent.duration_since(origin),
+            took,
+            answer,
+        });
+        if replaced {
+            served.store(true, Ordering::Release);
+        }
+        if !accepted {
+            break;
+        }
+    }
+    probes
+}
+
+/// One line per probe: when it was sent, and what came back after how long.
+fn timeline(probes: &[Probe]) -> String {
+    probes
+        .iter()
+        .map(|probe| {
+            let outcome = match &probe.answer {
+                Some(answer) => format!("answered {}", answer.status),
+                None => "no answer".to_string(),
+            };
+            format!("  sent +{:?}: {outcome} after {:?}", probe.sent, probe.took)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The environment every boot runs under: empty, plus the loader variables the
@@ -423,14 +492,55 @@ fn a_request_queued_when_a_reload_stops_the_scheduler_is_answered() {
         other => panic!("B answered {other}, not 200 or 503:\n{}", answer.head),
     }
 
-    // The replacement image serves, and the reload's own stop was expected. A
-    // request accepted while the image is re-executed can wait for the next one
-    // to be served (the window the cycle's own test documents), so each attempt
-    // is short and the wait retries under its own deadline.
-    boot.wait_until("serve the replacement image", |boot| {
-        fetch_within(boot.port, "GET", "/app/after", POLL_ATTEMPT)
-            .is_some_and(|response| response.status == 200 && response.body.contains("reload:2"))
-    });
+    // Every request accepted across the exec window must be answered within
+    // `ANSWER_BOUND`: by the old image's drain (`503`, `Retry-After`) or by the
+    // replacement (`200`). Several clients keep asking until the replacement
+    // serves, so a request the cycle drops cannot hide behind a later one.
+    let origin = Instant::now();
+    let deadline = origin + BOOT_TIMEOUT;
+    let served = Arc::new(AtomicBool::new(false));
+    let clients: Vec<JoinHandle<Vec<Probe>>> = (0..CLIENTS)
+        .map(|_| {
+            let served = Arc::clone(&served);
+            std::thread::spawn(move || probe_until(port, origin, &served, deadline))
+        })
+        .collect();
+    let probes: Vec<Probe> = clients
+        .into_iter()
+        .flat_map(|client| client.join().expect("a client thread"))
+        .collect();
+    for probe in &probes {
+        let Some(answer) = &probe.answer else {
+            panic!(
+                "GET /app/after sent at +{:?} got no answer within {READ_TIMEOUT:?}:\n{}\n{}",
+                probe.sent,
+                timeline(&probes),
+                boot.text()
+            );
+        };
+        assert!(
+            is_reload_answer(answer),
+            "GET /app/after sent at +{:?} got {} that a reload may not owe:\n{}\n{}",
+            probe.sent,
+            answer.status,
+            answer.head,
+            timeline(&probes)
+        );
+        assert!(
+            probe.took <= ANSWER_BOUND,
+            "GET /app/after sent at +{:?} was answered after {:?}, past {ANSWER_BOUND:?}:\n{}\n{}",
+            probe.sent,
+            probe.took,
+            timeline(&probes),
+            boot.text()
+        );
+    }
+    assert!(
+        served.load(Ordering::Acquire),
+        "the replacement image never served /app/after within {BOOT_TIMEOUT:?}:\n{}\n{}",
+        timeline(&probes),
+        boot.text()
+    );
     assert!(
         boot.child.try_wait().expect("the boot's state").is_none(),
         "the boot exited after the reload:\n{}",

@@ -36,6 +36,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 - Nightly RPM builds package the Python 3.16 shim (`blastit-python-3.16`): the nightly job packaged the stable spec and failed on the unpackaged `libblastit_py316` file.
 - `blastit dev`: a request that was waiting for a worker when a save restarted the scheduler is answered with `503` and `Retry-After` at once, instead of hanging until its client timed out.
 - On `SIGTERM`, a request queued for a route with no worker left is answered `503` with `Retry-After` at once, instead of waiting out `BLASTIT_QUEUE_TIMEOUT`.
+- `blastit dev`: a request accepted while a reload restarts the server is no longer left unanswered until another request arrives; every request around a reload is answered, by the new image or by a `503` with `Retry-After`. Requests queued behind a busy worker when a reload stops the scheduler get that `503` too, instead of waiting until their client times out.
 
 ## 0.2.1 (2026-11-22)
 

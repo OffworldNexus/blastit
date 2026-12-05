@@ -185,12 +185,10 @@ use crate::static_asset::{
 #[cfg(feature = "static")]
 use crate::static_response::{StaticBody, StaticResponse};
 use crate::task::{
-    OutFrame, Outbound, PushError, WriterEnd, ctl_frame_size, flush_pending, read_frames,
-    read_raw_frames, release, write_peer,
+    OutFrame, Outbound, PushError, WriterEnd, ctl_frame_size, flush_pending, read_frames, release,
+    write_peer,
 };
 
-/// How many `http.chan` frames may pile up before its reader task waits.
-const HTTP_IN_CAPACITY: usize = 64;
 /// How many frames may be queued towards one view before its reader waits.
 const VIEW_IN_CAPACITY: usize = 256;
 /// How many `ctl.chan` messages may pile up before its task waits.
@@ -303,6 +301,7 @@ mod cost;
 mod dispatch;
 mod expiry;
 mod frames;
+mod http_in;
 mod learn;
 mod lifecycle;
 mod memory;
@@ -324,6 +323,7 @@ mod view_reply;
 mod views;
 
 use admission::{Admission, ViewSet};
+use http_in::HttpReader;
 use memory::MemSample;
 use request::Request;
 pub use run::run;
