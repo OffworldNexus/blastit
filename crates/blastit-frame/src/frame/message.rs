@@ -5,8 +5,8 @@ use crate::wire::{Reader, Sink, len_u16};
 use super::codes::{DoneOutcome, Scheme, TypeCode};
 use super::head::{ReqHead, RequestCost, RespHead};
 use super::websocket::{
-    WsMessage, WsOutput, check_accept_headers, check_close_code, check_subprotocol, read_recv,
-    read_send, write_message, write_send,
+    Recv, WsMessage, WsOutput, check_accept_headers, check_close_code, check_subprotocol,
+    read_recv, read_send, write_message, write_pong, write_send,
 };
 
 /// One frame: its kind and its fields.
@@ -89,7 +89,10 @@ pub enum Frame {
     },
     /// One inbound message for the view (`WS_RECV`).
     WsRecv(WsMessage),
-    /// One outbound message or close from the view (`WS_SEND`).
+    /// The client's pong, relayed to the view (`WS_RECV`, kind `4`). It answers a
+    /// ping the view sent, and it is never a message: the view's `pong` event.
+    WsPong(Vec<u8>),
+    /// One outbound message, ping or close from the view (`WS_SEND`).
     WsSend(WsOutput),
     /// The websocket is over (`WS_DISCONNECT`), with the close code that applies.
     WsDisconnect {
@@ -122,7 +125,7 @@ impl Frame {
             Self::Window { .. } => TypeCode::Window.code(),
             Self::WsConnect { .. } => TypeCode::WsConnect.code(),
             Self::WsAccept { .. } => TypeCode::WsAccept.code(),
-            Self::WsRecv(_) => TypeCode::WsRecv.code(),
+            Self::WsRecv(_) | Self::WsPong(_) => TypeCode::WsRecv.code(),
             Self::WsSend(_) => TypeCode::WsSend.code(),
             Self::WsDisconnect { .. } => TypeCode::WsDisconnect.code(),
             Self::Ctl(msg) => msg.code(),
@@ -200,6 +203,7 @@ impl Frame {
                 write_headers(sink, headers)
             }
             Self::WsRecv(message) => write_message(sink, message),
+            Self::WsPong(data) => write_pong(sink, data),
             Self::WsSend(output) => write_send(sink, output),
             Self::WsDisconnect { code } => {
                 check_close_code(*code)?;
@@ -279,7 +283,10 @@ impl Frame {
                     headers,
                 }
             }
-            TypeCode::WsRecv => Self::WsRecv(read_recv(&mut reader)?),
+            TypeCode::WsRecv => match read_recv(&mut reader)? {
+                Recv::Message(message) => Self::WsRecv(message),
+                Recv::Pong(data) => Self::WsPong(data),
+            },
             TypeCode::WsSend => Self::WsSend(read_send(&mut reader)?),
             TypeCode::WsDisconnect => {
                 let code = reader.u16("code")?;

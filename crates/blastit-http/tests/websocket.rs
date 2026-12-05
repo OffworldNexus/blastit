@@ -18,12 +18,12 @@ use blastit_frame::WS_INBOUND_MESSAGES;
 use blastit_frame::{Decoder, Frame, Limits, ReqHead, RespHead, WsMessage, WsOutput};
 use blastit_http::{BufferBudget, Emit, HttpConfig, Server, TcpAcceptor, serve_with};
 use blastit_ws::{
-    Decoder as WsDecoder, Event as WsEvent, OP_BINARY, OP_CLOSE, OP_CONTINUATION, OP_PING, OP_TEXT,
-    Role, encode_frame,
+    Decoder as WsDecoder, Event as WsEvent, OP_BINARY, OP_CLOSE, OP_CONTINUATION, OP_PING, OP_PONG,
+    OP_TEXT, Role, encode_frame,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixStream};
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep, timeout};
 
 /// How long a test waits for something that must arrive.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -75,6 +75,18 @@ impl Scheduler {
     async fn next(&mut self) -> (u32, Frame) {
         loop {
             match self.raw_next(PATIENCE).await {
+                Some((_, Frame::Window { .. })) => continue,
+                Some(frame) => return frame,
+                None => panic!("http.chan went quiet"),
+            }
+        }
+    }
+
+    /// The next frame that is not a window grant, within `wait` rather than
+    /// [`PATIENCE`]: a `1001` waits for the client's close frame first.
+    async fn next_within(&mut self, wait: Duration) -> (u32, Frame) {
+        loop {
+            match self.raw_next(wait).await {
                 Some((_, Frame::Window { .. })) => continue,
                 Some(frame) => return frame,
                 None => panic!("http.chan went quiet"),
@@ -283,6 +295,156 @@ fn close_bytes(code: u16, reason: &str) -> Vec<u8> {
     let mut payload = code.to_be_bytes().to_vec();
     payload.extend_from_slice(reason.as_bytes());
     masked(OP_CLOSE, &payload)
+}
+
+/// The next close frame's code, skipping the server's pings and pongs.
+async fn next_close(client: &mut Client) -> u16 {
+    loop {
+        match client.got(PATIENCE).await {
+            Got::Event(WsEvent::Close { code, .. }) => return code.expect("a close with a code"),
+            Got::Event(_) => continue,
+            other => panic!("expected a close frame, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_matching_pong_is_relayed_to_the_view_as_ws_pong() {
+    let (mut sched, addr) = start(HttpConfig::default()).await;
+    let (mut client, id, _) = accepted(addr, &mut sched, "", "").await;
+    sched
+        .send(id, &Frame::WsSend(WsOutput::Ping(b"beat".to_vec())))
+        .await;
+    assert_eq!(client.event().await, WsEvent::Ping(b"beat".to_vec()));
+    client.write(&masked(OP_PONG, b"beat")).await;
+    assert_eq!(sched.next().await, (id, Frame::WsPong(b"beat".to_vec())));
+}
+
+#[tokio::test]
+async fn an_unsolicited_or_early_pong_never_reaches_the_view() {
+    let (mut sched, addr) = start(HttpConfig::default()).await;
+    let (mut client, id, _) = accepted(addr, &mut sched, "", "").await;
+    // A pong before any ping was written answers nothing.
+    client.write(&masked(OP_PONG, b"early")).await;
+    assert!(sched.quiet().await, "an unsolicited pong reached the view");
+
+    sched
+        .send(id, &Frame::WsSend(WsOutput::Ping(b"early".to_vec())))
+        .await;
+    assert_eq!(client.event().await, WsEvent::Ping(b"early".to_vec()));
+    client.write(&masked(OP_PONG, b"early")).await;
+    assert_eq!(sched.next().await, (id, Frame::WsPong(b"early".to_vec())));
+    // The one pong the ping earned is spent: a repeat is dropped.
+    client.write(&masked(OP_PONG, b"early")).await;
+    assert!(
+        sched.quiet().await,
+        "a second pong for one ping reached the view"
+    );
+}
+
+#[tokio::test]
+async fn a_mismatched_pong_is_dropped_and_the_ping_stays_outstanding() {
+    let (mut sched, addr) = start(HttpConfig::default()).await;
+    let (mut client, id, _) = accepted(addr, &mut sched, "", "").await;
+    sched
+        .send(id, &Frame::WsSend(WsOutput::Ping(b"a".to_vec())))
+        .await;
+    assert_eq!(client.event().await, WsEvent::Ping(b"a".to_vec()));
+    client.write(&masked(OP_PONG, b"b")).await;
+    assert!(sched.quiet().await, "a mismatched pong reached the view");
+    client.write(&masked(OP_PONG, b"a")).await;
+    assert_eq!(sched.next().await, (id, Frame::WsPong(b"a".to_vec())));
+}
+
+#[tokio::test]
+async fn a_newer_ping_replaces_the_outstanding_one() {
+    let (mut sched, addr) = start(HttpConfig::default()).await;
+    let (mut client, id, _) = accepted(addr, &mut sched, "", "").await;
+    sched
+        .send(id, &Frame::WsSend(WsOutput::Ping(b"one".to_vec())))
+        .await;
+    sched
+        .send(id, &Frame::WsSend(WsOutput::Ping(b"two".to_vec())))
+        .await;
+    assert_eq!(client.event().await, WsEvent::Ping(b"one".to_vec()));
+    assert_eq!(client.event().await, WsEvent::Ping(b"two".to_vec()));
+    // The older ping was replaced: its pong answers nothing.
+    client.write(&masked(OP_PONG, b"one")).await;
+    assert!(
+        sched.quiet().await,
+        "the replaced ping's pong reached the view"
+    );
+    client.write(&masked(OP_PONG, b"two")).await;
+    assert_eq!(sched.next().await, (id, Frame::WsPong(b"two".to_vec())));
+}
+
+#[tokio::test]
+async fn a_pong_over_125_bytes_closes_1002() {
+    let (mut sched, addr) = start(HttpConfig::default()).await;
+    let (mut client, id, _) = accepted(addr, &mut sched, "", "").await;
+    client.write(&masked(OP_PONG, &[7; 126])).await;
+    assert_close(client.event().await, 1002);
+    assert_eq!(sched.next().await, (id, Frame::WsDisconnect { code: 1002 }));
+}
+
+#[tokio::test]
+async fn a_client_that_answers_its_pings_stays_open_past_the_idle_bound() {
+    let cfg = HttpConfig {
+        keepalive_timeout: Duration::from_millis(300),
+        ..HttpConfig::default()
+    };
+    let (mut sched, addr) = start(cfg).await;
+    let (mut client, id, _) = accepted(addr, &mut sched, "", "").await;
+    // Ten round trips, 120 ms apart: 1.2 s, four times the idle bound. Each relayed
+    // pong is client data, so the idle clock never runs out.
+    for round in 0..10u8 {
+        let payload = vec![round];
+        sched
+            .send(id, &Frame::WsSend(WsOutput::Ping(payload.clone())))
+            .await;
+        assert_eq!(client.event().await, WsEvent::Ping(payload.clone()));
+        client.write(&masked(OP_PONG, &payload)).await;
+        assert_eq!(sched.next().await, (id, Frame::WsPong(payload)));
+        sleep(Duration::from_millis(120)).await;
+    }
+    sched
+        .send(
+            id,
+            &Frame::WsSend(WsOutput::Message(WsMessage::Text("alive".to_string()))),
+        )
+        .await;
+    assert_eq!(client.event().await, WsEvent::Text("alive".to_string()));
+}
+
+#[tokio::test]
+async fn pings_to_a_client_that_never_answers_do_not_keep_it_open() {
+    let cfg = HttpConfig {
+        keepalive_timeout: Duration::from_millis(300),
+        ..HttpConfig::default()
+    };
+    let (mut sched, addr) = start(cfg).await;
+    let (mut client, id, _) = accepted(addr, &mut sched, "", "").await;
+    // Pings every 50 ms for a second, and the client never answers or reads them.
+    for round in 0..20u8 {
+        sched
+            .send(id, &Frame::WsSend(WsOutput::Ping(vec![round])))
+            .await;
+        sleep(Duration::from_millis(50)).await;
+    }
+    // Only the idle clock closes it: 1001, going away.
+    assert_eq!(next_close(&mut client).await, 1001);
+    let closed_at = Instant::now();
+    // The client never answers the close, so `http` shuts the connection once its
+    // 5 s wait is over, and only then reports `WS_DISCONNECT`.
+    assert_eq!(
+        sched.next_within(Duration::from_secs(10)).await,
+        (id, Frame::WsDisconnect { code: 1001 })
+    );
+    let waited = closed_at.elapsed();
+    assert!(
+        waited >= Duration::from_secs(4) && waited < Duration::from_secs(9),
+        "the close waited {waited:?}"
+    );
 }
 
 /// Upgrade on a fresh connection and let the view accept with `subprotocol`.
@@ -677,7 +839,12 @@ async fn an_idle_socket_is_closed_1001_after_the_keepalive_timeout() {
     let (mut sched, addr) = start(cfg).await;
     let (mut client, id, _) = accepted(addr, &mut sched, "", "").await;
     assert_close_with(client.event().await, 1001, "idle timeout");
-    assert_eq!(sched.next().await, (id, Frame::WsDisconnect { code: 1001 }));
+    // This client never answers the close, so `http` waits the 5 s the close
+    // allows, then shuts the connection and only then reports `WS_DISCONNECT`.
+    assert_eq!(
+        sched.next_within(Duration::from_secs(10)).await,
+        (id, Frame::WsDisconnect { code: 1001 })
+    );
 }
 
 #[tokio::test]

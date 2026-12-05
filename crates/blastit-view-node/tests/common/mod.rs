@@ -12,7 +12,7 @@
 #![allow(dead_code)]
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
@@ -385,6 +385,38 @@ impl Wire {
             }
             self.decoder.push(&buf[..read]);
         }
+    }
+
+    /// Asserts the view sends nothing for `within`. A frame that arrives in that time is
+    /// the error, so a test can see a message the view sent before its credit allowed.
+    pub fn quiet_for(&mut self, within: Duration) -> Result<(), String> {
+        if let Some((id, frame)) = self.decoder.next_frame().map_err(|err| err.to_string())? {
+            return Err(format!(
+                "the view sent on stream {id} while quiet: {frame:?}"
+            ));
+        }
+        self.stream
+            .set_read_timeout(Some(within))
+            .map_err(|err| err.to_string())?;
+        let mut buf = vec![0_u8; 64 * 1024];
+        let outcome = match self.stream.read(&mut buf) {
+            Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(()),
+            Ok(0) => Err("view.chan closed while the view was quiet".to_owned()),
+            Ok(read) => {
+                self.decoder.push(&buf[..read]);
+                match self.decoder.next_frame() {
+                    Ok(Some((id, frame))) => Err(format!(
+                        "the view sent on stream {id} while quiet: {frame:?}"
+                    )),
+                    _ => Err("the view sent bytes while quiet".to_owned()),
+                }
+            }
+            Err(err) => Err(format!("view.chan read: {err}")),
+        };
+        self.stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .map_err(|err| err.to_string())?;
+        outcome
     }
 
     /// Reads the frames of stream `id` up to its `DONE`.

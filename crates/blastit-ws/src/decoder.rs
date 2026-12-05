@@ -4,12 +4,10 @@ use std::fmt;
 
 use crate::cause::{Cause, Error};
 use crate::close::close_event;
+use crate::encode::CONTROL_PAYLOAD_MAX;
 use crate::event::Event;
 use crate::header::{Header, Opcode, read_header, unmask};
 use crate::limits::Limits;
-
-/// The longest control frame payload (RFC 6455 §5.5).
-const MAX_CONTROL_PAYLOAD: u64 = 125;
 
 /// Consumed bytes below this mark stay in the buffer. Above it, the buffer is
 /// compacted once the read cursor passes halfway, the policy `blastit-frame`'s
@@ -20,8 +18,8 @@ const COMPACT_THRESHOLD: usize = 4096;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     /// A server's frames, which are unmasked. This is the restricted profile the Node
-    /// view's `ws` peer needs: a ping, a continuation or a fragmented message is
-    /// refused with `1003`, since the view never sends one.
+    /// view's `ws` peer needs: a continuation or a fragmented message is refused with
+    /// `1003`, since the view never sends one. A ping is read like any control frame.
     Server,
     /// A client's frames, which are masked. They are read in full: fragments
     /// reassemble, and a ping is an event.
@@ -193,12 +191,11 @@ impl Decoder {
                 }
                 fits(header, 0, limit)
             }
-            Opcode::Ping if self.role == Role::Server => Err(refused(Cause::Ping)),
             Opcode::Ping | Opcode::Close | Opcode::Pong => {
                 if !header.fin {
                     return Err(refused(Cause::ControlFragmented));
                 }
-                if header.len > MAX_CONTROL_PAYLOAD {
+                if header.len > CONTROL_PAYLOAD_MAX {
                     return Err(refused(Cause::ControlTooLong));
                 }
                 fits(header, 0, limit)

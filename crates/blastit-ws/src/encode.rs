@@ -13,6 +13,9 @@ pub const OP_PING: u8 = 0x9;
 /// The pong opcode.
 pub const OP_PONG: u8 = 0xA;
 
+/// The longest control frame payload (RFC 6455 §5.5): a ping, a pong or a close.
+pub const CONTROL_PAYLOAD_MAX: u64 = 125;
+
 /// One complete frame, FIN set, carrying `payload`.
 ///
 /// `mask` is `Some(key)` for a client's frame, which RFC 6455 requires masked: the

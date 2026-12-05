@@ -45,8 +45,6 @@ pub enum Cause {
     CloseOneByte,
     /// A close frame carries a status code the wire does not carry (RFC 6455 §7.4).
     CloseCode,
-    /// A ping, which the server profile does not read.
-    Ping,
     /// A continuation frame, which the server profile does not read.
     Continuation,
     /// A fragmented message, which the server profile does not read.
@@ -62,7 +60,7 @@ impl Cause {
     #[must_use]
     pub const fn code(self) -> u16 {
         match self {
-            Self::Ping | Self::Continuation | Self::Fragmented => CLOSE_UNSUPPORTED,
+            Self::Continuation | Self::Fragmented => CLOSE_UNSUPPORTED,
             Self::InvalidUtf8Text | Self::InvalidUtf8Reason => CLOSE_INVALID_DATA,
             _ => CLOSE_PROTOCOL_ERROR,
         }
@@ -84,7 +82,6 @@ impl Cause {
             Self::ControlTooLong => "a control frame is longer than 125 bytes",
             Self::CloseOneByte => "a close frame is one byte",
             Self::CloseCode => "a close code the wire does not carry",
-            Self::Ping => "pings are not supported",
             Self::Continuation => "continuation frames are not supported",
             Self::Fragmented => "fragmented messages are not supported",
             Self::InvalidUtf8Text => "text is not UTF-8",

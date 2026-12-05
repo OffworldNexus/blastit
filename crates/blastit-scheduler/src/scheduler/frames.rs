@@ -40,8 +40,11 @@ impl Scheduler {
         };
         // Websocket frames, and a body or an end on a websocket, are judged by the
         // stream's phase (ADR-0018 point 8).
-        let websocket = matches!(frame, Frame::WsRecv(_) | Frame::WsDisconnect { .. })
-            || (matches!(frame, Frame::ReqBody(_) | Frame::ReqEnd) && self.ws_phase(id).is_some());
+        let websocket = matches!(
+            frame,
+            Frame::WsRecv(_) | Frame::WsPong(_) | Frame::WsDisconnect { .. }
+        ) || (matches!(frame, Frame::ReqBody(_) | Frame::ReqEnd)
+            && self.ws_phase(id).is_some());
         if websocket {
             return self.http_ws_frame(id, frame);
         }
@@ -92,9 +95,10 @@ impl Scheduler {
                 headers,
             } => self.ws_accept(key, id, subprotocol, headers),
             Frame::WsSend(output) => self.ws_send(key, id, output),
-            Frame::WsConnect { .. } | Frame::WsRecv(_) | Frame::WsDisconnect { .. } => {
-                self.ws_violation(key, id)
-            }
+            Frame::WsConnect { .. }
+            | Frame::WsRecv(_)
+            | Frame::WsPong(_)
+            | Frame::WsDisconnect { .. } => self.ws_violation(key, id),
             Frame::Ready => self.view_ready(key),
             Frame::Done { outcome } => self.view_done(key, id, outcome),
             Frame::RespEnd => self.view_end(key, id, None),

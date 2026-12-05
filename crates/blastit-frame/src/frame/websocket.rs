@@ -5,8 +5,10 @@
 //! One websocket message is one frame. Its `data` is a `bytes32`, so it must
 //! fit the channel's limit with its header, exactly like a body chunk. Text is
 //! valid UTF-8 in both directions, and a close is its code followed by at most
-//! [`WS_CLOSE_REASON_MAX`] bytes of reason. RFC 6455's own framing (masks,
-//! fragments, opcodes, extensions) never reaches this codec: `http` owns it.
+//! [`WS_CLOSE_REASON_MAX`] bytes of reason. A ping and a pong carry at most
+//! [`CONTROL_PAYLOAD_MAX`] bytes of application data, never checked as UTF-8.
+//! RFC 6455's own framing (masks, fragments, opcodes, extensions) never reaches
+//! this codec: `http` owns it.
 
 use crate::error::FrameError;
 use crate::wire::{Reader, Sink, len_u32};
@@ -14,6 +16,8 @@ use crate::wire::{Reader, Sink, len_u32};
 /// The close-code table and the reason limit are the RFC 6455 codec's, in
 /// `blastit-ws`: one table for the wire and for `view.chan`.
 pub use blastit_ws::{WS_CLOSE_REASON_MAX, is_valid_close_code as is_wire_close_code};
+
+use blastit_ws::CONTROL_PAYLOAD_MAX;
 
 /// Most client messages one websocket may have waiting for its view. Past it the
 /// scheduler closes the socket `1013`. A front end that honours the credit it is
@@ -26,6 +30,10 @@ const KIND_TEXT: u8 = 0;
 const KIND_BYTES: u8 = 1;
 /// The `kind` of a close, on `WS_SEND` only.
 const KIND_CLOSE: u8 = 2;
+/// The `kind` of a ping, on `WS_SEND` only.
+const KIND_PING: u8 = 3;
+/// The `kind` of a pong, on `WS_RECV` only.
+const KIND_PONG: u8 = 4;
 
 /// The start of every handshake header: `http` writes these, never a view.
 const HANDSHAKE_PREFIX: &[u8] = b"sec-websocket-";
@@ -55,7 +63,7 @@ impl WsMessage {
     }
 }
 
-/// What a view sends on a websocket: a message, or the close that ends it.
+/// What a view sends on a websocket: a message, a ping, or the close that ends it.
 #[derive(Clone, PartialEq, Eq)]
 pub enum WsOutput {
     /// A message for the client.
@@ -67,6 +75,9 @@ pub enum WsOutput {
         /// At most [`WS_CLOSE_REASON_MAX`] bytes of UTF-8.
         reason: String,
     },
+    /// A ping for the client: its application data, at most
+    /// [`CONTROL_PAYLOAD_MAX`] bytes. `http` writes it as an RFC 6455 ping.
+    Ping(Vec<u8>),
 }
 
 /// Refuse a close code the wire does not carry.
@@ -77,6 +88,19 @@ pub(crate) fn check_close_code(code: u16) -> Result<(), FrameError> {
         Err(FrameError::OutOfRange {
             field: "close code",
             detail: "not a close code RFC 6455 section 7.4 puts on the wire",
+        })
+    }
+}
+
+/// Refuse a ping or pong whose application data is longer than a control frame
+/// may carry (RFC 6455 §5.5). Both ends refuse it, so neither trusts the other.
+pub(crate) fn check_control_payload(data: &[u8]) -> Result<(), FrameError> {
+    if u64::try_from(data.len()).is_ok_and(|len| len <= CONTROL_PAYLOAD_MAX) {
+        Ok(())
+    } else {
+        Err(FrameError::OutOfRange {
+            field: "data",
+            detail: "a ping or pong is at most 125 bytes",
         })
     }
 }
@@ -174,10 +198,23 @@ pub(crate) fn write_message(sink: &mut impl Sink, message: &WsMessage) -> Result
     sink.put_bytes32(data, "data")
 }
 
-/// Write one `WS_SEND`: a message, or a close whose `data` is its code and reason.
+/// Write one `WS_RECV` pong: `kind` `4` and the ping's application data.
+pub(crate) fn write_pong(sink: &mut impl Sink, data: &[u8]) -> Result<(), FrameError> {
+    check_control_payload(data)?;
+    sink.put_u8(KIND_PONG);
+    sink.put_bytes32(data, "data")
+}
+
+/// Write one `WS_SEND`: a message, a ping, or a close whose `data` is its code and
+/// reason.
 pub(crate) fn write_send(sink: &mut impl Sink, output: &WsOutput) -> Result<(), FrameError> {
     match output {
         WsOutput::Message(message) => write_message(sink, message),
+        WsOutput::Ping(data) => {
+            check_control_payload(data)?;
+            sink.put_u8(KIND_PING);
+            sink.put_bytes32(data, "data")
+        }
         WsOutput::Close { code, reason } => {
             check_close_code(*code)?;
             check_reason_len(reason.as_bytes())?;
@@ -190,17 +227,33 @@ pub(crate) fn write_send(sink: &mut impl Sink, output: &WsOutput) -> Result<(), 
     }
 }
 
-/// Read one `WS_RECV`: a text or a binary message, never a close.
-pub(crate) fn read_recv(reader: &mut Reader<'_>) -> Result<WsMessage, FrameError> {
-    let (kind, data) = read_kind_and_data(reader)?;
-    read_message(kind, data)
+/// One inbound websocket item: a message, or a pong that answers a ping.
+pub(crate) enum Recv {
+    /// A text or binary message.
+    Message(WsMessage),
+    /// A pong's application data.
+    Pong(Vec<u8>),
 }
 
-/// Read one `WS_SEND`: a message, or a close.
+/// Read one `WS_RECV`: a text or a binary message, or a pong. Never a close.
+pub(crate) fn read_recv(reader: &mut Reader<'_>) -> Result<Recv, FrameError> {
+    let (kind, data) = read_kind_and_data(reader)?;
+    if kind == KIND_PONG {
+        check_control_payload(data)?;
+        return Ok(Recv::Pong(data.to_vec()));
+    }
+    read_message(kind, data).map(Recv::Message)
+}
+
+/// Read one `WS_SEND`: a message, a ping, or a close.
 pub(crate) fn read_send(reader: &mut Reader<'_>) -> Result<WsOutput, FrameError> {
     let (kind, data) = read_kind_and_data(reader)?;
     match kind {
         KIND_CLOSE => read_close(data),
+        KIND_PING => {
+            check_control_payload(data)?;
+            Ok(WsOutput::Ping(data.to_vec()))
+        }
         _ => read_message(kind, data).map(WsOutput::Message),
     }
 }

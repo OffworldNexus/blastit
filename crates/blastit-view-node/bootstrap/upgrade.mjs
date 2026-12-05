@@ -9,14 +9,15 @@
 // socket, bridged to view.chan:
 //   - what `ws` writes: the 101 head becomes WS_ACCEPT (the handshake and framing
 //     headers are http's, and are dropped); a non-101 head is the refusal; each
-//     frame becomes a WS_SEND message, paid for from the download credit http
-//     grants by WINDOW, so `ws` waits while the credit is spent;
-//   - what the scheduler sends: WS_RECV becomes one masked RFC 6455 frame, and
-//     WS_DISCONNECT a close frame carrying its code, then the end of the stream,
-//     so `ws` finishes with that code (a dropped client's 1001 is a clean close
-//     for `ws`, never 1006).
-// A pong is dropped; a ping, a continuation or a fragment closes 1003; a reserved
-// frame closes 1002 (shim ws.rs). Nothing here parses a client's bytes.
+//     message and each ping becomes a WS_SEND, paid for from the download credit
+//     http grants by WINDOW, so `ws` waits while the credit is spent;
+//   - what the scheduler sends: WS_RECV becomes one masked RFC 6455 frame, WS_PONG
+//     a masked pong (`ws` emits 'pong'), and WS_DISCONNECT a close frame carrying
+//     its code, then the end of the stream, so `ws` finishes with that code (a
+//     dropped client's 1001 is a clean close for `ws`, never 1006).
+// An unsolicited pong is dropped; a continuation or a fragment closes 1003; a
+// malformed control frame closes 1002 (shim ws.rs). Nothing here parses a client's
+// bytes.
 
 import { Duplex } from 'node:stream';
 import { randomFillSync } from 'node:crypto';
@@ -30,7 +31,10 @@ const MAX_HEAD = 16 * 1024;
 const OP_TEXT = 0x1;
 const OP_BINARY = 0x2;
 const OP_CLOSE = 0x8;
+const OP_PONG = 0xa;
 const CLOSE_NORMAL = 1000;
+// The close of a socket that goes away: `ws.terminate()`, or the idle clock.
+const CLOSE_GOING_AWAY = 1001;
 // A socket the view ends itself, before the scheduler's WS_DISCONNECT.
 const CLOSE_INTERNAL = 1011;
 // The DONE outcomes the facade answers with (blastit-frame's DoneOutcome codes).
@@ -60,6 +64,7 @@ export class UpgradeSocket extends Duplex {
   #closeSent = false;
   #aborted = false;
   #failure = '';
+  #failed = false;
   // Download credit the scheduler has granted (WINDOW), from the first window on.
   #credit = INITIAL_WINDOW;
   // Frames `ws` wrote that have not gone out yet, in order.
@@ -105,6 +110,12 @@ export class UpgradeSocket extends Duplex {
     this.#drain();
   }
 
+  /** WS_PONG: the client's pong answers a ping the view sent. `ws` reads it as a masked pong and emits 'pong'. */
+  receivePong(data) {
+    this.#queue.push({ frame: this.#shim.wsFrame(OP_PONG, data, randomMask()) });
+    this.#drain();
+  }
+
   /** WS_DISCONNECT: `ws` reads the close with `code`, then the end. */
   disconnect(code) {
     if (this.#state === 'connecting' || this.#state === 'refusing') {
@@ -139,6 +150,7 @@ export class UpgradeSocket extends Duplex {
   /** The handler failed after accept: the client is closed 1011 with the reason. */
   fail(reason) {
     this.#failure = reason;
+    this.#failed = true;
     this.destroy();
   }
 
@@ -198,10 +210,13 @@ export class UpgradeSocket extends Duplex {
         }
         break;
       case 'open':
-        // The app ended an accepted socket: the client is told 1011, and the stream
-        // stays until the scheduler's WS_DISCONNECT (or ends now, when aborted).
+        // The app ended an accepted socket. A destroy with an error, or a failed
+        // handler, is a server fault: the client is told 1011. A plain destroy, which
+        // `ws.terminate()` makes, is going away: 1001. Either way the stream stays until
+        // the scheduler's WS_DISCONNECT (or ends now, when aborted).
         if (this.#aborted) this.#finish(DONE_ABORTED);
-        else this.#close(CLOSE_INTERNAL, this.#failure);
+        else if (error || this.#failed) this.#close(CLOSE_INTERNAL, this.#failure);
+        else this.#close(CLOSE_GOING_AWAY, '');
         break;
       case 'closed':
         if (this.#aborted) this.#finish(DONE_ABORTED);
@@ -254,6 +269,8 @@ export class UpgradeSocket extends Duplex {
   #enqueue(event) {
     if (event.kind === 'message') {
       this.#outbox.push({ kind: 'message', binary: event.binary, data: event.data });
+    } else if (event.kind === 'ping') {
+      this.#outbox.push({ kind: 'ping', data: event.data });
     } else if (event.kind === 'close') {
       this.#outbox.push({ kind: 'close', code: event.code ?? CLOSE_NORMAL, reason: event.reason });
     } else if (event.kind === 'refuse') {
@@ -267,11 +284,16 @@ export class UpgradeSocket extends Duplex {
   #flush() {
     while (this.#state === 'open' && this.#outbox.length > 0) {
       const item = this.#outbox[0];
-      if (item.kind === 'message') {
-        if (item.data.length > this.#credit) break;
-        this.#credit -= item.data.length;
+      if (item.kind === 'message' || item.kind === 'ping') {
+        // What the scheduler spends for the same frame: its length, never less than one
+        // byte, so an empty ping cannot leave this credit a byte above the scheduler's.
+        const cost = Math.max(1, item.data.length);
+        if (cost > this.#credit) break;
+        this.#credit -= cost;
         this.#outbox.shift();
-        this.#link.send(this.#shim.encodeWsMessage(this.#id, item.binary, item.data));
+        this.#link.send(item.kind === 'ping'
+          ? this.#shim.encodeWsPing(this.#id, item.data)
+          : this.#shim.encodeWsMessage(this.#id, item.binary, item.data));
         continue;
       }
       this.#outbox = [];
@@ -364,6 +386,7 @@ export class Upgrades {
       case 'WS_CONNECT':
         return this.#connect(frame);
       case 'WS_RECV':
+      case 'WS_PONG':
         return this.#receive(frame);
       default:
         return this.#disconnect(frame);
@@ -444,7 +467,8 @@ export class Upgrades {
     // The view closed first: a message the client sent before it learned of the close is dropped.
     if (socket.state === 'closed') return;
     if (socket.state !== 'open') this.#deps.fault(`the scheduler sent a websocket message on a socket that is ${socket.state}`);
-    socket.receive(frame.binary, frame.body);
+    if (frame.kind === 'WS_PONG') socket.receivePong(frame.body);
+    else socket.receive(frame.binary, frame.body);
   }
 
   #disconnect(frame) {

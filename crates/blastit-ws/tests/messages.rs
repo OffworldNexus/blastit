@@ -244,8 +244,7 @@ fn a_frame_over_the_limit_is_refused_from_its_header_alone() {
 }
 
 #[test]
-fn the_server_profile_refuses_ping_continuation_and_fragments_with_1003() {
-    assert_refused(Role::Server, &encode_frame(OP_PING, b"", None), Cause::Ping);
+fn the_server_profile_refuses_continuation_and_fragments_with_1003() {
     assert_refused(
         Role::Server,
         &encode_frame(OP_CONTINUATION, b"x", None),
@@ -258,9 +257,39 @@ fn the_server_profile_refuses_ping_continuation_and_fragments_with_1003() {
         Cause::Fragmented,
     );
     assert_eq!(
-        refusal(Role::Server, &encode_frame(OP_PING, b"", None)).map(|e| e.code()),
+        refusal(Role::Server, &encode_frame(OP_CONTINUATION, b"x", None)).map(|e| e.code()),
         Some(1003)
     );
+}
+
+#[test]
+fn the_server_profile_reads_a_ping_like_any_control_frame() -> Result<(), Error> {
+    // A ping is an event in the server profile, so the caller can answer it. A
+    // fragmented one, or one over 125 bytes, is a malformed control frame: 1002.
+    assert_eq!(
+        read_all(Role::Server, &encode_frame(OP_PING, b"", None))?,
+        vec![Event::Ping(Vec::new())]
+    );
+    let full = vec![7_u8; 125];
+    assert_eq!(
+        read_all(Role::Server, &encode_frame(OP_PING, &full, None))?,
+        vec![Event::Ping(full)]
+    );
+    assert_refused(
+        Role::Server,
+        &raw(OP_PING, false, b"p"),
+        Cause::ControlFragmented,
+    );
+    assert_refused(
+        Role::Server,
+        &encode_frame(OP_PING, &[7_u8; 126], None),
+        Cause::ControlTooLong,
+    );
+    assert_eq!(
+        refusal(Role::Server, &raw(OP_PING, false, b"p")).map(|e| e.code()),
+        Some(1002)
+    );
+    Ok(())
 }
 
 #[test]

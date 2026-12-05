@@ -17,7 +17,7 @@ use crate::ws::{self, Outbound, OutboundParser};
 #[napi(object)]
 pub struct InFrame {
     /// The frame's wire name: `REQ_HEAD`, `REQ_BODY`, `REQ_END`, `CANCEL`,
-    /// `WINDOW`, `WS_CONNECT`, `WS_RECV` or `WS_DISCONNECT`.
+    /// `WINDOW`, `WS_CONNECT`, `WS_RECV`, `WS_PONG` or `WS_DISCONNECT`.
     pub kind: String,
     /// The stream the frame belongs to.
     pub id: u32,
@@ -39,7 +39,7 @@ pub struct InFrame {
     pub peer_addr: Option<String>,
     /// The subprotocols the client offered, in order (`WS_CONNECT`).
     pub subprotocols: Option<Vec<String>>,
-    /// A body chunk (`REQ_BODY`), or a websocket message's data (`WS_RECV`).
+    /// A body chunk (`REQ_BODY`), or a websocket message's or pong's data (`WS_RECV`, `WS_PONG`).
     pub body: Option<Buffer>,
     /// Whether a `WS_RECV` message is binary; text otherwise (`WS_RECV`).
     pub binary: Option<bool>,
@@ -123,6 +123,10 @@ impl InFrame {
                     ..Self::bare("WS_RECV", id)
                 }
             }
+            Frame::WsPong(data) => Self {
+                body: Some(Buffer::from(data)),
+                ..Self::bare("WS_PONG", id)
+            },
             Frame::WsDisconnect { code } => Self {
                 code: Some(u32::from(code)),
                 ..Self::bare("WS_DISCONNECT", id)
@@ -304,6 +308,16 @@ pub fn encode_ws_message(id: u32, binary: bool, data: Buffer) -> napi::Result<Bu
     encode(&codec::ws_message(binary, &data).map_err(fail)?, id)
 }
 
+/// `WS_SEND` carrying a ping: its application data, at most 125 bytes.
+///
+/// # Errors
+///
+/// Data over 125 bytes, which a control frame cannot carry.
+#[napi]
+pub fn encode_ws_ping(id: u32, data: Buffer) -> napi::Result<Buffer> {
+    encode(&codec::ws_ping(&data).map_err(fail)?, id)
+}
+
 /// `WS_SEND` carrying a close: a code the wire carries and its reason.
 ///
 /// # Errors
@@ -335,7 +349,7 @@ pub fn ws_frame(opcode: u32, payload: Buffer, mask: Option<Buffer>) -> napi::Res
 /// One frame `ws` wrote, as the bootstrap acts on it.
 #[napi(object)]
 pub struct OutEvent {
-    /// `message`, `close`, `pong` (dropped) or `refuse` (close, then stop).
+    /// `message`, `close`, `ping`, `pong` (dropped) or `refuse` (close, then stop).
     pub kind: String,
     /// Whether a `message` is binary.
     pub binary: Option<bool>,
@@ -369,6 +383,10 @@ impl OutEvent {
                 code: code.map(u32::from),
                 reason: Some(reason),
                 ..Self::bare("close")
+            },
+            Outbound::Ping(data) => Self {
+                data: Some(Buffer::from(data)),
+                ..Self::bare("ping")
             },
             Outbound::Pong => Self::bare("pong"),
             Outbound::Refuse { code, reason } => Self {

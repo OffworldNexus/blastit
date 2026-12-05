@@ -43,6 +43,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 - Node views take WebSocket upgrades through an `upgrade` export: `ws` and `@hono/node-ws` run unchanged (no `permessage-deflate`), and Vite's HMR in `blastit dev` now updates an open browser on save instead of waiting for a refresh.
 - An upgrade to a WSGI, PHP or static view is answered `501`, and an upgrade to a Node view with no `upgrade` export is answered `403`.
 - A view that holds CPU with no request open, past `BLASTIT_FQ_MAX_DEBT` after `BLASTIT_FQ_DEBT_TTL` idle, is reported as a `process.unowned` event; production recycles it with the `cpu_without_request` retire reason. A websocket closed `1013` for spending its debt cap while another request waited gets the `debt_cap` outcome.
+- Node views' `ws.ping()` heartbeats work. A ping reaches the client as a websocket ping and is no longer refused with `1003`; the client's pong comes back to the socket's `pong` event, and a pong that answers no ping is dropped. `ws.terminate()` closes the client with `1001` (going away), and a failure that tears the socket down still closes `1011`. An idle socket is closed `1001` after `BLASTIT_KEEPALIVE_TIMEOUT`, and pings and unsolicited pongs no longer keep it open; a `1001` close waits up to 5 seconds for the client's close frame before the connection is shut.
 
 ## 0.2.1 (2026-11-22)
 

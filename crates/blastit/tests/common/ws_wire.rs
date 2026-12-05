@@ -9,7 +9,7 @@
 use std::fmt;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The `Sec-WebSocket-Key` of RFC 6455's worked example (§1.3).
 pub const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
@@ -211,8 +211,19 @@ impl Socket {
             .map_err(|err| format!("write: {err}"))
     }
 
-    /// The next data or close message. Pings and pongs are skipped.
+    /// The next data or close message. Pings and pongs are skipped, and no ping is
+    /// answered: a client that reads this way stops answering, as a dead peer does.
     pub fn next(&mut self) -> Result<Msg, WireError> {
+        self.next_message(false)
+    }
+
+    /// The next data or close message, answering each ping with a pong of its
+    /// payload, as a browser does (RFC 6455 §5.5.3).
+    pub fn next_answering(&mut self) -> Result<Msg, WireError> {
+        self.next_message(true)
+    }
+
+    fn next_message(&mut self, answer: bool) -> Result<Msg, WireError> {
         loop {
             let (opcode, payload) = self.read_frame()?;
             return match opcode {
@@ -226,11 +237,64 @@ impl Socket {
                     let reason = String::from_utf8_lossy(payload.get(2..).unwrap_or(&[]));
                     Ok(Msg::Close(code, reason.into_owned()))
                 }
+                OP_PING if answer => {
+                    self.send_raw(&frame(OP_PONG, &payload, true))
+                        .map_err(WireError::Failed)?;
+                    continue;
+                }
                 OP_PING | OP_PONG => continue,
                 other => Err(WireError::Failed(format!(
                     "the server sent opcode {other:#x}"
                 ))),
             };
+        }
+    }
+
+    /// Answers the server's pings for `within`, then returns. A data or close frame
+    /// in that time is a failure: the caller expects only pings. Answering keeps the
+    /// connection as a browser does, so a heartbeat that gets its pongs stays up.
+    pub fn answer_pings_for(&mut self, within: Duration) -> Result<(), WireError> {
+        let deadline = Instant::now() + within;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(());
+            }
+            self.stream
+                .set_read_timeout(Some(left))
+                .map_err(|err| WireError::Failed(format!("read timeout: {err}")))?;
+            match self.read_frame() {
+                Ok((OP_PING, payload)) => {
+                    self.send_raw(&frame(OP_PONG, &payload, true))
+                        .map_err(WireError::Failed)?;
+                }
+                Ok((opcode, _)) => {
+                    return Err(WireError::Failed(format!(
+                        "expected only pings, got opcode {opcode:#x}"
+                    )));
+                }
+                Err(err) if err.is_timeout() => return Ok(()),
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
+    /// Waits for the server to close the TCP connection, reading and discarding
+    /// whatever it still sends, for at most `within`. Returns once it is closed.
+    pub fn wait_for_eof(&mut self, within: Duration) -> Result<(), String> {
+        self.stream
+            .set_read_timeout(Some(within))
+            .map_err(|err| format!("read timeout: {err}"))?;
+        let mut chunk = [0u8; 4096];
+        loop {
+            match self.stream.read(&mut chunk) {
+                Ok(0) => return Ok(()),
+                Ok(_) => {}
+                Err(err) if err.kind() == ErrorKind::ConnectionReset => return Ok(()),
+                Err(err) => {
+                    return Err(format!("the server did not close within {within:?}: {err}"));
+                }
+            }
         }
     }
 

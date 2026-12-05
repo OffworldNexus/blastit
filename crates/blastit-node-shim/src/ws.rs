@@ -10,10 +10,13 @@
 //!
 //! The decision on control and continuation frames (the view never sends them):
 //!
-//! - **Pong** is dropped. An unsolicited pong is legal (RFC 6455 §5.5.3), and a
-//!   client's pings and pongs are `http`'s, so nothing is lost on the wire.
-//! - **Ping, continuation and a fragmented message** close the socket `1003`
-//!   (unsupported data): the view never fragments and never pings.
+//! - **Ping** is an event: the view sends it on as a `WS_SEND` ping, and `http`
+//!   writes it. A ping over 125 bytes, or one that is not final, is a malformed
+//!   control frame and closes `1002`, as for any control frame.
+//! - **Pong** is dropped. An unsolicited pong is legal (RFC 6455 §5.5.3). A pong
+//!   that answers a ping is relayed by `http`, and the view sees it as `WS_PONG`.
+//! - **Continuation and a fragmented message** close the socket `1003`
+//!   (unsupported data): the view never fragments.
 //! - **Reserved opcodes, reserved bits, a masked server frame, a length that is not
 //!   minimal, or a close code the wire does not carry** close it `1002` (protocol
 //!   error). Text that is not UTF-8 closes it `1007`.
@@ -51,6 +54,8 @@ pub enum Outbound {
         /// The reason: valid UTF-8, at most 123 bytes.
         reason: String,
     },
+    /// A ping the view sends on as a `WS_SEND` ping: its application data.
+    Ping(Vec<u8>),
     /// An unsolicited pong, dropped.
     Pong,
     /// A frame the view does not send: close with `code`, and read no more.
@@ -77,6 +82,7 @@ impl fmt::Debug for Outbound {
                 .field("code", code)
                 .field("reason_bytes", &reason.len())
                 .finish(),
+            Self::Ping(data) => f.debug_struct("Ping").field("bytes", &data.len()).finish(),
             Self::Pong => f.write_str("Pong"),
             Self::Refuse { code, reason } => f
                 .debug_struct("Refuse")
@@ -149,21 +155,17 @@ impl OutboundParser {
                 data: text.into_bytes(),
             },
             Event::Binary(data) => Outbound::Message { binary: true, data },
+            Event::Ping(data) => Outbound::Ping(data),
             Event::Pong(_) => Outbound::Pong,
             Event::Close { code, reason } => Outbound::Close { code, reason },
-            // The server profile refuses a ping inside the codec, so this match is
-            // exhaustive over the shared enum and this arm is the same refusal. A
-            // wildcard would swallow the next variant added to `Event` silently.
-            Event::Ping(_) => self.stop(Cause::Ping),
         }
     }
 }
 
-/// The reason the view gives for a refusal. The three 1003 refusals name what the
+/// The reason the view gives for a refusal. The two 1003 refusals name what the
 /// view never sends; every other refusal keeps the codec's fixed text.
 const fn view_reason(cause: Cause) -> &'static str {
     match cause {
-        Cause::Ping => "ping is not supported: a Blastit Node view cannot send pings",
         Cause::Continuation => "continuation frames are not sent",
         Cause::Fragmented => "fragmented messages are not sent",
         other => other.text(),
@@ -173,8 +175,8 @@ const fn view_reason(cause: Cause) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{
-        CLOSE_UNSUPPORTED, OP_CONTINUATION, OP_PING, OP_PONG, OP_TEXT, Outbound, OutboundParser,
-        encode_frame,
+        CLOSE_PROTOCOL_ERROR, CLOSE_UNSUPPORTED, OP_CONTINUATION, OP_PING, OP_PONG, OP_TEXT,
+        Outbound, OutboundParser, encode_frame,
     };
     use blastit_frame::Limits;
 
@@ -213,9 +215,36 @@ mod tests {
     }
 
     #[test]
-    fn a_ping_continuation_or_fragment_is_refused_with_1003() {
+    fn a_ping_is_an_outbound_ping_with_its_payload() {
+        let mut p = parser();
+        p.feed(&encode_frame(OP_PING, b"beat", None));
+        assert_eq!(drain(&mut p), vec![Outbound::Ping(b"beat".to_vec())]);
+    }
+
+    #[test]
+    fn a_malformed_ping_is_refused_1002_never_1003() {
+        // Over 125 bytes, and FIN clear: both are malformed control frames.
+        let long = encode_frame(OP_PING, &[7; 126], None);
+        let fragmented = vec![OP_PING, 1, b'x'];
+        for frame in [long, fragmented] {
+            let mut p = parser();
+            p.feed(&frame);
+            assert!(
+                matches!(
+                    drain(&mut p).as_slice(),
+                    [Outbound::Refuse {
+                        code: CLOSE_PROTOCOL_ERROR,
+                        ..
+                    }]
+                ),
+                "frame {frame:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_continuation_or_fragment_is_refused_with_1003() {
         let cases = [
-            encode_frame(OP_PING, b"", None),
             encode_frame(OP_CONTINUATION, b"x", None),
             vec![OP_TEXT, 1, b'x'],
         ];
@@ -236,12 +265,8 @@ mod tests {
     }
 
     #[test]
-    fn the_three_1003_refusals_name_what_the_view_never_sends() {
+    fn the_two_1003_refusals_name_what_the_view_never_sends() {
         let cases = [
-            (
-                encode_frame(OP_PING, b"", None),
-                "ping is not supported: a Blastit Node view cannot send pings",
-            ),
             (
                 encode_frame(OP_CONTINUATION, b"x", None),
                 "continuation frames are not sent",

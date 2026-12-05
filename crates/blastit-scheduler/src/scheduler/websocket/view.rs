@@ -4,7 +4,7 @@
 use blastit_frame::{RespHead, WsOutput};
 
 use super::super::*;
-use super::{WS_FAULT, WsPhase, message_len};
+use super::{WS_FAULT, WsPhase, spent_by};
 
 impl Scheduler {
     /// A `RESP_HEAD` before the accept. A `3xx`–`5xx` head is the refusal, an
@@ -103,8 +103,8 @@ impl Scheduler {
                 // A message is paid for from http's download credit, as a body is
                 // (§3.1). A view that sends beyond it gets its socket cut `1013`:
                 // the flood is the view's, and the scheduler keeps serving.
-                if let WsOutput::Message(message) = &output
-                    && !self.spend_download(stream_id, message_len(message))
+                if let Some(bytes) = spent_by(&output)
+                    && !self.spend_download(stream_id, bytes)
                 {
                     return self.ws_cancel(stream_id, Outcome::ViewDied);
                 }
@@ -132,6 +132,7 @@ impl Scheduler {
                 Ok(())
             }
             (WsPhase::Connecting | WsPhase::Refused, WsOutput::Message(_))
+            | (WsPhase::Connecting | WsPhase::Refused, WsOutput::Ping(_))
             | (WsPhase::Refused, WsOutput::Close { .. }) => self.ws_fault(stream_id),
         }
     }

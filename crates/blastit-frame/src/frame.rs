@@ -29,13 +29,16 @@
 //! | `WINDOW` | `0x0B` | `bytes u32` |
 //! | `WS_CONNECT` | `0x0E` | `REQ_HEAD` fields, then `subprotocols` (`u16` count × `string32`) |
 //! | `WS_ACCEPT` | `0x0F` | `subprotocol string32`, `headers` as in `RESP_HEAD` (no `Sec-WebSocket-*`) |
-//! | `WS_RECV` | `0x10` | `kind u8` (`0` text, `1` bytes), `data bytes32` |
-//! | `WS_SEND` | `0x11` | `kind u8` (`0` text, `1` bytes, `2` close), `data bytes32`; a close's data is `code u16` and at most 123 bytes of reason |
+//! | `WS_RECV` | `0x10` | `kind u8` (`0` text, `1` bytes, `4` pong), `data bytes32` |
+//! | `WS_SEND` | `0x11` | `kind u8` (`0` text, `1` bytes, `2` close, `3` ping), `data bytes32`; a close's data is `code u16` and at most 123 bytes of reason |
 //! | `WS_DISCONNECT` | `0x12` | `code u16` |
 //!
 //! A websocket is one stream of `view.chan` (ADR-0018 point 8). Each message
 //! is one frame, so it must fit the channel's limit with its header. Text is
 //! valid UTF-8, and a close code must be one RFC 6455 §7.4 allows on the wire.
+//! A ping (`WS_SEND`) and a pong (`WS_RECV`) carry at most 125 bytes, which RFC
+//! 6455 §5.5 allows a control frame, and neither is checked as UTF-8 (ADR-0018
+//! point 8).
 //! The order in which these frames may arrive is the scheduler's to enforce.
 //!
 //! `RESP_END` and `RESP_END_COST` are the two wire forms of the same frame

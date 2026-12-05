@@ -21,7 +21,6 @@ const CAUSES: &[(Cause, u16)] = &[
     (Cause::ControlTooLong, CLOSE_PROTOCOL_ERROR),
     (Cause::CloseOneByte, CLOSE_PROTOCOL_ERROR),
     (Cause::CloseCode, CLOSE_PROTOCOL_ERROR),
-    (Cause::Ping, CLOSE_UNSUPPORTED),
     (Cause::Continuation, CLOSE_UNSUPPORTED),
     (Cause::Fragmented, CLOSE_UNSUPPORTED),
     (Cause::InvalidUtf8Text, CLOSE_INVALID_DATA),
@@ -44,7 +43,6 @@ fn listed(cause: Cause) -> bool {
         | Cause::ControlTooLong
         | Cause::CloseOneByte
         | Cause::CloseCode
-        | Cause::Ping
         | Cause::Continuation
         | Cause::Fragmented
         | Cause::InvalidUtf8Text
