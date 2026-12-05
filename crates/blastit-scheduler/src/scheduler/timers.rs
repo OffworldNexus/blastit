@@ -17,7 +17,7 @@ impl Scheduler {
                 .requests
                 .get(&stream_id)
                 .and_then(|request| request.queued_since)
-                .and_then(|since| since.checked_add(self.cfg.queue_timeout));
+                .and_then(|since| since.checked_add(self.queue_limit(stream_id)));
             if let Some(at) = due {
                 take(at);
             }

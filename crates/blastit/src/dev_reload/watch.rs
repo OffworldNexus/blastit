@@ -292,8 +292,8 @@ impl Policy {
     pub fn on_datagram(&mut self, fd: RawFd, bytes: &[u8], now: Instant) -> Vec<Effect> {
         let max_paths = self.cfg.max_paths;
         let report = self.reports.on_datagram(fd, bytes, max_paths);
-        let paths = match self.reports.source_of(fd) {
-            Some(source) => self.reports.set_of(source),
+        let paths = match self.reports.end_of(fd) {
+            Some(end) => self.reports.set_of(end),
             None => Vec::new(),
         };
         self.apply_report(report, &paths, now)

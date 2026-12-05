@@ -30,6 +30,11 @@
 #[path = "common/php_host.rs"]
 mod php_host;
 
+/// Holding a boot at its stage-0 → stage-1 `execve` (`ptrace`), for the swap leg.
+#[cfg(feature = "php")]
+#[path = "common/exec_stop.rs"]
+mod exec_stop;
+
 /// The real loopback PostgreSQL peer the dbproxy dials (§6 per-view rights).
 #[cfg(feature = "python")]
 #[path = "common/pg_upstream.rs"]
@@ -60,7 +65,7 @@ mod exec;
 #[allow(dead_code)]
 mod retired;
 
-use ports::free_port;
+use ports::{boot_on_free_port, free_port, lost_the_port};
 use std::fs;
 #[cfg(any(feature = "python", feature = "php"))]
 use std::io::BufRead;
@@ -77,8 +82,6 @@ use std::path::{Path, PathBuf};
 #[cfg(any(feature = "python", feature = "php"))]
 use std::process::Child;
 use std::process::{Command, Stdio};
-#[cfg(feature = "php")]
-use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(any(feature = "python", feature = "php"))]
 use std::sync::{Arc, Mutex};
@@ -230,6 +233,18 @@ fn run_bounded(
     )
 }
 
+/// [`run_bounded`] for `blastit dev` on a port the shared helper reserves, never
+/// the default `8080`. A refusal exits before it binds; the retry covers only a
+/// run whose output says it lost the port.
+fn run_dev(dir: &Path, env: &[(&str, &str)], bound: Duration) -> (Option<i32>, String, String) {
+    boot_on_free_port(
+        |port| run_bounded(dir, &["dev", "--port", &port.to_string()], env, bound),
+        |(_, stdout, stderr): &(Option<i32>, String, String)| {
+            lost_the_port(stdout) || lost_the_port(stderr)
+        },
+    )
+}
+
 /// [`run_bounded`] for the `program` a deployment would run (the uid-0 legs run a
 /// staged copy with its shims beside it).
 fn run_bounded_as(
@@ -307,17 +322,43 @@ struct Boot {
     stderr: Arc<Mutex<Vec<String>>>,
     readers: Vec<std::thread::JoinHandle<()>>,
     #[cfg(feature = "php")]
-    swapped: Option<Arc<AtomicBool>>,
+    swapped: bool,
 }
 
 #[cfg(any(feature = "python", feature = "php"))]
 impl Boot {
+    /// Starts `blastit dev` on a free port and waits for its first outcome, on a
+    /// fresh port while the boot lost that port to another process.
     fn start(dir: &Path, env: &[(&str, &str)]) -> Self {
-        Self::launch(dir, env)
+        let (boot, _) = boot_on_free_port(
+            |port| {
+                let mut boot = Self::spawn_on(dir, env, port);
+                let lost = match boot.await_boot() {
+                    Some(_) => {
+                        // An exit is seen before its output is read: the lost-port
+                        // line is only in the buffers once the readers have drained.
+                        boot.join_readers();
+                        lost_the_port(&boot.all_text())
+                    }
+                    None => false,
+                };
+                (boot, lost)
+            },
+            |(_, lost): &(Self, bool)| *lost,
+        );
+        boot
     }
 
-    fn launch(dir: &Path, env: &[(&str, &str)]) -> Self {
-        let port = free_port();
+    /// Spawns `blastit dev` on `port` in `dir` and returns without waiting.
+    fn spawn_on(dir: &Path, env: &[(&str, &str)], port: u16) -> Self {
+        let child = Self::command(dir, env, port)
+            .spawn()
+            .expect("spawning `blastit dev`");
+        Self::attach(child, port)
+    }
+
+    /// The `blastit dev` command on `port` in `dir`, with `env` applied.
+    fn command(dir: &Path, env: &[(&str, &str)], port: u16) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
         command
             .args(["dev", "--port", &port.to_string(), "--no-reload"])
@@ -332,7 +373,12 @@ impl Boot {
         for (name, value) in env {
             command.env(name, value);
         }
-        let mut child = command.spawn().expect("spawning `blastit dev`");
+        command
+    }
+
+    /// Takes a spawned boot's pipes: one reader thread per stream, into the
+    /// buffers the accessors read.
+    fn attach(mut child: Child, port: u16) -> Self {
         let stdout = Arc::new(Mutex::new(Vec::new()));
         let stderr = Arc::new(Mutex::new(Vec::new()));
         let mut readers = Vec::new();
@@ -349,30 +395,37 @@ impl Boot {
             stderr,
             readers,
             #[cfg(feature = "php")]
-            swapped: None,
+            swapped: false,
         }
     }
 
-    /// Starts a boot and renames `swap.from` over `swap.to` as soon as stage 1's
-    /// argv is visible in `/proc/<pid>/cmdline`.
+    /// Starts a boot and renames `swap.from` over `swap.to` while the boot is held
+    /// inside the `execve` that turns stage 0 into stage 1.
     ///
-    /// Stage 0 records the `libphp` and shim pins before its `execve`, and only
-    /// that `execve` puts `--stage=1` in the argv (the pid is the same). So the
-    /// rename can never precede the record. Whether it lands before stage 1
-    /// re-opens the object is a race: a boot that wins it serves, and the caller
-    /// retries.
+    /// Stage 0 records the `libphp` and shim pins before that `execve`, and the
+    /// kernel stops the boot inside it, with stage 1 mapped and not one
+    /// instruction of it run (see `exec_stop`). So the rename lands after the
+    /// record and before the re-open on every run, whatever the host is doing:
+    /// there is no race to win, and a boot that is not refused by the pin has
+    /// lost the pin. [`Self::swapped`] says whether the rename ran.
     #[cfg(feature = "php")]
-    fn start_racing_swap(dir: &Path, env: &[(&str, &str)], swap: Swap) -> Self {
-        let mut boot = Self::launch(dir, env);
-        let pid = boot.pid();
-        let done = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&done);
-        boot.readers.push(std::thread::spawn(move || {
-            if await_stage1(pid) && fs::rename(&swap.from, &swap.to).is_ok() {
-                flag.store(true, Ordering::SeqCst);
-            }
-        }));
-        boot.swapped = Some(done);
+    fn start_swapped_at_stage1(dir: &Path, env: &[(&str, &str)], swap: &Swap, port: u16) -> Self {
+        let mut command = Self::command(dir, env, port);
+        exec_stop::traced(&mut command);
+        let child = command.spawn().unwrap_or_else(|err| {
+            panic!(
+                "spawning `blastit dev` traced to hold it at its stage-1 `execve` needs ptrace \
+                 of the test's own child (kernel.yama.ptrace_scope <= 2; at 2 the test also \
+                 needs CAP_SYS_PTRACE): {err}"
+            )
+        });
+        let mut boot = Self::attach(child, port);
+        boot.swapped = exec_stop::at_exec(
+            boot.pid(),
+            BOOT,
+            |argv| argv.iter().any(|token| token == b"--stage=1"),
+            || fs::rename(&swap.from, &swap.to),
+        );
         boot
     }
 
@@ -454,8 +507,6 @@ impl Boot {
     #[cfg(feature = "php")]
     fn swapped(&self) -> bool {
         self.swapped
-            .as_ref()
-            .is_some_and(|done| done.load(Ordering::SeqCst))
     }
 
     fn stdout_text(&self) -> String {
@@ -469,6 +520,14 @@ impl Boot {
     /// Everything a refusal case reads, either stream.
     fn all_text(&self) -> String {
         format!("{}\n{}", self.stdout_text(), self.stderr_text())
+    }
+
+    /// Waits for both reader threads to reach end of file, so the buffers hold
+    /// everything the boot wrote.
+    fn join_readers(&mut self) {
+        for reader in self.readers.drain(..) {
+            let _ = reader.join();
+        }
     }
 
     fn stop(&mut self) {
@@ -517,28 +576,6 @@ fn spawn_reader(
             sink.lock().expect("the line buffer").push(line);
         }
     })
-}
-
-/// Polls `/proc/<pid>/cmdline` until the argv carries `--stage=1`, the token
-/// only stage 0's `execve` puts there. `false` once the process is gone (a
-/// refusal before that `execve`, or a boot already reaped) or the window ends.
-#[cfg(feature = "php")]
-fn await_stage1(pid: u32) -> bool {
-    let path = format!("/proc/{pid}/cmdline");
-    let deadline = Instant::now() + BOOT;
-    while Instant::now() < deadline {
-        let Ok(raw) = fs::read(&path) else {
-            return false;
-        };
-        if raw
-            .split(|byte| *byte == 0)
-            .any(|token| token == b"--stage=1")
-        {
-            return true;
-        }
-        std::thread::sleep(Duration::from_micros(50));
-    }
-    false
 }
 
 /// A boot that must never have served: no `ready`, nothing on the port.
@@ -669,7 +706,17 @@ const STATIC_ONLY: &str = "static \"/\" {\n  root \"public\"\n}\n";
 /// exits, kills it, and returns whether it answered with what it wrote.
 #[cfg(feature = "python")]
 fn production_answers(dir: &Path, env: &[(&str, &str)]) -> (bool, String, String) {
-    let port = free_port();
+    boot_on_free_port(
+        |port| production_answers_on(dir, env, port),
+        |(answered, stdout, stderr): &(bool, String, String)| {
+            !*answered && (lost_the_port(stdout) || lost_the_port(stderr))
+        },
+    )
+}
+
+/// One [`production_answers`] boot on `port`.
+#[cfg(feature = "python")]
+fn production_answers_on(dir: &Path, env: &[(&str, &str)], port: u16) -> (bool, String, String) {
     let port_text = port.to_string();
     let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
     command
@@ -806,7 +853,7 @@ fn a_blastfile_that_is_a_fifo_is_refused_without_reading_it() {
     );
 
     let started = Instant::now();
-    let (code, stdout, stderr) = run_bounded(dir.path(), &["dev"], &[], NO_HANG);
+    let (code, stdout, stderr) = run_dev(dir.path(), &[], NO_HANG);
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     assert!(
         started.elapsed() < NO_HANG,
@@ -1012,9 +1059,8 @@ static \"/\" { root \"public\" }
     );
     dir.write("public/index.html", "ok\n");
 
-    let (code, stdout, stderr) = run_bounded(
+    let (code, stdout, stderr) = run_dev(
         dir.path(),
-        &["dev"],
         &[
             (
                 "DATABASE_URL",
@@ -1142,6 +1188,8 @@ view home regex '.*' {}
 #[test]
 fn a_port_that_is_not_a_port_is_a_refusal_that_names_the_value() {
     let dir = Scratch::new("bad-port", "");
+    // `PORT=70000` is refused by the CLI before anything binds, so this case
+    // takes no `--port`: the refusal is the point, not a port.
     let (code, stdout, stderr) = run_bounded(dir.path(), &["dev"], &[("PORT", "70000")], BOOT);
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     assert!(
@@ -1204,7 +1252,7 @@ fn an_empty_directory_names_the_missing_manifest_before_the_app() {
     let dir = Scratch::new("no-manifest", "");
     fs::remove_file(dir.path().join("Blastfile")).expect("the empty fixture has no manifest");
 
-    let (code, stdout, stderr) = run_bounded(dir.path(), &["dev"], &[], BOOT);
+    let (code, stdout, stderr) = run_dev(dir.path(), &[], BOOT);
     assert_eq!(code, Some(1), "{stdout:?} {stderr:?}");
     assert!(
         stdout.is_empty(),
@@ -1218,7 +1266,7 @@ fn an_empty_directory_names_the_missing_manifest_before_the_app() {
 
     fs::write(dir.path().join("Blastfile"), "view home GET \"/\" {}\n")
         .expect("a manifest with no app");
-    let (code, _, stderr) = run_bounded(dir.path(), &["dev"], &[], BOOT);
+    let (code, _, stderr) = run_dev(dir.path(), &[], BOOT);
     assert_eq!(code, Some(1), "{stderr:?}");
     assert!(stderr.contains("BLASTIT_APP"), "{stderr}");
     assert!(
@@ -1279,11 +1327,18 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
         "def application(environ, start_response):\n    pass\n",
     );
     let run = |value: &str| {
-        run_bounded(
-            dir.path(),
-            &["dev", "--no-reload"],
-            &[("BLASTIT_PYTHON", value)],
-            BOOT,
+        boot_on_free_port(
+            |port| {
+                run_bounded(
+                    dir.path(),
+                    &["dev", "--no-reload", "--port", &port.to_string()],
+                    &[("BLASTIT_PYTHON", value)],
+                    BOOT,
+                )
+            },
+            |(_, stdout, stderr): &(Option<i32>, String, String)| {
+                lost_the_port(stdout) || lost_the_port(stderr)
+            },
         )
     };
 
@@ -1714,7 +1769,7 @@ fn a_dev_boot_on_an_occupied_port_names_the_bind_failure() {
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     let all = format!("{stdout}\n{stderr}");
     assert!(
-        all.contains(&format!(":{port}:")) && all.contains("Address already in use"),
+        all.contains(&format!(":{port}:")) && lost_the_port(&all),
         "the refusal names the port and the reason: {all}"
     );
     assert!(!announced_ready(&stdout), "nothing is served: {stdout}");
@@ -2206,9 +2261,8 @@ fn a_libphp_that_is_not_a_shared_object_names_the_package() {
     let dir = Scratch::new("php-not-elf", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let text = dir.write("libphp8.4.so", "this is not an ELF shared object");
-    let (code, stdout, stderr) = run_bounded(
+    let (code, stdout, stderr) = run_dev(
         dir.path(),
-        &["dev"],
         &[("BLASTIT_LIBPHP", &text.to_string_lossy())],
         BOOT,
     );
@@ -2240,9 +2294,8 @@ fn a_zts_libphp_is_refused_from_dynsym_without_a_dlopen() {
         &source,
         &[("BT_ZTS", "1".to_string())],
     );
-    let (code, stdout, stderr) = run_bounded(
+    let (code, stdout, stderr) = run_dev(
         dir.path(),
-        &["dev"],
         &[("BLASTIT_LIBPHP", &libphp.to_string_lossy())],
         BOOT,
     );
@@ -2273,9 +2326,8 @@ fn an_unsupported_php_minor_names_the_supported_set() {
         LIBPHP_STUB_C
     );
     let libphp = compile(dir.path(), "libphp8.2.so", &source, &[]);
-    let (code, stdout, stderr) = run_bounded(
+    let (code, stdout, stderr) = run_dev(
         dir.path(),
-        &["dev"],
         &[("BLASTIT_LIBPHP", &libphp.to_string_lossy())],
         BOOT,
     );
@@ -2384,12 +2436,7 @@ fn a_relative_blastit_libphp_is_refused() {
     let dir = Scratch::new("php-relative", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     dir.write("libphp8.4.so", "not an ELF object");
-    let (code, stdout, stderr) = run_bounded(
-        dir.path(),
-        &["dev"],
-        &[("BLASTIT_LIBPHP", "./libphp8.4.so")],
-        BOOT,
-    );
+    let (code, stdout, stderr) = run_dev(dir.path(), &[("BLASTIT_LIBPHP", "./libphp8.4.so")], BOOT);
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     assert_eq!(stdout, "", "a stage-0 refusal writes nothing on stdout");
     assert!(
@@ -2402,65 +2449,320 @@ fn a_relative_blastit_libphp_is_refused() {
     );
 }
 
-/// §6/`ADR-0010` §3: a probe child whose `worker_init` never returns is killed at
-/// `BLASTIT_PROBE_TIMEOUT_MS` — and the shape it wrote proves the containment
-/// the timeout killed (own process group, its uid, `AF_INET` `EPERM`), with the
-/// child reaped rather than parked.
+/// One `blastit --stage=1` boot of the PHP fixture in `dir`, as the stage-0
+/// document would have driven it.
 #[cfg(feature = "php")]
-#[test]
-fn a_probe_that_hangs_is_killed_by_its_timeout_and_reaped() {
-    const TIMEOUT_MS: u32 = 2_000;
-    let dir = Scratch::new("php-hang", PHP_MANIFEST);
-    dir.write("public/index.php", NORMAL_PHP);
-    let shape = dir.path().join("shape");
+struct PhpStageOne {
+    /// Stage 1's pid: the probe child's parent.
+    pid: u32,
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    elapsed: Duration,
+}
+
+#[cfg(feature = "php")]
+impl PhpStageOne {
+    fn all(&self) -> String {
+        format!("{}\n{}", self.stdout, self.stderr)
+    }
+}
+
+/// How a stage-1 PHP boot is limited: the probe's CPU budget in ms and, when a
+/// lab needs it shorter than the derived `max(6 x budget, 30 s)`, its wall
+/// backstop. Both travel in the configuration document, the typed way stage 0
+/// hands stage 1 everything else.
+#[cfg(feature = "php")]
+struct ProbeLimits {
+    cpu_ms: u64,
+    wall: Option<Duration>,
+}
+
+/// Runs `blastit --stage=1 --config-fd=N --dev-root=…` over a hand-built
+/// configuration document for the fixture in `dir` (`libphp8.4.so` and the
+/// 8.4 shim already compiled there), bounded by `bound`.
+///
+/// This is the one way to drive the probe's wall backstop without waiting its
+/// 30 s floor: stage 0 derives it from the CPU budget and never reads it from
+/// the environment, so only a document that states it can shorten it.
+#[cfg(feature = "php")]
+fn php_stage_one(dir: &Path, limits: &ProbeLimits, bound: Duration) -> PhpStageOne {
+    boot_on_free_port(
+        |port| php_stage_one_on(dir, limits, bound, port),
+        |run: &PhpStageOne| {
+            run.code.is_some() && (lost_the_port(&run.stdout) || lost_the_port(&run.stderr))
+        },
+    )
+}
+
+/// One [`php_stage_one`] run whose document names `port`.
+#[cfg(feature = "php")]
+fn php_stage_one_on(dir: &Path, limits: &ProbeLimits, bound: Duration, port: u16) -> PhpStageOne {
+    use blastit_view_php::{PhpRuntime, PhpVersion};
+    use std::os::fd::AsRawFd;
+
+    let root = dir.join("devroot");
+    for private in [root.clone(), root.join("views"), root.join("views/0")] {
+        fs::create_dir_all(&private).expect("the dev root");
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).expect("0700");
+    }
+    let libphp = dir.join("libphp8.4.so");
+    let shim = dir.join(php_host::shim_name(84));
+    let (libphp_meta, shim_meta) = (
+        fs::metadata(&libphp).expect("the libphp stub"),
+        fs::metadata(&shim).expect("the shim stub"),
+    );
+    let config = blastit::config::Config {
+        manifest: dir.join("Blastfile"),
+        manifest_dir: dir.to_path_buf(),
+        port,
+        server_port: port,
+        log_format: blastit::config::LogFormat::Json,
+        libphp: Some(libphp.clone()),
+        php_shim_dir: Some(dir.to_path_buf()),
+        php: Some(PhpRuntime {
+            libphp,
+            dev: libphp_meta.dev(),
+            ino: libphp_meta.ino(),
+            version: PhpVersion::new(8, 4),
+            shim,
+            shim_dev: shim_meta.dev(),
+            shim_ino: shim_meta.ino(),
+        }),
+        ..blastit::config::Config::default()
+    };
+    let mut document = config.to_json();
+    let object = document.as_object_mut().expect("the document is an object");
+    object.insert("php_probe_timeout_ms".into(), limits.cpu_ms.into());
+    if let Some(wall) = limits.wall {
+        let millis = u64::try_from(wall.as_millis()).expect("a short wall");
+        object.insert("php_probe_wall_ms".into(), millis.into());
+    }
+    let path = dir.join("stage1-config.json");
+    fs::write(&path, serde_json::to_vec(&document).expect("the document")).expect("write it");
+    let file = fs::File::open(&path).expect("open the configuration document");
+    rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::empty()).expect("clear FD_CLOEXEC");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
+    command
+        .arg("--stage=1")
+        .arg(format!("--config-fd={}", file.as_raw_fd()))
+        .arg(format!("--dev-root={}", root.display()))
+        .env_clear()
+        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    runtime_env(&mut command);
+    let started = Instant::now();
+    let mut child = command.spawn().expect("the blastit binary starts");
+    drop(file);
+    let pid = child.id();
+    let mut code = None;
+    while started.elapsed() < bound {
+        if let Some(status) = child.try_wait().expect("stage 1's exit status") {
+            code = status.code();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let elapsed = started.elapsed();
+    if code.is_none() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    let read = |pipe: Option<&mut dyn Read>| {
+        let mut text = String::new();
+        if let Some(pipe) = pipe {
+            let _ = pipe.read_to_string(&mut text);
+        }
+        text
+    };
+    let stdout = read(child.stdout.as_mut().map(|pipe| pipe as &mut dyn Read));
+    let stderr = read(child.stderr.as_mut().map(|pipe| pipe as &mut dyn Read));
+    PhpStageOne {
+        pid,
+        code,
+        stdout,
+        stderr,
+        elapsed,
+    }
+}
+
+/// A shim whose `worker_init` burns CPU forever: a probe that is busy, not
+/// blocked.
+#[cfg(feature = "php")]
+const SPIN_SHIM_STUB_C: &str = r#"
+unsigned blastit_php_abi_version(void) { return 1u; }
+unsigned blastit_php_minor(void) { return 804; }
+
+int blastit_php_worker_init(const void *config)
+{
+    (void)config;
+    volatile unsigned long n = 0;
+    for (;;) { n++; }
+}
+
+int blastit_php_request(const void *request, const void *sink, void *out)
+{
+    (void)request; (void)sink; (void)out;
+    return -1;
+}
+void blastit_php_worker_shutdown(void) {}
+"#;
+
+/// Compiles the 8.4 `libphp` stub and `shim_source` (with `BT_MINOR` 804) into
+/// `dir` for [`php_stage_one`] or a `blastit dev` boot, and returns the `libphp`.
+#[cfg(feature = "php")]
+fn php_pair(dir: &Path, shim_source: &str) -> PathBuf {
     let libphp_source = format!(
         "#define BT_CANARY {}\n#define BT_VERSION {}\n{}",
-        quote(&dir.path().join("libphp.canary").display().to_string()),
+        quote(&dir.join("libphp.canary").display().to_string()),
         quote("8.4.27"),
         LIBPHP_STUB_C
     );
-    let shim_source = format!(
-        "#define BT_SHAPE {}\n{}",
-        quote(&shape.display().to_string()),
-        HANG_SHIM_STUB_C
-    );
-    let libphp = compile(dir.path(), "libphp8.4.so", &libphp_source, &[]);
+    let libphp = compile(dir, "libphp8.4.so", &libphp_source, &[]);
     compile(
-        dir.path(),
+        dir,
         &php_host::shim_name(84),
-        &shim_source,
+        shim_source,
         &[("BT_MINOR", "804".to_string())],
     );
-    let route_uid = fs::metadata(dir.path()).expect("the fixture").uid();
+    libphp
+}
 
-    let started = Instant::now();
+/// `ADR-0010` §3 (#313): the probe's limit is **CPU time**, so a pair that loads
+/// is accepted however long the host takes to run it, and a child that only
+/// burns CPU is refused by that budget — whatever the load — with a sentence
+/// that says the budget, not the wall, tripped.
+#[cfg(feature = "php")]
+#[test]
+fn a_probe_that_spins_is_refused_by_its_cpu_budget() {
+    const CPU_MS: u64 = 400;
+    let dir = Scratch::new("php-spin", PHP_MANIFEST);
+    dir.write("public/index.php", NORMAL_PHP);
+    php_pair(dir.path(), SPIN_SHIM_STUB_C);
+
+    // The wall backstop is the generous 6 x budget / 30 s floor: only the CPU
+    // budget can end this child inside the bound.
+    let run = php_stage_one(
+        dir.path(),
+        &ProbeLimits {
+            cpu_ms: CPU_MS,
+            wall: None,
+        },
+        Duration::from_secs(25),
+    );
+    let all = run.all();
+    assert_eq!(run.code, Some(1), "{all}");
+    let refusal = refusal_of(&run.stdout, &run.stderr);
+    assert_php_refusal(&refusal, "probe cpu budget");
+    assert!(
+        refusal.contains(&format!("{CPU_MS} ms CPU budget"))
+            && refusal.contains("of CPU without loading `libphp`")
+            && refusal.contains("BLASTIT_PROBE_TIMEOUT_MS"),
+        "the refusal says the CPU budget tripped and names the knob: {refusal}"
+    );
+    assert!(
+        !refusal.contains("wall time"),
+        "a spinning child is not a wall-clock refusal: {refusal}"
+    );
+    assert!(
+        !announced_ready(&run.stdout),
+        "a refused boot is never ready: {all}"
+    );
+}
+
+/// §6/`ADR-0010` §3 (#313): a healthy pair is accepted under a small CPU budget
+/// (it needs milliseconds of CPU, not seconds), and the boot goes on to serve.
+#[cfg(feature = "php")]
+#[test]
+fn a_healthy_pair_is_accepted_within_its_cpu_budget() {
+    let dir = Scratch::new("php-healthy", PHP_MANIFEST);
+    dir.write("public/index.php", NORMAL_PHP);
+    let shim_source = format!(
+        "#define BT_CANARY {}\n{}",
+        quote(&dir.path().join("shim.canary").display().to_string()),
+        SHIM_STUB_C
+    );
+    let libphp = php_pair(dir.path(), &shim_source);
     let mut boot = Boot::start(
         dir.path(),
         &[
             ("BLASTIT_LIBPHP", &libphp.to_string_lossy()),
             ("BLASTIT_PHP_SHIM_DIR", &dir.path().to_string_lossy()),
-            ("BLASTIT_PROBE_TIMEOUT_MS", &TIMEOUT_MS.to_string()),
+            ("BLASTIT_PROBE_TIMEOUT_MS", "3000"),
         ],
     );
-    let init = boot.pid();
-    let code = boot
-        .await_within(Duration::from_secs(30))
-        .expect("a probe that never returns must refuse the boot, not hang it");
-    let elapsed = started.elapsed();
-    boot.stop();
+    let verdict = boot.await_boot();
     let all = boot.all_text();
-    assert_eq!(code, Some(1), "{all}");
+    boot.stop();
+    assert_eq!(verdict, None, "a healthy pair must boot and serve: {all}");
     assert!(
-        elapsed < Duration::from_secs(20),
-        "the {TIMEOUT_MS} ms timeout did not bound the boot: {elapsed:?}\n{all}"
+        !all.contains("CPU budget") && !all.contains("wall time"),
+        "no probe limit tripped: {all}"
     );
-    let refusal = boot.refusal();
-    assert_php_refusal(&refusal, "probe timeout");
+}
+
+/// §6/`ADR-0010` §3 (#313): a probe child that sleeps forever burns no CPU, so
+/// only the wall backstop can end it. It is killed there, the refusal says it
+/// is **blocked, not busy**, the shape it wrote proves the containment it was
+/// killed in (own process group, its uid, `AF_INET` `EPERM`), and the child is
+/// reaped rather than parked.
+#[cfg(feature = "php")]
+#[test]
+fn a_probe_that_sleeps_forever_is_killed_by_the_wall_backstop_and_reaped() {
+    const WALL_MS: u64 = 1_500;
+    let dir = Scratch::new("php-hang", PHP_MANIFEST);
+    dir.write("public/index.php", NORMAL_PHP);
+    let shape = dir.path().join("shape");
+    let shim_source = format!(
+        "#define BT_SHAPE {}\n{}",
+        quote(&shape.display().to_string()),
+        HANG_SHIM_STUB_C
+    );
+    php_pair(dir.path(), &shim_source);
+    let route_uid = fs::metadata(dir.path()).expect("the fixture").uid();
+
+    // The CPU budget stays at its 5000 ms default: only the wall backstop,
+    // stated by the document, can end a child that burns nothing.
+    let run = php_stage_one(
+        dir.path(),
+        &ProbeLimits {
+            cpu_ms: 5_000,
+            wall: Some(Duration::from_millis(WALL_MS)),
+        },
+        Duration::from_secs(25),
+    );
+    let init = run.pid;
+    let all = run.all();
+    assert_eq!(
+        run.code,
+        Some(1),
+        "a probe that never returns must refuse the boot, not hang it: {all}"
+    );
     assert!(
-        all.contains(&format!("{TIMEOUT_MS} ms")) && all.contains("BLASTIT_PROBE_TIMEOUT_MS"),
-        "the refusal names the timeout it applied and the knob: {all}"
+        run.elapsed < Duration::from_secs(20),
+        "the {WALL_MS} ms wall backstop did not bound the boot: {:?}\n{all}",
+        run.elapsed
     );
-    assert_never_served(&mut boot, "probe timeout");
+    let refusal = refusal_of(&run.stdout, &run.stderr);
+    assert_php_refusal(&refusal, "probe wall backstop");
+    for expected in [
+        format!("within {WALL_MS} ms of wall time"),
+        "under its 5000 ms CPU budget".to_string(),
+        "blocked, not busy".to_string(),
+        "BLASTIT_PROBE_TIMEOUT_MS (a CPU budget".to_string(),
+    ] {
+        assert!(
+            refusal.contains(&expected),
+            "the refusal says the wall backstop tripped (`{expected}`): {refusal}"
+        );
+    }
+    assert!(
+        !announced_ready(&run.stdout),
+        "a refused boot is never ready: {all}"
+    );
 
     let text = fs::read_to_string(&shape).unwrap_or_else(|err| {
         panic!(
@@ -2507,19 +2809,16 @@ fn a_probe_that_hangs_is_killed_by_its_timeout_and_reaped() {
     );
 }
 
-/// How many fresh boots a racing swap may take before the pin is called removed.
-#[cfg(feature = "php")]
-const SWAP_ATTEMPTS: usize = 20;
-
 /// §6/`ADR-0010` §3: a `libphp` or shim renamed between stage 0's record and
 /// stage 1's re-open is refused by the inode pin, before the listener binds.
 ///
-/// The rename is synchronised on a real event, not a timing guess: stage 1 is
-/// the pid stage 0 `execve`d, and its `--stage=1` argv appears only after the
-/// pins were recorded. Whether stage 1 re-opens the object before the rename
-/// lands is a race, so a boot that serves lost it — a legitimate non-event — and
-/// the test boots again, stopping at the first refusal. It fails only when no
-/// attempt is refused, which is exactly what a removed pin would look like.
+/// The rename is synchronised on a real boundary, not a poll: the boot is held
+/// inside the `execve` that turns stage 0 into stage 1 (`ptrace`, see
+/// `exec_stop`), after the pins were recorded and before stage 1 ran one
+/// instruction. The rename therefore lands before the re-open on every run, on
+/// any host load, and one boot per leg is the whole test: a boot that is not
+/// refused loaded a moved object without a comparison, which is exactly what a
+/// removed pin looks like.
 #[cfg(feature = "php")]
 #[test]
 fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
@@ -2557,69 +2856,53 @@ fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
             ("BLASTIT_PHP_SHIM_DIR", dir_text.as_str()),
         ];
 
-        let mut refused = false;
-        let mut served = 0;
-        for _ in 0..SWAP_ATTEMPTS {
-            // Each attempt renames a fresh spare: the last one was moved over
-            // the recorded path.
-            fs::copy(&recorded, &from).expect("a byte-identical spare");
-            let mut boot = Boot::start_racing_swap(
-                dir.path(),
-                &env,
-                Swap {
-                    from: from.clone(),
-                    to: recorded.clone(),
-                },
-            );
-            let code = boot.await_boot();
-            boot.stop();
-            // After `stop` the swap thread has been joined, so this is final.
-            let swapped = boot.swapped();
-            let all = boot.all_text();
+        fs::copy(&recorded, &from).expect("a byte-identical spare");
+        let mut boot = Boot::start_swapped_at_stage1(
+            dir.path(),
+            &env,
+            &Swap {
+                from: from.clone(),
+                to: recorded.clone(),
+            },
+            free_port(),
+        );
+        let code = boot.await_boot();
+        // `stop` also joins the readers, so the refusal is in the buffers below.
+        boot.stop();
+        let all = boot.all_text();
+        assert!(
+            boot.swapped(),
+            "{what}: the boot was never held at its stage-1 `execve` (it ended first, or this \
+             host refuses `ptrace` of the test's own child), or the spare could not be \
+             moved:\n{all}"
+        );
+        assert_eq!(
+            code,
+            Some(Some(1)),
+            "{what}: the {what} was moved before stage 1 ran a single instruction, so the \
+             inode pin must refuse the boot with exit 1 before anything listens (`None` means \
+             it served: the pin was removed — the regression this test exists to catch):\n{all}"
+        );
+        let pin = all
+            .lines()
+            .find(|line| line.contains("is not the file stage 0 inspected"))
+            .unwrap_or_else(|| panic!("{what}: not the inode pin's sentence:\n{all}"));
+        assert!(
+            pin.contains(&recorded.display().to_string()),
+            "{what}: the refusal names the file that moved: {pin}"
+        );
+        if what == "shim" {
             assert!(
-                swapped,
-                "{what}: the rename never ran, so stage 1's argv was never seen or the spare \
-                 could not be moved:\n{all}"
+                pin.contains("shim ") && !pin.contains(&libphp.display().to_string()),
+                "{what}: the refusal is the shim's comparison, not the library's: {pin}"
             );
-            if code.is_none() {
-                served += 1;
-                continue;
-            }
-            assert_eq!(
-                code,
-                Some(Some(1)),
-                "{what}: a refused boot must exit 1 before anything listens:\n{all}"
-            );
-            let pin = all
-                .lines()
-                .find(|line| line.contains("is not the file stage 0 inspected"))
-                .unwrap_or_else(|| panic!("{what}: not the inode pin's sentence:\n{all}"));
-            assert!(
-                pin.contains(&recorded.display().to_string()),
-                "{what}: the refusal names the file that moved: {pin}"
-            );
-            if what == "shim" {
-                assert!(
-                    pin.contains("shim ") && !pin.contains(&libphp.display().to_string()),
-                    "{what}: the refusal is the shim's comparison, not the library's: {pin}"
-                );
-            }
-            assert!(
-                pin.contains("restore the package and restart blastit"),
-                "{what}: and the fix: {pin}"
-            );
-            assert!(!announced_ready(&boot.stdout_text()), "{what}: {all}");
-            assert_never_served(&mut boot, what);
-            refused = true;
-            break;
         }
         assert!(
-            refused,
-            "{what}: none of {SWAP_ATTEMPTS} boots was refused by the inode pin ({served} \
-             served, each re-opening the object before the rename landed). A moved {what} \
-             was loaded without a comparison, so the pin was removed — the regression this \
-             test exists to catch"
+            pin.contains("restore the package and restart blastit"),
+            "{what}: and the fix: {pin}"
         );
+        assert!(!announced_ready(&boot.stdout_text()), "{what}: {all}");
+        assert_never_served(&mut boot, what);
     }
 }
 
@@ -3028,7 +3311,7 @@ fn a_wsgi_manifest_is_refused_by_the_capability_gate() {
     let app_rule = "BLASTIT_APP: the WSGI callable (`module:attribute`) is required";
 
     let dir = Scratch::new("no-python", "view web regex '.*' {}\n");
-    let (code, stdout, stderr) = run_bounded(dir.path(), &["dev"], &[], BOOT);
+    let (code, stdout, stderr) = run_dev(dir.path(), &[], BOOT);
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     assert_eq!(stdout, "", "a startup error writes nothing on stdout");
     assert!(
@@ -3061,9 +3344,8 @@ fn a_php_only_manifest_is_refused_by_the_php_discovery_gate() {
     );
     php.write("public/index.php", "<?php echo \"ok\\n\";");
     let not_a_library = php.write("libphp.so", "not an ELF object");
-    let (code, stdout, stderr) = run_bounded(
+    let (code, stdout, stderr) = run_dev(
         php.path(),
-        &["dev"],
         &[("BLASTIT_LIBPHP", &not_a_library.to_string_lossy())],
         BOOT,
     );

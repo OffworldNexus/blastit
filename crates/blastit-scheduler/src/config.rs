@@ -217,7 +217,9 @@ pub struct SchedulerConfig {
     pub view_max_workers: Option<u32>,
     /// `BLASTIT_QUEUE_SIZE`: requests that may wait for a worker slot.
     pub queue_size: usize,
-    /// `BLASTIT_QUEUE_TIMEOUT`: how long one of them may wait.
+    /// `BLASTIT_QUEUE_TIMEOUT`: how long one of them may wait for a worker. A
+    /// route's first view still starting is bounded by the larger of this and
+    /// `BLASTIT_REQUEST_TIMEOUT`.
     pub queue_timeout: Duration,
     /// `blastit dev --learn`: serve an unrouted request with the app instead of
     /// answering `404`, one at a time, so its SQL can be attributed to
@@ -240,7 +242,9 @@ pub struct SchedulerConfig {
     pub fair_queuing: bool,
     /// The `BLASTIT_FQ_*` knobs of that scheduler (D5).
     pub fair: FairConfig,
-    /// `BLASTIT_REQUEST_TIMEOUT`: time until the client gets a `504`.
+    /// `BLASTIT_REQUEST_TIMEOUT`: time until the client gets a `504`. It also
+    /// feeds the wait of a queued request while its route's first view starts:
+    /// the larger of this and `BLASTIT_QUEUE_TIMEOUT`.
     pub request_timeout: Duration,
     /// `BLASTIT_STUCK_THREADS`: overdue threads before a view is recycled.
     pub stuck_threads: u32,

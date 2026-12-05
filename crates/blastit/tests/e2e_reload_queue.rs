@@ -25,7 +25,7 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -42,7 +42,7 @@ mod ports;
 #[path = "common/project.rs"]
 mod project;
 
-use ports::free_port;
+use ports::{PORT_ATTEMPTS, boot_on_ports, free_port, lost_the_port};
 use project::Project;
 
 /// The binary cargo built for this suite.
@@ -50,9 +50,6 @@ const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 
 /// How long a boot may take to answer, or to be refused.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// How many times a boot is started again when another process took its port.
-const PORT_ATTEMPTS: u32 = 3;
 
 /// How long the queued request may take to be answered once its worker is
 /// released. Far below the client read timeout, which is what the bug was.
@@ -253,6 +250,15 @@ fn collect(
     })
 }
 
+/// How one launch's wait for `ready` ended.
+enum Settled {
+    Ready,
+    /// The child exited having lost its port to another process.
+    LostThePort,
+    Exited(ExitStatus),
+    Waiting,
+}
+
 /// A running `blastit dev` with both of its streams collected line by line.
 struct Boot {
     dir: PathBuf,
@@ -300,48 +306,79 @@ impl Boot {
         }
     }
 
-    /// Stops a launch that lost its port to another process, and starts it
-    /// again on a fresh one.
-    fn relaunch(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        for reader in std::mem::take(&mut self.readers) {
-            let _ = reader.join();
+    /// Waits for the readers of a reaped child to reach end of file, so the
+    /// transcript is complete. Bounded, so a grandchild that still holds a pipe
+    /// cannot wedge the wait.
+    fn drain_readers(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline && !self.readers.iter().all(JoinHandle::is_finished) {
+            std::thread::sleep(Duration::from_millis(10));
         }
-        *self = Self::launch(self.dir.clone(), self.extra.clone(), free_port());
     }
 
-    /// Waits until `ready` holds, or panics with what the boot said. A launch
-    /// that lost its port is started again first.
-    fn wait_until(&mut self, what: &str, ready: impl Fn(&Boot) -> bool) {
+    /// Stops a launch that lost its port to another process, and starts it
+    /// again on `port`.
+    fn relaunch(&mut self, port: u16) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.drain_readers();
+        *self = Self::launch(self.dir.clone(), self.extra.clone(), port);
+    }
+
+    /// Waits until `ready` holds, or the child exits, or [`BOOT_TIMEOUT`] passes.
+    fn await_ready(&mut self, ready: &impl Fn(&Boot) -> bool) -> Settled {
         let deadline = Instant::now() + BOOT_TIMEOUT;
-        let mut attempt = 1;
         loop {
             if ready(&*self) {
-                return;
+                return Settled::Ready;
             }
             if let Ok(Some(status)) = self.child.try_wait() {
-                if self.text().contains("Address already in use") && attempt < PORT_ATTEMPTS {
-                    eprintln!(
-                        "blastit dev: port {} was taken before the child bound it; \
-                         retrying with a fresh port ({attempt}/{PORT_ATTEMPTS})",
-                        self.port
-                    );
-                    attempt += 1;
-                    self.relaunch();
-                    continue;
-                }
-                panic!(
-                    "`blastit dev` exited before it could {what} ({status}):\n{}",
-                    self.text()
-                );
+                self.drain_readers();
+                return if lost_the_port(&self.text()) {
+                    Settled::LostThePort
+                } else {
+                    Settled::Exited(status)
+                };
             }
-            assert!(
-                Instant::now() < deadline,
+            if Instant::now() >= deadline {
+                return Settled::Waiting;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    /// Waits until `ready` holds, or panics with what the boot said. The first
+    /// attempt is the launch already running; a launch that lost its port is
+    /// relaunched on the next port [`boot_on_ports`] takes, so the retry is the
+    /// shared helper's.
+    fn wait_until(&mut self, what: &str, ready: impl Fn(&Boot) -> bool) {
+        let mut running = Some(self.port);
+        let last = boot_on_ports(
+            || running.take().unwrap_or_else(free_port),
+            |port| {
+                if port != self.port {
+                    self.relaunch(port);
+                }
+                self.await_ready(&ready)
+            },
+            |settled| matches!(settled, Settled::LostThePort),
+        );
+        match last {
+            Settled::Ready => {}
+            Settled::LostThePort => panic!(
+                "`blastit dev` could not bind port {} in {PORT_ATTEMPTS} attempts \
+                 (EADDRINUSE): a harness isolation failure, not a `{what}` failure:\n{}",
+                self.port,
+                self.text()
+            ),
+            Settled::Exited(status) => panic!(
+                "`blastit dev` exited before it could {what} ({status}):\n{}",
+                self.text()
+            ),
+            Settled::Waiting => panic!(
                 "`blastit dev` did not {what} within {BOOT_TIMEOUT:?}:\n{}",
                 self.text()
-            );
-            std::thread::sleep(Duration::from_millis(25));
+            ),
         }
     }
 

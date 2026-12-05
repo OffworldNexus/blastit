@@ -2,8 +2,6 @@
 //! NTS `libphp` worker is forked with, the concurrency a bound route is given,
 //! and the contained probe child that proves they load before anything listens.
 
-use std::time::Duration;
-
 use blastit_manifest::Manifest;
 use blastit_scheduler::RouteInfo;
 
@@ -12,6 +10,7 @@ use crate::dev_learn::Dev;
 use crate::logs::Emitter;
 use crate::py::PyForkHooks;
 use crate::stage1::ViewChildPlans;
+use crate::stage1::adopt::ProbeLimits;
 use crate::stage1::fail;
 use crate::stage1::spawn::{emit_php_runtime, php_max_body_bytes, php_max_requests, php_slots};
 
@@ -89,6 +88,13 @@ pub(super) fn bind_php(
     }
 }
 
+/// The probe's limits as the view crate's budget: the CPU budget, with the wall
+/// backstop the document stated, or the derived `max(6 x budget, 30 s)`.
+fn probe_budget(limits: ProbeLimits) -> blastit_view_php::ProbeBudget {
+    let budget = blastit_view_php::ProbeBudget::new(limits.cpu);
+    limits.wall.map_or(budget, |wall| budget.with_wall(wall))
+}
+
 /// Proves the pinned pair loads, and its `worker_init` runs, before anything
 /// listens (`ADR-0010` §3).
 pub(super) fn probe_php(
@@ -96,7 +102,7 @@ pub(super) fn probe_php(
     config: &Config,
     dev: Option<&Dev>,
     pins: &PhpPins,
-    timeout: Duration,
+    limits: ProbeLimits,
     hooks: Option<PyForkHooks<'_>>,
 ) {
     // `ADR-0010` §3: a contained probe child per `entrypoint php` file loads the
@@ -121,7 +127,7 @@ pub(super) fn probe_php(
                 core_zero: true,
             },
             libphp: config.php.as_ref(),
-            timeout,
+            budget: probe_budget(limits),
             protocol: if hooks.is_some() {
                 blastit_view::spawn::ForkProtocol::InterpreterLive
             } else {

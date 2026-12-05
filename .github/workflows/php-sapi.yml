@@ -107,7 +107,7 @@ jobs:
       - name: fmt + clippy (the e2e seccomp harness)
         run: |
           cargo fmt --manifest-path e2e/php-sapi/seccomp-exec/Cargo.toml -- --check
-          cargo clippy --manifest-path e2e/php-sapi/seccomp-exec/Cargo.toml -- -D warnings
+          cargo clippy --locked --manifest-path e2e/php-sapi/seccomp-exec/Cargo.toml -- -D warnings
 
   legs:
     name: '§2 PHP ${{ matrix.minor }} (${{ matrix.arch }}-${{ matrix.libc }}): shim probe + boot-level view legs'
@@ -135,6 +135,10 @@ jobs:
         run: >-
           make php-sapi-e2e PHP_MINOR=${{ matrix.minor }} PHP_SAPI_LIBC=${{ matrix.libc }}
           PHP_SAPI_KEEP=1 PHP_SAPI_IMAGE=blastit-php-sapi-e2e:${{ matrix.name }}
+        env:
+          # `scripts/vendor_git_deps.py` fetches `pregresql` on this runner, which has
+          # no cargo checkout; the token is only sent to github.com (#341).
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # `MB.56.3.2.2`: the real-pair half, against the image the probe just
       # proved. **Both halves happen in the image**: it installs libclang and
       # compiles the PHP legs of every `PHP_SUITES` target of the Makefile itself,

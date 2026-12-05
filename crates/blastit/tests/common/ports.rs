@@ -16,9 +16,19 @@
 //!
 //! What remains open is a process that takes no reservation, such as a program
 //! outside the suites, or a test process of another user, that binds a free
-//! port between [`free_port`] returning and the child's `bind`. The boots that
-//! retry on `EADDRINUSE` say so where they boot (`e2e_dev`'s `PORT_ATTEMPTS`,
-//! `check_cli::dev_serves`); a boot without such a retry is exposed to that race.
+//! port between [`free_port`] returning and the child's `bind`. Every serving
+//! boot retries on a fresh port when it lost that race (`EADDRINUSE`): it goes
+//! through [`boot_on_free_port`], or through [`boot_on_ports`] with a chooser
+//! of its own, and any other failure fails the test at once. The node, dev and
+//! prod-refusal suites, `check_cli::dev_serves`, `e2e_cli`, `e2e_fair_queue`,
+//! `e2e_body_framing`, `e2e_reload_queue` and `common/deployment` all boot this
+//! way. `e2e_dev`'s `Dev::wait` retries through [`boot_on_ports`], and the
+//! racing-swap boots of `e2e_prod_refusals` take a fresh port from their
+//! caller's loop when they lost one. The bare [`free_port`] calls that remain
+//! do not serve. A boot that only refuses exits before it binds, so it cannot
+//! lose a port to `EADDRINUSE` (`e2e_config_removed`'s refusals and
+//! `e2e_prod_refusals`' must-stay-closed ports). The dbproxy upstream ports in
+//! `e2e_cancel_secret` are closed on purpose, so no child binds them.
 //!
 //! Within one test binary the cursor is a process-local `AtomicU32`, so
 //! concurrent tests never probe the same offset in one lap. Each process starts
@@ -33,6 +43,7 @@ use std::io;
 use std::net::TcpListener;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use rustix::fs::{FlockOperation, flock};
@@ -127,4 +138,57 @@ pub fn free_port() -> u16 {
          listeners with `ss -ltnp`",
         dir.display()
     );
+}
+
+/// How many ports a boot that another process beat to its port is given, the
+/// first one included.
+#[allow(dead_code)] // not every suite that includes this module retries a boot
+pub const PORT_ATTEMPTS: u32 = 3;
+
+/// Whether a boot's output says it lost its port to another process: the one
+/// refusal a fresh port cures.
+///
+/// `EADDRINUSE` (errno 98) has a different text per C library: glibc's
+/// `strerror` says "Address already in use", musl's says "Address in use" (the
+/// CI's Alpine image prints `binding 127.0.0.1:28102: Address in use (os error
+/// 98)`). Both spellings are the same errno, so both are matched; a predicate on
+/// one spelling only retried on glibc hosts and failed on musl.
+#[allow(dead_code)] // not every suite that includes this module matches boot output
+pub fn lost_the_port(text: &str) -> bool {
+    text.contains("Address already in use") || text.contains("Address in use")
+}
+
+/// [`lost_the_port`] for a finished boot's stdout and stderr.
+#[allow(dead_code)] // not every suite that includes this module holds an `Output`
+pub fn output_lost_the_port(output: &Output) -> bool {
+    lost_the_port(&String::from_utf8_lossy(&output.stdout))
+        || lost_the_port(&String::from_utf8_lossy(&output.stderr))
+}
+
+/// Runs `boot` on a port from `choose`, and again on the next one `choose` gives
+/// while `lost` says the run lost that port to another process, at most
+/// [`PORT_ATTEMPTS`] runs in all. `boot` receives the port to pass as `--port`,
+/// and the last run's result is returned whether or not it was lost.
+#[allow(dead_code)] // not every suite that includes this module retries a boot
+pub fn boot_on_ports<T>(
+    mut choose: impl FnMut() -> u16,
+    mut boot: impl FnMut(u16) -> T,
+    lost: impl Fn(&T) -> bool,
+) -> T {
+    let mut attempt = 1;
+    loop {
+        let port = choose();
+        let result = boot(port);
+        if attempt >= PORT_ATTEMPTS || !lost(&result) {
+            return result;
+        }
+        eprintln!("port {port} was taken by another process; retrying on a fresh port");
+        attempt += 1;
+    }
+}
+
+/// [`boot_on_ports`] with [`free_port`] as the chooser.
+#[allow(dead_code)] // not every suite that includes this module retries a boot
+pub fn boot_on_free_port<T>(boot: impl FnMut(u16) -> T, lost: impl Fn(&T) -> bool) -> T {
+    boot_on_ports(free_port, boot, lost)
 }

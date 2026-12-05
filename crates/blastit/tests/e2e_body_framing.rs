@@ -21,7 +21,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(any(feature = "python", feature = "php"))]
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -44,7 +44,7 @@ mod ports;
 #[path = "common/project.rs"]
 mod project;
 
-use ports::free_port;
+use ports::{boot_on_free_port, lost_the_port};
 use project::Project;
 
 /// The binary cargo built for this suite.
@@ -397,9 +397,20 @@ struct Boot {
 
 impl Boot {
     /// Boots `blastit dev` in `project` with `extra` on top of a scrubbed
-    /// environment, the same one every boot of this suite runs under.
+    /// environment, the same one every boot of this suite runs under, and waits
+    /// until it announces `ready`. A boot that lost its port to another process
+    /// is retried on a fresh one.
     fn start(project: &Project, extra: &[(&str, String)]) -> Self {
-        let port = free_port();
+        boot_on_free_port(
+            |port| Self::try_start(project, extra, port),
+            |booted: &Result<Self, String>| booted.as_ref().is_err_and(|text| lost_the_port(text)),
+        )
+        .unwrap_or_else(|text| panic!("{text}"))
+    }
+
+    /// One boot on `port`: `Ok` once it announces `ready`, `Err` with its output
+    /// when it exited first or was not ready within [`BOOT_TIMEOUT`].
+    fn try_start(project: &Project, extra: &[(&str, String)], port: u16) -> Result<Self, String> {
         let stdout = project.path("dev.stdout.log");
         let stderr = project.path("dev.stderr.log");
         let mut command = Command::new(BINARY);
@@ -422,12 +433,40 @@ impl Boot {
             command.env(name, value);
         }
         let child = exec::spawn(&mut command).expect("spawn `blastit dev`");
-        Self {
+        let mut boot = Self {
             child,
             port,
             stdout,
             stderr,
+        };
+        let deadline = Instant::now() + BOOT_TIMEOUT;
+        // Ready is the child's own line, not a connect: a foreign listener on the
+        // port would accept one while this boot exits on EADDRINUSE.
+        while !boot.announced_ready() {
+            if let Ok(Some(status)) = boot.child.try_wait() {
+                return Err(format!(
+                    "`blastit dev` exited ({status}) before `ready`:\n{}",
+                    boot.log()
+                ));
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "`blastit dev` was not ready within {BOOT_TIMEOUT:?}:\n{}",
+                    boot.log()
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(25));
         }
+        Ok(boot)
+    }
+
+    /// Whether the boot has printed `ready` on either stream, in JSON or pretty
+    /// form.
+    fn announced_ready(&self) -> bool {
+        [&self.stdout, &self.stderr].into_iter().any(|path| {
+            let text = fs::read_to_string(path).unwrap_or_default();
+            text.contains("\"event\":\"ready\"") || text.contains("INFO  ready")
+        })
     }
 
     /// The answer to `request` once the boot serves it. Panics with the boot's own

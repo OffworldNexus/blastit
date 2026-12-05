@@ -31,12 +31,18 @@
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
+
+/// The loopback ports every boot here takes.
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::{boot_on_free_port, lost_the_port};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 const APPS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../e2e/apps/node");
@@ -252,8 +258,19 @@ struct Boot {
 }
 
 impl Boot {
+    /// Starts `blastit dev` on a free port, on a fresh one while the boot lost
+    /// that port to another process. Any other exit before serving panics.
     fn start(app_dir: &Path, node: &Path, tag: &str) -> Self {
-        let port = free_port();
+        boot_on_free_port(
+            |port| Self::try_start(app_dir, node, tag, port),
+            |booted: &Result<Self, String>| booted.as_ref().is_err_and(|text| lost_the_port(text)),
+        )
+        .unwrap_or_else(|text| panic!("{text}"))
+    }
+
+    /// One boot on `port`. `Err` is the boot's exit, with its log, when it ended
+    /// before it answered.
+    fn try_start(app_dir: &Path, node: &Path, tag: &str, port: u16) -> Result<Self, String> {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join("node-boots")
             .join(format!("{tag}-{port}"));
@@ -284,22 +301,23 @@ impl Boot {
             dir,
             project: app_dir.to_path_buf(),
         };
-        boot.wait_until_answering();
-        boot
+        boot.wait_until_answering()?;
+        Ok(boot)
     }
 
-    /// Polls `GET /hello` until any answer arrives, or names the boot's log.
-    fn wait_until_answering(&mut self) {
+    /// Polls `GET /` until any answer arrives. `Err` names the boot's exit and
+    /// its log when the process ends first.
+    fn wait_until_answering(&mut self) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             if let Ok(Some(status)) = self.child.try_wait() {
-                panic!(
+                return Err(format!(
                     "blastit dev exited ({status}) before serving:\n{}",
                     self.log()
-                );
+                ));
             }
             if send(self.port, "GET", "/", &[], None).is_some() {
-                return;
+                return Ok(());
             }
             assert!(
                 Instant::now() < deadline,
@@ -357,11 +375,6 @@ impl Drop for Boot {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral port");
-    listener.local_addr().expect("local address").port()
 }
 
 /// A parsed HTTP/1.1 response. A chunked body is decoded.

@@ -600,7 +600,7 @@ is no path variant to fall back to: a host without a usable NTS `libphp` is a
 boot refusal naming the package (`libphp-embed`, `php85-embed`, `php-embedded`)
 or `BLASTIT_LIBPHP`, never a degraded mode. Before the listener binds, stage 1
 forks one contained probe child per `entrypoint php` view (`EmbeddedView`, the
-route's uid, `PR_SET_PDEATHSIG`, `BLASTIT_PROBE_TIMEOUT_MS`) that runs
+route's uid, `PR_SET_PDEATHSIG`, a `BLASTIT_PROBE_TIMEOUT_MS` CPU budget with a wall backstop) that runs
 `blastit_php_worker_init` + `shutdown`; a shim that cannot start is that boot's
 `exit 1`, not a first request's fault.
 
@@ -760,8 +760,10 @@ the loaded-file datagram and the one request-target decoder are
 |---|---|
 | towards the app | `REQ_HEAD {method, target, headers, remote_addr, peer_addr, scheme, server_name/port}`, `REQ_BODY {bytes}`, `REQ_END`, `CANCEL` |
 | towards the client | `RESP_HEAD {status, reason, headers}`, `RESP_BODY {bytes}`, `RESP_END` / `RESP_END_COST {cost_ns (the view's wall time, never debited), cpu_present, cpu_ns}`, `RESP_ABORT {reason}` |
-| view → scheduler only | `COST {cpu_ns}` (`0x0D`): the thread CPU spent since the view's previous send, sent right before each `RESP_HEAD`, `RESP_BODY`, `RESP_END`/`RESP_END_COST` and `RESP_ABORT`. It is debited on arrival, capped by the stream's wall time, and never forwarded (ADR-0018); `DONE {req_id, outcome}`, which releases the worker slot; `READY` (id 0), once, when the view can take requests |
-| both ways | `WINDOW {bytes}`: flow-control credit for this stream's body (see below) |
+| view → scheduler only | `COST {cpu_ns}` (`0x0D`): the thread CPU spent since the view's previous send, sent right before each `RESP_HEAD`, `RESP_BODY`, `RESP_END`/`RESP_END_COST`, `RESP_ABORT` and `WS_SEND`. It is debited on arrival, capped by the stream's wall time, and never forwarded (ADR-0018); `DONE {req_id, outcome}`, which releases the worker slot; `READY` (id 0), once, when the view can take requests |
+| websocket, towards the app | `WS_CONNECT {REQ_HEAD fields, subprotocols}` (`0x0E`), `WS_RECV {kind u8, data bytes32}` (`0x10`: text `0`, bytes `1`, or pong `4`, which `http` relays only when it answers the view's outstanding ping), `WS_DISCONNECT {code u16}` (`0x12`) |
+| websocket, towards the client | `WS_ACCEPT {subprotocol, headers}` (`0x0F`), `WS_SEND {kind u8, data bytes32}` (`0x11`: text `0`, bytes `1`, close `2` with `code u16` and a reason of at most 123 bytes, or ping `3` with at most 125 bytes, which `http` writes as RFC 6455 opcode `0x9`). Each `kind` is valid in its own direction only; any other value, or a ping or pong over 125 bytes, is a decode error (ADR-0018 point 8) |
+| both ways | `WINDOW {bytes}`: flow-control credit for this stream's body or websocket `data` (see below) |
 | `ctl.chan`, init → scheduler | `RELOAD` (`0x45`), empty payload, id 0: every view reloads together (§3) |
 
 `RESP_END` and `RESP_END_COST` are one frame kind with two wire forms: a view

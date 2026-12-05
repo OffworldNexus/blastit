@@ -44,8 +44,11 @@ pub(super) struct Request {
     /// Set while the request waits in the admission queue, and while it waits
     /// for the body that finishes it — a `Buffer` body still being collected,
     /// or the `REQ_END` that proves an `AllowEmptyOnly` one empty. Either way
-    /// `expire_queue` answers it with `503 queue timeout` once
-    /// [`SchedulerConfig::queue_timeout`] elapses.
+    /// `expire_queue` answers it with `503 queue timeout` once it has waited
+    /// [`SchedulerConfig::queue_timeout`]: a queued request whose route's first
+    /// view is still starting waits the larger of that and
+    /// [`SchedulerConfig::request_timeout`] (see `Scheduler::queue_limit`), and
+    /// the clock restarts whenever the route goes from no ready view to a ready one.
     pub(super) queued_since: Option<Instant>,
     /// Set when the request was handed to a view; the timeout runs from here.
     pub(super) dispatched_at: Option<Instant>,

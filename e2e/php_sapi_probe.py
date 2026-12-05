@@ -65,6 +65,9 @@ import threading
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DOCKERFILE = os.path.join(HERE, "php-sapi", "Dockerfile")
+# The host-side step that writes `Cargo.lock`'s git dependencies for the image
+# (#341): `docker build` never clones GitHub itself.
+VENDOR = os.path.join(REPO, "scripts", "vendor_git_deps.py")
 DEFAULT_IMAGE = os.environ.get("PHP_SAPI_IMAGE", "blastit-php-sapi-e2e:local")
 TIMEOUT = int(os.environ.get("PHP_SAPI_TIMEOUT", "1800"))
 # The build's own ceiling (`MB.76`): 25 min against a ~16 min cold build with the
@@ -265,6 +268,32 @@ def leg(minor, libc="gnu", arch=None):
         line.split("=", 1) for line in result.stdout.splitlines() if "=" in line
     )
     return fields
+
+
+def vendor_git_dependencies():
+    """Writes `Cargo.lock`'s git packages under `e2e/php-sapi/vendor-git/`; `(ok, detail)`.
+
+    The image's cargo reads them through the `config.toml` the helper writes, so
+    `docker build` never clones `pregresql` from GitHub (#341). The helper bounds
+    its own fetch; `TIMEOUT` is only the outer backstop.
+    """
+    try:
+        result = subprocess.run(
+            [sys.executable, VENDOR],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as expired:
+        output = as_text(expired.stdout) + as_text(expired.stderr)
+        return False, (
+            f"{VENDOR} did not finish within PHP_SAPI_TIMEOUT={TIMEOUT}s\n"
+            + omission_tail(output)
+        )
+    if result.returncode != 0:
+        return False, tail(result.stdout + result.stderr)
+    return True, result.stdout.strip()
 
 
 def build(image, minor, libc="gnu", php_suites=""):
@@ -740,6 +769,15 @@ def main(argv=None):
         return 0
 
     spec = leg(args.minor, args.libc)
+    ok, detail = vendor_git_dependencies()
+    if not ok:
+        print(
+            "php-sapi-e2e: FAIL the git dependencies could not be written for the image",
+            file=sys.stderr,
+        )
+        print(detail, file=sys.stderr)
+        return 1
+    print(f"php-sapi-e2e: {detail}", flush=True)
     print(
         f"php-sapi-e2e: docker build --build-arg BASE={spec['base']} "
         f"--build-arg PHP_MINOR={args.minor} -t {args.image} "

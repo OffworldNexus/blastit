@@ -33,6 +33,16 @@
 # keeps the host's `target/`, `site/` and `plan/` out of it); `make php-sapi`
 # then has the workspace it needs.
 #
+# The git dependencies are not fetched in here (#341): cargo used to clone
+# `pregresql` from GitHub inside this build, unauthenticated and without a retry,
+# and two of the last hundred runs died in that clone. `e2e/php_sapi_probe.py`
+# runs `scripts/vendor_git_deps.py` on the host first; it writes them under
+# `e2e/php-sapi/vendor-git/`, and the `config.toml` there is copied into `/src/.cargo/`
+# below, so this image's cargo reads the vendored copies. Registry crates still
+# come from crates.io. A hand-run `docker build` needs the helper first:
+#   uv run --no-project scripts/vendor_git_deps.py --out e2e/php-sapi/vendor-git
+# and a `not found` on `vendor-git/config.toml` means it was not run.
+#
 # `make php-sapi-e2e PHP_MINOR=8.3` drives all of it (e2e/php_sapi_probe.py),
 # which reads this base/packages/libphp tuple from the matrix.
 #
@@ -247,6 +257,9 @@ WORKDIR /src
 # temp directory.
 COPY e2e/php-sapi/fixtures /fixtures
 COPY . /src
+# cargo's source replacement for the git dependencies: its `directory` is relative
+# to /src, the directory that holds `.cargo/` (written by `vendor_git_deps.py`).
+COPY e2e/php-sapi/vendor-git/config.toml /src/.cargo/config.toml
 
 # A musl build defaults to static-pie, and a static musl binary cannot `dlopen`
 # at all: musl answers `Dynamic loading not supported`, which is exactly the call
@@ -259,7 +272,7 @@ RUN extra=""; \
     echo "probe RUSTFLAGS=$extra"; \
     make php-sapi PHP_MINORS="${PHP_MINOR}" \
  && RUSTFLAGS="$extra" cargo build --locked -p blastit-php-sapi --features probe --bin php-sapi-probe \
- && RUSTFLAGS="$extra" cargo build --release --manifest-path e2e/php-sapi/seccomp-exec/Cargo.toml
+ && RUSTFLAGS="$extra" cargo build --locked --release --manifest-path e2e/php-sapi/seccomp-exec/Cargo.toml
 
 # The protected suites (`MB.3.39`, `MB.23.4.2`; every `PHP_SUITES` target of the
 # Makefile, one recorded executable each) are compiled **here**, and the

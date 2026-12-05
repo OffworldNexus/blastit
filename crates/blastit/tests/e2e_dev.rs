@@ -23,7 +23,7 @@ use std::io::Read;
 #[cfg(feature = "static")]
 use std::io::Write;
 #[cfg(feature = "static")]
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
@@ -74,7 +74,7 @@ mod exec;
 #[path = "common/reload.rs"]
 mod reload;
 
-use ports::free_port;
+use ports::{PORT_ATTEMPTS, boot_on_free_port, boot_on_ports, free_port, lost_the_port};
 use project::Project;
 #[cfg(feature = "python")]
 use reload::{RELOAD_APP, RELOAD_MANIFEST};
@@ -92,12 +92,6 @@ const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 
 /// How long a boot may take to answer, or to be refused.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// How many times a boot is retried when a process outside the test suites took
-/// the port between [`free_port`] and the child's `bind` (`EADDRINUSE`). Another
-/// test process of this user cannot: [`free_port`] reserves the port until this
-/// one exits.
-const PORT_ATTEMPTS: u32 = 3;
 
 /// How long a boot may take to leave after `SIGTERM`/`SIGINT`.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -225,26 +219,22 @@ fn run_dev(project: &Project, extra: &[(&str, &str)]) -> Outcome {
 /// [`run_dev`] with `flags` on the command line.
 fn run_dev_with(project: &Project, extra: &[(&str, &str)], flags: &[&str]) -> Outcome {
     let _serial = boot_lock();
-    let mut attempt = 1;
-    loop {
-        let port = free_port();
-        let child = dev_command(&project.dir, port, extra, flags)
-            .spawn()
-            .expect("spawn `blastit dev`");
-        let outcome = run_to_end(child);
-        // A refusal never binds, so `EADDRINUSE` here means the boot *tried* to
-        // serve and another process held the port: retried with a fresh port.
-        let lost = outcome.stderr.contains("Address already in use")
-            || outcome.stdout.contains("Address already in use");
-        if !lost || attempt >= PORT_ATTEMPTS {
-            return outcome;
-        }
-        eprintln!(
-            "blastit dev: port {port} was taken between free_port() and the child's bind \
-             (EADDRINUSE); retrying with a fresh port ({attempt}/{PORT_ATTEMPTS})"
-        );
-        attempt += 1;
-    }
+    // A refusal never binds, so `EADDRINUSE` in its output means the boot *tried*
+    // to serve and another process held the port: a fresh port is taken.
+    boot_on_free_port(
+        |port| {
+            let child = dev_command(&project.dir, port, extra, flags)
+                .spawn()
+                .expect("spawn `blastit dev`");
+            run_to_end(child)
+        },
+        lost_port,
+    )
+}
+
+/// Whether a boot's transcript says it lost its port to another process.
+fn lost_port(outcome: &Outcome) -> bool {
+    lost_the_port(&outcome.stdout) || lost_the_port(&outcome.stderr)
 }
 
 /// Everything left in `pipe`, read to end of file.
@@ -319,23 +309,28 @@ mod runtime_root {
         tmp: &Path,
     ) -> Outcome {
         let _serial = boot_lock();
-        let child = dev_command(
-            &project.dir,
-            free_port(),
-            &[
-                (
-                    "XDG_RUNTIME_DIR",
-                    runtime.to_str().expect("a UTF-8 runtime path"),
-                ),
-                ("TMPDIR", tmp.to_str().expect("a UTF-8 temporary path")),
-            ],
-            NO_RELOAD,
+        boot_on_free_port(
+            |port| {
+                let child = dev_command(
+                    &project.dir,
+                    port,
+                    &[
+                        (
+                            "XDG_RUNTIME_DIR",
+                            runtime.to_str().expect("a UTF-8 runtime path"),
+                        ),
+                        ("TMPDIR", tmp.to_str().expect("a UTF-8 temporary path")),
+                    ],
+                    NO_RELOAD,
+                )
+                .arg("--random-source")
+                .arg(source)
+                .spawn()
+                .expect("spawn `blastit dev`");
+                run_to_end(child)
+            },
+            lost_port,
         )
-        .arg("--random-source")
-        .arg(source)
-        .spawn()
-        .expect("spawn `blastit dev`");
-        run_to_end(child)
     }
 
     /// The refusal leg for one unreadable random source. `make_source` builds the
@@ -458,6 +453,102 @@ mod runtime_root {
     }
 }
 
+/// Whether `GET /` on `port` gets an HTTP status line back. A connection that is
+/// accepted but never answered (the race test's own held listener) fails after
+/// 250 ms rather than [`views::REQUEST_TIMEOUT`].
+#[cfg(feature = "static")]
+fn probe_root(port: u16) -> bool {
+    use std::io::{Read, Write};
+
+    let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
+        return false;
+    };
+    if stream
+        .set_read_timeout(Some(Duration::from_millis(250)))
+        .is_err()
+        || stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .is_err()
+    {
+        return false;
+    }
+    let mut status_line = [0u8; 9];
+    stream.read_exact(&mut status_line).is_ok() && status_line.starts_with(b"HTTP/1.")
+}
+
+/// One `blastit dev` on `port` against `project`: `Ok` with the port once `GET /`
+/// is answered, or the boot's transcript when it exits (or the deadline ends it)
+/// first.
+#[cfg(feature = "static")]
+fn serve_once(project: &Project, port: u16) -> Result<u16, String> {
+    let mut child = dev_command(&project.dir, port, &[], NO_RELOAD)
+        .spawn()
+        .expect("spawn `blastit dev`");
+    let deadline = Instant::now() + BOOT_TIMEOUT;
+    let answered = loop {
+        if child.try_wait().expect("the boot's state").is_some() || Instant::now() >= deadline {
+            break false;
+        }
+        if probe_root(port) {
+            break true;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    let _ = child.kill();
+    let output = child.wait_with_output().expect("collect the boot's output");
+    if answered {
+        return Ok(port);
+    }
+    Err(format!(
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    ))
+}
+
+/// A boot whose first port another process holds, before the boot binds it,
+/// does not fail: the helper takes the next port, and `blastit dev` serves there.
+/// The first port is a real loopback listener this test owns, so `EADDRINUSE`
+/// is the child's own bind failing against it.
+#[cfg(feature = "static")]
+#[test]
+fn a_boot_that_loses_its_port_answers_on_a_fresh_one() {
+    let _serial = boot_lock();
+    let project = Project::new("port-race");
+    project.write("Blastfile", SPA_MANIFEST);
+    write_spa(&project.dir);
+
+    let mut chosen = 0;
+    let mut held: Option<(u16, TcpListener)> = None;
+    let mut attempts = 0;
+    let served = boot_on_ports(
+        || {
+            let port = free_port();
+            chosen += 1;
+            if chosen == 1 {
+                let listener = TcpListener::bind(("127.0.0.1", port)).expect("hold the port");
+                held = Some((port, listener));
+            }
+            port
+        },
+        |port| {
+            attempts += 1;
+            serve_once(&project, port)
+        },
+        |attempt: &Result<u16, String>| attempt.as_ref().is_err_and(|text| lost_the_port(text)),
+    );
+    let port = served.unwrap_or_else(|text| panic!("the boot never answered:\n{text}"));
+    let (held_port, _listener) = held.expect("the first port was chosen");
+    assert_ne!(
+        port, held_port,
+        "the boot answered on the port the test held"
+    );
+    assert_eq!(
+        attempts, 2,
+        "the first boot lost its port, the second served"
+    );
+}
+
 /// What a wait saw on one turn.
 enum Poll {
     Ready,
@@ -518,6 +609,9 @@ struct Dev {
     dir: PathBuf,
     extra: Vec<(String, String)>,
     flags: Vec<String>,
+    /// The `errno` a seccomp filter answers `fanotify_init` with in every launch
+    /// of this boot, relaunches included, or `None` for a plain boot.
+    deny: Option<i32>,
     /// The boot's own process (it `execve`s into stage 1 in place, so the pid is
     /// stable).
     child: Child,
@@ -545,6 +639,7 @@ impl Dev {
                 .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
                 .collect(),
             flags.iter().map(|flag| (*flag).to_owned()).collect(),
+            None,
             free_port(),
             boot_lock(),
         )
@@ -559,38 +654,46 @@ impl Dev {
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
     fn start_denying_fanotify_init(project: &Project, extra: &[(&str, &str)], errno: i32) -> Self {
-        use std::os::unix::process::CommandExt;
+        Self::start_denying_fanotify_init_on(project, extra, errno, free_port())
+    }
 
-        let port = free_port();
-        let mut command = dev_command(&project.dir, port, extra, &[]);
-        let program = deny_fanotify_init(errno);
-        // SAFETY: the closure runs in the forked child before `exec`. It makes
-        // two raw syscalls on memory it already owns, allocates nothing and takes
-        // no lock, which is what a `pre_exec` hook must do.
-        unsafe { command.pre_exec(move || install_filter(&program)) };
-        let owned = extra
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-            .collect();
-        Self::launch(
-            command,
+    /// [`Dev::start_denying_fanotify_init`] on `port`.
+    #[cfg(all(
+        feature = "python",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    fn start_denying_fanotify_init_on(
+        project: &Project,
+        extra: &[(&str, &str)],
+        errno: i32,
+        port: u16,
+    ) -> Self {
+        Self::spawn(
             project.dir.clone(),
-            owned,
+            extra
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
             Vec::new(),
+            Some(errno),
             port,
             boot_lock(),
         )
     }
 
-    /// One spawn at `port`: the process, both readers, and the one-boot lock.
+    /// One launch at `port`: the process, under `deny`'s filter when there is
+    /// one, its two streams collected, and the one-boot lock. The one place a
+    /// boot's process, its readers and its lock come into being, so a relaunch
+    /// is the same launch as the first.
     fn spawn(
         dir: PathBuf,
         extra: Vec<(String, String)>,
         flags: Vec<String>,
+        deny: Option<i32>,
         port: u16,
         serial: std::sync::MutexGuard<'static, ()>,
     ) -> Self {
-        let command = {
+        let mut command = {
             let pairs: Vec<(&str, &str)> = extra
                 .iter()
                 .map(|(name, value)| (name.as_str(), value.as_str()))
@@ -598,19 +701,7 @@ impl Dev {
             let names: Vec<&str> = flags.iter().map(String::as_str).collect();
             dev_command(&dir, port, &pairs, &names)
         };
-        Self::launch(command, dir, extra, flags, port, serial)
-    }
-
-    /// Spawns `command` and collects its two streams: the one place a boot's
-    /// process, its readers and its lock come into being.
-    fn launch(
-        mut command: Command,
-        dir: PathBuf,
-        extra: Vec<(String, String)>,
-        flags: Vec<String>,
-        port: u16,
-        serial: std::sync::MutexGuard<'static, ()>,
-    ) -> Self {
+        confine(&mut command, deny);
         let mut child = command.spawn().expect("spawn `blastit dev`");
         let stdout = Arc::new(Mutex::new(Vec::new()));
         let stderr = Arc::new(Mutex::new(Vec::new()));
@@ -637,6 +728,7 @@ impl Dev {
             dir,
             extra,
             flags,
+            deny,
             child,
             port,
             stdout,
@@ -669,73 +761,86 @@ impl Dev {
         });
     }
 
-    /// Runs `poll` to [`Poll::Ready`], retrying a launch that lost its port.
+    /// Runs `poll` to [`Poll::Ready`]. The first attempt is the launch already
+    /// running; a launch that lost its port is relaunched on the next port
+    /// [`boot_on_ports`] takes, so the retry is the shared helper's.
     fn wait(&mut self, what: &str, mut poll: impl FnMut(&mut Self) -> Poll) {
-        let mut attempt = 1;
+        let mut running = Some(self.port);
+        let last = boot_on_ports(
+            || running.take().unwrap_or_else(free_port),
+            |port| {
+                if port != self.port {
+                    self.relaunch(port);
+                }
+                self.await_poll(&mut poll)
+            },
+            |settled| matches!(settled, Poll::LostThePort),
+        );
+        match last {
+            Poll::Ready => {}
+            Poll::LostThePort => panic!(
+                "`blastit dev` could not bind port {} in {PORT_ATTEMPTS} attempts \
+                 (EADDRINUSE): a harness isolation failure, not a `{what}` failure:\n{}",
+                self.port,
+                self.text()
+            ),
+            Poll::Exited(status) => panic!(
+                "`blastit dev` exited before it could {what} ({status}):\n{}",
+                self.text()
+            ),
+            Poll::Waiting => panic!(
+                "`blastit dev` did not {what} on 127.0.0.1:{} within {BOOT_TIMEOUT:?}:\n{}",
+                self.port,
+                self.text()
+            ),
+        }
+    }
+
+    /// Polls `poll` until it leaves [`Poll::Waiting`], or [`BOOT_TIMEOUT`] passes
+    /// (which reads as `Waiting`).
+    fn await_poll(&mut self, poll: &mut impl FnMut(&mut Self) -> Poll) -> Poll {
+        let deadline = Instant::now() + BOOT_TIMEOUT;
         loop {
-            let deadline = Instant::now() + BOOT_TIMEOUT;
-            let failed = loop {
-                match poll(self) {
-                    Poll::Ready => return,
-                    Poll::Waiting => {}
-                    other => break Some(other),
-                }
-                if Instant::now() >= deadline {
-                    break None;
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            };
-            match failed {
-                Some(Poll::LostThePort) if attempt < PORT_ATTEMPTS => {
-                    eprintln!(
-                        "blastit dev: port {} was taken between free_port() and the child's \
-                         bind (EADDRINUSE); retrying with a fresh port ({attempt}/{PORT_ATTEMPTS})",
-                        self.port
-                    );
-                    attempt += 1;
-                    self.relaunch();
-                }
-                Some(Poll::LostThePort) => panic!(
-                    "`blastit dev` could not bind port {} in {PORT_ATTEMPTS} attempts \
-                     (EADDRINUSE): a harness isolation failure, not a `{what}` failure:\n{}",
-                    self.port,
-                    self.text()
-                ),
-                Some(Poll::Exited(status)) => panic!(
-                    "`blastit dev` exited before it could {what} ({status}):\n{}",
-                    self.text()
-                ),
-                _ => panic!(
-                    "`blastit dev` did not {what} on 127.0.0.1:{} within {BOOT_TIMEOUT:?}:\n{}",
-                    self.port,
-                    self.text()
-                ),
+            match poll(self) {
+                Poll::Waiting => {}
+                settled => return settled,
             }
+            if Instant::now() >= deadline {
+                return Poll::Waiting;
+            }
+            std::thread::sleep(Duration::from_millis(25));
         }
     }
 
     /// Whether the child exited, and if it lost the port.
     fn poll(&mut self) -> Poll {
         match self.child.try_wait() {
-            Ok(Some(_)) if self.text().contains("Address already in use") => Poll::LostThePort,
-            Ok(Some(status)) => Poll::Exited(status),
+            Ok(Some(status)) => {
+                // Reaping the child does not drain its pipes: the transcript is
+                // only complete once the readers reach end of file.
+                self.join_readers();
+                if lost_the_port(&self.text()) {
+                    Poll::LostThePort
+                } else {
+                    Poll::Exited(status)
+                }
+            }
             _ => Poll::Waiting,
         }
     }
 
-    /// Stops a dead or wedged launch and starts a fresh one on a new port.
-    fn relaunch(&mut self) {
+    /// Stops a dead or wedged launch and starts a fresh one on `port`.
+    fn relaunch(&mut self, port: u16) {
         let _ = self.child.kill();
         let _ = self.child.wait();
         for reader in std::mem::take(&mut self.readers) {
             let _ = reader.join();
         }
-        let port = free_port();
         let serial = self.serial.take().unwrap_or_else(boot_lock);
         let dir = self.dir.clone();
         let extra = std::mem::take(&mut self.extra);
         let flags = std::mem::take(&mut self.flags);
-        *self = Self::spawn(dir, extra, flags, port, serial);
+        *self = Self::spawn(dir, extra, flags, self.deny, port, serial);
     }
 
     /// One request, or `None` while the boot does not answer.
@@ -2607,6 +2712,32 @@ fn deny_fanotify_init(errno: i32) -> Vec<libc::sock_filter> {
     ]
 }
 
+/// Runs `command` under the filter that answers `fanotify_init` with `deny`'s
+/// errno, when `deny` is `Some`.
+#[cfg(all(
+    feature = "python",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn confine(command: &mut Command, deny: Option<i32>) {
+    use std::os::unix::process::CommandExt;
+
+    let Some(errno) = deny else { return };
+    let program = deny_fanotify_init(errno);
+    // SAFETY: the closure runs in the forked child before `exec`. It makes two
+    // raw syscalls on memory it already owns, allocates nothing and takes no
+    // lock, which is what a `pre_exec` hook must do.
+    unsafe { command.pre_exec(move || install_filter(&program)) };
+}
+
+/// Builds that cannot install the filter never ask for one.
+#[cfg(not(all(
+    feature = "python",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+fn confine(_command: &mut Command, deny: Option<i32>) {
+    assert!(deny.is_none(), "this build cannot install a seccomp filter");
+}
+
 /// Sets `no_new_privs` and installs `program` in the calling process. Only
 /// `prctl` and `seccomp(2)` run here, over memory the child already holds, so
 /// it is sound between `fork` and `exec`.
@@ -2786,6 +2917,59 @@ fn enosys_fanotify_init_names_the_kernel_with_no_cause_and_keeps_serving() {
             dev.0.text()
         );
     }
+}
+
+/// A denying boot that loses its port to another process is relaunched on a
+/// fresh one, and the relaunch runs under the same filter: the machine form still
+/// carries the filter's `EPERM` and its `seccomp` cause. A relaunch that dropped
+/// the filter would see the host's real `fanotify_init` and stop testing a
+/// refusal at all. The first port is a real loopback listener this test owns, so
+/// the first boot's `EADDRINUSE` is its own bind failing against it.
+#[cfg(all(
+    feature = "python",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[test]
+fn a_denying_boot_that_loses_its_port_is_relaunched_under_the_same_filter() {
+    let project = Project::new("seccomp-port-race");
+    project.write("Blastfile", RELOAD_MANIFEST);
+    project.write("app.py", RELOAD_APP);
+    project.write("models.py", "VERSION = 1\n");
+
+    let held = std::net::TcpListener::bind(("127.0.0.1", free_port())).expect("hold the port");
+    let held_port = held.local_addr().expect("the held port").port();
+    // The held listener keeps the port busy for the whole test, and every
+    // connection it accepts is dropped at once: a probe of the held port reads
+    // EOF straight away instead of waiting out the request timeout.
+    std::thread::spawn(move || {
+        for stream in held.incoming() {
+            drop(stream);
+        }
+    });
+    let mut dev = Dev::start_denying_fanotify_init_on(
+        &project,
+        &[("BLASTIT_LOG_FORMAT", "json")],
+        libc::EPERM,
+        held_port,
+    );
+    let dev = StopOnDrop(&mut dev);
+    dev.0.wait_ready("/");
+    dev.0.wait_event("ready");
+    assert_ne!(
+        dev.0.port,
+        held_port,
+        "the boot was relaunched on a fresh port:\n{}",
+        dev.0.text()
+    );
+    let unavailable = dev.0.events_named("dev.reload.unavailable");
+    assert_eq!(
+        unavailable.len(),
+        1,
+        "the relaunch runs under the filter, so it emits one `dev.reload.unavailable`:\n{}",
+        dev.0.text()
+    );
+    assert_eq!(unavailable[0]["errno"], "EPERM");
+    assert_eq!(unavailable[0]["cause"], "seccomp");
 }
 
 /// §4: a `Blastfile` or preloaded module that does not parse prints the
@@ -2968,6 +3152,147 @@ fn a_php_save_reloads_and_the_next_request_serves_the_new_source() {
         std::thread::sleep(Duration::from_millis(25));
     }
     println!("reload: a `.php` save reloaded the route and the new source is served");
+}
+
+/// The front controller of the two-worker leg. `/hold-<name>` loads
+/// `lib-<name>.php`, writes `started-<name>` (the test reads it: the request is
+/// in flight on its worker), and blocks until the test writes `release-<name>`.
+/// `/<name>` loads the same file and answers at once.
+#[cfg(feature = "php")]
+const PHP_TWO_WORKER_APP: &str = r#"<?php
+$segment = basename((string) ($_SERVER['PATH_INFO'] ?? '/'));
+$hold = str_starts_with($segment, 'hold-');
+$name = $hold ? substr($segment, 5) : $segment;
+if ($name !== 'a' && $name !== 'b') {
+    echo "idle\n";
+} else {
+    require __DIR__ . '/lib-' . $name . '.php';
+    if ($hold) {
+        $started = fopen(__DIR__ . '/../started-' . $name, 'w');
+        fwrite($started, "in-flight\n");
+        fclose($started);
+        $release = fopen(__DIR__ . '/../release-' . $name, 'r');
+        fgets($release);
+        fclose($release);
+    }
+    echo 'marker-' . $name . ':' . constant('MARKER_' . strtoupper($name)) . "\n";
+}
+"#;
+
+/// Runs `work` on its own thread, and returns the channel its result comes back on.
+#[cfg(feature = "php")]
+fn background<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::sync::mpsc::Receiver<T> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(work());
+    });
+    receiver
+}
+
+/// The result of a [`background`] call, waited for at most [`BOOT_TIMEOUT`]. The
+/// wait is a channel receive, never a sleep, and a hang is a failure.
+#[cfg(feature = "php")]
+fn answer<T>(receiver: &std::sync::mpsc::Receiver<T>, what: &str) -> T {
+    receiver
+        .recv_timeout(BOOT_TIMEOUT)
+        .unwrap_or_else(|_| panic!("{what} did not finish within {BOOT_TIMEOUT:?}"))
+}
+
+/// Two requests in flight on a route with two workers: each worker loads a file
+/// only it loaded, the test saves the first worker's file, and that save must
+/// reload the route. Before per-worker report ends, the second worker's spawn
+/// closed the first worker's end, so its file was never tracked and the save
+/// was dropped (bug #325).
+#[cfg(feature = "php")]
+#[test]
+fn a_save_of_a_file_only_the_first_of_two_workers_loaded_reloads_the_route() {
+    let host = php_host::require_host_php("PHP two-worker live reload");
+    let project = Project::new("reload-php-workers");
+    project.write(
+        "Blastfile",
+        "entrypoint php \"public/index.php\"\n\nview app regex '.*' {}\n",
+    );
+    project.write("public/index.php", PHP_TWO_WORKER_APP);
+    project.write("public/lib-a.php", "<?php const MARKER_A = 1;\n");
+    project.write("public/lib-b.php", "<?php const MARKER_B = 1;\n");
+    for fifo in ["started-a", "started-b", "release-a", "release-b"] {
+        let made = Command::new("mkfifo")
+            .arg(project.path(fifo))
+            .status()
+            .expect("run mkfifo");
+        assert!(made.success(), "mkfifo {fifo}: {made}");
+    }
+    let mut dev = start_php(&project, &host, &[("BLASTIT_MAX_WORKERS", "2")], &[]);
+    let dev = StopOnDrop(&mut dev);
+    dev.0.wait_ready("/");
+    dev.0.wait_event("ready");
+    require_live_reload(dev.0, "live reload of a `.php` save");
+    let port = dev.0.port;
+
+    // The first request takes the boot's idle worker; the test does not
+    // continue until that worker has the file in hand.
+    let held_a = background(move || views::request(port, "GET", "/hold-a"));
+    let started_a = background({
+        let fifo = project.path("started-a");
+        move || std::fs::read_to_string(fifo)
+    });
+    let started_a =
+        answer(&started_a, "/hold-a reaching its worker").expect("read the started-a FIFO");
+    assert_eq!(started_a, "in-flight\n", "{}", dev.0.text());
+
+    // The second request finds that worker busy, so the pool forks another.
+    let held_b = background(move || views::request(port, "GET", "/hold-b"));
+    let started_b = background({
+        let fifo = project.path("started-b");
+        move || std::fs::read_to_string(fifo)
+    });
+    let started_b =
+        answer(&started_b, "/hold-b reaching a second worker").expect("read the started-b FIFO");
+    assert_eq!(started_b, "in-flight\n", "{}", dev.0.text());
+
+    // Release both. Each response is answered, and each worker sends its
+    // report after its response and before it is idle again.
+    for (name, held) in [("a", &held_a), ("b", &held_b)] {
+        let release = background({
+            let fifo = project.path(&format!("release-{name}"));
+            move || std::fs::write(fifo, "go\n")
+        });
+        answer(&release, "release the held request").expect("write the release FIFO");
+        let response =
+            answer(held, &format!("/hold-{name}'s answer")).expect("the held request was answered");
+        assert_eq!(response.status, 200, "{}", dev.0.text());
+        assert!(
+            response.body.contains(&format!("marker-{name}:1")),
+            "{}",
+            dev.0.text()
+        );
+    }
+    // The scheduler announces a request once its worker is done with it, which
+    // is after that worker's report. A save made after both lines are out
+    // finds both files reported, whichever worker loaded them.
+    dev.0.wait_event_mentioning("request", "/hold-a");
+    dev.0.wait_event_mentioning("request", "/hold-b");
+
+    std::fs::write(
+        project.path("public/lib-a.php"),
+        "<?php const MARKER_A = 2;\n",
+    )
+    .expect("the save");
+    dev.0.wait_event_mentioning("dev.reload", "lib-a.php");
+    let deadline = Instant::now() + BOOT_TIMEOUT;
+    loop {
+        if dev.0.get("/a").body.contains("marker-a:2") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the route never served the first worker's new source:\n{}",
+            dev.0.text()
+        );
+    }
+    println!("reload: a save of the first of two workers' files reloaded the route");
 }
 
 // ---------------------------------------------------------------------------
@@ -3692,37 +4017,49 @@ fn a_raw_route_without_the_acknowledgement_is_refused_on_the_production_path() {
         let _serial = boot_lock();
         let dir = Project::new(&format!("raw-{tag}"));
         dir.write("Blastfile", raw_manifest(""));
-        let port = free_port();
-        let path = dir.path("stage1-config.json");
-        std::fs::write(&path, document(&dir.dir, port, format)).expect("the document");
-        let file = std::fs::File::open(&path).expect("the document file");
-        rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::empty()).expect("clear FD_CLOEXEC");
-        let fd = file.as_raw_fd();
-        let mut command = Command::new(BINARY);
-        command
-            .arg("--stage=1")
-            .arg(format!("--config-fd={fd}"))
-            .env_clear()
-            .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        exec::inherit(&mut command, &["LD_LIBRARY_PATH", "PYTHONHOME"]);
-        let mut child = command.spawn().expect("the blastit binary starts");
-        drop(file);
-        let deadline = Instant::now() + BOOT_TIMEOUT;
-        let status = loop {
-            match child.try_wait().expect("the boot's state") {
-                Some(status) => break status,
-                None if Instant::now() >= deadline => {
-                    let _ = child.kill();
-                    break child.wait().expect("the killed stage 1");
-                }
-                None => std::thread::sleep(Duration::from_millis(20)),
-            }
-        };
-        let stdout = drain(child.stdout.take());
-        let stderr = drain(child.stderr.take());
+        // Each attempt writes its own document, so the port it names is the one
+        // it binds; a run that lost that port to another process is retried.
+        let (status, stdout, stderr) = boot_on_free_port(
+            |port| {
+                let path = dir.path("stage1-config.json");
+                std::fs::write(&path, document(&dir.dir, port, format)).expect("the document");
+                let file = std::fs::File::open(&path).expect("the document file");
+                rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::empty())
+                    .expect("clear FD_CLOEXEC");
+                let fd = file.as_raw_fd();
+                let mut command = Command::new(BINARY);
+                command
+                    .arg("--stage=1")
+                    .arg(format!("--config-fd={fd}"))
+                    .env_clear()
+                    .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                exec::inherit(&mut command, &["LD_LIBRARY_PATH", "PYTHONHOME"]);
+                let mut child = command.spawn().expect("the blastit binary starts");
+                drop(file);
+                let deadline = Instant::now() + BOOT_TIMEOUT;
+                let status = loop {
+                    match child.try_wait().expect("the boot's state") {
+                        Some(status) => break status,
+                        None if Instant::now() >= deadline => {
+                            let _ = child.kill();
+                            break child.wait().expect("the killed stage 1");
+                        }
+                        None => std::thread::sleep(Duration::from_millis(20)),
+                    }
+                };
+                (
+                    status,
+                    drain(child.stdout.take()),
+                    drain(child.stderr.take()),
+                )
+            },
+            |(_, stdout, stderr): &(ExitStatus, String, String)| {
+                lost_the_port(stdout) || lost_the_port(stderr)
+            },
+        );
         // A refusal reaches the emitter's descriptor as one sentence: JSON wraps
         // it in an `app.output` event (with the quotes escaped), pretty writes it
         // as plain text. Both are read back, never grepped in the encoded line.

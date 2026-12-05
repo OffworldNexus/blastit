@@ -19,6 +19,9 @@ __pycache__/
 # The rootless e2e run's logs (e2e/rootless/run.py).
 /e2e/rootless/out/
 
+# The git dependencies `scripts/vendor_git_deps.py` writes for the php-sapi image (#341).
+/e2e/php-sapi/vendor-git/
+
 # The documentation site `zensical build` writes (E2).
 /site
 

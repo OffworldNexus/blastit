@@ -31,13 +31,24 @@ mod document;
 pub(super) struct BootConfig {
     /// The parsed configuration.
     pub(super) config: Config,
-    /// The `entrypoint php` probe's patience (`ADR-0010` §3).
-    pub(super) probe_timeout: Duration,
+    /// The `entrypoint php` probe's limits (`ADR-0010` §3).
+    pub(super) probe_limits: ProbeLimits,
     /// The exact document bytes, re-supplied through a fresh pipe by a reload
     /// cycle (§4.6 step 6).
     pub(super) bytes: Vec<u8>,
     /// Stage 0's stage-1 program prefix, for the cycle.
     pub(super) restart: Option<Vec<String>>,
+}
+
+/// The `entrypoint php` probe's limits as plain data: the CPU budget, and the
+/// wall backstop when the document states one. The view crate's `ProbeBudget`
+/// is built from these in `boot::php`, so this module needs no view dependency.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ProbeLimits {
+    /// The CPU budget: `BLASTIT_PROBE_TIMEOUT_MS`, default 5000 ms.
+    pub(super) cpu: Duration,
+    /// The explicit wall backstop from `php_probe_wall_ms`, if the document has one.
+    pub(super) wall: Option<Duration>,
 }
 
 pub(super) fn read_config(
@@ -61,6 +72,10 @@ pub(super) fn read_config(
         .get(crate::stage0::PROBE_TIMEOUT_MEMBER)
         .and_then(serde_json::Value::as_u64)
         .map_or(crate::stage0::PROBE_TIMEOUT_DEFAULT, Duration::from_millis);
+    let probe_wall = value
+        .get(crate::stage0::PROBE_WALL_MEMBER)
+        .and_then(serde_json::Value::as_u64)
+        .map(Duration::from_millis);
     // Stage 0's handover of the stage-1 program prefix (§4.6 step 6). Kept in
     // the configuration document, never in the environment: a `BLASTIT_*`
     // variable would be inherited by views, and this token must not be.
@@ -77,7 +92,10 @@ pub(super) fn read_config(
     match Config::from_json(&value) {
         Ok(config) => BootConfig {
             config,
-            probe_timeout,
+            probe_limits: ProbeLimits {
+                cpu: probe_timeout,
+                wall: probe_wall,
+            },
             bytes,
             restart,
         },
