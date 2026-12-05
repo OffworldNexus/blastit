@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use blastit_scheduler::FirstViewBound;
 use serde_json::{Map, Value};
 
 use super::settings::Config;
@@ -157,6 +158,13 @@ impl Config {
         );
         object.insert("stuck_threads".into(), Value::from(self.stuck_threads));
         object.insert("view_spawn".into(), Value::from(self.view_spawn.as_str()));
+        object.insert(
+            "first_view_bound".into(),
+            Value::from(match self.first_view_bound {
+                FirstViewBound::Bounded => "bounded",
+                FirstViewBound::Unbounded => "unbounded",
+            }),
+        );
         object.insert(
             "view_idle_timeout_ms".into(),
             Value::from(millis(self.view_idle_timeout)),

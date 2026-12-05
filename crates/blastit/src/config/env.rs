@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use blastit_events::Level;
+use blastit_scheduler::FirstViewBound;
 
 use super::client_ip::client_ip_settings;
 use super::manifest_io::{manifest_dir, manifest_path, manifest_wiring};
@@ -84,6 +85,12 @@ impl Config {
         let mut config = Self::default();
         config.log_format = default_log_format;
         config.production = matches!(mode, BootMode::Production);
+        // Only `blastit dev` waits for a first view however long it takes (a
+        // compile); production and `check` keep the bound (`FirstViewBound`).
+        config.first_view_bound = match mode {
+            BootMode::Dev => FirstViewBound::Unbounded,
+            BootMode::Production | BootMode::Check => FirstViewBound::Bounded,
+        };
         config.manifest = manifest_path()?;
         config.manifest_dir = manifest_dir(&config.manifest);
         config.port = settings
