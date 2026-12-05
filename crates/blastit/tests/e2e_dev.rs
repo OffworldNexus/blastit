@@ -84,6 +84,13 @@ mod reload;
     )
 ))]
 use ports::hold_free_port;
+
+/// The view that burns CPU with no request open, shared with `e2e_prod_refusals.rs`.
+#[cfg(feature = "python")]
+#[path = "common/burn.rs"]
+#[allow(dead_code)]
+mod burn;
+
 use ports::{PORT_ATTEMPTS, boot_on_free_port, boot_on_ports, free_port, lost_the_port};
 use project::Project;
 #[cfg(feature = "python")]
@@ -4156,4 +4163,48 @@ fn dev_serves_a_raw_route_byte_for_byte_and_still_warns() {
             dev.0.text()
         );
     }
+}
+
+/// The burning view's manifest: every path is the view, served by the
+/// `application` callable of `app.py`.
+#[cfg(feature = "python")]
+const BURNING_MANIFEST: &str = "\
+app \"app\"
+entrypoint python \"app:application\"
+
+view app regex '.*' {}
+";
+
+/// #378, ADR-0018 point 7: `blastit dev` only **warns** about a view whose CPU with
+/// no request open passed its cap, because Vite's own watcher is expected to spend
+/// it. The production half of the same story, a recycle, is the root leg
+/// `a_production_view_that_burns_cpu_with_no_request_is_recycled` in
+/// `e2e_prod_refusals.rs` (`make e2e-root`).
+#[cfg(feature = "python")]
+#[test]
+fn a_dev_view_that_burns_cpu_with_no_request_is_warned_and_kept() {
+    let project = Project::new("unowned-warn");
+    project.write("Blastfile", BURNING_MANIFEST);
+    project.write("app.py", burn::BURNING_APP);
+    let mut dev = Dev::start(
+        &project,
+        &[
+            ("BLASTIT_LOG_FORMAT", "json"),
+            ("BLASTIT_FQ_MAX_DEBT", "50ms"),
+            ("BLASTIT_FQ_DEBT_TTL", "300ms"),
+        ],
+    );
+    let dev = StopOnDrop(&mut dev);
+    dev.0.wait_event("ready");
+    assert_eq!(dev.0.get("/burn").status, 200);
+    dev.0.wait_event("process.unowned");
+    let unowned = dev.0.events_named("process.unowned");
+    assert_eq!(unowned[0]["action"], "warned", "{unowned:?}");
+    let retired: Vec<_> = dev
+        .0
+        .events_named("process.retired")
+        .into_iter()
+        .filter(|event| event["reason"] == "cpu_without_request")
+        .collect();
+    assert!(retired.is_empty(), "`dev` never recycles: {retired:?}");
 }

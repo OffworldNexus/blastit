@@ -46,6 +46,12 @@ mod pg_upstream;
 #[path = "common/deployment.rs"]
 mod deployment;
 
+/// The view that burns CPU with no request open, shared with `e2e_dev.rs`.
+#[cfg(feature = "python")]
+#[path = "common/burn.rs"]
+#[allow(dead_code)]
+mod burn;
+
 /// The command that runs every uid-0 leg (the `#[ignore]`d ones) as root. It lives
 /// here, not in `deployment`, because a leg that runs on every build (the refusal
 /// that needs an unprivileged caller) names it too, and `deployment` is python-only.
@@ -2030,6 +2036,46 @@ fn a_deployment_writes_json_events_unless_the_format_says_pretty() {
     );
 }
 
+/// #378: production `blastit` recycles a view whose CPU with no request open
+/// passed its cap, so the mode has to reach the scheduler in stage 1. A scheduler
+/// that believed it was not production would only warn (`action: "warned"`), and
+/// the view would keep burning; this leg boots the real deployment as root and
+/// reads what the scheduler really did.
+#[cfg(feature = "python")]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_view_that_burns_cpu_with_no_request_is_recycled() {
+    let deployment = deployment::Deployment::start(
+        "unowned-recycle",
+        DEPLOY_UID_BASE,
+        "view all regex '.*' {}\n",
+        &[("app.py", burn::BURNING_APP)],
+        &[
+            ("BLASTIT_FQ_MAX_DEBT", "50ms"),
+            ("BLASTIT_FQ_DEBT_TTL", "300ms"),
+        ],
+        &[],
+    );
+    assert_eq!(deployment.get("/burn").status, 200);
+    assert!(
+        deployment.wait_for_event("\"event\":\"process.unowned\""),
+        "no `process.unowned` event:\n{}",
+        deployment.stdout_text()
+    );
+    let unowned = deployment.events("process.unowned");
+    assert_eq!(
+        unowned[0]["action"],
+        "recycled",
+        "a production boot recycles the view; `warned` is what `dev` does: {}",
+        deployment.stdout_text()
+    );
+    assert!(
+        deployment.wait_for_event("cpu_without_request"),
+        "the view is retired for its unowned CPU:\n{}",
+        deployment.stdout_text()
+    );
+}
+
 // ------------------------------------------------------------------- PHP
 
 /// `ADR-0010` §2: a PHP file is its own executor and needs no `BLASTIT_APP`.
@@ -3296,6 +3342,41 @@ fn a_manifest_edited_after_stage_zero_approved_it_is_still_refused() {
         "the edited manifest never reaches a serving boot on {port}: {stdout}"
     );
     assert_port_closed(port, "the tampered manifest re-read");
+}
+
+/// #378: stage 1 takes its boot mode from the document and refuses one that lacks
+/// the member. A missing `production` is never read as `false`, the mode in which
+/// a runaway view is not recycled, so the boot stops before it binds.
+#[cfg(feature = "python")]
+#[test]
+fn stage_one_refuses_a_document_without_the_production_member() {
+    let dir = Scratch::new("no-production", "view all regex '.*' {}\n");
+    let port = free_port();
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&config_document(dir.path(), port)).expect("the document");
+    let removed = value
+        .as_object_mut()
+        .and_then(|object| object.remove("production"));
+    assert!(removed.is_some(), "the document carries `production`");
+    let document = serde_json::to_vec(&value).expect("the document");
+
+    let (code, stdout, stderr) = stage_one(dir.path(), &document);
+    assert!(
+        code.is_some_and(|code| code != 0),
+        "a document without `production` must refuse:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    // The sentence a missing member gets today: `Bool` maps serde's missing-field
+    // error to "must be true or false" (wire/read.rs). The refusal is what matters.
+    let refusal = refusal_of(&stdout, &stderr);
+    assert!(
+        refusal.contains("production: must be true or false"),
+        "the refusal names the missing member: {refusal}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        !announced_ready(&stdout),
+        "a refused boot never announces `ready`: {stdout}"
+    );
+    assert_port_closed(port, "a document without the production member");
 }
 
 // ------------------------------------------------------- build without python

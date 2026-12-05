@@ -52,6 +52,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
 
+/// Directory creation with an explicit mode (see `mkdir.rs`).
+#[path = "mkdir.rs"]
+#[allow(clippy::duplicate_mod, dead_code)]
+mod mkdir;
+
 /// The first port a fixture may take: `28080+`.
 const FIRST_PORT: u16 = 28_080;
 
@@ -69,15 +74,15 @@ fn named(path: &Path, err: io::Error) -> io::Error {
     io::Error::new(err.kind(), format!("{}: {err}", path.display()))
 }
 
-/// The per-user directory the reservation files live in, created if missing. It
-/// is fixed rather than `std::env::temp_dir()`, because `TMPDIR` differs between
-/// runs and every suite of this user must agree on one lock per port. It must be
-/// a real directory owned by this user: a symlink or another owner is an error,
-/// never a directory to lock files in.
+/// The per-user directory the reservation files live in, created `0700` if
+/// missing. It is fixed rather than `std::env::temp_dir()`, because `TMPDIR`
+/// differs between runs and every suite of this user must agree on one lock per
+/// port. It must be a real directory owned by this user: a symlink or another
+/// owner is an error, never a directory to lock files in.
 fn reservation_dir() -> io::Result<PathBuf> {
     let uid = rustix::process::getuid().as_raw();
     let dir = PathBuf::from(format!("/tmp/blastit-e2e-ports-{uid}"));
-    std::fs::create_dir_all(&dir).map_err(|err| named(&dir, err))?;
+    mkdir::create_private_dirs(&dir).map_err(|err| named(&dir, err))?;
     let meta = std::fs::symlink_metadata(&dir).map_err(|err| named(&dir, err))?;
     if !meta.is_dir() {
         let err = io::Error::other("not a real directory (a symlink is refused)");

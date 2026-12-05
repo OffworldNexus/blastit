@@ -16,6 +16,11 @@ use crate::pg_upstream::PgUpstream;
 use crate::ports::{boot_on_free_port, lost_the_port};
 use crate::project::Project;
 
+/// Directory creation with an explicit mode (see `mkdir.rs`).
+#[path = "mkdir.rs"]
+#[allow(clippy::duplicate_mod, dead_code)]
+mod mkdir;
+
 /// The binary cargo built for this suite.
 pub const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 
@@ -87,7 +92,7 @@ pub fn document(output: &Output) -> Value {
 /// A fresh project with a `tmp` directory `check` uses as its `TMPDIR`.
 pub fn project(tag: &str) -> Project {
     let project = Project::new(tag);
-    std::fs::create_dir_all(project.path("tmp")).expect("the fixture TMPDIR");
+    mkdir::create_dirs(&project.path("tmp")).expect("the fixture TMPDIR");
     project
 }
 
@@ -123,7 +128,7 @@ pub fn env_pg<'a>(shim: &'a Path, tmp: &'a Path, url: &'a str) -> [(&'a str, &'a
 
 /// A `static` file whose `public/` holds one page.
 pub fn write_static_root(dir: &Path) {
-    std::fs::create_dir_all(dir.join("public")).expect("the static root");
+    mkdir::create_dirs(&dir.join("public")).expect("the static root");
     std::fs::write(dir.join("public/index.html"), "<h1>static</h1>\n").expect("the index");
 }
 
@@ -191,7 +196,7 @@ pub fn dev_serves(dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
 
     let tmp = dir.join("tmp");
-    let _ = std::fs::create_dir_all(&tmp);
+    let _ = mkdir::create_dirs(&tmp);
     let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
     let served = boot_on_free_port(
         |port| serve_dev_on(dir, &tmp, port),
