@@ -92,6 +92,7 @@ Focused non-E2E tests exist **only** for self-contained language, protocol, and 
 - **Upgrade to an app that does not do websockets:** A websocket upgrade to a Python or PHP route is refused as not implemented.
 - **Node route without a websocket handler:** A websocket upgrade to a Node route that has no websocket handler is refused with forbidden.
 - **Malformed websocket traffic:** An unmasked, malformed or oversized websocket frame closes the connection with the standard error code. The app never receives it.
+- **WebSocket heartbeat:** A server that pings its websocket clients more often than the idle timeout keeps each client that answers its pings connected, in development and in production. A client that stops reading and answering is disconnected with the going-away close code.
 - **Replaced runtime refused:** If the Node runtime, the app entry or the bootstrap file is replaced after startup, the new file is not run.
 - **Noisy neighbours cannot starve others:** A client that floods requests or websocket messages, or whose requests burn CPU, cannot starve other clients. Quiet routes keep answering while the heavy traffic is slowed, and the heavy traffic is cancelled if it stays over budget.
 
