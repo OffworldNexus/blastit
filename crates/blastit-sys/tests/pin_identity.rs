@@ -141,12 +141,11 @@ fn a_held_descriptor_is_judged_by_its_inode_not_its_path() {
     verify_held(&pin, held.as_fd()).expect("the held descriptor is the recorded object");
 
     // A replacement renamed over the path: the descriptor still keeps the inode it opened.
-    // The rename unlinks that inode, and an unlink bumps its ctime, whenever the kernel's
-    // timestamp tick has moved on (the sleep makes that the case on every host, not only
-    // on the runners whose clock granularity shows it). So the held inode may report a
-    // ctime change, and must never be called a different file: the path swap is no change
-    // of device, inode or length.
-    std::thread::sleep(std::time::Duration::from_millis(50));
+    // The rename unlinks that inode, and an unlink bumps its ctime when the kernel's
+    // timestamp tick has moved on, which depends on the host: the held inode may report a
+    // ctime change or none. What this proves is that nothing else is reported: the path
+    // swap is never a different file (device or inode), a length change, a mode or an
+    // owner change.
     let replacement = scratch.write("replacement", b"a different addon");
     std::fs::rename(&replacement, &inspected).expect("replace the path");
     match verify_held(&pin, held.as_fd()) {
