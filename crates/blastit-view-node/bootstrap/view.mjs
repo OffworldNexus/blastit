@@ -8,7 +8,9 @@
 // It reads view.chan through net.Socket({ fd }) and hands the bytes to the
 // sans-IO shim. Each stream gets an IncomingMessage/ServerResponse pair (or a
 // fetch Request/Response bridge). A websocket gets the facade in upgrade.mjs
-// (ADR-0018 point 8). There is no per-flow accounting in this file (#220).
+// (ADR-0018 point 8). Per-flow CPU (ADR-0018 point 7) is `accounting.mjs`: each frame of
+// a stream runs as that stream's flow, and every frame the view sends a stream is
+// preceded by a COST for the CPU the stream spent since its last send.
 //
 // `--mode=vite` (blastit dev, ADR-0018 point 6) runs Vite in middleware mode in
 // this process: every request passes through `vite.middlewares` first, and the
@@ -23,6 +25,7 @@ import { existsSync, readdirSync, readFileSync, readSync, writeSync } from 'node
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Upgrades } from './upgrade.mjs';
+import { Accounting } from './accounting.mjs';
 
 // blastit-frame's INITIAL_WINDOW: the body credit each stream starts with.
 const INITIAL_WINDOW = 1024 * 1024;
@@ -77,6 +80,10 @@ if (!Number.isInteger(frameMax) || frameMax <= 0) fatal('--frame-max must be the
 const require = createRequire(import.meta.url);
 const shim = require(flags.shim);
 const { Codec, encodeReady, encodeRespHead, encodeRespBody, encodeRespEnd, encodeRespAbort, encodeDone, encodeWindow } = shim;
+// Per-flow CPU (ADR-0018 point 7). Started before the entry is imported, so the entry's
+// own startup work is unowned rather than unmeasured.
+const accounting = new Accounting(() => shim.threadCpuNs());
+accounting.start();
 
 // Vite's HMR socket rides this emitter (ADR-0018 point 6): the upgrade facade emits
 // `upgrade` for a `vite-hmr` request, and Vite's own WebSocketServer answers it.
@@ -123,7 +130,6 @@ const codec = new Codec(frameMax);
 const upgrades = new Upgrades({
   shim,
   maxFrame: frameMax,
-  send: (bytes) => sock.write(bytes),
   fault: fatal,
   log: (message) => process.stderr.write(`blastit view: ${message}\n`),
   busy: (id) => streams.has(id),
@@ -132,6 +138,8 @@ const upgrades = new Upgrades({
     req.endBody();
     return req;
   },
+  emit: sendFrame,
+  finish: endStream,
   entryName: basename(flags.entry),
   hmr: vite === null ? null : hmrServer,
   loadModule: vite === null ? async () => entry : loadViteModule,
@@ -200,9 +208,11 @@ function onData(chunk) {
   }
   for (const frame of frames) {
     // A frame the facade or a handler cannot take ends the view with a plain line, not
-    // a stack trace: the scheduler recycles it as it does any fault.
+    // a stack trace: the scheduler recycles it as it does any fault. A stream's first
+    // frame opens its flow, and every frame runs as its stream's flow (ADR-0018 point 7(1)).
     try {
-      dispatch(frame);
+      if (frame.kind === 'REQ_HEAD' || frame.kind === 'WS_CONNECT') accounting.open(frame.id);
+      accounting.within(frame.id, () => dispatch(frame));
     } catch (err) {
       const what = frame.kind.startsWith('WS_') ? 'a websocket message' : 'a request message';
       fatal(`${what} failed: ${err?.name ?? 'error'}`);
@@ -240,6 +250,24 @@ function settle(id, send) {
   if (!streams.has(id)) return;
   streams.delete(id);
   send();
+}
+
+// Writes one frame of stream `id` to the scheduler, after a COST carrying the CPU the
+// stream spent since its last send (ADR-0018 point 7(2)). A stream that spent none sends
+// no COST. This is the only write of a frame the client receives.
+function sendFrame(id, bytes) {
+  const ns = accounting.take(id);
+  if (ns > 0) sock.write(shim.encodeCost(id, ns));
+  sock.write(bytes);
+}
+
+// Ends stream `id` with DONE. The CPU since its last send goes first, as a COST, so no
+// COST ever follows DONE (F9), and the flow is closed: CPU its callbacks spend from now
+// on is unowned, never charged to the finished stream.
+function endStream(id, outcome) {
+  const ns = accounting.close(id);
+  if (ns > 0) sock.write(shim.encodeCost(id, ns));
+  sock.write(encodeDone(id, outcome));
 }
 
 // ---- HTTP -----------------------------------------------------------------
@@ -604,14 +632,14 @@ function onRequest(frame) {
   streams.set(frame.id, { req, res });
   res.on('finish', () =>
     settle(frame.id, () => {
-      sock.write(encodeRespEnd(frame.id));
-      sock.write(encodeDone(frame.id, OUTCOME.completed));
+      sendFrame(frame.id, encodeRespEnd(frame.id));
+      endStream(frame.id, OUTCOME.completed);
     }),
   );
   res.on('close', () =>
     settle(frame.id, () => {
-      if (res.headersSent) sock.write(encodeRespAbort(frame.id));
-      sock.write(encodeDone(frame.id, OUTCOME.aborted));
+      if (res.headersSent) sendFrame(frame.id, encodeRespAbort(frame.id));
+      endStream(frame.id, OUTCOME.aborted);
     }),
   );
   res.on('error', (err) => failStream(frame.id, err));
@@ -685,8 +713,8 @@ function failStream(id, err) {
     return;
   }
   settle(id, () => {
-    sock.write(encodeRespAbort(id));
-    sock.write(encodeDone(id, OUTCOME.errored));
+    sendFrame(id, encodeRespAbort(id));
+    endStream(id, OUTCOME.errored);
   });
   res.destroy();
 }
@@ -699,7 +727,7 @@ function cancel(id) {
   streams.delete(id);
   stream.req.destroy();
   stream.res.destroy();
-  sock.write(encodeDone(id, OUTCOME.aborted));
+  endStream(id, OUTCOME.aborted);
 }
 
 // blastit-http de-chunks a chunked request and drops `Transfer-Encoding` as
@@ -884,7 +912,7 @@ class OutgoingResponse extends Writable {
   flushHead() {
     if (this.headersSent) return;
     this.headersSent = true;
-    sock.write(encodeRespHead(this.id, this.statusCode, this.statusMessage, this.headerList.flat()));
+    sendFrame(this.id, encodeRespHead(this.id, this.statusCode, this.statusMessage, this.headerList.flat()));
   }
 
   flushHeaders() {
@@ -904,7 +932,7 @@ class OutgoingResponse extends Writable {
         return;
       }
       const n = Math.min(CHUNK, this.credit, chunk.length - at);
-      sock.write(encodeRespBody(this.id, chunk.subarray(at, at + n)));
+      sendFrame(this.id, encodeRespBody(this.id, chunk.subarray(at, at + n)));
       this.credit -= n;
       at += n;
     }

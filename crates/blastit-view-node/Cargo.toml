@@ -58,3 +58,16 @@ harness = false
 name = "critical_cost_shim"
 path = "tests/critical_cost_shim.rs"
 harness = false
+
+# The per-flow CPU attribution of a running Node view (ADR-0018 point 7, #454): a flow is
+# charged its own CPU, its continuations, and nothing a neighbour or a startup callback spent.
+[[test]]
+name = "critical_cost_attribution"
+path = "tests/critical_cost_attribution.rs"
+harness = false
+
+# The order of a view's frames around each COST: before every send, never after DONE.
+[[test]]
+name = "critical_cost_wire"
+path = "tests/critical_cost_wire.rs"
+harness = false
