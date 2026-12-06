@@ -7,14 +7,15 @@
 //! 20 ms of its own event loop (`ws-echo.mjs`), so the flood is about three seconds of
 //! the view's CPU. Two legs:
 //!
-//! * the active leg, which holds today: every flooded message is echoed, in order and
-//!   whole, while quiet `GET`s on the same view keep returning `200`, and the view
-//!   keeps its process, with no close on the flooding socket;
-//! * the ignored starvation oracle, [`a_quiet_get_finishes_while_the_flood_is_still_being_echoed`]:
+//! * the echo leg: every flooded message is echoed, in order and whole, while quiet
+//!   `GET`s on the same view keep returning `200`, and the view keeps its process,
+//!   with no close on the flooding socket;
+//! * the starvation oracle, [`a_quiet_get_finishes_while_the_flood_is_still_being_echoed`]:
 //!   a quiet `GET` made during the flood must finish within [`QUIET_BOUND`], before the
-//!   flood has been echoed in full. It fails on the real binary today (Node 22 and 24:
-//!   about 3.0 s, every echo already buffered), so it stays ignored; run it with
-//!   `--ignored` to see the failure.
+//!   flood has been echoed in full. It holds because the scheduler admits at most
+//!   `WS_VIEW_INFLIGHT` of the socket's messages into the view at once, and the view
+//!   acknowledges each one only after `ws` has taken it: the quiet `GET` waits behind a
+//!   few `burn`s, not behind the whole flood.
 //!
 //! What neither leg can prove: the production scheduler closing the socket `1013`
 //! once its flow reaches the debt cap. That needs a flow that spends CPU past the cap,
@@ -114,18 +115,14 @@ fn a_flooding_socket_is_echoed_whole_while_quiet_gets_are_still_answered() {
 /// while a flood is queued finishes before the flood has been echoed in full, and
 /// within [`QUIET_BOUND`].
 ///
-/// Ignored, because it fails on the real binary (Node 22 and 24, `blastit dev` with the
-/// default settings, so `BLASTIT_FAIR_QUEUING` is off). The scheduler forwards up to
-/// `WS_INBOUND_MESSAGES` (256) unadmitted websocket messages into the view's socket at
-/// once, so all 150 flooded messages are ahead of the quiet `GET` in the view. The view
-/// echoes them in arrival order at about 20 ms each: the quiet `GET` was admitted with
-/// `queued_ms` 0.09 and still took 2.97 s, and every echo was already buffered when it
-/// returned. The view's `COST` frames do reach the scheduler (the `GET` was charged
-/// 16 ms, its own CPU), but nothing holds the flood back, so the debt does not reorder it.
+/// It holds on every Node under test with the default settings (`blastit dev`, where
+/// `BLASTIT_FAIR_QUEUING` is off). The scheduler admits at most `WS_VIEW_INFLIGHT` (4)
+/// of the flooding socket's messages into the view at once and keeps the rest in the
+/// socket. The view acknowledges each admitted message with a `WINDOW` once `ws` has
+/// taken it, and that admits the next one. So the view holds a few `burn`s ahead of the
+/// quiet `GET`, not all of them, and the `GET` is answered while the echoes are still
+/// being produced.
 #[test]
-#[ignore = "starvation on the real binary: the quiet GET waits about 3.0 s behind all 150 \
-            flooded echoes already in the view's socket (WS_INBOUND_MESSAGES = 256 forwards \
-            them at once; fair queuing is off by default)"]
 fn a_quiet_get_finishes_while_the_flood_is_still_being_echoed() {
     /// The bound a quiet GET must meet under a flood: well under the flood's 3 s of CPU.
     const QUIET_BOUND: Duration = Duration::from_millis(1500);
