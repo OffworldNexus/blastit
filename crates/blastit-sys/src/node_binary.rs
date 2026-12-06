@@ -14,8 +14,7 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use rustix::fs::fgetxattr;
-use rustix::io::Errno;
+use crate::xattr::value_len_fd;
 
 /// The attribute that holds a file's access ACL (`setfacl`, `getfacl`).
 pub const ACCESS_ACL: &str = "system.posix_acl_access";
@@ -64,19 +63,14 @@ pub fn binary_refusal(path: &Path) -> io::Result<Option<String>> {
     Ok(None)
 }
 
-/// Whether `file` carries an access ACL. A file with no ACL has no such attribute
-/// (`ENODATA`), and a filesystem without extended attributes has no ACL (`ENOTSUP`);
-/// any other error is returned, so the caller fails closed.
+/// Whether `file` carries an access ACL. A file with no ACL, or on a filesystem with
+/// no extended attributes, is `false`; any other error is returned, so the caller
+/// fails closed. The errno rule is [`crate::xattr`]'s.
 ///
 /// # Errors
 ///
-/// The `io::Error` of `fgetxattr` for anything but "no attribute" or "unsupported".
+/// The `io::Error` of the attribute query for anything but "no attribute" or
+/// "unsupported".
 pub fn has_access_acl(file: &File) -> io::Result<bool> {
-    // A zero-length buffer asks the kernel for the value's size only.
-    let mut probe = [0_u8; 0];
-    match fgetxattr(file, ACCESS_ACL, &mut probe[..]) {
-        Ok(_) => Ok(true),
-        Err(errno) if errno == Errno::NODATA || errno == Errno::NOTSUP => Ok(false),
-        Err(errno) => Err(io::Error::from(errno)),
-    }
+    Ok(value_len_fd(file, ACCESS_ACL)?.is_some())
 }

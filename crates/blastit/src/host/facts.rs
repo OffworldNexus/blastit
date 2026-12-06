@@ -2,12 +2,15 @@
 //! checks read: whether a file carries file capabilities, whether two paths
 //! are one file, and whether another uid could replace a path (D6).
 
-use std::ffi::CString;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+use blastit_sys::xattr::value_len_path;
+
 use super::EXEC;
+
+/// The extended attribute that holds a file's capabilities.
+const CAPS_ATTR: &str = "security.capability";
 
 /// Whether `path` carries file capabilities (`security.capability`, D6).
 ///
@@ -19,52 +22,15 @@ use super::EXEC;
 ///
 /// # Errors
 ///
-/// Only the errnos that are *not* an answer. `ENODATA` is the ordinary "no
-/// attribute"; `ENOTSUP` means this filesystem has no extended attributes at
-/// all (`/proc`, a bare tmpfs), so nothing on it can carry file capabilities and
-/// that is an answer too. Anything else — `EACCES` on a file we may not read,
-/// `ENOENT` on one that is not there — is returned: a capability check that
-/// cannot be made must not be read as "no capabilities".
+/// Whatever [`blastit_sys::xattr::value_len_path`] cannot answer: `EACCES` on a
+/// file we may not reach, `ENOENT` on one that is not there. "No such attribute"
+/// and "no attributes on this filesystem" are answers (`false`), and an error is
+/// never read as "no capabilities".
 pub fn has_file_caps(path: &Path) -> io::Result<bool> {
-    let path = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::other("a path cannot contain a NUL byte"))?;
-    // SAFETY: `getxattr` takes a NUL-terminated path, a NUL-terminated name, a
-    // buffer and its length; a null buffer of length zero asks for the size, and
-    // it reads no memory we do not own.
-    let size = unsafe {
-        libc::getxattr(
-            path.as_ptr(),
-            c"security.capability".as_ptr(),
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if size >= 0 {
-        return Ok(size > 0);
-    }
-    let err = io::Error::last_os_error();
-    match caps_from_errno(err.raw_os_error()) {
-        Some(caps) => Ok(caps),
-        None => Err(io::Error::new(
-            err.kind(),
-            format!("{}: {err}", path.to_string_lossy()),
-        )),
-    }
-}
-
-/// What an `errno` from `getxattr` means for a capability check (D6).
-///
-/// `Some(false)` for the two that are an *answer* — `ENODATA` ("there is no
-/// such attribute") and `ENOTSUP` ("this filesystem has no extended attributes
-/// at all", so nothing on it can carry file capabilities) — and `None` for
-/// everything else, which the caller surfaces as an error: an `EACCES` on a file
-/// this process may not read, or an `ENOENT` on one that is not there, must not
-/// be mistaken for "no capabilities".
-pub fn caps_from_errno(errno: Option<i32>) -> Option<bool> {
-    match errno {
-        Some(libc::ENODATA) | Some(libc::ENOTSUP) => Some(false),
-        _ => None,
-    }
+    let len = value_len_path(path, CAPS_ATTR)
+        .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.to_string_lossy())))?;
+    // An empty `security.capability` value grants nothing, so it is not a capability.
+    Ok(len.is_some_and(|len| len > 0))
 }
 
 /// Whether two paths are the same file, symlinks followed (D6/B1).
