@@ -596,34 +596,137 @@ fn assert_ready(dev: &Output, label: &str) {
     assert!(ready, "{label}: no `ready` event:\n{out}{}", stderr(dev));
 }
 
+/// The entry `dev` serves in the legs that run a real Node: the shape the quick
+/// start documents, which the view can import and call.
+const REAL_HANDLER: &str = "export default {\n  fetch: () => new Response(\"ready\", { headers: { \"content-type\": \"text/plain\" } }),\n};\n";
+
+/// How long a `dev` leg runs before it is stopped; the `ready` event lands well inside it.
+const DEV_WITHIN: Duration = Duration::from_secs(20);
+
+/// The real Node the `dev` legs run, as the path the link forms point at: `BLASTIT_NODE`,
+/// else the newest nvm install of the lowest tested major that has one, else `node` on
+/// `PATH` (the order `common/node_boot.rs` uses). The file is canonicalised, so the leg
+/// names the binary it runs. Panics when there is no Node 22 or newer (fail closed).
+fn real_node() -> PathBuf {
+    let found = std::env::var_os("BLASTIT_NODE")
+        .map(PathBuf::from)
+        .or_else(nvm_node)
+        .or_else(node_on_path)
+        .unwrap_or_else(|| {
+            panic!(
+                "no Node 22 or newer for the legs: set BLASTIT_NODE to a Node 22+ binary, or \
+                 install Node 22, 24 and 26 with nvm (`nvm install 22 && nvm install 24 && nvm install 26`)"
+            )
+        });
+    let path =
+        fs::canonicalize(&found).unwrap_or_else(|err| panic!("resolve {}: {err}", found.display()));
+    let output = Command::new(&path)
+        .arg("--version")
+        .output()
+        .unwrap_or_else(|err| panic!("run {} --version: {err}", path.display()));
+    let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let major = version
+        .strip_prefix('v')
+        .and_then(|rest| rest.split('.').next())
+        .and_then(|major| major.parse::<u32>().ok());
+    assert!(
+        major.is_some_and(|major| major >= 22),
+        "{} reports {version:?}; the legs need Node 22 or newer",
+        path.display()
+    );
+    path
+}
+
+fn nvm_node() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    let root = Path::new(&home).join(".nvm/versions/node");
+    [22, 24, 26]
+        .into_iter()
+        .find_map(|major| newest_nvm_install(&root, major))
+}
+
+fn newest_nvm_install(root: &Path, major: u32) -> Option<PathBuf> {
+    let prefix = format!("v{major}.");
+    let mut found: Vec<PathBuf> = fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|entry| entry.path().join("bin/node"))
+        .filter(|path| path.is_file())
+        .collect();
+    found.sort();
+    found.pop()
+}
+
+fn node_on_path() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("node"))
+        .find(|candidate| candidate.is_file())
+}
+
+/// `target` written relative to the directory `from`; both are absolute and canonical.
+fn relative_from(from: &Path, target: &Path) -> PathBuf {
+    let from: Vec<_> = from.components().collect();
+    let target: Vec<_> = target.components().collect();
+    let common = from.iter().zip(&target).take_while(|(a, b)| a == b).count();
+    let mut relative = PathBuf::new();
+    for _ in common..from.len() {
+        relative.push("..");
+    }
+    for part in &target[common..] {
+        relative.push(part);
+    }
+    relative
+}
+
+/// The three forms a `node` link takes, each naming `target`: absolute, relative to
+/// its own directory, and a chain of two links. Each lives under `under/`, and the
+/// directory a form's `node` sits in is the `PATH` entry for that form.
+fn node_links(fixture: &Fixture, under: &str, target: &Path) -> Vec<(&'static str, PathBuf)> {
+    let target = fs::canonicalize(target).expect("the node to link");
+    let absolute = fixture.link(&format!("{under}/absolute/node"), &target);
+    let relative_dir = fixture.dir.join(format!("{under}/relative"));
+    fs::create_dir_all(&relative_dir).expect("create the link directory");
+    let relative_dir = fs::canonicalize(&relative_dir).expect("the link directory");
+    let relative = fixture.link(
+        &format!("{under}/relative/node"),
+        &relative_from(&relative_dir, &target),
+    );
+    let inner = fixture.link(&format!("{under}/chain/b/node"), &target);
+    let chain = fixture.link(&format!("{under}/chain/a/node"), &inner);
+    vec![
+        ("absolute", absolute),
+        ("relative", relative),
+        ("chain", chain),
+    ]
+}
+
+/// The directory a link form's `node` sits in, as a `PATH` entry.
+fn link_dir(link: &Path) -> String {
+    link.parent()
+        .expect("a directory")
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[test]
 fn a_symlinked_node_on_path_boots_in_check_and_dev() {
     // Debian alternatives and NodeSource put `node` on `PATH` as a link. The boot
-    // follows it to the real file, judges and pins that file, and runs it: the
-    // link itself is never what a view opens (`ADR-0018` §4, `#394`).
+    // follows it once and judges, pins and runs the real file, so the link is never
+    // what a view opens (`ADR-0018` §4, `#394`). `check` probes a stub; `dev` runs a
+    // real Node, which the view executes by descriptor.
     let fixture = Fixture::new("symlink-path");
     fixture.built_project(Some("pnpm-lock.yaml"));
-    let real = fixture.stub("real", "v22.1.0");
-    let forms = [
-        ("absolute", fixture.link("absolute/node", &real)),
-        (
-            "relative",
-            fixture.link("relative/node", Path::new("../real/node")),
-        ),
-        (
-            "chain",
-            fixture.link("chain/a/node", &fixture.link("chain/b/node", &real)),
-        ),
-    ];
-    for (label, link) in &forms {
-        let dir = link
-            .parent()
-            .expect("a directory")
-            .to_string_lossy()
-            .into_owned();
-        let check = blastit(&fixture, "check", &[("PATH", &dir)]);
+    let stub = fixture.stub("stub", "v22.1.0");
+    for (_, link) in node_links(&fixture, "stub-path", &stub) {
+        let check = blastit(&fixture, "check", &[("PATH", &link_dir(&link))]);
         assert_gate_passed(&check);
-        let dev = run_dev_for(&fixture, &[("PATH", &dir)], Duration::from_secs(10));
+    }
+    fixture.file("dist/server/handler.mjs", REAL_HANDLER, 0);
+    let node = real_node();
+    for (label, link) in node_links(&fixture, "node-path", &node) {
+        let dev = run_dev_for(&fixture, &[("PATH", &link_dir(&link))], DEV_WITHIN);
         assert_gate_passed(&dev);
         assert_ready(&dev, label);
     }
@@ -633,20 +736,19 @@ fn a_symlinked_node_on_path_boots_in_check_and_dev() {
 fn a_symlinked_blastit_node_boots_in_check_and_dev() {
     let fixture = Fixture::new("symlink-env");
     fixture.built_project(Some("pnpm-lock.yaml"));
-    let real = fixture.stub("real", "v22.1.0");
-    let absolute = fixture.link("absolute/node", &real);
-    let chain = fixture.link("chain/a/node", &fixture.link("chain/b/node", &real));
-    for link in [absolute, chain] {
+    let stub = fixture.stub("stub", "v22.1.0");
+    for (_, link) in node_links(&fixture, "stub-env", &stub) {
         let shown = link.to_string_lossy().into_owned();
         let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &shown)]);
         assert_gate_passed(&check);
-        let dev = run_dev_for(
-            &fixture,
-            &[("BLASTIT_NODE", &shown)],
-            Duration::from_secs(10),
-        );
+    }
+    fixture.file("dist/server/handler.mjs", REAL_HANDLER, 0);
+    let node = real_node();
+    for (label, link) in node_links(&fixture, "node-env", &node) {
+        let shown = link.to_string_lossy().into_owned();
+        let dev = run_dev_for(&fixture, &[("BLASTIT_NODE", &shown)], DEV_WITHIN);
         assert_gate_passed(&dev);
-        assert_ready(&dev, &shown);
+        assert_ready(&dev, label);
     }
 }
 
