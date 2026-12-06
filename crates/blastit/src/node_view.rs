@@ -76,10 +76,8 @@ pub(crate) struct BootProbe<'a> {
     pub(crate) plans: &'a ViewChildPlans,
     pub(crate) limits: Limits,
     pub(crate) dev: Option<&'a Dev>,
-    /// The probe's CPU budget (`BLASTIT_PROBE_TIMEOUT_MS`).
-    pub(crate) cpu: Duration,
-    /// The probe's wall limit, where the configuration sets one.
-    pub(crate) wall: Option<Duration>,
+    /// The boot probe's clock limit (`BLASTIT_PROBE_TIMEOUT_MS`).
+    pub(crate) limit: Duration,
 }
 
 impl NodeBoot {
@@ -171,8 +169,7 @@ impl NodeBoot {
             plans,
             limits,
             dev,
-            cpu,
-            wall,
+            limit,
         } = boot;
         let index = self.first_slot;
         let refuse = |reason: &dyn std::fmt::Display| self.refusal(reason);
@@ -193,7 +190,7 @@ impl NodeBoot {
             hooks: None,
             report: None,
         };
-        self.probe(slot, probe_budget(cpu, wall))
+        self.probe(slot, limit)
     }
 
     /// Proves the entry boots before anything listens (`ADR-0018` point 5): forks
@@ -322,12 +319,6 @@ pub fn bind(
         project,
         mode,
     }))
-}
-
-/// The boot probe's budget for the view's `READY`: the configured wall limit, else
-/// six CPU budgets with a 30 s floor (the php probe's own budget, `stage1::adopt`).
-fn probe_budget(cpu: Duration, wall: Option<Duration>) -> Duration {
-    wall.unwrap_or_else(|| (cpu * 6).max(Duration::from_secs(30)))
 }
 
 /// Whether the project has Vite installed beside its `Blastfile` and a
