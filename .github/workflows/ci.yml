@@ -251,8 +251,8 @@ jobs:
   # and under the unprivileged `test` job it prints `SKIP` and passes. This job
   # runs **one** test binary as root (not the old eight), and
   # `BLASTIT_REQUIRE_ROOT_TESTS=1` turns that skip into a failure. The other
-  # uid-0 legs (`e2e_prod_refusals`, `#[ignore]`d for `cargo test`) run in the
-  # second half of this job through `make e2e-root`.
+  # uid-0 legs (`e2e_prod_refusals` and `e2e_prod_provenance`, `#[ignore]`d for
+  # `cargo test`) run in the second half of this job through `make e2e-root`.
   # Pinned like the `test` job: the PHP 8.3 embed packages exist on Ubuntu 24.04 only.
   root-only:
     name: 'root-only: uid-0 legs (foreign-owned binary, per-view uids, writable tree, socket table)'
@@ -313,7 +313,7 @@ jobs:
             "BLASTIT_REQUIRE_ROOT_TESTS=1" \
             stdbuf -oL -eL "$binary" --test-threads=1 --nocapture 2>&1 \
             | tee "$RUNNER_TEMP/root-only.log"
-      # The uid-0 legs of `e2e_prod_refusals` (per-view uids, the writable-tree
+      # The uid-0 legs of `e2e_prod_refusals` and `e2e_prod_provenance` (per-view uids, the writable-tree
       # refusal, the socket table) are `#[ignore]`d for `cargo test`, and fail when
       # run as non-root: `make e2e-root` builds them as the runner and runs only the
       # test binary under sudo. They need the CPython shims and PHP's embed SAPI, as
