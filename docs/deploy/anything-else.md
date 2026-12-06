@@ -165,6 +165,8 @@ RUN chown -R root:root /app /usr/share/blastit/lib/libblastit_node-x86_64-gnu.no
 ```
 
 ```text title="Blastfile"
+app "shop"
+
 entrypoint node "dist/server/handler.mjs"
 
 postgres $DATABASE_URL

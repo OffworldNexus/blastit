@@ -115,7 +115,12 @@ COPY libblastit_node-x86_64-gnu.node /usr/share/blastit/lib/
 ```
 
 ```text title="Blastfile"
+app "site"
+
 entrypoint node "dist/server/handler.mjs"
+
+view site GET "/*" {
+}
 ```
 
 ### 2. The cluster

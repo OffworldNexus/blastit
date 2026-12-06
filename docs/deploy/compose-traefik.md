@@ -179,7 +179,12 @@ COPY libblastit_node-x86_64-gnu.node /usr/share/blastit/lib/
 ```
 
 ```text title="Blastfile"
+app "site"
+
 entrypoint node "dist/server/handler.mjs"
+
+view site GET "/*" {
+}
 ```
 
 The owner rule for each pinned path is in [Release layout](release-layout.md#node-view), and each
