@@ -1,69 +1,115 @@
-//! The e2e scratch guard (`tests/common/scratch.rs`), driven through the real
-//! `Project` fixture every `blastit dev` case uses: a green case removes its
-//! directory, a red case keeps it with its files for CI's flake evidence, and
-//! at most `KEEP_CAP` kept directories survive one run.
+//! The e2e scratch guard, driven through `blastit_testkit::scratch` (ADR-0019
+//! point 5): a green case leaves nothing under its base, a red case keeps its
+//! tree with its marker and its modes, and the cap is across runs. The newest
+//! `KEEP_CAP` kept directories of a family survive, and a family does not count
+//! another family's directories.
 //!
-//! A failing case is a panic, so the panic is what these tests inject: each
-//! case runs inside `catch_unwind`, and the unwinding drops its `Project` the
-//! way a failed assertion would.
+//! A failing case is a panic, so the panic is what these tests inject: each case
+//! runs inside `catch_unwind`, and the unwinding drops its `Scratch` the way a
+//! failed assertion would. Every test has its own base under
+//! `CARGO_TARGET_TMPDIR`, never `/dev/shm`, so the counts it asserts are its own.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "common/project.rs"]
-mod project;
-
+use std::fs::{self, File, Permissions};
+use std::os::unix::fs::PermissionsExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
 
-use project::Project;
-use project::scratch::{KEEP_CAP, MARKER};
+use blastit_testkit::scratch::{KEEP_CAP, MARKER, Scratch};
 
 /// Above the 16 MiB a kept directory may hold, so the trim must remove it.
 const LARGE: usize = 17 << 20;
 
-/// Panics inside a `Project` named `tag` after writing into it, and returns the
-/// directory the case had. `large` adds a file over the trim threshold.
-fn failing_case(tag: &str, large: bool) -> PathBuf {
+/// The seconds after the Unix epoch of the oldest pinned marker (2001-09-09).
+const EARLIER: u64 = 1_000_000_000;
+
+/// This test's own base: `CARGO_TARGET_TMPDIR/scratch-evidence-<name>`, emptied
+/// first, since the directory is this test's alone.
+fn test_base(name: &str) -> PathBuf {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("scratch-evidence-{name}"));
+    let _ = fs::remove_dir_all(&base);
+    blastit_testkit::fs::create_dirs(&base).expect("the test's own base");
+    base
+}
+
+/// Panics inside a `Scratch` named `tag` under `base`, after writing into it and
+/// giving it a `0750` subdirectory, and returns the directory the case had.
+/// `large` adds a file over the trim threshold.
+fn failing_case(base: &Path, tag: &str, large: bool) -> PathBuf {
     let mut dir = PathBuf::new();
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let project = Project::new(tag);
-        project.write("note.txt", "the evidence");
+        let scratch = Scratch::private(base, "e2e", tag);
+        scratch.write("note.txt", "the evidence");
+        scratch.write("inner/small.txt", "kept with its subdirectory");
         if large {
-            project.write("big.bin", vec![0u8; LARGE]);
+            scratch.write("big.bin", vec![0u8; LARGE]);
         }
-        dir = project.dir.clone();
+        let inner = scratch.path().join("inner");
+        fs::set_permissions(&inner, Permissions::from_mode(0o750)).expect("the inner mode");
+        dir = scratch.path().to_path_buf();
         panic!("the case failed on purpose");
     }));
     assert!(outcome.is_err(), "the case must panic");
     dir
 }
 
-/// The directories directly under `root` that carry the kept marker.
-fn kept_under(root: &Path) -> usize {
-    std::fs::read_dir(root)
-        .expect("the scratch root")
+/// A kept directory an earlier run left: `name` under `base`, with its marker's
+/// mtime pinned to `EARLIER + secs`.
+fn pinned(base: &Path, name: &str, secs: u64) -> PathBuf {
+    let dir = base.join(name);
+    blastit_testkit::fs::create_dirs(&dir).expect("a pinned kept directory");
+    let marker = dir.join(MARKER);
+    fs::write(&marker, "kept by an earlier run\n").expect("the pinned marker");
+    File::options()
+        .write(true)
+        .open(&marker)
+        .expect("open the pinned marker")
+        .set_modified(UNIX_EPOCH + Duration::from_secs(EARLIER + secs))
+        .expect("pin the marker's mtime");
+    dir
+}
+
+/// The names of the kept directories (the ones carrying the marker) under `base`.
+fn kept_names(base: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(base)
+        .expect("the base")
         .flatten()
         .filter(|entry| entry.path().join(MARKER).is_file())
-        .count()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The permission bits of `path`, without its file type.
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path)
+        .expect("the kept path")
+        .permissions()
+        .mode()
+        & 0o777
 }
 
 #[test]
-fn a_green_case_removes_its_scratch() {
-    let dir;
+fn a_green_case_leaves_nothing_under_its_base() {
+    let base = test_base("green");
     {
-        let project = Project::new("green");
-        project.write("note.txt", "gone after a green case");
-        dir = project.dir.clone();
+        let scratch = Scratch::private(&base, "e2e", "green");
+        scratch.write("note.txt", "gone after a green case");
     }
-    assert!(!dir.exists(), "a normal drop must remove {}", dir.display());
+    assert_eq!(
+        fs::read_dir(&base).expect("the base").count(),
+        0,
+        "a green case leaves nothing under its base"
+    );
 }
 
-/// One test, not two: the kept directories share one per-pid root, and parallel
-/// libtest threads would count each other's, so the keep and the cap run in order.
 #[test]
-fn a_red_case_keeps_its_scratch_and_at_most_the_cap_survive() {
-    // One kept case: its files stay, its marker is written, the large file goes.
-    let kept = failing_case("red-one", true);
+fn a_red_case_keeps_its_tree_with_its_marker_and_its_modes() {
+    let base = test_base("red");
+    let kept = failing_case(&base, "red-one", true);
     assert!(
         kept.join("note.txt").is_file(),
         "the kept case keeps its files"
@@ -76,25 +122,103 @@ fn a_red_case_keeps_its_scratch_and_at_most_the_cap_survive() {
         !kept.join("big.bin").exists(),
         "a file over 16 MiB is trimmed before the directory is kept"
     );
-    std::fs::remove_dir_all(&kept).expect("remove the kept case");
-
-    // KEEP_CAP + 1 red cases in one root: exactly KEEP_CAP stay.
-    let cases: Vec<PathBuf> = (0..=KEEP_CAP)
-        .map(|index| failing_case(&format!("cap-{index:02}"), false))
-        .collect();
-    let root = cases[0].parent().expect("the scratch root").to_path_buf();
     assert_eq!(
-        kept_under(&root),
+        mode(&kept),
+        0o700,
+        "release changes no mode: the private leaf stays 0700"
+    );
+    assert_eq!(
+        mode(&kept.join("inner")),
+        0o750,
+        "release changes no mode: a nested 0750 directory stays 0750"
+    );
+}
+
+#[test]
+fn the_newest_kept_directories_survive_across_runs() {
+    let base = test_base("cap");
+    // Kept by earlier runs (other pids), more than the cap, oldest first.
+    let earlier_count = KEEP_CAP + 5;
+    let earlier: Vec<PathBuf> = (0..earlier_count)
+        .map(|index| {
+            pinned(
+                &base,
+                &format!("e2e-{}-earlier-{index}", 90_000 + index),
+                index as u64,
+            )
+        })
+        .collect();
+    // One more red case: the total is over the cap, so the oldest go.
+    let newcomer = failing_case(&base, "newcomer", false);
+
+    let excess = earlier_count + 1 - KEEP_CAP;
+    assert_eq!(
+        kept_names(&base).len(),
         KEEP_CAP,
-        "at most {KEEP_CAP} red cases are kept per root"
+        "at most {KEEP_CAP} kept directories of a family survive a base"
+    );
+    for (index, dir) in earlier.iter().enumerate() {
+        assert_eq!(
+            dir.exists(),
+            index >= excess,
+            "the oldest go and the newest survive: {} (index {index})",
+            dir.display()
+        );
+    }
+    assert!(
+        newcomer.join(MARKER).is_file(),
+        "the newest evidence, the case that just failed, is kept"
+    );
+}
+
+#[test]
+fn a_family_does_not_count_another_familys_kept_directories() {
+    let base = test_base("family");
+    let others: Vec<PathBuf> = (0..KEEP_CAP + 3)
+        .map(|index| {
+            pinned(
+                &base,
+                &format!("e2e-node-{}-app-{index}", 80_000 + index),
+                index as u64,
+            )
+        })
+        .collect();
+    let mine = failing_case(&base, "mine", false);
+    for other in &others {
+        assert!(
+            other.join(MARKER).is_file(),
+            "{} is e2e-node, not e2e: the e2e cap must not remove it",
+            other.display()
+        );
+    }
+    assert!(
+        mine.join(MARKER).is_file(),
+        "the e2e case is kept under its own family"
+    );
+}
+
+#[test]
+fn an_existing_name_gets_a_numeric_suffix_and_is_never_deleted() {
+    let base = test_base("clash");
+    let taken = base.join(format!("e2e-{}-clash", std::process::id()));
+    blastit_testkit::fs::create_dirs(&taken).expect("the taken name");
+    fs::write(taken.join("keep.txt"), "a dead run's evidence").expect("the taken file");
+
+    let suffixed = {
+        let scratch = Scratch::private(&base, "e2e", "clash");
+        assert_eq!(
+            scratch.path(),
+            base.join(format!("e2e-{}-clash-1", std::process::id())),
+            "an existing name gets the first free numeric suffix"
+        );
+        scratch.path().to_path_buf()
+    };
+    assert!(
+        !suffixed.exists(),
+        "a green case removes its suffixed directory"
     );
     assert!(
-        cases[0].join(MARKER).is_file(),
-        "the first case is among the kept"
+        taken.join("keep.txt").is_file(),
+        "an existing directory is never deleted"
     );
-    assert!(
-        !cases[KEEP_CAP].exists(),
-        "the case past the cap is removed, not kept"
-    );
-    std::fs::remove_dir_all(&root).expect("remove the scratch root");
 }

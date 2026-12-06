@@ -29,10 +29,6 @@ use std::time::{Duration, Instant};
 use crate::ports::{boot_on_free_port, lost_the_port};
 use crate::{ROOT_RUNNER, require_root};
 
-/// The keep-or-remove guard both fixtures end with (see `scratch.rs`).
-#[path = "scratch.rs"]
-mod scratch;
-
 /// How long a boot may take to announce `ready`.
 const READY: Duration = Duration::from_secs(30);
 
@@ -76,14 +72,8 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        scratch::release(&self.path, &run_family("blastit-deploy"));
+        blastit_testkit::scratch::release(&self.path, "blastit-deploy");
     }
-}
-
-/// The name prefix of this run's fixture directories under a shared parent
-/// (`/opt` and the like), so the keep cap counts this run's kept trees only.
-fn run_family(kind: &str) -> String {
-    format!("{kind}-{}-", std::process::id())
 }
 
 /// The directory a deployment fixture lives in: `/opt`, `/usr/local` or `/srv`,
@@ -173,7 +163,7 @@ impl StagedBinary {
 
 impl Drop for StagedBinary {
     fn drop(&mut self) {
-        scratch::release(&self.dir, &run_family("blastit-bin"));
+        blastit_testkit::scratch::release(&self.dir, "blastit-bin");
     }
 }
 
@@ -251,7 +241,7 @@ impl StagedNode {
 
 impl Drop for StagedNode {
     fn drop(&mut self) {
-        scratch::release(&self.dir, &run_family("blastit-node"));
+        blastit_testkit::scratch::release(&self.dir, "blastit-node");
     }
 }
 
