@@ -167,6 +167,18 @@ impl Scheduler {
         outcome: Outcome,
         status: u16,
     ) -> Result<(), SchedulerError> {
+        self.fail_request_retry(stream_id, outcome, status, None)
+    }
+
+    /// [`Scheduler::fail_request`], with the `Retry-After` its `503` carries
+    /// when no head is out yet (the debt-floor cut, `debt_cap.rs`).
+    pub(super) fn fail_request_retry(
+        &mut self,
+        stream_id: u32,
+        outcome: Outcome,
+        status: u16,
+        retry_after: Option<u64>,
+    ) -> Result<(), SchedulerError> {
         let (head_sent, complete) = match self.requests.get(&stream_id) {
             Some(request) => (request.head_sent, request.complete),
             None => return Ok(()),
@@ -187,7 +199,7 @@ impl Scheduler {
         } else {
             let (reason, body) = canned(status);
             // A `502` is not a `503`: the server is not busy, the view died.
-            self.respond(stream_id, status, reason, body, None)?;
+            self.respond(stream_id, status, reason, body, retry_after)?;
         }
         if let Some(request) = self.requests.get_mut(&stream_id) {
             request.complete = true;

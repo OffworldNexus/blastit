@@ -148,6 +148,12 @@
 //! still emitted when the scheduler learns the request ended — at `RESP_END`
 //! for a response, otherwise at the statement that concludes it (the
 //! scheduler's own answer, a cancellation, or release).
+//!
+//! Under contention a flow whose surplus sits at `-BLASTIT_FQ_MAX_DEBT` is cut
+//! (ADR-0018 point 7(3)). A stream that has begun gets `RESP_ABORT`, a pending
+//! head gets `503` with `Retry-After: 1`, and a websocket is closed `1013`. The
+//! flow is cut only while a request of another flow waits (see `debt_cap` and
+//! `websocket::expire`). No knob sets this: it follows from the debt floor.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -306,6 +312,7 @@ mod admission_queue;
 mod admit;
 mod charge;
 mod cost;
+mod debt_cap;
 mod dispatch;
 mod expiry;
 mod frames;

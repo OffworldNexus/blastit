@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- Fair queuing: an HTTP flow whose CPU debt sits at the `BLASTIT_FQ_MAX_DEBT` floor is cut while another flow waits (a started stream gets `RESP_ABORT`, a pending head `503` with `Retry-After: 1`; the event's outcome is `debt_cap`), so a flow that floods a view with CPU stops being fed and the quiet flow is admitted. Nothing is cut without contention (#343).
 - **Security:** Node views: a symlinked pinned file's link is held to the owner rule and re-checked by identity (#394).
 - **Fixed:** a production boot now recycles a view whose CPU, spent with no request open, passes `BLASTIT_FQ_MAX_DEBT` for `BLASTIT_FQ_DEBT_TTL` (`process.unowned` with `action: "recycled"`, then `process.retired` with `cpu_without_request`). The production mode never reached the scheduler, so a production view was only warned about, as `blastit dev` does.
 - `blastit dev` live reload no longer misses a save of a file that only one of a route's several workers loaded: a second worker forked under load used to close the first worker's loaded-file report, so that worker's files were never watched and their saves never reloaded. Every worker now reports on its own, and queued reports are absorbed before a save is judged.

@@ -12,7 +12,7 @@
 //! not bank credit; S3 a debtor waits its turn, and its debt is forgiven only
 //! after the idle TTL; S4 lives in the binary's e2e suite; S5 fair queuing off
 //! is FIFO; S6 the overflow lane. The inner level (NAT isolation, the inner
-//! table's bound), the debt clamp, the quantum floor, and the rule that header
+//! table's bound), the quantum floor, and the rule that header
 //! and cookie values never reach the event log are pinned here too.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -22,6 +22,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
+use blastit_frame::{Frame, RespHead};
 use blastit_scheduler::FairConfig;
 use common::{Options, Script, World, get, head_from, settle};
 use tokio::sync::Semaphore;
@@ -351,10 +352,17 @@ async fn a_debtors_wasted_turns_earn_its_network_no_credit() {
     );
 }
 
+/// A debt past the floor keeps its event cost whole, and under contention its
+/// flow's pending head is cut (ADR-0018 point 7(3)).
+///
+/// The second half changed with #343: before it, A's queued head at the floor was
+/// served after about 10 of B's requests. Now B's waiting makes A a flow at the
+/// floor under contention, so A's pending head is refused `503` instead of being
+/// queued, and it never reaches the view.
 #[tokio::test(start_paused = true)]
-async fn the_debt_floor_clamps_the_surplus_but_not_the_event_cost() {
-    // A 5 ms floor against a 30 ms charge: the surplus is clamped to -5 ms, so
-    // A's second request is back after about 10 of B's, not after all 20.
+async fn a_debt_past_the_floor_keeps_the_event_cost_and_is_cut_under_contention() {
+    // A 5 ms floor against a 30 ms charge: the surplus is clamped to -5 ms, and the
+    // request event still reports the full 30 ms.
     let mut rig = Rig::start(Some(fair(Duration::from_millis(5))));
     charge_heavy_a(&mut rig).await;
 
@@ -368,15 +376,26 @@ async fn the_debt_floor_clamps_the_surplus_but_not_the_event_cost() {
     for i in 1..=20 {
         rig.send(B, &format!("/b/{i}")).await;
     }
+    let a_head = rig.next_stream;
     rig.send(A, "/a/2").await;
     settle().await;
-    rig.serve(3, 24).await;
-
+    let refused = rig.world.http.response(a_head).await;
     assert!(
-        rig.position("/a/2") < rig.position("/b/20"),
-        "a clamped debt still kept A behind all of B: {:?}",
+        matches!(
+            refused.first(),
+            Some(Frame::RespHead(RespHead { status: 503, .. }))
+        ),
+        "A's pending head at the floor was not refused under contention: {refused:?}"
+    );
+    assert!(
+        !rig.dispatched().iter().any(|path| path == "/a/2"),
+        "A's refused head reached the view: {:?}",
         rig.dispatched()
     );
+
+    // B's requests are all served, in order, once the blocker is answered.
+    rig.serve(3, 23).await;
+    assert_eq!(rig.dispatched().len(), 23, "{:?}", rig.dispatched());
 }
 
 #[tokio::test(start_paused = true)]

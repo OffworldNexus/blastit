@@ -79,6 +79,15 @@ pub enum Script {
     /// it at that moment, and ends with a `RESP_END_COST` reporting the same total:
     /// a burning view that streams its whole kernel total (ADR-0018 point 7).
     StreamsKernelTotal { gate: Arc<Semaphore> },
+    /// A streaming view (ADR-0018 point 7(3)): each request is held until `gate`
+    /// grants a permit. The view then sends `cost_ns` of CPU as a `COST`, opens a
+    /// response, and keeps it open. When the scheduler cancels it, the view sends
+    /// `late_cost_ns` more CPU as a `COST` and then `DONE { Aborted }`.
+    Stream {
+        cost_ns: u64,
+        late_cost_ns: u64,
+        gate: Arc<Semaphore>,
+    },
     /// A websocket view (ADR-0018 point 8): on `WS_CONNECT` it sends
     /// `on_connect`, on each `WS_RECV` it sends `on_recv`, and on `WS_DISCONNECT`
     /// it sends `on_disconnect` and then `DONE`.
@@ -877,6 +886,12 @@ async fn view_task(
                     for frame in on_gate.clone() {
                         send_frame(&mut write, *id, &frame).await;
                     }
+                } else if let Script::Stream { cost_ns, .. } = &script {
+                    // A streaming view opens its response on the grant, and keeps it open.
+                    if let Some((id, _)) = pending.pop_front() {
+                        permit.forget();
+                        open_stream(&mut write, id, *cost_ns).await;
+                    }
                 } else if let Some((id, since)) = pending.pop_front() {
                     permit.forget();
                     let body = script.hold_body();
@@ -1081,6 +1096,21 @@ impl Script {
                 }
                 _ => {}
             },
+            Script::Stream { late_cost_ns, .. } => {
+                if head {
+                    return Step::Hold(id);
+                }
+                if matches!(frame, Frame::Cancel) {
+                    let late = *late_cost_ns;
+                    if late > 0 {
+                        send_frame(write, id, &Frame::Cost { cpu_ns: late }).await;
+                    }
+                    let done = Frame::Done {
+                        outcome: DoneOutcome::Aborted,
+                    };
+                    send_frame(write, id, &done).await;
+                }
+            }
             Script::Raw { frames } => {
                 if head {
                     for frame in frames.clone() {
@@ -1127,6 +1157,7 @@ impl Script {
             Script::Hold { gate, .. }
             | Script::Spin { gate, .. }
             | Script::CostThenEnd { gate, .. }
+            | Script::Stream { gate, .. }
             | Script::StreamsKernelTotal { gate } => gate.clone().acquire_owned().await.ok(),
             Script::Ws {
                 gate: Some((gate, _)),
@@ -1171,6 +1202,19 @@ impl Script {
             _ => None,
         }
     }
+}
+
+/// Opens a streamed response for `id`: its CPU as a `COST`, a head with no length
+/// and one body chunk. Nothing ends it: the scheduler does (see [`Script::Stream`]).
+async fn open_stream(write: &mut tokio::net::unix::OwnedWriteHalf, id: u32, cost_ns: u64) {
+    send_frame(write, id, &Frame::Cost { cpu_ns: cost_ns }).await;
+    let head = RespHead {
+        status: 200,
+        reason: Vec::new(),
+        headers: Vec::new(),
+    };
+    send_frame(write, id, &Frame::RespHead(head)).await;
+    send_frame(write, id, &Frame::RespBody(b"part\n".to_vec())).await;
 }
 
 /// Writes a head, body and a cost-reporting end, plus `DONE` when asked (D5).
