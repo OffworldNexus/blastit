@@ -11,14 +11,13 @@
 mod common;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use blastit_frame::{DoneOutcome, Frame, Limits, ReqHead, Scheme, WsMessage, WsOutput};
 use blastit_testkit::child;
-use blastit_view_node::{NodeError, NodeMode};
+use blastit_view_node::NodeMode;
 use common::{Case, Host, Launched, Reply};
 
 const CASES: &[(&str, Case)] = &[
@@ -121,10 +120,6 @@ const CASES: &[(&str, Case)] = &[
     (
         "a_disconnect_with_a_code_the_wire_does_not_carry_is_a_decode_fault",
         a_disconnect_with_a_code_the_wire_does_not_carry_is_a_decode_fault,
-    ),
-    (
-        "the_upgrade_module_is_pinned_like_the_bootstrap",
-        the_upgrade_module_is_pinned_like_the_bootstrap,
     ),
     (
         "vite_hmr_upgrade_is_answered_by_vites_own_socket_server",
@@ -308,7 +303,7 @@ fn boot(host: &Host, name: &str, source: &str) -> Result<Launched, String> {
 
 /// Boots the module at `entry`, with its imports resolved from where it lives.
 fn boot_entry(host: &Host, root: &Path, entry: &Path) -> Result<Launched, String> {
-    let runtime = common::prepare(host, &root.join("boot"), entry)?;
+    let runtime = common::prepare(host, entry)?;
     let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
     launched.wire.ready()?;
     Ok(launched)
@@ -356,10 +351,9 @@ fn install_fixture(name: &str, marker: &str) -> Result<PathBuf, String> {
 /// port. A real Vite 6 runs in the view's middleware mode.
 fn vite_hmr_upgrade_is_answered_by_vites_own_socket_server(host: &Host) -> Result<(), String> {
     let project = install_fixture("node-vite", "node_modules/vite/package.json")?;
-    let root = common::scratch("vite-hmr")?;
     let entry = project.join("app-entry.mjs");
     common::write_file(&entry, PLAIN)?;
-    let runtime = common::prepare_in(host, &root.join("boot"), &entry, NodeMode::Vite)?;
+    let runtime = common::prepare_in(host, &entry, NodeMode::Vite)?;
     let mut launched = common::launch(&runtime, &project, common::swapped_env())?;
     launched.wire.ready()?;
     // The client asks for `vite-hmr` in its own header as well as in the offer: Vite's
@@ -1581,8 +1575,7 @@ fn serve_mode_never_loads_vite_even_when_vite_is_installed(host: &Host) -> Resul
     let project = install_fixture("node-vite", "node_modules/vite/package.json")?;
     let entry = project.join("serve-entry.mjs");
     common::write_file(&entry, PLAIN)?;
-    let root = common::scratch("serve-no-vite")?;
-    let runtime = common::prepare(host, &root.join("boot"), &entry)?;
+    let runtime = common::prepare(host, &entry)?;
     let mut launched = common::launch(&runtime, &project, common::swapped_env())?;
     launched.wire.ready()?;
     launched
@@ -1601,29 +1594,4 @@ fn serve_mode_never_loads_vite_even_when_vite_is_installed(host: &Host) -> Resul
         return Err(format!("serve mode named Vite: {stderr}"));
     }
     Ok(())
-}
-
-/// The websocket facade is pinned with the bootstrap: a rewrite is refused, and it
-/// names `upgrade`.
-fn the_upgrade_module_is_pinned_like_the_bootstrap(host: &Host) -> Result<(), String> {
-    let root = common::scratch("upgrade-pin")?;
-    let entry = root.join("app/entry.mjs");
-    common::write_file(&entry, PLAIN)?;
-    let runtime = common::prepare(host, &root.join("boot"), &entry)?;
-    runtime.verify_pins().map_err(|err| err.to_string())?;
-    let upgrade = runtime.bootstrap_path().with_file_name("upgrade.mjs");
-    let dir = upgrade
-        .parent()
-        .ok_or("the upgrade module has no directory")?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).map_err(|err| err.to_string())?;
-    fs::set_permissions(&upgrade, fs::Permissions::from_mode(0o644))
-        .map_err(|err| err.to_string())?;
-    common::write_file(&upgrade, "export class UpgradeSocket {}\n")?;
-    match runtime.verify_pins() {
-        Err(NodeError::Replaced {
-            what: "upgrade", ..
-        }) => Ok(()),
-        Ok(()) => Err("a rewritten upgrade module passed its pin".to_owned()),
-        Err(err) => Err(format!("a rewritten upgrade module was refused as {err}")),
-    }
 }

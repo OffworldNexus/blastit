@@ -88,13 +88,6 @@ fn foreign_owner() -> (u32, u32) {
     }
 }
 
-/// A fresh boot directory under `root`. Each boot writes its own `bootstrap`.
-fn boot(root: &Path, name: &str) -> Result<PathBuf, String> {
-    let dir = root.join(name);
-    blastit_testkit::fs::create_dirs(&dir).map_err(|err| err.to_string())?;
-    Ok(dir)
-}
-
 fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
     fs::set_permissions(path, Permissions::from_mode(mode))
         .map_err(|err| format!("chmod {}: {err}", path.display()))
@@ -128,11 +121,10 @@ fn prepare_for(
     _host: &Host,
     node: &Path,
     shim: &Path,
-    boot_dir: &Path,
     entry: &Path,
     identity: BootIdentity,
 ) -> Result<NodeRuntime, NodeError> {
-    NodeRuntime::prepare(boot_dir, node, shim, entry, identity)
+    NodeRuntime::prepare(node, shim, entry, identity)
 }
 
 /// `result` must admit every pin of the boot.
@@ -172,12 +164,11 @@ fn a_boot_owned_entry_is_admitted_for_every_route_uid(host: &Host) -> Result<(),
     let entry = root.join("app/index.mjs");
     entry_at(&entry)?;
     for uid in ROUTE_UIDS {
-        let boot_dir = boot(&root, &format!("boot-{uid}"))?;
         let identity = BootIdentity {
             privileges: Privileges::DropTo(uid),
             init_uid: euid(),
         };
-        let result = prepare_for(host, &node, &shim, &boot_dir, &entry, identity);
+        let result = prepare_for(host, &node, &shim, &entry, identity);
         expect_admitted(result, uid)?;
     }
     Ok(())
@@ -194,12 +185,11 @@ fn a_group_or_other_writable_entry_is_refused_for_every_route_uid(
     for mode in [0o664_u32, 0o646] {
         set_mode(&entry, mode)?;
         for uid in ROUTE_UIDS {
-            let boot_dir = boot(&root, &format!("boot-{mode:o}-{uid}"))?;
             let identity = BootIdentity {
                 privileges: Privileges::DropTo(uid),
                 init_uid: euid(),
             };
-            let result = prepare_for(host, &node, &shim, &boot_dir, &entry, identity);
+            let result = prepare_for(host, &node, &shim, &entry, identity);
             expect_refused_naming(result, "entry", uid, "is group- or other-writable")?;
         }
     }
@@ -233,12 +223,11 @@ fn a_node_another_uid_owns_is_refused_for_every_route_uid(host: &Host) -> Result
         node.display()
     );
     for uid in ROUTE_UIDS {
-        let boot_dir = boot(&root, &format!("boot-owned-{uid}"))?;
         let identity = BootIdentity {
             privileges: Privileges::DropTo(uid),
             init_uid: init,
         };
-        let result = prepare_for(host, &node, &shim, &boot_dir, &entry, identity);
+        let result = prepare_for(host, &node, &shim, &entry, identity);
         expect_refused_naming(result, "node", uid, &needle)?;
     }
     Ok(())
@@ -256,12 +245,11 @@ fn a_symlinked_entry_whose_link_the_boot_owns_is_admitted_for_every_route_uid(
     blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
     symlink(&real, &link).map_err(|err| err.to_string())?;
     for uid in ROUTE_UIDS {
-        let boot_dir = boot(&root, &format!("boot-link-{uid}"))?;
         let identity = BootIdentity {
             privileges: Privileges::DropTo(uid),
             init_uid: euid(),
         };
-        let result = prepare_for(host, &node, &shim, &boot_dir, &link, identity);
+        let result = prepare_for(host, &node, &shim, &link, identity);
         expect_admitted(result, uid)?;
     }
     Ok(())
@@ -288,12 +276,11 @@ fn a_node_link_another_uid_owns_is_refused_for_every_route_uid(host: &Host) -> R
         link.display()
     );
     for uid in ROUTE_UIDS {
-        let boot_dir = boot(&root, &format!("boot-node-link-{uid}"))?;
         let identity = BootIdentity {
             privileges: Privileges::DropTo(uid),
             init_uid: init,
         };
-        let result = prepare_for(host, &link, &shim, &boot_dir, &entry, identity);
+        let result = prepare_for(host, &link, &shim, &entry, identity);
         expect_refused_naming(result, "node", uid, &needle)?;
     }
     Ok(())

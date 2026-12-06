@@ -1,6 +1,6 @@
-// The websocket glue of a Node view (ADR-0018 point 8). `blastit-view-node` writes
-// it beside view.mjs, 0444 in the same 0555 directory, and pins it, so the
-// application's tree never supplies it.
+// The websocket glue of a Node view (ADR-0018 point 8). `blastit-view-node` composes
+// it into the sealed bootstrap with view.mjs (ADR-0018 point 4), so the application's
+// tree never supplies it and no file of it is loaded by name.
 //
 // `Upgrades` owns every websocket stream. It takes the scheduler's WS_* frames,
 // hands each upgrade to the app's `upgrade(req, socket, head)` export (or to

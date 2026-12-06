@@ -38,6 +38,8 @@ pub struct Host {
     /// `0755` whatever the host's binary carries, so a production refusal on the
     /// binary's own mode (`777`, `775`) never answers before the rule a case tests.
     pub node: PathBuf,
+    /// The Node major the copy is, so a multi-major run names the line it ran on.
+    pub major: u32,
     /// The napi-rs addon the bootstrap loads.
     pub shim: PathBuf,
     /// The scratch directory holding [`Host::node`]: removed when the run passes,
@@ -58,19 +60,61 @@ pub const WAIT_LIMIT: Duration = Duration::from_secs(120);
 /// an empty one.
 pub fn host() -> Result<Host, String> {
     let probed = find_node()?;
-    let shim = shim_path();
-    if !shim.is_file() {
-        return Err(format!(
-            "no Node shim at {}: run `make node-shim` first",
-            shim.display()
-        ));
-    }
+    let shim = checked_shim()?;
+    let major =
+        node_version(&probed).ok_or_else(|| format!("{} has no version", probed.display()))?;
     let (node, sealed_dir) = sealed_node(&probed)?;
     Ok(Host {
         node,
+        major,
         shim,
         sealed_dir,
     })
+}
+
+/// One host per Node major this machine has at `MIN_NODE_MAJOR` or newer: the first
+/// usable `node` of each major, in candidate order (the newest `~/.nvm` install first).
+/// `BLASTIT_NODE`, when set, is the only host.
+pub fn hosts() -> Result<Vec<Host>, String> {
+    let shim = checked_shim()?;
+    let candidates = match std::env::var_os("BLASTIT_NODE") {
+        Some(explicit) => vec![PathBuf::from(explicit)],
+        None => candidates(),
+    };
+    let mut majors = Vec::new();
+    let mut hosts = Vec::new();
+    for candidate in candidates {
+        let Some(major) = node_version(&candidate).filter(|major| *major >= MIN_NODE_MAJOR) else {
+            continue;
+        };
+        if majors.contains(&major) {
+            continue;
+        }
+        majors.push(major);
+        let (node, sealed_dir) = sealed_node(&candidate)?;
+        hosts.push(Host {
+            node,
+            major,
+            shim: shim.clone(),
+            sealed_dir,
+        });
+    }
+    if hosts.is_empty() {
+        return Err(format!("no Node {MIN_NODE_MAJOR}+ on this host"));
+    }
+    Ok(hosts)
+}
+
+fn checked_shim() -> Result<PathBuf, String> {
+    let shim = shim_path();
+    if shim.is_file() {
+        Ok(shim)
+    } else {
+        Err(format!(
+            "no Node shim at {}: run `make node-shim` first",
+            shim.display()
+        ))
+    }
 }
 
 /// Copies `host_node` into a fresh scratch directory and sets the copy to `0755`.
@@ -90,19 +134,28 @@ pub fn sealed_node(host_node: &Path) -> Result<(PathBuf, PathBuf), String> {
 /// every case passes, kept for evidence otherwise), and exits non-zero if any case
 /// fails.
 pub fn run(cases: &[(&str, Case)], host: &Host) {
+    run_all(cases, std::slice::from_ref(host));
+}
+
+/// [`run`] for every host in turn: each case runs once per host, and a line names the
+/// Node major it ran on. Every host's copy is ended the same way, then the run exits
+/// non-zero if any case failed.
+pub fn run_all(cases: &[(&str, Case)], hosts: &[Host]) {
     let mut failed = 0_usize;
-    for (name, case) in cases {
-        match case(host) {
-            Ok(()) => println!("ok   {name}"),
-            Err(reason) => {
-                println!("FAIL {name}: {reason}");
-                failed += 1;
+    for host in hosts {
+        for (name, case) in cases {
+            match case(host) {
+                Ok(()) => println!("ok   {name} (node {})", host.major),
+                Err(reason) => {
+                    println!("FAIL {name} (node {}): {reason}", host.major);
+                    failed += 1;
+                }
             }
         }
+        // The cases return their verdict instead of panicking, and this runs on the
+        // main thread, so the verdict is passed rather than read from `panicking()`.
+        blastit_testkit::scratch::finish(&host.sealed_dir, "node-view", failed == 0);
     }
-    // The cases return their verdict instead of panicking, and this runs on the
-    // main thread, so the verdict is passed rather than read from `panicking()`.
-    blastit_testkit::scratch::finish(&host.sealed_dir, "node-view", failed == 0);
     if failed > 0 {
         std::process::exit(1);
     }
@@ -193,29 +246,36 @@ pub fn write_file(path: &Path, source: &str) -> Result<(), String> {
     fs::write(path, source).map_err(|err| format!("write {}: {err}", path.display()))
 }
 
-/// The runtime for one boot: the entry at `entry`, the host's `node` and shim,
-/// and a fresh `bootstrap` written under `root`.
-pub fn prepare(host: &Host, root: &Path, entry: &Path) -> Result<NodeRuntime, String> {
-    prepare_in(host, root, entry, NodeMode::Serve)
+/// The runtime for one boot: the entry at `entry`, and the host's `node` and shim.
+pub fn prepare(host: &Host, entry: &Path) -> Result<NodeRuntime, String> {
+    prepare_with(host, entry, &host.shim, NodeMode::Serve)
 }
 
 /// [`prepare`] for a boot in `mode`: a `blastit dev` view with Vite prepares in
 /// [`NodeMode::Vite`].
-pub fn prepare_in(
+pub fn prepare_in(host: &Host, entry: &Path, mode: NodeMode) -> Result<NodeRuntime, String> {
+    prepare_with(host, entry, &host.shim, mode)
+}
+
+/// [`prepare`] with the napi shim at `shim` instead of the host's, so a case can swap
+/// its own copy.
+pub fn prepare_shim(host: &Host, entry: &Path, shim: &Path) -> Result<NodeRuntime, String> {
+    prepare_with(host, entry, shim, NodeMode::Serve)
+}
+
+fn prepare_with(
     host: &Host,
-    root: &Path,
     entry: &Path,
+    shim: &Path,
     mode: NodeMode,
 ) -> Result<NodeRuntime, String> {
-    blastit_testkit::fs::create_dirs(root)
-        .map_err(|err| format!("create {}: {err}", root.display()))?;
     // The boot is this process: `Shared` keeps its uid, and the owner rule judges the
     // files against it.
     let identity = BootIdentity {
         privileges: Privileges::Shared,
         init_uid: rustix::process::geteuid().as_raw(),
     };
-    NodeRuntime::prepare_in_mode(root, &host.node, &host.shim, entry, identity, mode)
+    NodeRuntime::prepare_in_mode(&host.node, shim, entry, identity, mode)
         .map_err(|err| err.to_string())
 }
 
@@ -262,6 +322,19 @@ pub fn launch_hooked(
     env: Vec<(String, String)>,
     before_fork: &dyn Fn(),
 ) -> Result<Launched, String> {
+    launch_gated(runtime, work, env, before_fork, None)
+}
+
+/// [`launch_hooked`] with a second seam: `before_exec` runs in the child after its
+/// last check and before the exec (`NodeViewSpawn::before_exec`), the window the
+/// by-name swaps are made in.
+pub fn launch_gated(
+    runtime: &NodeRuntime,
+    work: &Path,
+    env: Vec<(String, String)>,
+    before_fork: &dyn Fn(),
+    before_exec: Option<&dyn Fn()>,
+) -> Result<Launched, String> {
     blastit_testkit::fs::create_dirs(work)
         .map_err(|err| format!("create {}: {err}", work.display()))?;
     let ctx = SpawnContext {
@@ -290,6 +363,7 @@ pub fn launch_hooked(
             protocol: ForkProtocol::NoInterpreter,
             mode: runtime.mode(),
             report: None,
+            before_exec,
         },
         &forker,
     )

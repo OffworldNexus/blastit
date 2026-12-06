@@ -3,8 +3,8 @@
 //! The fork runs the view child sequence ([`blastit_sys::child::enter`]: the
 //! descriptors, the limits, the identity, the `View` seccomp filter), then execs
 //! the pinned `node` **by descriptor** (`execveat` with `AT_EMPTY_PATH`, no path
-//! resolved) with the bootstrap, the shim and the entry named by path and the
-//! swapped environment. Nothing between the fork and the exec opens a file,
+//! resolved). The bootstrap and the shim are sealed memory files, inherited; only
+//! the entry is named, by path. Nothing between the fork and the exec opens a file,
 //! loads a library or reads the environment: those were all decided before the
 //! fork, in the parent.
 
@@ -45,6 +45,11 @@ pub struct NodeViewSpawn<'a> {
     /// The view writes its module graph and the cold files it loaded there, and
     /// reads the supervisor's hot notices from the same descriptor.
     pub report: Option<LoadedReport>,
+    /// A seam run in the child just before the exec, after every other child step. It
+    /// exists so the critical suite can swap an object by name inside that window.
+    /// **Tests only**: a non-`None` value is for the critical suites; production passes
+    /// `None`, and the composition root never sets it.
+    pub before_exec: Option<&'a dyn Fn()>,
 }
 
 /// A freshly forked Node view, as the parent sees it.
@@ -97,6 +102,7 @@ pub fn fork_node_view(spawn: NodeViewSpawn<'_>, forker: Forker<'_>) -> io::Resul
         protocol,
         mode,
         report,
+        before_exec,
     } = spawn;
     if mode != runtime.mode() {
         return Err(io::Error::other(
@@ -114,14 +120,15 @@ pub fn fork_node_view(spawn: NodeViewSpawn<'_>, forker: Forker<'_>) -> io::Resul
     let mut keep = vec![
         view_end.as_raw_fd(),
         runtime.node_fd().as_raw_fd(),
-        runtime.bootstrap_dir_fd().as_raw_fd(),
+        runtime.bootstrap_fd().as_raw_fd(),
+        runtime.shim_fd().as_raw_fd(),
     ];
     keep.extend(report_fd.as_ref().map(AsRawFd::as_raw_fd));
     let report_arg = report_fd
         .as_ref()
         .zip(report_source)
         .map(|(fd, source)| (fd.as_raw_fd(), source));
-    let exec = NodeExec::new(
+    let mut exec = NodeExec::new(
         runtime,
         view_end.as_raw_fd(),
         child_env(&env),
@@ -129,6 +136,7 @@ pub fn fork_node_view(spawn: NodeViewSpawn<'_>, forker: Forker<'_>) -> io::Resul
         ctx.frame_limits.max_frame(),
         report_arg,
     )?;
+    exec.before_exec = before_exec;
     let child_io = ChildIo {
         stdout: Some(stdout_write),
         stderr: Some(stderr_write),
@@ -154,12 +162,14 @@ pub fn fork_node_view(spawn: NodeViewSpawn<'_>, forker: Forker<'_>) -> io::Resul
 }
 
 /// What the child execs: the runtime whose pinned `node` descriptor it runs, and its
-/// argument vector and environment. The runtime is kept so the child can check the
-/// bootstrap directory once more before the exec.
+/// argument vector and environment. The runtime is kept so the child can judge the held
+/// shim once more before the exec.
 struct NodeExec<'a> {
     runtime: &'a NodeRuntime,
     argv: Vec<CString>,
     env: Vec<(String, String)>,
+    /// The test seam, run just before the exec (see [`NodeViewSpawn::before_exec`]).
+    before_exec: Option<&'a dyn Fn()>,
 }
 
 impl<'a> NodeExec<'a> {
@@ -172,12 +182,17 @@ impl<'a> NodeExec<'a> {
         frame_max: usize,
         report: Option<(RawFd, u16)>,
     ) -> io::Result<Self> {
+        // `--preserve-symlinks-main` keeps `node` from resolving the bootstrap's
+        // `/proc/self/fd/<n>` spelling; `--experimental-detect-module` runs the
+        // extensionless sealed module as ESM.
         let mut words = vec![
             "node".to_owned(),
             "--disable-proto=delete".to_owned(),
+            "--preserve-symlinks-main".to_owned(),
+            "--experimental-detect-module".to_owned(),
             runtime.bootstrap_arg(),
             format!("--view-fd={view_fd}"),
-            format!("--shim={}", runtime.shim_path().display()),
+            format!("--shim-fd={}", runtime.shim_fd().as_raw_fd()),
             format!("--entry={}", runtime.entry_path().display()),
             format!("--mode={}", mode.flag()),
             format!("--frame-max={frame_max}"),
@@ -189,7 +204,12 @@ impl<'a> NodeExec<'a> {
             .into_iter()
             .map(to_cstring)
             .collect::<io::Result<Vec<_>>>()?;
-        Ok(Self { runtime, argv, env })
+        Ok(Self {
+            runtime,
+            argv,
+            env,
+            before_exec: None,
+        })
     }
 }
 
@@ -231,23 +251,17 @@ fn child_main(
     {
         child_exit(&format!("view {}: report: {err}", ctx.route), 1);
     }
-    // `node` opens `view.mjs` through this descriptor (its read is by name, see below),
-    // so the descriptor stays open across the exec.
-    if let Err(err) = set_cloexec(exec.runtime.bootstrap_dir_fd(), false) {
-        child_exit(
-            &format!("view {}: bootstrap directory: {err}", ctx.route),
-            1,
-        );
+    // The bootstrap and the shim are sealed memory files, which `node` runs and loads by
+    // descriptor, so both stay open across the exec. Neither can change after the boot,
+    // so the child has nothing to judge before `execveat`.
+    if let Err(err) = set_cloexec(exec.runtime.bootstrap_fd(), false) {
+        child_exit(&format!("view {}: bootstrap: {err}", ctx.route), 1);
     }
-    // The last check of the bootstrap directory: after the fork, the privilege drop and
-    // the filter, and before `execveat`. A directory the boot did not write is refused
-    // here, so `node` never starts from it. What remains after this check, and is not
-    // closed by the pin: `node` realpath()s `/proc/self/fd/<n>/view.mjs` and reads
-    // `view.mjs` by the path that resolves to; its sibling imports (`upgrade.mjs`,
-    // `accounting.mjs`) and the shim are opened by name once it runs. A swap of any of
-    // those names after this point is not closed.
-    if let Err(err) = exec.runtime.verify_bootstrap_dir() {
-        child_exit(&format!("view {}: {err}", ctx.route), 1);
+    if let Err(err) = set_cloexec(exec.runtime.shim_fd(), false) {
+        child_exit(&format!("view {}: shim: {err}", ctx.route), 1);
+    }
+    if let Some(hook) = exec.before_exec {
+        hook();
     }
     let err = blastit_sys::exec_fd(exec.runtime.node_fd(), &exec.argv, &exec.env);
     child_exit(&format!("view {}: exec node: {err}", ctx.route), 1)

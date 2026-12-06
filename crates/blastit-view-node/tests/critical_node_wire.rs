@@ -166,7 +166,7 @@ fn boot(host: &Host, name: &str, entry_source: &str) -> Result<common::Launched,
     let root = common::scratch(name)?;
     let entry = root.join("app/entry.mjs");
     common::write_file(&entry, entry_source)?;
-    let runtime = common::prepare(host, &root.join("boot"), &entry)?;
+    let runtime = common::prepare(host, &entry)?;
     let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
     launched.wire.ready()?;
     Ok(launched)
@@ -505,7 +505,7 @@ fn boot_vite(host: &Host, name: &str) -> Result<Reporting, String> {
     let root = common::scratch(name)?;
     let entry = root.join("app/entry.mjs");
     common::write_file(&entry, VITE_ENTRY)?;
-    let runtime = common::prepare_in(host, &root.join("boot"), &entry, NodeMode::Vite)?;
+    let runtime = common::prepare_in(host, &entry, NodeMode::Vite)?;
     let work = root.join("work");
     common::write_file(
         &work.join("node_modules/vite/package.json"),
@@ -542,6 +542,7 @@ fn boot_vite(host: &Host, name: &str) -> Result<Reporting, String> {
                 socket: view_end,
                 source: 1,
             }),
+            before_exec: None,
         },
         &|_: ForkProtocol| fork(),
     )

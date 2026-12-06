@@ -38,8 +38,8 @@ const CASES: &[(&str, Case)] = &[
         shared_still_refuses_a_directory,
     ),
     (
-        "pins_refuse_a_replaced_node_shim_bootstrap_or_entry",
-        pins_refuse_a_replaced_node_shim_bootstrap_or_entry,
+        "pins_refuse_a_replaced_node_shim_or_entry",
+        pins_refuse_a_replaced_node_shim_or_entry,
     ),
     (
         "the_view_environment_holds_no_credential",
@@ -103,14 +103,12 @@ fn euid() -> u32 {
 /// The runtime for `entry` under `privileges`, booted as this process: the owner rule
 /// judges every pinned file against this process's own uid.
 fn prepare(
-    scratch: &Path,
     node: &Path,
     shim: &Path,
     entry: &Path,
     privileges: blastit_sys::child::Privileges,
 ) -> Result<NodeRuntime, NodeError> {
     NodeRuntime::prepare(
-        scratch,
         node,
         shim,
         entry,
@@ -131,7 +129,7 @@ fn main() {
     }
 }
 
-/// A fresh scratch root with `entry` written, and a boot directory under it.
+/// A fresh scratch root with `entry` written.
 fn fresh(name: &str, entry_source: &str) -> Result<(PathBuf, PathBuf), String> {
     let root = common::scratch(name)?;
     let entry = root.join("app/entry.mjs");
@@ -159,11 +157,8 @@ fn expect_refused(result: Result<NodeRuntime, NodeError>, needle: &str) -> Resul
 
 fn ownership_and_entry_names_refuse_before_boot(host: &Host) -> Result<(), String> {
     let (root, entry) = fresh("names", OK_ENTRY)?;
-    let boot = root.join("boot");
-    blastit_testkit::fs::create_dirs(&boot).map_err(|err| err.to_string())?;
     let prepare_entry = |entry: &Path| {
         prepare(
-            &boot,
             &host.node,
             &host.shim,
             entry,
@@ -183,7 +178,6 @@ fn ownership_and_entry_names_refuse_before_boot(host: &Host) -> Result<(), Strin
     // group-writable file this boot can name.
     expect_refused(
         prepare(
-            &boot,
             &host.node,
             &host.shim,
             &entry,
@@ -230,10 +224,7 @@ fn a_writable_node_is_admitted_shared_and_refused_by_drop_to_by_its_mode(
     for (mode, needle) in cases {
         fs::set_permissions(&node, fs::Permissions::from_mode(mode))
             .map_err(|err| err.to_string())?;
-        let shared = root.join(format!("boot-shared-{mode:o}"));
-        blastit_testkit::fs::create_dirs(&shared).map_err(|err| err.to_string())?;
         let runtime = prepare(
-            &shared,
             &node,
             &host.shim,
             &entry,
@@ -241,10 +232,7 @@ fn a_writable_node_is_admitted_shared_and_refused_by_drop_to_by_its_mode(
         )
         .map_err(|err| format!("Shared refused a {mode:o} node: {err}"))?;
         runtime.verify_pins().map_err(|err| err.to_string())?;
-        let drop = root.join(format!("boot-drop-{mode:o}"));
-        blastit_testkit::fs::create_dirs(&drop).map_err(|err| err.to_string())?;
         let dropped = prepare(
-            &drop,
             &node,
             &host.shim,
             &entry,
@@ -264,10 +252,7 @@ fn a_writable_node_is_admitted_shared_and_refused_by_drop_to_by_its_mode(
     }
     // The owner-only-writable `0755` binary is admitted by `DropTo` for any group.
     fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).map_err(|err| err.to_string())?;
-    let drop = root.join("boot-drop-755");
-    blastit_testkit::fs::create_dirs(&drop).map_err(|err| err.to_string())?;
     prepare(
-        &drop,
         &node,
         &host.shim,
         &entry,
@@ -285,11 +270,8 @@ fn a_writable_node_is_admitted_shared_and_refused_by_drop_to_by_its_mode(
 /// environment-owned file stands in for one.
 fn shared_still_refuses_a_directory(host: &Host) -> Result<(), String> {
     let (root, entry) = fresh("shared-refusals", OK_ENTRY)?;
-    let boot = root.join("boot");
-    blastit_testkit::fs::create_dirs(&boot).map_err(|err| err.to_string())?;
     expect_refused(
         prepare(
-            &boot,
             &root,
             &host.shim,
             &entry,
@@ -309,12 +291,9 @@ fn shared_still_refuses_a_directory(host: &Host) -> Result<(), String> {
 /// `host.node` is the `0755` scratch copy, so the mode rule admits it and the owner
 /// rule is the only one the boot is judged by here.
 fn a_pinned_file_the_boot_owns_is_admitted_for_a_view_uid(host: &Host) -> Result<(), String> {
-    let (root, entry) = fresh("owner", OK_ENTRY)?;
-    let boot = root.join("boot");
-    blastit_testkit::fs::create_dirs(&boot).map_err(|err| err.to_string())?;
+    let (_root, entry) = fresh("owner", OK_ENTRY)?;
     let view_uid = 1001_u32;
     let runtime = prepare(
-        &boot,
         &host.node,
         &host.shim,
         &entry,
@@ -324,10 +303,12 @@ fn a_pinned_file_the_boot_owns_is_admitted_for_a_view_uid(host: &Host) -> Result
     runtime.verify_pins().map_err(|err| err.to_string())
 }
 
-fn pins_refuse_a_replaced_node_shim_bootstrap_or_entry(host: &Host) -> Result<(), String> {
+/// The shim is judged by name and by its held descriptor, the entry by name, and
+/// `node` by name: each replacement is named as the object that changed.
+fn pins_refuse_a_replaced_node_shim_or_entry(host: &Host) -> Result<(), String> {
     // The entry is rewritten in place at the same size: `st_ctime` is what sees it.
     let (root, entry) = fresh("entry-pin", OK_ENTRY)?;
-    let runtime = common::prepare(host, &root.join("boot-entry"), &entry)?;
+    let runtime = common::prepare(host, &entry)?;
     runtime.verify_pins().map_err(|err| err.to_string())?;
     std::thread::sleep(Duration::from_millis(20));
     common::write_file(&entry, &OK_ENTRY.replace("ok", "no"))?;
@@ -343,28 +324,11 @@ fn pins_refuse_a_replaced_node_shim_bootstrap_or_entry(host: &Host) -> Result<()
         }
     }
 
-    // The bootstrap is `0444` in a `0555` directory; a same-owner rewrite must be seen.
-    let (root, entry) = fresh("bootstrap-pin", OK_ENTRY)?;
-    let runtime = common::prepare(host, &root.join("boot-bs"), &entry)?;
-    let bootstrap = runtime.bootstrap_path().to_path_buf();
-    let dir = bootstrap
-        .parent()
-        .ok_or("the bootstrap has no directory")?
-        .to_path_buf();
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).map_err(|err| err.to_string())?;
-    fs::set_permissions(&bootstrap, fs::Permissions::from_mode(0o644))
-        .map_err(|err| err.to_string())?;
-    std::thread::sleep(Duration::from_millis(20));
-    common::write_file(&bootstrap, "process.exit(0);\n")?;
-    expect_replaced(runtime.verify_pins(), "bootstrap")?;
-
     // The shim is replaced by a rename: a new inode under the same path.
     let (root, entry) = fresh("shim-pin", OK_ENTRY)?;
     let shim = root.join("shim-a.node");
     fs::copy(&host.shim, &shim).map_err(|err| err.to_string())?;
-    blastit_testkit::fs::create_dirs(&root.join("boot-shim")).map_err(|err| err.to_string())?;
     let runtime = prepare(
-        &root.join("boot-shim"),
         &host.node,
         &shim,
         &entry,
@@ -380,9 +344,7 @@ fn pins_refuse_a_replaced_node_shim_bootstrap_or_entry(host: &Host) -> Result<()
     let (root, entry) = fresh("node-pin", OK_ENTRY)?;
     let node = root.join("node-a");
     fs::copy(&host.node, &node).map_err(|err| err.to_string())?;
-    blastit_testkit::fs::create_dirs(&root.join("boot-node")).map_err(|err| err.to_string())?;
     let runtime = prepare(
-        &root.join("boot-node"),
         &node,
         &host.shim,
         &entry,
@@ -398,7 +360,7 @@ fn pins_refuse_a_replaced_node_shim_bootstrap_or_entry(host: &Host) -> Result<()
 
 fn the_view_environment_holds_no_credential(host: &Host) -> Result<(), String> {
     let (root, entry) = fresh("env", ENV_REPORT)?;
-    let runtime = common::prepare(host, &root.join("boot"), &entry)?;
+    let runtime = common::prepare(host, &entry)?;
     let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
     launched.wire.ready()?;
     launched.wire.send(&common::head("GET", "/env", &[]), 1)?;
@@ -424,7 +386,7 @@ fn the_view_environment_holds_no_credential(host: &Host) -> Result<(), String> {
 
 fn request_input_cannot_change_node_or_its_loader(host: &Host) -> Result<(), String> {
     let (root, entry) = fresh("request-input", REQUEST_INPUT)?;
-    let runtime = common::prepare(host, &root.join("boot"), &entry)?;
+    let runtime = common::prepare(host, &entry)?;
     let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
     launched.wire.ready()?;
     let headers = [
@@ -438,7 +400,7 @@ fn request_input_cannot_change_node_or_its_loader(host: &Host) -> Result<(), Str
     let expected = [
         "\"node_options\":null",
         "\"ld_preload\":null",
-        "\"exec_argv\":[\"--disable-proto=delete\"]",
+        "\"exec_argv\":[\"--disable-proto=delete\",\"--preserve-symlinks-main\",\"--experimental-detect-module\"]",
         "\"proto_gone\":true",
     ];
     for fragment in expected {
@@ -458,7 +420,7 @@ fn refused_before_ready(
     found: &[&str],
 ) -> Result<String, String> {
     let (root, entry) = fresh(name, source)?;
-    let runtime = common::prepare(host, &root.join("boot"), &entry)?;
+    let runtime = common::prepare(host, &entry)?;
     let mut env = common::swapped_env();
     env.push(("API_TOKEN".to_owned(), "hunter2-secret-value".to_owned()));
     let mut launched = common::launch(&runtime, &root.join("work"), env)?;
@@ -513,10 +475,7 @@ fn a_node_that_cannot_be_executed_ends_the_view_with_a_sentence(host: &Host) -> 
     let (root, entry) = fresh("no-exec", OK_ENTRY)?;
     let (node, _dir) = common::sealed_node(&host.node)?;
     fs::set_permissions(&node, fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
-    let boot = root.join("boot");
-    blastit_testkit::fs::create_dirs(&boot).map_err(|err| err.to_string())?;
     let runtime = prepare(
-        &boot,
         &node,
         &host.shim,
         &entry,
@@ -555,7 +514,7 @@ export default { fetch: () => new Response('from default') };\n";
 
 fn handler_wins_over_default_and_both_cross_the_barrier(host: &Host) -> Result<(), String> {
     let (root, entry) = fresh("both", BOTH_EXPORTS)?;
-    let runtime = common::prepare(host, &root.join("boot"), &entry)?;
+    let runtime = common::prepare(host, &entry)?;
     let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
     launched.wire.ready()?;
     launched.wire.send(&common::head("GET", "/", &[]), 1)?;

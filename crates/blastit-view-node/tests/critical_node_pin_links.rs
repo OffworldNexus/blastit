@@ -13,7 +13,7 @@ mod common;
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, lchown, symlink};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
@@ -84,14 +84,12 @@ fn euid() -> u32 {
 /// The runtime for `entry` under `privileges`, booted as this process: the owner rule
 /// judges every pinned file against this process's own uid.
 fn prepare(
-    scratch: &Path,
     node: &Path,
     shim: &Path,
     entry: &Path,
     privileges: Privileges,
 ) -> Result<NodeRuntime, NodeError> {
     NodeRuntime::prepare(
-        scratch,
         node,
         shim,
         entry,
@@ -100,13 +98,6 @@ fn prepare(
             init_uid: euid(),
         },
     )
-}
-
-/// A fresh boot directory under `root`. Each boot writes its own `bootstrap`.
-fn boot(root: &Path, name: &str) -> Result<PathBuf, String> {
-    let dir = root.join(name);
-    blastit_testkit::fs::create_dirs(&dir).map_err(|err| err.to_string())?;
-    Ok(dir)
 }
 
 /// Long enough for a new link's `st_ctime` to differ from the one it replaces. The
@@ -181,11 +172,11 @@ fn a_plain_entry_and_a_link_its_uid_owns_are_admitted(host: &Host) -> Result<(),
     let link = root.join("app/linked.mjs");
     symlink(&good, &link).map_err(|err| err.to_string())?;
 
-    let runtime = common::prepare(host, &boot(&root, "boot-plain")?, &plain)?;
+    let runtime = common::prepare(host, &plain)?;
     runtime.verify_pins().map_err(|err| err.to_string())?;
     // The link is this uid's, and what it names is a good file: an ordinary
     // symlinked entry keeps working.
-    let runtime = common::prepare(host, &boot(&root, "boot-link")?, &link)?;
+    let runtime = common::prepare(host, &link)?;
     runtime.verify_pins().map_err(|err| err.to_string())
 }
 
@@ -200,7 +191,7 @@ fn a_link_retargeted_after_boot_is_a_replacement_and_no_view_forks(
     let link = root.join("app/entry.mjs");
     blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
     symlink(&good, &link).map_err(|err| err.to_string())?;
-    let runtime = common::prepare(host, &boot(&root, "boot")?, &link)?;
+    let runtime = common::prepare(host, &link)?;
     runtime.verify_pins().map_err(|err| err.to_string())?;
 
     past_a_clock_tick();
@@ -230,7 +221,7 @@ fn a_link_replaced_by_a_copy_is_a_replacement(host: &Host) -> Result<(), String>
     let link = root.join("app/entry.mjs");
     blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
     symlink(&good, &link).map_err(|err| err.to_string())?;
-    let runtime = common::prepare(host, &boot(&root, "boot")?, &link)?;
+    let runtime = common::prepare(host, &link)?;
 
     past_a_clock_tick();
     fs::remove_file(&link).map_err(|err| err.to_string())?;
@@ -251,7 +242,7 @@ fn a_directory_link_retargeted_after_boot_is_a_replacement(host: &Host) -> Resul
     common::write_file(&root.join("d2/entry.mjs"), OK_ENTRY)?;
     let dir_link = root.join("dl");
     symlink(root.join("d1"), &dir_link).map_err(|err| err.to_string())?;
-    let runtime = common::prepare(host, &boot(&root, "boot")?, &dir_link.join("entry.mjs"))?;
+    let runtime = common::prepare(host, &dir_link.join("entry.mjs"))?;
     runtime.verify_pins().map_err(|err| err.to_string())?;
 
     past_a_clock_tick();
@@ -269,13 +260,7 @@ fn a_dangling_link_is_an_io_error_that_names_the_path(host: &Host) -> Result<(),
     let link = root.join("app/entry.mjs");
     blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
     symlink(root.join("nope.mjs"), &link).map_err(|err| err.to_string())?;
-    let result = prepare(
-        &boot(&root, "boot")?,
-        &host.node,
-        &host.shim,
-        &link,
-        Privileges::Shared,
-    );
+    let result = prepare(&host.node, &host.shim, &link, Privileges::Shared);
     expect_io(result, "entry", &link)
 }
 
@@ -290,11 +275,10 @@ fn a_group_writable_target_behind_a_link_is_admitted_shared_and_refused_by_drop_
     blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
     symlink(&gw, &link).map_err(|err| err.to_string())?;
 
-    let runtime = common::prepare(host, &boot(&root, "boot-shared")?, &link)?;
+    let runtime = common::prepare(host, &link)?;
     runtime.verify_pins().map_err(|err| err.to_string())?;
     expect_refused(
         prepare(
-            &boot(&root, "boot-drop")?,
             &host.node,
             &host.shim,
             &link,
@@ -333,7 +317,6 @@ fn refused_link_owned_by_another_uid(
         lchown(&link, Some(owner), None).map_err(|err| err.to_string())?;
     }
     let result = NodeRuntime::prepare(
-        &boot(&root, "boot")?,
         &link,
         &host.shim,
         &entry,
@@ -380,14 +363,8 @@ fn a_shim_link_retargeted_after_boot_is_a_replacement(host: &Host) -> Result<(),
     symlink(&shim_a, &shim).map_err(|err| err.to_string())?;
     let entry = root.join("app/entry.mjs");
     common::write_file(&entry, OK_ENTRY)?;
-    let runtime = prepare(
-        &boot(&root, "boot")?,
-        &host.node,
-        &shim,
-        &entry,
-        Privileges::Shared,
-    )
-    .map_err(|err| err.to_string())?;
+    let runtime =
+        prepare(&host.node, &shim, &entry, Privileges::Shared).map_err(|err| err.to_string())?;
     runtime.verify_pins().map_err(|err| err.to_string())?;
 
     past_a_clock_tick();
@@ -409,13 +386,7 @@ fn a_symlinked_node_is_refused_at_open(host: &Host) -> Result<(), String> {
     let entry = root.join("app/entry.mjs");
     common::write_file(&entry, OK_ENTRY)?;
     expect_refused(
-        prepare(
-            &boot(&root, "boot")?,
-            &node,
-            &host.shim,
-            &entry,
-            Privileges::Shared,
-        ),
+        prepare(&node, &host.shim, &entry, Privileges::Shared),
         "node",
         "symbolic link",
     )

@@ -1,8 +1,12 @@
 // The view bootstrap: the one module a Blastit-spawned `node` runs (ADR-0018
-// points 1-5). `blastit-view-node` embeds this file, writes it 0444 into a 0555
-// directory at spawn, and pins it, so the application's tree never supplies it.
+// points 1-5). This is the editable source. `blastit-view-node` composes it with
+// upgrade.mjs and accounting.mjs into one module, seals that in memory, and `node`
+// runs it from a descriptor: no bootstrap file or directory exists to be swapped.
+// What this module still opens by name is the application's own tree: the entry,
+// and in `--mode=vite` (blastit dev, Shared, the project's own install) vite and
+// the entry through Vite. The entry is pinned by identity and the owner rule.
 //
-// Run as: node --disable-proto=delete <bootstrap>/view.mjs --view-fd=N --shim=<.node> --entry=<module> --mode=serve|vite --frame-max=<bytes>
+// Run as: node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/<n> --view-fd=N --shim-fd=M --entry=<module> --mode=serve|vite --frame-max=<bytes>
 // The flags come from the spawn, never from the environment.
 //
 // It reads view.chan through net.Socket({ fd }) and hands the bytes to the
@@ -20,7 +24,6 @@
 import net from 'node:net';
 import { EventEmitter, once } from 'node:events';
 import { Readable, Writable } from 'node:stream';
-import { createRequire } from 'node:module';
 import { existsSync, readdirSync, readFileSync, readSync, writeSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -62,6 +65,19 @@ function fatal(message) {
   process.exit(1);
 }
 
+// The napi shim, loaded from the descriptor the child judged before the exec (ADR-0018
+// point 4). `process.dlopen` names that inode, where `require` would name a path, and it
+// yields the exports `require` does. A load that fails is one line, not a stack.
+function loadShim(fd) {
+  const holder = { exports: {} };
+  try {
+    process.dlopen(holder, `/proc/self/fd/${fd}`);
+  } catch (err) {
+    fatal(`the Blastit napi shim did not load (${String(err?.code ?? err?.name ?? 'error')}); reinstall blastit so its shim matches this version`);
+  }
+  return holder.exports;
+}
+
 function parseFlags(args) {
   return Object.fromEntries(
     args.map((arg) => {
@@ -77,8 +93,9 @@ if (flags.mode !== 'serve' && flags.mode !== 'vite') fatal('--mode must be serve
 // BLASTIT_FRAME_MAX, from the spawn (the one source of the limit, never the environment).
 const frameMax = Number(flags['frame-max']);
 if (!Number.isInteger(frameMax) || frameMax <= 0) fatal('--frame-max must be the frame limit in bytes');
-const require = createRequire(import.meta.url);
-const shim = require(flags.shim);
+const shimFd = Number(flags['shim-fd']);
+if (!Number.isInteger(shimFd) || shimFd < 0) fatal('--shim-fd must be the shim descriptor number');
+const shim = loadShim(shimFd);
 const { Codec, encodeReady, encodeRespHead, encodeRespBody, encodeRespEnd, encodeRespAbort, encodeDone, encodeWindow } = shim;
 // Per-flow CPU (ADR-0018 point 7). Started before the entry is imported, so the entry's
 // own startup work is unowned rather than unmeasured.
@@ -283,9 +300,11 @@ function endStream(id, outcome) {
 // ---- HTTP -----------------------------------------------------------------
 
 // Vite is the project's own: its `vite` (6 or later) from the project's
-// `node_modules`, where the project's dependencies resolve. `blastit dev` only
-// runs it on a project with Vite installed (`node_view.rs`), and a production
-// or `check` boot never calls this (ADR-0018 point 6).
+// `node_modules`, where the project's dependencies resolve. This is the one module
+// this view opens by name besides the entry: `node_modules/vite` is read and imported
+// from the project's tree, under `Shared` in `blastit dev` only, and only with Vite
+// installed (`node_view.rs`). A production or `check` boot never calls this (ADR-0018
+// point 6).
 // No socket is opened: Vite's server is created but `listen()` is never called, and
 // its HMR socket runs on `hmrServer`, the emitter the upgrade facade feeds (ADR-0018
 // point 6), so nothing binds a port (#283). It is not `middlewareMode`, because React Router installs

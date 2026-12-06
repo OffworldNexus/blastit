@@ -21,11 +21,15 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use blastit_sys::pin::{PinError, PinnedKind, SharedObject, owner_refusal};
+use blastit_sys::pin::{
+    Pin, PinError, PinnedKind, SharedObject, VerifyError, open_followed, owner_refusal, seal_held,
+    verify_held,
+};
+use blastit_sys::read_sealed;
 use blastit_testkit::scratch::Scratch;
 
 /// A private scratch directory named for `tag`, under the cargo target directory.
@@ -123,6 +127,79 @@ fn a_descriptor_swapped_under_the_pin_reports_the_new_inode() {
         .expect("the file the record names is still the inspected one");
     SharedObject::open(&inspected, Some(replacement_record))
         .expect_err("pinning the path against the wrong identity is refused");
+}
+
+/// #507: a loader's held descriptor is judged by the inode it keeps, never by the path
+/// it came from. A swap of the path is no change to the held object; a rewrite of that
+/// inode is, and it is named by the field that differs.
+#[test]
+fn a_held_descriptor_is_judged_by_its_inode_not_its_path() {
+    let scratch = fixture_scratch("held");
+    let inspected = scratch.write("shim.node", b"the inspected addon");
+    let pin = Pin::record(&inspected).expect("the path records");
+    let held = open_followed(&inspected).expect("the path opens");
+    verify_held(&pin, held.as_fd()).expect("the held descriptor is the recorded object");
+
+    // A replacement renamed over the path: the descriptor still keeps the inode it opened.
+    let replacement = scratch.write("replacement", b"a different addon");
+    std::fs::rename(&replacement, &inspected).expect("replace the path");
+    verify_held(&pin, held.as_fd()).expect("a swapped path is no change to a held inode");
+
+    // A rewrite of the held inode itself, through its own descriptor's `/proc` spelling:
+    // the new length is what the check names.
+    let through = format!("/proc/self/fd/{}", held.as_raw_fd());
+    std::fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(&through)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, b"x"))
+        .expect("rewrite the held inode");
+    match verify_held(&pin, held.as_fd()) {
+        Err(VerifyError::Changed(reason)) => assert_eq!(reason, "its length changed"),
+        other => panic!("a rewritten held inode is refused by its length, got {other:?}"),
+    }
+}
+
+/// #507: a link is followed when the descriptor is opened, so the held object is the file
+/// the link names, and the pin recorded through the same link judges it.
+#[test]
+fn a_held_descriptor_opened_through_a_link_is_the_file_the_link_names() {
+    let scratch = fixture_scratch("held-link");
+    let target = scratch.write("shim-target.node", b"the addon");
+    let link = scratch.path().join("shim.node");
+    std::os::unix::fs::symlink(&target, &link).expect("the link");
+    let pin = Pin::record(&link).expect("the link records through its target");
+    let held = open_followed(&link).expect("the link opens through its target");
+    verify_held(&pin, held.as_fd()).expect("the target the link names is the recorded object");
+}
+
+/// #507: the sealed copy holds the bytes the boot verified, whatever the file does
+/// afterwards in place, and the copy refuses every write to itself.
+#[test]
+fn a_sealed_copy_keeps_the_verified_bytes_and_refuses_writes() {
+    let scratch = fixture_scratch("sealed");
+    let inspected = scratch.write("shim.node", b"the verified addon");
+    let pin = Pin::record(&inspected).expect("the path records");
+    let copy = seal_held(&pin, "blastit-test-shim").expect("the verified object seals");
+
+    // The original is rewritten in place: the same inode, a new length.
+    std::fs::write(&inspected, b"rewritten").expect("rewrite the original in place");
+
+    let bytes = read_sealed(copy.as_fd(), 64).expect("the copy reads");
+    assert_eq!(
+        bytes, b"the verified addon",
+        "the copy keeps the verified bytes"
+    );
+
+    let refused = std::fs::OpenOptions::new()
+        .write(true)
+        .open(format!("/proc/self/fd/{}", copy.as_raw_fd()))
+        .and_then(|mut file| std::io::Write::write_all(&mut file, b"x"))
+        .map_err(|err| err.raw_os_error());
+    assert!(
+        matches!(refused, Err(Some(libc::EPERM | libc::EACCES))),
+        "a write to the sealed copy is refused, got {refused:?}"
+    );
 }
 
 /// #478: the owner rule every pinned path shares. Root and init's own uid are

@@ -19,11 +19,13 @@ pub use self::record::{Identity, Pin, VerifyError};
 
 use std::fmt;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{FileType, Mode, OFlags};
 use rustix::io::Errno;
+
+use crate::{read_sealed, sealed_memfd};
 
 /// Why an object was not pinned. Every case is a refusal a boot prints.
 #[derive(Debug)]
@@ -124,6 +126,69 @@ pub fn open_pinned(path: &Path, expected: Option<(u64, u64)>) -> Result<OwnedFd,
         });
     }
     Ok(descriptor)
+}
+
+/// Opens `path` read-only, following a symbolic link, for an object whose identity a
+/// [`Pin`] recorded: the descriptor is then judged with [`verify_held`]. `O_NONBLOCK`,
+/// so a FIFO put at the path cannot hang the open; the descriptor is close-on-exec.
+///
+/// # Errors
+///
+/// [`io::Error`] when the path cannot be opened.
+pub fn open_followed(path: &Path) -> io::Result<OwnedFd> {
+    rustix::fs::open(
+        path,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+    )
+    .map_err(io::Error::from)
+}
+
+/// Copies the object `pin` recorded into a new sealed memory file named `name`, from
+/// the descriptor the copy holds and never from the path again. The path is opened once
+/// ([`open_followed`]), the descriptor is judged against the record ([`verify_held`]),
+/// its bytes are read through it ([`read_sealed`]), and it is judged again, so a write
+/// that lands during the read is refused rather than copied. The copy is sealed
+/// ([`sealed_memfd`]): no later write, growth or shrink reaches it.
+///
+/// # Errors
+///
+/// [`VerifyError::Changed`] when the object is no longer the one recorded, and
+/// [`VerifyError::Io`] for any failed system call.
+pub fn seal_held(pin: &Pin, name: &str) -> Result<OwnedFd, VerifyError> {
+    let fd = open_followed(pin.path()).map_err(VerifyError::Io)?;
+    verify_held(pin, fd.as_fd())?;
+    let size = usize::try_from(pin.file().size).map_err(|_| {
+        VerifyError::Io(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "its length does not fit in memory",
+        ))
+    })?;
+    let bytes = read_sealed(fd.as_fd(), size).map_err(VerifyError::Io)?;
+    verify_held(pin, fd.as_fd())?;
+    if bytes.len() != size {
+        return Err(VerifyError::Changed("its length changed"));
+    }
+    sealed_memfd(name, &bytes).map_err(VerifyError::Io)
+}
+
+/// Compares the object `fd` holds with the identity `pin` recorded, read from the
+/// descriptor itself (`fstat`) and compared field by field ([`Identity::changed`]).
+/// A descriptor keeps the inode it was opened on: a swap of the path it came from is
+/// no change here, while a rewrite of that inode, or a new length, change time, mode
+/// or owner, is. This is the check a loader's descriptor is held to before the load.
+///
+/// # Errors
+///
+/// [`VerifyError::Changed`] with the first field that differs, or
+/// [`VerifyError::Io`] when `fstat(2)` fails.
+pub fn verify_held(pin: &Pin, fd: BorrowedFd<'_>) -> Result<(), VerifyError> {
+    let stat = rustix::fs::fstat(fd).map_err(|err| VerifyError::Io(err.into()))?;
+    let now = Identity::of_stat(&stat).map_err(VerifyError::Io)?;
+    match pin.file().changed(&now) {
+        None => Ok(()),
+        Some(reason) => Err(VerifyError::Changed(reason)),
+    }
 }
 
 /// A pinned shared object: the descriptor, its `/proc/self/fd/<fd>` spelling,

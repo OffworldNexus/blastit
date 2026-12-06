@@ -60,11 +60,11 @@ name = "critical_pin_routes"
 path = "tests/critical_pin_routes.rs"
 harness = false
 
-# The bootstrap directory `node` loads from is pinned, and a `DropTo` boot refuses a
-# scratch chain its view uid can write (#354).
+# Nothing the bootstrap runs is opened by name after the child's pin check: a same-uid
+# swap of the bootstrap modules or the shim in that window never runs (#507).
 [[test]]
-name = "critical_node_bootstrap_dir"
-path = "tests/critical_node_bootstrap_dir.rs"
+name = "critical_node_by_name_window"
+path = "tests/critical_node_by_name_window.rs"
 harness = false
 
 # The shim's per-flow CPU surface: `threadCpuNs()` and `encodeCost` through the real
