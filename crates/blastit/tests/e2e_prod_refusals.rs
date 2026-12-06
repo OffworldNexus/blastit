@@ -1196,24 +1196,21 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
     let old = stand_in(&dir, "py312/bin/python3.12");
     let (code, stdout, stderr) = run(&old.to_string_lossy());
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
-    for expected in [
-        "blastit dev: CPython 3.12 at",
-        "is not supported for WSGI views",
-        "CPython 3.13, 3.14, 3.15 and 3.16 are supported",
-        "run uv python install 3.16 && uv venv --python 3.16",
-    ] {
-        assert!(
-            stderr.contains(expected),
-            "the refusal names `{expected}`: {stderr}"
-        );
-    }
+    let sentence = format!(
+        "blastit dev: CPython 3.12 at {} is not supported for WSGI views (CPython 3.13, 3.14, 3.15 and 3.16 are supported; Python 3.12+ runs blastit check, fmt, and fold): run uv python install 3.15 && uv venv --python 3.15 --clear",
+        old.display()
+    );
+    assert!(
+        stderr.contains(&sentence),
+        "the refusal is `{sentence}`: {stderr}"
+    );
 
     let free = stand_in(&dir, "pyt/bin/python3.14t");
     let (_, _, stderr) = run(&free.to_string_lossy());
     for expected in [
         "CPython 3.14t at",
         "is free-threaded and cannot serve WSGI views",
-        "uv python install cpython-3.16",
+        "uv python install cpython-3.15",
     ] {
         assert!(
             stderr.contains(expected),

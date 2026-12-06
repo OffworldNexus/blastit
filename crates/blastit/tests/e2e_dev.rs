@@ -1380,7 +1380,7 @@ fn an_unusable_interpreter_is_refused_with_its_documented_sentence() {
         "blastit dev: CPython 3.12 at",
         "is not supported for WSGI views",
         "CPython 3.13, 3.14, 3.15 and 3.16 are supported",
-        "run uv python install 3.16 && uv venv --python 3.16",
+        "run uv python install 3.15 && uv venv --python 3.15 --clear",
     ] {
         assert!(
             outcome.stderr.contains(expected),
@@ -1398,7 +1398,7 @@ fn an_unusable_interpreter_is_refused_with_its_documented_sentence() {
     for expected in [
         "CPython 3.14t at",
         "is free-threaded and cannot serve WSGI views",
-        "uv python install cpython-3.16",
+        "uv python install cpython-3.15",
     ] {
         assert!(
             outcome.stderr.contains(expected),
@@ -1423,6 +1423,59 @@ fn an_unusable_interpreter_is_refused_with_its_documented_sentence() {
             outcome.stderr
         );
     }
+}
+
+/// The unsupported-minor refusal names the pin steps only when a project file
+/// pins the minor: `.python-version` and `requires-python` each switch them on,
+/// and the plain fix stays one short sentence otherwise.
+#[cfg(feature = "python")]
+#[test]
+fn an_unsupported_minor_names_the_pin_steps_only_when_the_project_pins_it() {
+    let project = Project::new("py-pin");
+    project.write("Blastfile", PARALLEL_MANIFEST);
+    project.write("app.py", PARALLEL_APP);
+    let old = executable(&project, "py312/bin/python3.12");
+    let env = [("BLASTIT_PYTHON", old.to_str().expect("a UTF-8 path"))];
+    let refusal = |fix: &str| {
+        format!(
+            "blastit dev: CPython 3.12 at {} is not supported for WSGI views (CPython 3.13, 3.14, \
+             3.15 and 3.16 are supported; Python 3.12+ runs blastit check, fmt, and fold): {fix}",
+            old.display()
+        )
+    };
+    let check = |case: &str, sentence: String| {
+        let outcome = run_dev(&project, &env);
+        outcome.refused_with(&format!("{case}: the boot must refuse"));
+        assert!(
+            outcome.stderr.contains(&sentence),
+            "{case}: the refusal is the documented sentence `{sentence}`:\n{}",
+            outcome.stderr
+        );
+    };
+    check(
+        "no pin",
+        refusal("run uv python install 3.15 && uv venv --python 3.15 --clear"),
+    );
+    project.write(".python-version", "3.12");
+    check(
+        ".python-version",
+        refusal(
+            "run uv python install 3.15 && uv python pin 3.15 && uv venv --python 3.15 --clear",
+        ),
+    );
+    std::fs::remove_file(project.path(".python-version")).expect("the pin file");
+    project.write(
+        "pyproject.toml",
+        r#"[project]
+requires-python = ">=3.12"
+"#,
+    );
+    check(
+        "requires-python",
+        refusal(
+            "run uv python install 3.15 && uv python pin 3.15 && uv venv --python 3.15 --clear, and edit requires-python in pyproject.toml (it names 3.12 too)",
+        ),
+    );
 }
 
 /// §2/§4: two WSGI views of one project import the module the **project venv**
