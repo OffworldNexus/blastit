@@ -9,7 +9,7 @@
 //! parses.
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 #[cfg(any(feature = "python", feature = "php"))]
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
@@ -71,23 +71,74 @@ pub fn request_with(
     headers: &[(&str, &str)],
     body: Option<&str>,
 ) -> Option<Response> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(REQUEST_TIMEOUT)).ok()?;
-    let mut head = format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n");
+    let body = match body {
+        Some(text) => Body::Length(text.as_bytes()),
+        None => Body::Empty,
+    };
+    let wire = frame("127.0.0.1", method, target, headers, body);
+    round_trip(port, &wire, REQUEST_TIMEOUT)
+}
+
+/// How a request's body is framed on the wire.
+#[derive(Clone, Copy)]
+pub enum Body<'a> {
+    /// No body, and no `Content-Length`.
+    Empty,
+    /// The bytes, with a `Content-Length` header.
+    Length(&'a [u8]),
+    /// The bytes as one chunk and the last chunk. Only a caller that asks for it chunks:
+    /// a `Transfer-Encoding` header alone does not, so a smuggling leg can send both
+    /// framings on purpose.
+    Chunked(&'a [u8]),
+}
+
+/// One request as a client writes it: the request line, `Host: host`, the caller's
+/// `headers`, the body's framing (see [`Body`]), `Connection: close`, and the body.
+pub fn frame(
+    host: &str,
+    method: &str,
+    target: &str,
+    headers: &[(&str, &str)],
+    body: Body,
+) -> Vec<u8> {
+    let mut head = format!("{method} {target} HTTP/1.1\r\nHost: {host}\r\n");
     for (name, value) in headers {
         head.push_str(name);
         head.push_str(": ");
         head.push_str(value);
         head.push_str("\r\n");
     }
-    if let Some(body) = body {
-        head.push_str(&format!("Content-Length: {}\r\n", body.len()));
-    }
+    let data = match body {
+        Body::Empty => Vec::new(),
+        Body::Length(data) => {
+            head.push_str(&format!("Content-Length: {}\r\n", data.len()));
+            data.to_vec()
+        }
+        Body::Chunked(data) => chunk(data),
+    };
     head.push_str("Connection: close\r\n\r\n");
-    let _ = stream.write_all(head.as_bytes());
-    if let Some(body) = body {
-        let _ = stream.write_all(body.as_bytes());
-    }
+    let mut wire = head.into_bytes();
+    wire.extend_from_slice(&data);
+    wire
+}
+
+/// The body as one chunk, then the last chunk.
+fn chunk(data: &[u8]) -> Vec<u8> {
+    let mut out = format!("{:x}\r\n", data.len()).into_bytes();
+    out.extend_from_slice(data);
+    out.extend_from_slice(b"\r\n0\r\n\r\n");
+    out
+}
+
+/// Sends `wire`, one request its caller has framed, on a fresh connection, and reads
+/// the answer to end of stream. A write that fails is the server answering before the
+/// request is all sent (see [`request_with`]), so the answer is read either way.
+/// `None` while the boot does not answer, or when no answer parses.
+pub fn round_trip(port: u16, wire: &[u8], read: Duration) -> Option<Response> {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+    stream.set_read_timeout(Some(read)).ok()?;
+    let _ = stream.write_all(wire);
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw).ok()?;
     parse(&String::from_utf8_lossy(&raw))
