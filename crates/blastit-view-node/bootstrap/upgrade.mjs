@@ -15,6 +15,11 @@
 //     a masked pong (`ws` emits 'pong'), and WS_DISCONNECT a close frame carrying
 //     its code, then the end of the stream, so `ws` finishes with that code (a
 //     dropped client's 1001 is a clean close for `ws`, never 1006).
+// A refusal body (what `ws` writes after a non-101 head) is paid from the download
+// credit http grants by WINDOW, which starts at the initial window (1 MiB). The bytes
+// that fit that credit go out; a chunk past it cuts the answer off once: RESP_ABORT,
+// then DONE errored, and the socket is destroyed. The view keeps serving, and nothing
+// the app writes after that reaches the scheduler.
 // An unsolicited pong is dropped; a continuation or a fragment closes 1003; a
 // malformed control frame closes 1002 (shim ws.rs). Nothing here parses a client's
 // bytes.
@@ -40,6 +45,7 @@ const CLOSE_INTERNAL = 1011;
 // The DONE outcomes the facade answers with (blastit-frame's DoneOutcome codes).
 const DONE_COMPLETED = 0;
 const DONE_ABORTED = 1;
+const DONE_ERRORED = 2;
 // The headers `http` writes on a 101 itself, and drops from a WS_ACCEPT: the
 // `Sec-WebSocket-*` family, and the message framing of a response.
 const HTTP_OWNED = new Set(['upgrade', 'connection', 'content-length', 'transfer-encoding', 'trailer', 'keep-alive', 'te', 'proxy-connection']);
@@ -100,7 +106,9 @@ export class UpgradeSocket extends Duplex {
 
   /** WINDOW: the scheduler granted `bytes` more of download credit. */
   grant(bytes) {
-    this.#credit += bytes;
+    // http grants a refusal's body its window the same way, so the grant pays for it.
+    if (this.#state === 'refusing') this.#refusalCredit += bytes;
+    else this.#credit += bytes;
     this.#flush();
   }
 
@@ -326,12 +334,25 @@ export class UpgradeSocket extends Duplex {
     this.#link.send(this.#shim.encodeRespHead(this.#id, status, reason, headers.flat()));
   }
 
+  // A refusal body goes out within the credit granted so far: the bytes that fit are
+  // sent, in CHUNK pieces, and a chunk past them cuts the answer off. The head is out
+  // already, so the cut is RESP_ABORT then DONE errored, as view.mjs's failStream does
+  // after a head. The socket is destroyed, so the app sees it end, and its later writes
+  // are dropped by `_write` in state `done`.
   #refusalBody(chunk) {
-    if (chunk.length > this.#refusalCredit) throw new Error('a refusal body is over the initial window');
-    this.#refusalCredit -= chunk.length;
-    for (let at = 0; at < chunk.length; at += CHUNK) {
-      this.#link.send(this.#shim.encodeRespBody(this.#id, chunk.subarray(at, at + CHUNK)));
+    const fits = Math.min(chunk.length, this.#refusalCredit);
+    for (let at = 0; at < fits; at += CHUNK) {
+      this.#link.send(this.#shim.encodeRespBody(this.#id, chunk.subarray(at, Math.min(at + CHUNK, fits))));
     }
+    this.#refusalCredit -= fits;
+    if (fits < chunk.length) this.#cutRefusal();
+  }
+
+  #cutRefusal() {
+    this.#link.log(`the refusal body of this websocket is over the ${INITIAL_WINDOW}-byte window, so it is cut off`);
+    this.#link.send(this.#shim.encodeRespAbort(this.#id, 'the refusal body is over the initial window'));
+    this.#finish(DONE_ERRORED);
+    this.destroy();
   }
 
   #finishRefusal() {
