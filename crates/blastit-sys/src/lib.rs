@@ -144,6 +144,7 @@ mod fd;
 mod memfd;
 mod pid;
 mod privs;
+mod probe_kill;
 mod probe_limit;
 mod proc;
 mod seccomp;
@@ -172,6 +173,7 @@ pub use crate::pid::{ExitStatus, Pid};
 pub use crate::privs::{
     Rlimits, drop_privileges, dumpable, harden_child, set_dumpable, set_rlimits, set_umask,
 };
+pub use crate::probe_kill::{end_probe, has_exited};
 pub use crate::probe_limit::{PROBE_TIMEOUT_DEFAULT, not_loaded_refusal};
 pub use crate::proc::{Fork, fork, fork_unchecked, process_cpu, thread_count};
 pub use crate::seccomp::{SeccompRole, install};
