@@ -399,6 +399,14 @@ impl Boot {
             .collect()
     }
 
+    /// Every event named `name`, in the order the boot printed them.
+    fn events_named(&self, name: &str) -> Vec<serde_json::Value> {
+        self.events()
+            .into_iter()
+            .filter(|event| event["event"] == name)
+            .collect()
+    }
+
     /// Waits for the first `name` event whose text names `needle`.
     fn wait_event_mentioning(&mut self, name: &str, needle: &str) {
         self.wait_until(&format!("announce `{name}` naming {needle}"), |boot| {
@@ -586,6 +594,229 @@ fn a_request_queued_when_a_reload_stops_the_scheduler_is_answered() {
     assert!(
         !boot.text().contains("-died"),
         "the reload's stop of the scheduler is expected, not a death:\n{}",
+        boot.text()
+    );
+}
+
+/// The manifest with one extra `view` per name: the whole file a save writes.
+fn manifest_with(extra: &[&str]) -> String {
+    let mut text = MANIFEST.to_string();
+    for name in extra {
+        text.push_str(&format!("\nview {name} GET \"/{name}/*\" {{}}\n"));
+    }
+    text
+}
+
+/// A save a reader cannot parse: the file stops inside the entrypoint block.
+const HALF_WRITTEN: &str = "app \"app\"\nentrypoint python \"app:app\" {\n    pre";
+
+/// How long a save made during a drain is given to reach the old image's
+/// watcher before the test reads what that image did not do. The watcher
+/// reports a change at most `MAX_WAIT` (250 ms) after it, so this is generous.
+/// It is the one bounded observation here: a negative check cannot wait on an
+/// event that must not come.
+const WATCH_WINDOW: Duration = Duration::from_secs(2);
+
+/// Whether `boot` answers `path` with a `200`.
+fn serves(boot: &Boot, path: &str) -> bool {
+    boot.fetch("GET", path)
+        .is_some_and(|answer| answer.status == 200)
+}
+
+/// Fails if `name` reaches more than `count` events during [`WATCH_WINDOW`].
+fn watch_quiet(boot: &Boot, name: &str, count: usize) {
+    let deadline = Instant::now() + WATCH_WINDOW;
+    while Instant::now() < deadline {
+        let seen = boot.events_named(name).len();
+        assert!(
+            seen <= count,
+            "a save made during the drain re-emitted `{name}` ({seen} events, {count} expected):\n{}",
+            boot.text()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// Boots `blastit dev` on the two-route project, with request A holding the
+/// `app` view inside the app. The drain of any cycle now waits for A.
+fn boot_with_a_held_view(project: &Project) -> (Boot, PathBuf, JoinHandle<Option<Raw>>) {
+    let entered = project.path("entered");
+    let release = project.path("release");
+    project.write("Blastfile", MANIFEST);
+    project.write("app.py", app_source(&entered, &release));
+    project.write("models.py", "VERSION = 1\n");
+    let mut boot = Boot::start(&project.dir, &[("BLASTIT_LOG_FORMAT", "json")]);
+    boot.wait_until("announce ready", |boot| {
+        boot.events().iter().any(|event| event["event"] == "ready")
+    });
+    let port = boot.port;
+    let holder = std::thread::spawn(move || fetch(port, "GET", "/app/block"));
+    boot.wait_until("start the blocking request", |_| entered.exists());
+    (boot, release, holder)
+}
+
+/// A Blastfile saved half-written while the first save's cycle drains is
+/// refused by the replacement, and the first save keeps serving. The
+/// replacement used to re-read the path at its boot and exit on the parse
+/// error, which killed the dev tree (bug #467).
+#[test]
+fn a_half_written_blastfile_saved_during_the_drain_keeps_the_first_save_serving() {
+    let project = Project::new("reload-half-save");
+    let (mut boot, release, holder) = boot_with_a_held_view(&project);
+
+    // Save 1 is valid and starts the cycle; the drain now waits for A.
+    std::fs::write(project.path("Blastfile"), manifest_with(&["first"])).expect("the first save");
+    boot.wait_event_mentioning("dev.reload", "Blastfile");
+
+    // Save 2 lands during the drain, half written.
+    std::fs::write(project.path("Blastfile"), HALF_WRITTEN).expect("the half-written save");
+
+    std::fs::write(&release, b"released\n").expect("the release");
+    let held = holder
+        .join()
+        .expect("request A's thread")
+        .expect("request A is answered");
+    assert_eq!(
+        held.status, 200,
+        "A is answered by its own view: {}",
+        held.body
+    );
+
+    // The replacement boots from save 1: its new route answers, and the
+    // half-written file is never what it serves.
+    boot.wait_until("serve the first save from the replacement", |boot| {
+        serves(boot, "/first/after")
+    });
+    boot.wait_event_mentioning("manifest.warning", "Blastfile");
+    assert_eq!(
+        boot.events_named("dev.reload").len(),
+        1,
+        "the half-written save starts no cycle:\n{}",
+        boot.text()
+    );
+    assert!(
+        serves(&boot, "/other/after"),
+        "the other route still answers:\n{}",
+        boot.text()
+    );
+    assert!(
+        boot.child.try_wait().expect("the boot's state").is_none(),
+        "the dev tree died on a half-written save:\n{}",
+        boot.text()
+    );
+}
+
+/// A valid second save made during a drain re-emits nothing while the drain
+/// runs. When the first cycle lands, the replacement sees the second save as a
+/// change, and exactly one more cycle applies it (bug #467).
+#[test]
+fn a_valid_second_save_during_the_drain_is_applied_by_exactly_one_more_cycle() {
+    let project = Project::new("reload-second-save");
+    let (mut boot, release, holder) = boot_with_a_held_view(&project);
+
+    std::fs::write(project.path("Blastfile"), manifest_with(&["first"])).expect("the first save");
+    boot.wait_event_mentioning("dev.reload", "Blastfile");
+
+    std::fs::write(
+        project.path("Blastfile"),
+        manifest_with(&["first", "second"]),
+    )
+    .expect("the second save");
+    watch_quiet(&boot, "dev.reload", 1);
+
+    std::fs::write(&release, b"released\n").expect("the release");
+    let held = holder
+        .join()
+        .expect("request A's thread")
+        .expect("request A is answered");
+    assert_eq!(
+        held.status, 200,
+        "A is answered by its own view: {}",
+        held.body
+    );
+
+    boot.wait_until("serve the second save from the replacement", |boot| {
+        serves(boot, "/second/after")
+    });
+    let reloads = boot.events_named("dev.reload");
+    assert_eq!(
+        reloads.len(),
+        2,
+        "the second save is exactly one more cycle:\n{}",
+        boot.text()
+    );
+    assert!(
+        reloads[1].to_string().contains("Blastfile"),
+        "the second cycle names the Blastfile: {}",
+        reloads[1]
+    );
+    assert!(
+        serves(&boot, "/first/after"),
+        "the first save's route still answers:\n{}",
+        boot.text()
+    );
+    assert!(
+        boot.child.try_wait().expect("the boot's state").is_none(),
+        "the boot exited after the reloads:\n{}",
+        boot.text()
+    );
+}
+
+/// `text` padded with comment lines to at least `bytes` bytes: a valid
+/// Blastfile of any size the reader accepts.
+fn padded(bytes: usize, text: &str) -> String {
+    let line = "# padding: a comment the replacement must carry whole, not truncate\n";
+    let mut padded = String::with_capacity(bytes + text.len());
+    while padded.len() < bytes {
+        padded.push_str(line);
+    }
+    padded.push_str(text);
+    padded
+}
+
+/// A valid Blastfile of about 100 KiB, saved during a drain, is applied by the
+/// replacement whole: the handoff carries the complete text, not a prefix.
+/// A handoff capped at a pipe's 64 KiB refused this save, and the dev tree kept
+/// the old topology (bug #467).
+#[test]
+fn a_large_valid_blastfile_saved_during_the_drain_is_applied_by_the_replacement() {
+    let project = Project::new("reload-large-save");
+    let (mut boot, release, holder) = boot_with_a_held_view(&project);
+
+    std::fs::write(project.path("Blastfile"), manifest_with(&["first"])).expect("the first save");
+    boot.wait_event_mentioning("dev.reload", "Blastfile");
+
+    let large = padded(100 * 1024, &manifest_with(&["first", "second"]));
+    assert!(
+        large.len() > 64 * 1024,
+        "the save is over the old 64 KiB handoff: {} bytes",
+        large.len()
+    );
+    std::fs::write(project.path("Blastfile"), &large).expect("the large save");
+
+    std::fs::write(&release, b"released\n").expect("the release");
+    let held = holder
+        .join()
+        .expect("request A's thread")
+        .expect("request A is answered");
+    assert_eq!(
+        held.status, 200,
+        "A is answered by its own view: {}",
+        held.body
+    );
+
+    boot.wait_until("serve the large save from the replacement", |boot| {
+        serves(boot, "/second/after")
+    });
+    assert_eq!(
+        boot.events_named("dev.reload").len(),
+        2,
+        "the large save is exactly one more cycle:\n{}",
+        boot.text()
+    );
+    assert!(
+        boot.child.try_wait().expect("the boot's state").is_none(),
+        "the boot exited after the large save:\n{}",
         boot.text()
     );
 }

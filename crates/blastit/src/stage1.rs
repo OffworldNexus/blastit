@@ -82,6 +82,10 @@ pub struct Options {
     /// reload: it binds nothing, forks no `http`/dbproxy, and adopts their pids,
     /// pipes and `http.chan` end from the document.
     pub dev_adopt_fd: Option<RawFd>,
+    /// `--dev-manifest-fd`: the sealed memory file holding the Blastfile text a
+    /// reload cycle validated and hands its replacement (§4.6 step 6). Only with
+    /// `--dev-adopt-fd`: the replacement serves these bytes, never the path.
+    pub dev_manifest_fd: Option<RawFd>,
     /// `--dev-policy-fd`: this image's end of the dev-only dbproxy policy
     /// socket (§4.6 step 2). Carried into the next adoption document; the
     /// refresh itself is the policy channel's.

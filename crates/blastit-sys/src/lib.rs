@@ -141,6 +141,7 @@
 mod error;
 mod exec;
 mod fd;
+mod memfd;
 mod pid;
 mod privs;
 mod proc;
@@ -162,6 +163,7 @@ pub use crate::error::Error;
 pub use crate::exec::{exe_path, exec, exec_fd, execveat_fd};
 pub use crate::fanotify::{Event, Readout, Watcher, WatcherError};
 pub use crate::fd::{close_fds_except, dup_onto, open_dir_nofollow, set_cloexec};
+pub use crate::memfd::{read_sealed, sealed_memfd};
 pub use crate::pid::{ExitStatus, Pid};
 pub use crate::privs::{
     Rlimits, drop_privileges, dumpable, harden_child, set_dumpable, set_rlimits, set_umask,
