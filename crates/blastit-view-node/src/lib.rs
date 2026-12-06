@@ -3,9 +3,9 @@
 //!
 //! A Node view is a view process like any other. This crate forks it into the
 //! view's child plan, execs the pinned `node` by descriptor with a swapped
-//! environment, and runs the bootstrap this crate embeds: [`NodeRuntime`] holds
-//! the pins, [`fork_node_view`] starts the process, and the bootstrap answers
-//! `view.chan` through the napi-rs shim (`crates/blastit-node-shim`).
+//! environment, and runs the bootstrap this crate embeds, sealed in memory:
+//! [`NodeRuntime`] holds the pins, [`fork_node_view`] starts the process, and the
+//! bootstrap answers `view.chan` through the napi-rs shim (`crates/blastit-node-shim`).
 //!
 //! What this crate does **not** do: it reads no environment variable (the
 //! composition root swaps it and passes it in), it chooses no `node` path (the
@@ -14,16 +14,17 @@
 //! `blastit`.
 //!
 //! ```text
-//! NodeRuntime::prepare(scratch, node, shim, entry, identity)    // pins, writes the bootstrap
-//! fork_node_view(NodeViewSpawn { ctx, runtime, working_dir, env }, forker)
+//! NodeRuntime::prepare(node, shim, entry, identity)            // pins, seals the bootstrap
+//! fork_node_view(NodeViewSpawn { ctx, runtime, working_dir, env, .. }, forker)
 //!     -> ForkedNodeView { pid, scheduler_end, stdout, stderr, fork_ms }
-//! await_ready(forked, within)   // the boot probe: READY, or the refusal sentence
-//! NodeRuntime::verify_pins()   // before the view is used again: a replaced file is refused
+//! await_ready(forked, route, within)   // the boot probe: READY, or the refusal sentence
+//! NodeRuntime::verify_pins()    // before the view is used again: a replaced file is refused
 //! ```
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+mod bootstrap;
 mod error;
 mod pin;
 mod probe;
@@ -33,7 +34,5 @@ mod spawn;
 pub use crate::error::NodeError;
 pub use crate::pin::group_or_other_writable;
 pub use crate::probe::await_ready;
-pub use crate::runtime::{
-    BOOTSTRAP_SOURCE, BootIdentity, MIN_NODE_MAJOR, NodeMode, NodeRuntime, node_major,
-};
+pub use crate::runtime::{BootIdentity, MIN_NODE_MAJOR, NodeMode, NodeRuntime, node_major};
 pub use crate::spawn::{ForkedNodeView, NodeViewSpawn, child_env, fork_node_view};

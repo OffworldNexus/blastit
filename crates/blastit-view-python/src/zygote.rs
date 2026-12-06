@@ -258,11 +258,21 @@ fn serve_forever(
 ///
 /// `os.environ` is the interpreter's own copy, and setting it also updates the
 /// process environment, which is what a library that looks at `getenv` sees.
-fn set_view_environment(py: Python<'_>, dir: &Path) -> PyResult<()> {
-    let os = py.import("os")?;
-    let environ = os.getattr("environ")?;
-    let path = dir.to_string_lossy().into_owned();
-    environ.set_item("HOME", &path)?;
-    environ.set_item("TMPDIR", &path)?;
+/// The pairs come from [`blastit_sys::view_env::scratch_vars`], so this view and
+/// the PHP and Node views spell the names and the value one way.
+///
+/// # Errors
+///
+/// A sentence naming why the directory cannot be the value (not UTF-8, or a NUL
+/// byte), or why the interpreter refused an assignment.
+pub fn set_view_environment(py: Python<'_>, dir: &Path) -> Result<(), String> {
+    let vars = blastit_sys::view_env::scratch_vars(dir).map_err(|err| err.to_string())?;
+    let os = py.import("os").map_err(|err| err.to_string())?;
+    let environ = os.getattr("environ").map_err(|err| err.to_string())?;
+    for (name, value) in vars {
+        environ
+            .set_item(name, value)
+            .map_err(|err| err.to_string())?;
+    }
     Ok(())
 }

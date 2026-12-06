@@ -73,6 +73,7 @@ pub use crate::loaded::{LoadedReporter, LoadedTracker};
 // (`blastit-view`), and re-exporting it here is what keeps a caller of `serve`
 // from having to name two crates for one result.
 pub use crate::serve::{serve, serve_reporting};
+pub use crate::zygote::set_view_environment;
 pub use blastit_view::ViewError;
 // The interpreter token the composition root carries down its call chain. It is
 // re-exported here, from the crate that owns the interpreter, so a caller can

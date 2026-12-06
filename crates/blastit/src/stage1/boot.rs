@@ -70,12 +70,12 @@ pub fn run(options: Options, colour: Colour) -> ! {
     #[cfg_attr(not(feature = "python"), allow(unused_variables))]
     let BootConfig {
         config,
-        probe_limits: php_probe_limits,
+        probe_timeout,
         bytes: config_bytes,
         restart,
     } = read_config(&boot, dev.as_ref(), options.config_fd);
-    #[cfg(not(feature = "php"))]
-    let _ = (php_probe_limits.cpu, php_probe_limits.wall);
+    #[cfg(not(any(feature = "php", feature = "node")))]
+    let _ = probe_timeout;
     // The replacement half of a reload (§4.6 step 6): read before anything is
     // bound, because an adoption document this image cannot honour refuses the
     // boot instead of quietly starting a second listener.
@@ -210,14 +210,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
         dev.as_ref(),
     );
     #[cfg(feature = "php")]
-    php::probe_php(
-        &emitter,
-        &config,
-        dev.as_ref(),
-        &pins,
-        php_probe_limits,
-        hooks,
-    );
+    php::probe_php(&emitter, &config, dev.as_ref(), &pins, probe_timeout, hooks);
     // `ADR-0018` §4: pin `node`, the shim, the bootstrap and the entry before any
     // Node view can be forked. A refusal is one sentence, before the listener binds.
     #[cfg(feature = "node")]
@@ -237,8 +230,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
             plans: &plans,
             limits,
             dev: dev.as_ref(),
-            cpu: php_probe_limits.cpu,
-            wall: php_probe_limits.wall,
+            limit: probe_timeout,
         })
     {
         fail(&emitter, dev.as_ref(), &message);
@@ -467,7 +459,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
         // instead of a silent refusal. A replacement image boots with the new
         // manifest, which is exactly why a change is warned on the save that
         // makes it (the first image) and not again on every later save.
-        load_limit: php_probe_limits.cpu,
+        load_limit: probe_timeout,
         boot_pairs: crate::supervise::policy_pairs(&manifest)
             .into_iter()
             .collect(),

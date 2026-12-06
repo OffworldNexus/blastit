@@ -9,13 +9,15 @@
 //! `os.environ` at the private scratch directory, own the inherited
 //! descriptors, and hand the GIL to [`serve_reporting`].
 
+use std::ffi::OsStr;
 use std::os::fd::FromRawFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::{UnixDatagram, UnixStream};
+use std::path::Path;
 
 use blastit_view::LoadedReport;
-use blastit_view_python::{WsgiConfig, serve_reporting};
+use blastit_view_python::{WsgiConfig, serve_reporting, set_view_environment};
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
 
 use crate::boot::Zygote;
 use crate::request::Serve;
@@ -34,7 +36,7 @@ pub(crate) fn serve_view(zygote: &Zygote, req: &Serve) -> Result<(), String> {
     }
     Python::attach(|py| {
         if let Some(home) = &req.home {
-            set_environment(py, home)
+            set_view_environment(py, Path::new(OsStr::from_bytes(home)))
                 .map_err(|err| format!("the view's private HOME/TMPDIR could not be set: {err}"))?;
         }
         // SAFETY: the descriptors were created by the parent, survive the fork,
@@ -57,18 +59,4 @@ pub(crate) fn serve_view(zygote: &Zygote, req: &Serve) -> Result<(), String> {
         serve_reporting(py, chan, zygote.app.clone_ref(py), config, loaded)
             .map_err(|err| format!("view {}: {err}", req.route))
     })
-}
-
-/// Points the application's `HOME` and `TMPDIR` at its private scratch
-/// directory (§5.3, §7.2).
-///
-/// `os.environ` is the interpreter's own copy, and setting it also updates the
-/// process environment, which is what a library that looks at `getenv` sees.
-fn set_environment(py: Python<'_>, home: &[u8]) -> PyResult<()> {
-    let os = py.import("os")?;
-    let decoded = os.getattr("fsdecode")?.call1((PyBytes::new(py, home),))?;
-    let environ = os.getattr("environ")?;
-    environ.set_item("HOME", &decoded)?;
-    environ.set_item("TMPDIR", &decoded)?;
-    Ok(())
 }
