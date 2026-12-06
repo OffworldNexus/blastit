@@ -43,3 +43,7 @@ __pycache__/
 
 # Local agent state (autopilot flag and log), never committed.
 /.opencode/state/
+
+# The per-worktree cargo lock and the target/debug tripwire log (scripts/cargo-job.sh, #489).
+/.cargo-job.lock
+/.cargo-job.log

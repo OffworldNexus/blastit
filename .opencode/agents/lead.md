@@ -113,6 +113,8 @@ yourself. Load skills `issue-tracker`, `dispatch` and `git-workflow` first.
    cargo job at a time. Stop your own burners; the rig stops its own. Conductor boot runs
    `uv run --no-project tools/load_rig.py reap`, which removes stale rig droplets. Your `doctl` and
    `ssh` rules exist to inspect or clean up a rig droplet by id; never delete anything else in the account. Droplets are created only by `make load-rig`, never with `doctl` by hand.
+   `make` serialises every cargo command of a worktree through `scripts/cargo-job.sh` (tests included). It does not cover a build followed by a later recipe that reads `target/debug/blastit` (`rs-no-python`, `universal-smoke`, `test-critical`); a bare `cargo` bypasses it.
+   A `TRIPWIRE: target/debug` or `target/debug/blastit vanished` line, or `.cargo-job.log`, is the evidence to post on #489.
 
 ## Start
 
