@@ -3,12 +3,13 @@
 // that spin. Installed beside the locked `ws` fixture, so `ws` resolves from there.
 // Two routes refuse before accept, for the wire cases: `/throw` fails the handler,
 // `/hang` neither accepts nor refuses (the case cancels it).
-import { createRequire } from 'node:module';
 import { WebSocketServer } from 'ws';
 
-const require = createRequire(import.meta.url);
-const shimPath = process.argv.find((arg) => arg.startsWith('--shim='))?.slice('--shim='.length);
-const shim = require(shimPath);
+// The shim, through the descriptor the bootstrap was started with (`--shim-fd`).
+const shimFd = process.argv.find((arg) => arg.startsWith('--shim-fd='))?.slice('--shim-fd='.length);
+const holder = { exports: {} };
+process.dlopen(holder, `/proc/self/fd/${shimFd}`);
+const shim = holder.exports;
 
 function spin(ms) {
   const start = shim.threadCpuNs();
