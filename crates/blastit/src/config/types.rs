@@ -47,10 +47,14 @@ pub struct PythonHandoff {
 /// view is forked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeHandoff {
-    /// The `node` executable (absolute).
+    /// The `node` executable (absolute), with every link followed.
     pub binary: PathBuf,
     /// The `libblastit_node-<arch>-<libc>.node` addon the bootstrap `require()`s.
     pub shim: PathBuf,
+    /// The path `node` was named by (absolute), when it differs from `binary`: a
+    /// symbolic link on the way to the file, a link to a directory included. `None`
+    /// when the path named the file itself (`#420`).
+    pub link: Option<PathBuf>,
 }
 
 impl PythonHandoff {
