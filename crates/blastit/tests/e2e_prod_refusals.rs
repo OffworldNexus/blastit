@@ -96,6 +96,8 @@ mod exec;
 mod retired;
 
 use ports::{boot_on_free_port, free_port, lost_the_port};
+#[cfg(feature = "python")]
+use std::collections::BTreeSet;
 use std::fs;
 #[cfg(any(feature = "python", feature = "php"))]
 use std::io::BufRead;
@@ -1528,21 +1530,58 @@ fn json_body(response: &str) -> serde_json::Value {
     serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"))
 }
 
-/// The ephemeral root a `dev` boot created, from `/tmp`.
+/// Where a `dev` boot roots its runtime directory. The boot runs with a cleared
+/// environment (`Boot::command`) and no `XDG_RUNTIME_DIR`, so its `temp_dir()`
+/// is `/tmp` whatever `TMPDIR` the test process has.
 #[cfg(feature = "python")]
-fn dev_root(pid: u32) -> PathBuf {
+const DEV_ROOT_BASE: &str = "/tmp";
+
+/// The `blastit-dev-<uid>-*` entries directly inside [`DEV_ROOT_BASE`].
+#[cfg(feature = "python")]
+fn dev_roots() -> BTreeSet<String> {
+    let own = format!("blastit-dev-{}-", effective_uid());
+    fs::read_dir(DEV_ROOT_BASE)
+        .expect("reading /tmp")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(&own))
+        .collect()
+}
+
+/// The root the boot with `pid` created, given the roots `before` it and `after`
+/// it. `/tmp` is shared: a killed boot leaves its root behind, and the kernel
+/// reuses a pid once it wraps, so a root named with `pid` can predate this boot.
+/// Only an entry that is new since `before` was taken can be this boot's, and
+/// there must be exactly one.
+#[cfg(feature = "python")]
+fn fresh_dev_root(
+    before: &BTreeSet<String>,
+    after: &BTreeSet<String>,
+    pid: u32,
+) -> Result<PathBuf, String> {
     let prefix = format!("blastit-dev-{}-{pid}-", effective_uid());
-    fs::read_dir(std::env::temp_dir())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(&prefix))
-        })
-        .unwrap_or_else(|| panic!("no ephemeral root for pid {pid}"))
+    let fresh: Vec<&String> = after
+        .difference(before)
+        .filter(|name| name.starts_with(&prefix))
+        .collect();
+    match fresh.as_slice() {
+        [name] => Ok(Path::new(DEV_ROOT_BASE).join(name)),
+        [] => Err(format!(
+            "no new ephemeral root for pid {pid} under {DEV_ROOT_BASE}: the boot created none"
+        )),
+        many => Err(format!(
+            "{} new ephemeral roots for pid {pid} under {DEV_ROOT_BASE}, expected one: {many:?}",
+            many.len()
+        )),
+    }
+}
+
+/// The ephemeral root of the boot that `pid` is, which started after `before`
+/// was taken. Call it with the pid after `Boot::start`, which relaunches a boot
+/// that lost its port.
+#[cfg(feature = "python")]
+fn dev_root(before: &BTreeSet<String>, pid: u32) -> PathBuf {
+    fresh_dev_root(before, &dev_roots(), pid).unwrap_or_else(|why| panic!("{why}"))
 }
 
 /// §6: only a route with a grant gets a PostgreSQL socket; the ungranted route
@@ -1551,6 +1590,7 @@ fn dev_root(pid: u32) -> PathBuf {
 #[cfg(feature = "python")]
 #[test]
 fn only_a_granted_route_gets_a_pg_socket() {
+    let before = dev_roots();
     let server = pg_upstream::PgUpstream::start();
     let url = database_url(&server);
     let dir = Scratch::new(
@@ -1600,7 +1640,7 @@ view ungranted regex '/ungranted/.*' {}
         boot.all_text()
     );
 
-    let root = dev_root(boot.pid());
+    let root = dev_root(&before, boot.pid());
     let granted = root.join("views/0/.s.PGSQL.5432");
     let ungranted = root.join("views/1/.s.PGSQL.5432");
     assert_eq!(
@@ -1635,6 +1675,7 @@ view ungranted regex '/ungranted/.*' {}
 #[cfg(feature = "python")]
 #[test]
 fn an_empty_grant_gets_a_denying_listener() {
+    let before = dev_roots();
     let server = pg_upstream::PgUpstream::start();
     let url = database_url(&server);
     let dir = Scratch::new(
@@ -1675,7 +1716,7 @@ view open regex '/open/.*' {
         boot.all_text()
     );
     assert_eq!(
-        fs::metadata(dev_root(boot.pid()).join("views/0/.s.PGSQL.5432"))
+        fs::metadata(dev_root(&before, boot.pid()).join("views/0/.s.PGSQL.5432"))
             .expect("the empty grant's socket exists")
             .permissions()
             .mode()
