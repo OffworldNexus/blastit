@@ -55,6 +55,7 @@ impl Scheduler {
             lru: 0,
             draining: false,
             drain_deadline: None,
+            ws_closing: BTreeSet::new(),
             next_gc: fair_queuing.then(|| Instant::now() + FAIR_GC_INTERVAL),
             derived_view_cap: None,
             derived_after_preload: false,
@@ -120,10 +121,14 @@ impl Scheduler {
         if !self.draining {
             return false;
         }
+        // A drained socket holds no slot, so `slots` alone would let the run end
+        // before http has written its close. The sockets http still owes a
+        // `WS_DISCONNECT` for are waited for, and the drain deadline bounds it.
         let idle = self.slots == 0
             && self.queue.is_empty()
             && self.learn_fallback_queue.is_empty()
-            && !self.learn_fallback_busy;
+            && !self.learn_fallback_busy
+            && self.ws_closing.is_empty();
         let expired = match self.drain_deadline {
             Some(deadline) => Instant::now() >= deadline,
             None => true,

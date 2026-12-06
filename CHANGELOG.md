@@ -8,6 +8,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 ## Unreleased
 
 - **Fixed:** a Node view whose websocket upgrade refusal writes a body past the download window no longer faults the whole view: that one refusal is cut off with an abort and a `the refusal body of this websocket is over the … window` line on the view's stderr, and the view keeps serving. A client that drains the refusal extends the window as it reads (#355).
+- **Fixed:** Ctrl-C and `SIGTERM` now close every open websocket with code `1001` (going away), and the view's `close` event sees `1001`. `blastit` waits up to `BLASTIT_REQUEST_TIMEOUT` (30 s) for those closes before it exits.
 - A Node entry with no usable export (`handler`, else `default`) is now refused at boot, outside `blastit dev` with Vite, before it binds: `blastit` exits `1`, naming the file and the exports it found, instead of answering `502` on the first request. `blastit` loads the entry once in a contained probe view before it serves (its top-level code runs one extra time); `blastit check` starts no view, so it does not report this refusal.
 - The Node view runs the exact `node` file it verified, through its checked descriptor, not a path re-resolved after the check.
 - **Security:** Node views: a symlinked pinned file's link is held to the owner rule and re-checked by identity (#394).

@@ -72,6 +72,11 @@ impl Scheduler {
                 self.slots = self.slots.saturating_sub(1);
             }
         }
+        // A socket that was still upgrading when the drain began is ended as the
+        // drain ends the others: nothing accepted after `DRAIN` stays open.
+        if self.draining {
+            self.drain_socket(stream_id)?;
+        }
         Ok(())
     }
 
