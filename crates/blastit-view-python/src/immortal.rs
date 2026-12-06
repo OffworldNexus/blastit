@@ -227,16 +227,12 @@ pub struct Stats {
 pub fn supported(interpreter: &Interpreter) -> Result<(), String> {
     if interpreter.pointer_width != 64 {
         return Err(format!(
-            "heap immortalisation needs 64-bit CPython: this is a {}-bit one",
+            "heap sharing needs 64-bit CPython: this is a {}-bit one",
             interpreter.pointer_width
         ));
     }
     if !interpreter.little_endian {
-        return Err(
-            "heap immortalisation needs a little-endian CPython: the marker is the low 32 bits \
-             of the reference count, which is a 32-bit store only on a little-endian object"
-                .to_string(),
-        );
+        return Err("heap sharing needs a little-endian CPython".to_string());
     }
     if (interpreter.major, interpreter.minor) < (3, MIN_MINOR)
         || (interpreter.major, interpreter.minor) > (3, MAX_MINOR)
@@ -247,22 +243,19 @@ pub fn supported(interpreter: &Interpreter) -> Result<(), String> {
             "newer"
         };
         return Err(format!(
-            "CPython {}.{} is {direction} than the versions Blastit knows how to freeze (3.{MIN_MINOR} to 3.{MAX_MINOR})",
+            "CPython {}.{} is {direction} than the versions Blastit supports for this (3.{MIN_MINOR} to 3.{MAX_MINOR})",
             interpreter.major, interpreter.minor
         ));
     }
     if interpreter.free_threaded {
         return Err(
-            "the free-threaded CPython build (Py_GIL_DISABLED) keeps its reference counts in \
-             ob_ref_local and ob_ref_shared, where the immortal marker means nothing"
+            "the free-threaded CPython (no-GIL) build is not supported for heap sharing"
                 .to_string(),
         );
     }
     if interpreter.trace_refs {
         return Err(
-            "a Py_TRACE_REFS CPython build (sys.getobjects) puts two pointers before ob_refcnt, \
-             so the immortal marker would land in the middle of that list"
-                .to_string(),
+            "a CPython build with reference tracing is not supported for heap sharing".to_string(),
         );
     }
     Ok(())
@@ -315,7 +308,7 @@ impl Decision {
 pub fn decide(interpreter: &Interpreter, setting: Setting) -> Decision {
     if setting == Setting::Off {
         return Decision::Off(format!(
-            "heap immortalisation is off (BLASTIT_IMMORTALIZE=0): {SKIPPED_COST}"
+            "heap sharing is off (BLASTIT_IMMORTALIZE=0): {SKIPPED_COST}"
         ));
     }
     if let Err(problem) = supported(interpreter) {

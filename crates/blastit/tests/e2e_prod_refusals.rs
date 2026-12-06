@@ -1197,11 +1197,11 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
     let (code, stdout, stderr) = run(&old.to_string_lossy());
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     let sentence = format!(
-        "blastit dev: CPython 3.12 at {} is not supported for WSGI views (CPython 3.13, 3.14, 3.15 and 3.16 are supported; Python 3.12+ runs blastit check, fmt, and fold): run uv python install 3.15 && uv venv --python 3.15 --clear",
+        "blastit dev: CPython 3.12 at {} is not supported for WSGI views (CPython 3.13, 3.14, 3.15 and 3.16 are supported; Python 3.12+ runs blastit check, fmt, and fold): run uv python install 3.15 && uv venv --python 3.15 --clear && uv sync",
         old.display()
     );
     assert!(
-        stderr.contains(&sentence),
+        stderr.lines().any(|line| line == sentence),
         "the refusal is `{sentence}`: {stderr}"
     );
 
