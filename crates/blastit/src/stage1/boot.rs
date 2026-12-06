@@ -19,7 +19,6 @@ use crate::supervise::ComponentPipes;
 #[cfg(feature = "python")]
 use super::adopt::adopt_py_fds;
 use super::adopt::{BootConfig, read_config};
-#[cfg(feature = "python")]
 use super::adopt::{dev_root_from_cmdline, stage1_program};
 use super::serve::learn_routing_table;
 #[cfg(feature = "python")]
@@ -396,10 +395,10 @@ pub fn run(options: Options, colour: Colour) -> ! {
     }
 
     // What a reload cycle re-execs with (§4.6 step 6). Every other boot carries
-    // `None` and can never cycle: production, `check`, `--no-reload` and a build
-    // without an interpreter.
+    // `None` and can never cycle: production, `check` and `--no-reload`. A build
+    // without an interpreter cycles the same way (`serve_without_interpreter`
+    // hands this value on unchanged).
     let reload_source = match (dev.as_ref(), options.dev_reload) {
-        #[cfg(feature = "python")]
         (Some(dev), true) => {
             match stage1_program(restart.as_deref())
                 .and_then(|program| dev_root_from_cmdline().map(|dev_root| (program, dev_root)))
