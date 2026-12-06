@@ -37,11 +37,24 @@ pub struct NodeUnderTest {
     pub path: PathBuf,
 }
 
-/// The Nodes the legs run on, in order (see the module doc).
+/// The Nodes the legs run on, in order (see the module doc), each probed in place.
+/// A leg that runs its Node as root stages a copy first and probes that instead
+/// (see [`node_candidates`]).
 #[cfg(feature = "node")]
 pub fn nodes_under_test() -> Vec<NodeUnderTest> {
+    node_candidates()
+        .iter()
+        .map(|(path, origin)| probe_node(path, origin))
+        .collect()
+}
+
+/// Where the Nodes the legs run on are, in order, each with the source it was found
+/// by. Nothing is executed here: a root leg must stage each copy before it runs one
+/// (`deployment.rs`), so the caller's own binary never runs as uid 0.
+#[cfg(feature = "node")]
+pub fn node_candidates() -> Vec<(PathBuf, &'static str)> {
     if let Some(explicit) = std::env::var_os("BLASTIT_NODE") {
-        return vec![probe_node(Path::new(&explicit), "BLASTIT_NODE")];
+        return vec![(PathBuf::from(explicit), "BLASTIT_NODE")];
     }
     let mut nvm = Vec::new();
     if let Some(home) = std::env::var_os("HOME") {
@@ -53,10 +66,10 @@ pub fn nodes_under_test() -> Vec<NodeUnderTest> {
         }
     }
     if nvm.len() == TESTED_MAJORS.len() {
-        return nvm.iter().map(|path| probe_node(path, "~/.nvm")).collect();
+        return nvm.into_iter().map(|path| (path, "~/.nvm")).collect();
     }
     if let Some(path) = node_on_path() {
-        return vec![probe_node(&path, "PATH")];
+        return vec![(path, "PATH")];
     }
     panic!(
         "no Node 22 or newer for the legs: set BLASTIT_NODE to a Node 22+ binary, or install \
@@ -86,9 +99,10 @@ fn node_on_path() -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// Runs `node --version` on `path` and refuses anything under Node 22.
+/// Runs `node --version` on `path` and refuses anything under Node 22. It runs
+/// `path` as the caller, so a root leg passes the staged copy, never the user's binary.
 #[cfg(feature = "node")]
-fn probe_node(path: &Path, origin: &str) -> NodeUnderTest {
+pub fn probe_node(path: &Path, origin: &str) -> NodeUnderTest {
     let output = Command::new(path)
         .arg("--version")
         .output()
@@ -382,6 +396,27 @@ impl Boot {
                 self.log()
             );
             sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// Polls the boot's log (bounded by `within`) until it contains `needle`, then
+    /// returns the log. The boot writes its lines asynchronously, so a line about a
+    /// refusal the client already saw can land after the client's read: the wait is on
+    /// the line itself, never on a fixed delay. `line` names the Node under test in a
+    /// failure's message.
+    #[cfg(feature = "node")]
+    pub fn await_log(&self, needle: &str, within: Duration, line: &str) -> String {
+        let deadline = Instant::now() + within;
+        loop {
+            let log = self.log();
+            if log.contains(needle) {
+                return log;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{line}: the boot never logged {needle:?}:\n{log}"
+            );
+            sleep(Duration::from_millis(100));
         }
     }
 }

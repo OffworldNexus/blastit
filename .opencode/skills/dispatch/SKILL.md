@@ -60,8 +60,10 @@ The parent turns `SUMMARY` + `EVIDENCE` into the issue comment and each `FOLLOWU
 ## Concurrency & gates
 
 - **1 sequential Cargo writer per worktree:** at most one `implementer`/`expert` at a time, so
-  `Cargo.lock` and `target/` never collide. Different epics run in different worktrees, so two leads
+  `Cargo.lock` and `target/` never collide. Different epics run in different worktrees, so up to four leads
   may run in parallel, but never two Docker/e2e-heavy gates at once on this machine.
+  CPU-burner measurement runs (`yes`/busy loops for flake proofs) are serialised, at most one at a time,
+  because they make every other lead's timing tests fail (see #401).
 - **Parallel read-only reviews:** `review-arch` and `review-ux` together, against `<base sha>`.
 - **Gate split:** tasks run `make fast-check` (or `make docs-check`); `make check` runs once per epic.
 

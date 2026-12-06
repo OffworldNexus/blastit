@@ -26,6 +26,9 @@ mod ports;
 // `views.rs` is shared with `e2e_dev.rs`, whose calibration and `Client` items this
 // crate does not use. cfg cannot say "unused in this one test crate", so its
 // module-level allow stays; every item this crate does use is gated where it is used.
+#[cfg(feature = "node")]
+#[path = "../common/heartbeat_app.rs"]
+mod heartbeat_app;
 #[cfg(feature = "php")]
 #[path = "../common/php_host.rs"]
 mod php_host;
