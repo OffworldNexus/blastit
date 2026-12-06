@@ -23,7 +23,7 @@ fn a_boot_that_loses_its_port_is_relaunched_on_a_fresh_one() {
         let env = [("BLASTIT_NODE", node.path.display().to_string())];
         let held = hold_busy();
         let mut calls = 0_u32;
-        let boot = Boot::start_on_ports(
+        let (boot, _first) = Boot::start_on_ports(
             || {
                 calls += 1;
                 if calls == 1 { held } else { free_port() }

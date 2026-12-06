@@ -56,7 +56,6 @@ mod burn;
 /// `~/.nvm` installs, else `PATH`, shared with the dev suites.
 #[cfg(all(feature = "python", feature = "node"))]
 #[path = "common/node_boot.rs"]
-#[allow(dead_code)]
 mod node_boot;
 
 /// The HTTP client `node_boot` reads its boot's counters with.

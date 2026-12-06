@@ -18,6 +18,11 @@ impl Scheduler {
         stream_id: u32,
         frame: Frame,
     ) -> Result<(), SchedulerError> {
+        // http's `WS_DISCONNECT` is the one a drain waits for, and it may arrive
+        // after the view has already finished the request, so this comes first.
+        if matches!(frame, Frame::WsDisconnect { .. }) {
+            self.ws_closing.remove(&stream_id);
+        }
         let Some(phase) = self.ws_phase(stream_id) else {
             if self.requests.contains_key(&stream_id) {
                 return self.ws_fault(stream_id);

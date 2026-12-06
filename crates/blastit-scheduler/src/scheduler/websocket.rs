@@ -10,11 +10,13 @@
 //!
 //! A frame out of order is a fault ([`Scheduler::ws_fault`]): an accepted socket
 //! is closed `1011`, a stream that never accepted is answered `502`, and the
-//! view is recycled. Submodules: `begin` routes an upgrade, `admit` takes the
-//! http side and the queue, and `view` takes the view's frames.
+//! view is recycled. A drain ends every open socket `1001` ([`drain`]). Submodules:
+//! `begin` routes an upgrade, `admit` takes the http side and the queue, `view`
+//! takes the view's frames, and `drain` ends the open sockets on `DRAIN`.
 
 mod admit;
 mod begin;
+mod drain;
 mod expire;
 mod view;
 
@@ -36,6 +38,14 @@ pub(super) const TRY_AGAIN_LATER: u16 = 1013;
 /// The reason a `1013` close carries. It is at most 123 UTF-8 bytes (RFC 6455
 /// §5.5.1 limits a control frame to 125 bytes, and the close code takes two).
 pub(super) const TRY_AGAIN_REASON: &str = "blastit: view busy, try again";
+
+/// The close code of a socket a drain ends: `1001`, "going away" (RFC 6455
+/// §7.4.1). `SIGTERM` sends it, so a client learns the server is stopping rather
+/// than that it failed (ADR-0018 point 8).
+pub(super) const GOING_AWAY: u16 = 1001;
+
+/// The reason a `1001` close carries, at most 123 UTF-8 bytes.
+pub(super) const GOING_AWAY_REASON: &str = "blastit: server shutting down";
 
 /// Where a websocket stream is in its life (ADR-0018 point 8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

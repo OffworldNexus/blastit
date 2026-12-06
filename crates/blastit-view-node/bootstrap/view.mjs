@@ -38,7 +38,24 @@ const SCHEME_HEADER = 'x-blastit-scheme';
 const DROPPED = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'host', 'content-length', 'te', 'trailer', 'proxy-connection']);
 
 function fatal(message) {
-  process.stderr.write(`blastit view: ${message}\n`);
+  // The line goes straight to fd 2, not through `process.stderr`: a stream write the
+  // pipe cannot take at once is queued in libuv, and `process.exit` drops that queue,
+  // so the refusal would be lost behind an entry's own large top-level output. fd 2 may
+  // be non-blocking (the probe drains it), so EAGAIN is retried for about 2 s, then the
+  // view exits anyway. The leading newline starts the line: the trailing newline of an
+  // app write that was still queued is dropped with the queue, and the probe quotes
+  // only lines that begin with the prefix.
+  const bytes = Buffer.from(`\nblastit view: ${message}\n`);
+  const deadline = Date.now() + 2000;
+  let at = 0;
+  while (at < bytes.length && Date.now() < deadline) {
+    try {
+      at += writeSync(2, bytes, at, bytes.length - at);
+    } catch (err) {
+      if (err?.code !== 'EAGAIN') break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
   process.exit(1);
 }
 
@@ -92,10 +109,9 @@ const REPORT_MAX_PATH = 4096;
 const SVELTE_CONFIGS = ['svelte.config.js', 'svelte.config.ts', 'svelte.config.mjs'];
 const NOTICE_HOT = 0x48; // 'H'
 const NOTICE_BUFFER = Buffer.alloc(REPORT_MAX_PATHS * (REPORT_MAX_PATH + 2) + 4);
-// The notice poll: its timer, and whether the report end has died (see drainNotices).
-let noticeTimer = null;
+// Whether the report end has died (see drainNotices): no further wait is armed then.
 let noticesDead = false;
-// A Vite view reads the supervisor's notices on the event loop as well as before each
+// A Vite view reads the supervisor's notices as they arrive, as well as before each
 // request: an HMR client sends no request, so a save it waits on is read here.
 if (report !== null && vite !== null) watchNotices();
 const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
@@ -138,16 +154,28 @@ function pick(module) {
   return null;
 }
 
-// READY is the barrier: the entry is loaded and the channel is up. The export
-// check comes after it, so a bad entry is a refusal the supervisor reads.
+// Why `pick` found nothing to serve: the key it stopped on with the wrong shape, else
+// the exports the module has. The sentence names the key, so the author knows what to fix.
+function unusable(module) {
+  const wrong = ['handler', 'default'].find((name) => module[name] !== undefined);
+  if (wrong !== undefined) return `"${wrong}" is not a (req, res) function or an object with fetch`;
+  const found = Object.keys(module);
+  if (found.length === 0) return 'exports nothing; add export function handler(req, res) or export default { fetch }';
+  return `exports ${found.map((name) => `"${name}"`).join(', ')}; add export function handler(req, res) or export default { fetch }`;
+}
+
+// The entry is loaded and its export chosen **before** READY (ADR-0018 point 5): an
+// entry with no usable export never crosses the barrier, so the boot probe sees this
+// view exit and refuses the boot, naming the file and what is wrong, instead of the
+// first request answering `502`.
+if (vite === null) {
+  chosen = pick(entry);
+  if (chosen === null) fatal(unusable(entry));
+}
+// READY is the barrier: the entry is loaded, its export is chosen and the channel is up.
 sock = new net.Socket({ fd: Number(flags['view-fd']), readable: true, writable: true });
 sock.write(encodeReady());
 if (vite === null) {
-  chosen = pick(entry);
-  if (chosen === null) {
-    const found = Object.keys(entry);
-    fatal(`the entry exports ${found.length === 0 ? 'nothing' : found.join(', ')}; need handler(req, res), default, or an object with fetch`);
-  }
   process.stderr.write(`blastit view: serving the ${chosen.name} export\n`);
 } else {
   process.stderr.write('blastit view: vite dev server in the view; the entry loads on the first request Vite passes on\n');
@@ -284,9 +312,7 @@ function loadViteApp() {
   appLoad ??= loadViteModule()
     .then((module) => {
       const app = pick(module);
-      if (app === null) {
-        throw new Error(`the entry exports ${Object.keys(module).join(', ') || 'nothing'}; need handler(req, res), default, or an object with fetch`);
-      }
+      if (app === null) throw new Error(unusable(module));
       return app;
     })
     .catch((err) => {
@@ -439,20 +465,37 @@ function afterRequest() {
 }
 
 // The report end is a datagram socket (one notice per datagram), which Node's `net`
-// cannot adopt from a descriptor, so the end is polled: a 25 ms timer runs
-// `drainNotices`, and each request runs it too, so a save the supervisor has already
-// announced is what that request renders. The timer is unref'd, so it never keeps the
-// view alive.
+// cannot adopt from a descriptor. The shim waits for it to become readable on a thread
+// of its own (`watchReadable`, `poll(2)`), so an idle view wakes for no notice and makes
+// no periodic call. Each wake drains the notices, then arms the next wait. Each request
+// drains them too, so a save the supervisor has already announced is what that request
+// renders.
 function watchNotices() {
-  noticeTimer = setInterval(drainNotices, 25);
-  noticeTimer.unref();
+  if (noticesDead) return;
+  try {
+    shim.watchReadable(report.fd, onNoticeReady);
+  } catch (err) {
+    stopNotices(err?.code ?? 'no wait thread');
+  }
+}
+
+// The wait's callback: `readable` is 1 when the report end has input (the shim sends a
+// plain number, so the comparison is strict). A peer close is not reported: a datagram
+// socket whose peer closed with nothing queued stays quiet, so the wait sleeps on, and
+// the view exits through view.chan when the supervisor closes it. The shim sends 0 only
+// when the end cannot be waited on at all (POLLERR, POLLNVAL); no further wait is armed.
+function onNoticeReady(readable) {
+  if (readable !== 1) return stopNotices('the report end cannot be waited on');
+  drainNotices();
+  watchNotices();
 }
 
 // Drains the supervisor's notices: each read takes one datagram. A read that finds
 // nothing queued (EAGAIN, the descriptor being non-blocking) ends the drain. A
 // zero-length datagram also ends it (`readSync` returns 0): no notice is empty, so the
-// rest of the queue waits for the next drain. Any other read error means the report
-// end is gone: it is logged once, by name, and the poll stops for good.
+// rest of the queue is read by the next wait, which returns at once while it is queued.
+// Any other read error means the report end is gone: it is logged once, by name, and
+// no more waits are armed.
 function drainNotices() {
   if (report === null || vite === null || noticesDead) return;
   for (;;) {
@@ -460,7 +503,7 @@ function drainNotices() {
     try {
       read = readSync(report.fd, NOTICE_BUFFER, 0, NOTICE_BUFFER.length, null);
     } catch (err) {
-      if (err?.code !== 'EAGAIN') stopNotices(err);
+      if (err?.code !== 'EAGAIN') stopNotices(err?.code ?? err?.name ?? 'error');
       return;
     }
     if (read === 0) return;
@@ -468,11 +511,10 @@ function drainNotices() {
   }
 }
 
-function stopNotices(err) {
+function stopNotices(reason) {
+  if (noticesDead) return;
   noticesDead = true;
-  if (noticeTimer !== null) clearInterval(noticeTimer);
-  noticeTimer = null;
-  process.stderr.write(`blastit view: notices: ${err?.code ?? err?.name ?? 'error'}; no more supervisor notices are read\n`);
+  process.stderr.write(`blastit view: notices: ${reason}; no more supervisor notices are read\n`);
 }
 
 // One supervisor notice: `u8 version, u8 'H', u16 count, count * { u16 len, bytes }`.

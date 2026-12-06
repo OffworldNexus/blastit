@@ -148,9 +148,15 @@
 //! still emitted when the scheduler learns the request ended — at `RESP_END`
 //! for a response, otherwise at the statement that concludes it (the
 //! scheduler's own answer, a cancellation, or release).
+//!
+//! Under contention a flow whose surplus sits at `-BLASTIT_FQ_MAX_DEBT` is cut
+//! (ADR-0018 point 7(3)). A stream that has begun gets `RESP_ABORT`, a pending
+//! head gets `503` with `Retry-After: 1`, and a websocket is closed `1013`. The
+//! flow is cut only while a request of another flow waits (see `debt_cap` and
+//! `websocket::expire`). No knob sets this: it follows from the debt floor.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 #[cfg(feature = "static")]
 use std::io;
 use std::os::fd::OwnedFd;
@@ -306,6 +312,7 @@ mod admission_queue;
 mod admit;
 mod charge;
 mod cost;
+mod debt_cap;
 mod dispatch;
 mod expiry;
 mod frames;
@@ -399,6 +406,11 @@ struct Scheduler {
     draining: bool,
     /// When draining gives up on the requests that are left.
     drain_deadline: Option<Instant>,
+    /// The websocket streams a drain ended, or found closing, whose http side has
+    /// not yet reported its `WS_DISCONNECT`. The scheduler does not return while
+    /// one is left, so a client still gets its close before the process exits
+    /// (ADR-0018 point 8, `SIGTERM` sends `1001`).
+    ws_closing: BTreeSet<u32>,
     /// When the fair queue's idle flows are collected next (D5). `None` while
     /// fair queuing is off, because a FIFO queue has no flows to collect.
     next_gc: Option<Instant>,

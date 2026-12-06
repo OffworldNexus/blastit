@@ -15,7 +15,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use blastit_events::Event;
 use blastit_frame::{
@@ -79,6 +79,15 @@ pub enum Script {
     /// it at that moment, and ends with a `RESP_END_COST` reporting the same total:
     /// a burning view that streams its whole kernel total (ADR-0018 point 7).
     StreamsKernelTotal { gate: Arc<Semaphore> },
+    /// A streaming view (ADR-0018 point 7(3)): each request is held until `gate`
+    /// grants a permit. The view then sends `cost_ns` of CPU as a `COST`, opens a
+    /// response, and keeps it open. When the scheduler cancels it, the view sends
+    /// `late_cost_ns` more CPU as a `COST` and then `DONE { Aborted }`.
+    Stream {
+        cost_ns: u64,
+        late_cost_ns: u64,
+        gate: Arc<Semaphore>,
+    },
     /// A websocket view (ADR-0018 point 8): on `WS_CONNECT` it sends
     /// `on_connect`, on each `WS_RECV` it sends `on_recv`, and on `WS_DISCONNECT`
     /// it sends `on_disconnect` and then `DONE`.
@@ -877,6 +886,12 @@ async fn view_task(
                     for frame in on_gate.clone() {
                         send_frame(&mut write, *id, &frame).await;
                     }
+                } else if let Script::Stream { cost_ns, .. } = &script {
+                    // A streaming view opens its response on the grant, and keeps it open.
+                    if let Some((id, _)) = pending.pop_front() {
+                        permit.forget();
+                        open_stream(&mut write, id, *cost_ns).await;
+                    }
                 } else if let Some((id, since)) = pending.pop_front() {
                     permit.forget();
                     let body = script.hold_body();
@@ -906,27 +921,40 @@ fn close_view(log: &Arc<Mutex<Log>>, route: usize, pid: u32) {
     log.closed_by_process.push((route, pid));
 }
 
-/// Whether `pid` has exited and is not yet reaped: a zombie keeps its counters
-/// in `/proc`, and nothing else changes them.
-fn is_zombie(pid: u32) -> bool {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return false;
-    };
-    let Some(end) = stat.rfind(')') else {
-        return false;
-    };
-    stat[end + 1..].trim_start().starts_with('Z')
+/// How long a burning child may take to finish its CPU. Its CPU is fixed, but
+/// its wall time grows with the load on the host, so this bound is generous.
+const FINISH_WAIT: Duration = Duration::from_secs(120);
+
+/// The poll step of [`wait_until_finished`].
+const FINISH_POLL: Duration = Duration::from_millis(10);
+
+/// The state letter of `pid` in `/proc/<pid>/stat` (`R` running, `S` sleeping,
+/// `Z` exited and not yet reaped), or `None` once the process is gone.
+fn proc_state(pid: u32) -> Option<char> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let end = stat.rfind(')')?;
+    stat[end + 1..].trim_start().chars().next()
 }
 
-/// Waits in real time until the process `pid` has finished spending CPU.
+/// Waits in real time until the process `pid` has finished spending CPU, which
+/// is when it is a zombie: its counters stay in `/proc` and nothing else changes
+/// them. A process that vanishes first has no counters left, so that fails at
+/// once. Panics with the pid and the last state read if the bound passes.
 pub fn wait_until_finished(pid: u32) {
-    for _ in 0..4_000 {
-        if is_zombie(pid) {
-            return;
+    let deadline = Instant::now() + FINISH_WAIT;
+    let mut last = None;
+    loop {
+        match proc_state(pid) {
+            Some('Z') => return,
+            Some(state) => last = Some(state),
+            None => panic!("process {pid} vanished before it finished (last state {last:?})"),
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(
+            Instant::now() < deadline,
+            "process {pid} never finished within {FINISH_WAIT:?} (last state {last:?}: R running, S sleeping, D disk wait)"
+        );
+        std::thread::sleep(FINISH_POLL);
     }
-    panic!("process {pid} never finished");
 }
 
 /// Stops the fake view task of `pid`, which drops its end of `view.chan` — the
@@ -1081,6 +1109,21 @@ impl Script {
                 }
                 _ => {}
             },
+            Script::Stream { late_cost_ns, .. } => {
+                if head {
+                    return Step::Hold(id);
+                }
+                if matches!(frame, Frame::Cancel) {
+                    let late = *late_cost_ns;
+                    if late > 0 {
+                        send_frame(write, id, &Frame::Cost { cpu_ns: late }).await;
+                    }
+                    let done = Frame::Done {
+                        outcome: DoneOutcome::Aborted,
+                    };
+                    send_frame(write, id, &done).await;
+                }
+            }
             Script::Raw { frames } => {
                 if head {
                     for frame in frames.clone() {
@@ -1127,6 +1170,7 @@ impl Script {
             Script::Hold { gate, .. }
             | Script::Spin { gate, .. }
             | Script::CostThenEnd { gate, .. }
+            | Script::Stream { gate, .. }
             | Script::StreamsKernelTotal { gate } => gate.clone().acquire_owned().await.ok(),
             Script::Ws {
                 gate: Some((gate, _)),
@@ -1171,6 +1215,19 @@ impl Script {
             _ => None,
         }
     }
+}
+
+/// Opens a streamed response for `id`: its CPU as a `COST`, a head with no length
+/// and one body chunk. Nothing ends it: the scheduler does (see [`Script::Stream`]).
+async fn open_stream(write: &mut tokio::net::unix::OwnedWriteHalf, id: u32, cost_ns: u64) {
+    send_frame(write, id, &Frame::Cost { cpu_ns: cost_ns }).await;
+    let head = RespHead {
+        status: 200,
+        reason: Vec::new(),
+        headers: Vec::new(),
+    };
+    send_frame(write, id, &Frame::RespHead(head)).await;
+    send_frame(write, id, &Frame::RespBody(b"part\n".to_vec())).await;
 }
 
 /// Writes a head, body and a cost-reporting end, plus `DONE` when asked (D5).

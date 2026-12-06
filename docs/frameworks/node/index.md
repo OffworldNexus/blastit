@@ -70,7 +70,7 @@ flowchart LR
 
 ## The handler
 
-The entry is a `.mjs`, `.js` or `.cjs` file exporting `handler`, which wins over `default`: a `(req, res)` function, as SvelteKit's `adapter-node` builds, or an object with `fetch`, as the quick start exports. React Router has no such export, so you own a three-line `server/handler.mjs` that your build turns into `dist/server/handler.mjs`:
+The entry is a `.mjs`, `.js` or `.cjs` file exporting `handler`, which wins over `default`: a `(req, res)` function, as SvelteKit's `adapter-node` builds, or an object with `fetch`, as the quick start exports. Without Vite, a module with no usable export is refused at boot (exit `1`, before anything listens), and the refusal names the file and the exports it has. Under `blastit dev` with Vite the entry loads on the first request, so the same mistake shows there. Before the listener binds, `blastit` (and `blastit dev` without Vite) loads the entry once in a contained probe view, so an app with top-level side effects should expect that extra run; `blastit dev` with Vite loads the entry on the first request and runs no probe. React Router has no such export, so you own a three-line `server/handler.mjs` that your build turns into `dist/server/handler.mjs`:
 
 ```js title="server/handler.mjs"
 import { createRequestListener } from "@react-router/node";
@@ -90,7 +90,7 @@ export function upgrade(req, socket, head) {
 }
 ```
 
-Every Node view takes upgrades, and nothing is declared in the Blastfile. Static, Python and PHP routes answer `501`, and a Node view with no `upgrade` export answers a websocket `403`. Heartbeats work as `ws` documents them: a `ws.ping()` on the server reaches the client, and the client's pong comes back to your socket's `pong` event, so a `ws` heartbeat keeps a connection that answers its pings open. Ping more often than `BLASTIT_KEEPALIVE_TIMEOUT` (75 s by default); the usual 30 s interval does. A client that stops answering is disconnected when your heartbeat calls `ws.terminate()`, which closes it with code `1001` (going away). Blastit answers the client's own pings, so they never reach your handler. For Hono, run `npm install @hono/node-ws` once and replace the `ws` lines with these, where `app` is your Hono app and its WebSocket routes come from `upgradeWebSocket`:
+Every Node view takes upgrades, and nothing is declared in the Blastfile. Static, Python and PHP routes answer `501`, and a Node view with no `upgrade` export answers a websocket `403`. Heartbeats work as `ws` documents them: a `ws.ping()` on the server reaches the client, and the client's pong comes back to your socket's `pong` event, so a `ws` heartbeat keeps a connection that answers its pings open. Ping more often than `BLASTIT_KEEPALIVE_TIMEOUT` (75 s by default); the usual 30 s interval does. A client that stops answering is disconnected when your heartbeat calls `ws.terminate()`, which closes it with code `1001` (going away). Blastit answers the client's own pings, so they never reach your handler. When `blastit` stops (Ctrl-C or `SIGTERM`), it closes each open websocket with code `1001`, so your `close` handler receives `1001`, and waits up to `BLASTIT_REQUEST_TIMEOUT` (30 s) for those closes. A view that stops reading its websocket is not waited on forever: the data waiting for it is capped, and the view is retired when that cap overflows. For Hono, run `npm install @hono/node-ws` once and replace the `ws` lines with these, where `app` is your Hono app and its WebSocket routes come from `upgradeWebSocket`:
 
 ```js title="handler.mjs"
 import { createServer } from "node:http";
@@ -111,7 +111,7 @@ export function upgrade(req, socket, head) { server.emit("upgrade", req, socket,
 $ blastit check
 ```
 
-Run `npm run build` first: `check` never builds or loads Vite. Your tests send the requests, and `check` audits every statement they make, exiting `1` on a finding.
+Run `npm run build` first: `check` never builds or loads Vite. Your tests send the requests, and `check` audits every statement they make, exiting `1` on a finding. `check` starts no view, so it does not find a module with no usable export.
 
 ## What runs
 

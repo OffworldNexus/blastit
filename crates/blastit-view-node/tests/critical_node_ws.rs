@@ -43,6 +43,30 @@ const CASES: &[(&str, Case)] = &[
         an_explicit_refusal_written_to_the_socket_is_the_refusal,
     ),
     (
+        "a_refusal_body_over_the_window_is_cut_off_and_the_view_keeps_serving",
+        a_refusal_body_over_the_window_is_cut_off_and_the_view_keeps_serving,
+    ),
+    (
+        "a_refusal_body_exactly_at_the_window_is_delivered_whole",
+        a_refusal_body_exactly_at_the_window_is_delivered_whole,
+    ),
+    (
+        "a_refusal_body_in_the_rest_of_the_head_is_cut_at_the_window",
+        a_refusal_body_in_the_rest_of_the_head_is_cut_at_the_window,
+    ),
+    (
+        "a_refusal_body_one_byte_past_the_window_delivers_exactly_the_window",
+        a_refusal_body_one_byte_past_the_window_delivers_exactly_the_window,
+    ),
+    (
+        "a_refusal_body_straddling_the_window_delivers_the_bytes_that_fit",
+        a_refusal_body_straddling_the_window_delivers_the_bytes_that_fit,
+    ),
+    (
+        "a_window_grant_mid_refusal_lets_a_body_past_the_window_through_whole",
+        a_window_grant_mid_refusal_lets_a_body_past_the_window_through_whole,
+    ),
+    (
         "a_101_is_accepted_with_its_subprotocol_and_no_handshake_header",
         a_101_is_accepted_with_its_subprotocol_and_no_handshake_header,
     ),
@@ -141,6 +165,8 @@ const CASES: &[(&str, Case)] = &[
 ];
 
 const BIG: usize = 600 * 1024;
+/// The download credit a refusal body gets: the initial window, never topped up.
+const WINDOW: usize = 1024 * 1024;
 
 const PLAIN: &str = "export default function handler(req, res) {\n  res.end('alive');\n}\n";
 
@@ -756,7 +782,7 @@ fn an_outbound_frame_over_the_frame_limit_is_a_fault(host: &Host) -> Result<(), 
     let mut launched = boot(host, "oversize", &raw_frame(OVERSIZE))?;
     launched.wire.send(&connect("/", &[]), 1)?;
     expect_accept(&mut launched, 1, "")?;
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let stderr = common::stderr_text(launched.stderr);
     if status.code() != Some(1) {
         return Err(format!("expected exit 1, got {status}: {stderr}"));
@@ -774,7 +800,7 @@ fn a_ws_recv_before_accept_is_a_fault_that_exits_cleanly(host: &Host) -> Result<
     launched
         .wire
         .send(&Frame::WsRecv(WsMessage::Text("early".to_owned())), 1)?;
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let stderr = common::stderr_text(launched.stderr);
     if status.code() != Some(1) {
         return Err(format!("expected exit 1, got {status}: {stderr}"));
@@ -788,7 +814,7 @@ fn a_ws_recv_before_accept_is_a_fault_that_exits_cleanly(host: &Host) -> Result<
 fn a_disconnect_for_a_stream_that_never_connected_is_a_fault(host: &Host) -> Result<(), String> {
     let mut launched = boot(host, "stray-disconnect", PLAIN)?;
     launched.wire.send(&Frame::WsDisconnect { code: 1001 }, 7)?;
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let stderr = common::stderr_text(launched.stderr);
     if status.code() != Some(1)
         || !stderr.contains("the scheduler closed upgrade 7, which is not open")
@@ -813,7 +839,7 @@ fn a_disconnect_with_a_code_the_wire_does_not_carry_is_a_decode_fault(
     let len = bytes.len();
     bytes[len - 2..].copy_from_slice(&1005_u16.to_le_bytes());
     launched.wire.send_raw(&bytes)?;
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let stderr = common::stderr_text(launched.stderr);
     if status.code() != Some(1) || !stderr.contains("view.chan") {
         return Err(format!(
@@ -864,6 +890,74 @@ export default function handler(req, res) {
 /// A write that is not an HTTP head: the view ends with a plain line.
 const BAD_HANDSHAKE: &str = r#"export function upgrade(req, socket) {
   socket.write('HTTPX nonsense\r\n\r\n');
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+/// A refusal written in 64 KiB writes, 2 MiB in all. Sixteen writes fill the window
+/// exactly; the seventeenth finds no credit and cuts the answer off, so exactly the
+/// window goes out. A `/chat` upgrade is accepted, so a follow-up upgrade on the same
+/// view is answered too.
+const REFUSAL_FLOOD: &str = r#"export function upgrade(req, socket) {
+  if (req.url !== '/refuse') {
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
+    return;
+  }
+  socket.write('HTTP/1.1 401 Unauthorized\r\nContent-Length: 2097152\r\n\r\n');
+  for (let i = 0; i < 32; i++) socket.write(Buffer.alloc(64 * 1024, 65));
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+/// A refusal whose head and body arrive in one write, the body exactly the window.
+const EXACT_WINDOW_REFUSAL: &str = r#"export function upgrade(req, socket) {
+  socket.end(Buffer.concat([Buffer.from('HTTP/1.1 401 Unauthorized\r\nContent-Length: 1048576\r\n\r\n'), Buffer.alloc(1024 * 1024, 65)]));
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+/// 2 MiB in the head's own write: the body is the rest of that write.
+const REST_FLOOD: &str = r#"export function upgrade(req, socket) {
+  socket.write(Buffer.concat([Buffer.from('HTTP/1.1 401 Unauthorized\r\nContent-Length: 2097152\r\n\r\n'), Buffer.alloc(2 * 1024 * 1024, 65)]));
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+/// The window and one byte more, in the head's own write.
+const WINDOW_PLUS_ONE: &str = r#"export function upgrade(req, socket) {
+  socket.write(Buffer.concat([Buffer.from('HTTP/1.1 401 Unauthorized\r\nContent-Length: 1048577\r\n\r\n'), Buffer.alloc(1024 * 1024 + 1, 65)]));
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+/// A head, then a body that straddles the window in two writes: the first leaves 100
+/// bytes of credit, and the second sends those 100 bytes before the cut.
+const STRADDLE: &str = r#"export function upgrade(req, socket) {
+  socket.write('HTTP/1.1 401 Unauthorized\r\nContent-Length: 1048576\r\n\r\n');
+  socket.write(Buffer.alloc(1024 * 1024 - 100, 65));
+  socket.write(Buffer.alloc(200, 65));
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+/// A head, the window's body, then one more window's body 500 ms later. The test grants
+/// that window (WINDOW) as soon as the first one has arrived, so the answer ends whole.
+const GRANTED_REFUSAL: &str = r#"export function upgrade(req, socket) {
+  socket.write('HTTP/1.1 401 Unauthorized\r\nContent-Length: 2097152\r\n\r\n');
+  socket.write(Buffer.alloc(1024 * 1024, 65));
+  setTimeout(() => socket.end(Buffer.alloc(1024 * 1024, 65)), 500);
 }
 export default function handler(req, res) {
   res.end('alive');
@@ -980,7 +1074,7 @@ fn a_websocket_message_after_done_is_a_fault(host: &Host) -> Result<(), String> 
     launched
         .wire
         .send(&Frame::WsRecv(WsMessage::Text("late".to_owned())), 1)?;
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let stderr = common::stderr_text(launched.stderr);
     if status.code() != Some(1) || !stderr.contains("which has ended") {
         return Err(format!("expected a named exit 1, got {status}: {stderr}"));
@@ -1024,10 +1118,217 @@ fn a_bad_handshake_written_to_the_socket_ends_the_view_in_plain_words(
 ) -> Result<(), String> {
     let mut launched = boot(host, "bad-handshake", BAD_HANDSHAKE)?;
     launched.wire.send(&connect("/", &[]), 1)?;
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let stderr = common::stderr_text(launched.stderr);
     if status.code() != Some(1) || !stderr.contains("wrote a bad handshake or body") {
         return Err(format!("expected a named exit 1, got {status}: {stderr}"));
+    }
+    Ok(())
+}
+
+/// A refusal body past its window is cut off: the window's bytes go out, then RESP_ABORT
+/// and DONE errored, once. The view is not faulted: a CANCEL for the cut-off stream sends
+/// nothing, and the next upgrade on the same view is accepted and served.
+fn a_refusal_body_over_the_window_is_cut_off_and_the_view_keeps_serving(
+    host: &Host,
+) -> Result<(), String> {
+    let mut launched = boot(host, "refusal-flood", REFUSAL_FLOOD)?;
+    launched.wire.send(&connect("/refuse", &[]), 1)?;
+    let refused = launched.wire.reply(1);
+    let outcome = refused.and_then(|reply| {
+        if reply.status != 401
+            || reply.body != vec![b'A'; WINDOW]
+            || !reply.aborted
+            || reply.done != Some(DoneOutcome::Errored)
+        {
+            return Err(format!(
+                "the flood was not cut off at the window: status {}, {} body bytes, aborted {}, done {:?}",
+                reply.status,
+                reply.body.len(),
+                reply.aborted,
+                reply.done
+            ));
+        }
+        launched.wire.send(&Frame::Cancel, 1)?;
+        launched.wire.send(&connect("/chat", &[]), 2)?;
+        match launched.wire.recv()? {
+            (2, Frame::WsAccept { subprotocol, .. }) if subprotocol.is_empty() => {}
+            other => return Err(format!("the next upgrade was not accepted: {other:?}")),
+        }
+        launched.wire.send(&Frame::WsDisconnect { code: 1000 }, 2)?;
+        if expect_done(&mut launched, 2)? != DoneOutcome::Completed {
+            return Err("DONE after the next upgrade's disconnect was not completed".to_owned());
+        }
+        launched
+            .wire
+            .send(&common::head("GET", "/", &[("host", "app.test")]), 3)?;
+        if launched.wire.reply(3)?.body != b"alive" {
+            return Err("the view did not serve after the cut-off refusal".to_owned());
+        }
+        Ok(())
+    });
+    common::kill_and_reap(launched.pid);
+    let stderr = common::stderr_text(launched.stderr);
+    outcome?;
+    check_named_cut(&stderr)
+}
+
+/// A refusal body exactly the window's size is delivered whole, and its DONE completes.
+fn a_refusal_body_exactly_at_the_window_is_delivered_whole(host: &Host) -> Result<(), String> {
+    let mut launched = boot(host, "refusal-exact", EXACT_WINDOW_REFUSAL)?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    let reply = launched.wire.reply(1);
+    common::kill_and_reap(launched.pid);
+    let stderr = common::stderr_text(launched.stderr);
+    let reply = reply?;
+    if reply.status != 401
+        || reply.body != vec![b'A'; WINDOW]
+        || reply.aborted
+        || reply.done != Some(DoneOutcome::Completed)
+    {
+        return Err(format!(
+            "the window-sized refusal was not delivered whole: status {}, {} body bytes, aborted {}, done {:?}: {stderr}",
+            reply.status,
+            reply.body.len(),
+            reply.aborted,
+            reply.done
+        ));
+    }
+    if stderr.contains("cut off") {
+        return Err(format!("a body at the window was cut off: {stderr}"));
+    }
+    Ok(())
+}
+
+/// The view's stderr names the cut, and records no fault.
+fn check_named_cut(stderr: &str) -> Result<(), String> {
+    if !stderr.contains(CUT_LINE) {
+        return Err(format!("the cut names no cause: {stderr}"));
+    }
+    if stderr.contains("bad handshake") || stderr.contains("view.chan") {
+        return Err(format!("the view faulted on the refusal: {stderr}"));
+    }
+    Ok(())
+}
+
+/// The view's plain line for a refusal cut at the window.
+const CUT_LINE: &str =
+    "the refusal body of this websocket is over the 1048576-byte window, so it is cut off";
+
+/// The cut answer: status 401, exactly the window's bytes, RESP_ABORT, then DONE errored.
+fn check_cut(reply: &common::Reply) -> Result<(), String> {
+    if reply.status != 401
+        || reply.body != vec![b'A'; WINDOW]
+        || !reply.aborted
+        || reply.done != Some(DoneOutcome::Errored)
+    {
+        return Err(format!(
+            "the refusal was not cut at the window: status {}, {} body bytes, aborted {}, done {:?}",
+            reply.status,
+            reply.body.len(),
+            reply.aborted,
+            reply.done
+        ));
+    }
+    Ok(())
+}
+
+/// Boots `source`, sends one upgrade to `/`, and returns its answer and the view's stderr.
+fn refuse_once(host: &Host, name: &str, source: &str) -> Result<(common::Reply, String), String> {
+    let mut launched = boot(host, name, source)?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    let reply = launched.wire.reply(1);
+    common::kill_and_reap(launched.pid);
+    let stderr = common::stderr_text(launched.stderr);
+    let reply = reply.map_err(|err| format!("{err}; the view said: {stderr}"))?;
+    Ok((reply, stderr))
+}
+
+/// Reads stream 1 to its DONE like `Wire::reply`, and sends one `WINDOW` of the
+/// window's size as soon as the window's worth of body has arrived.
+fn reply_granting_once(launched: &mut Launched) -> Result<common::Reply, String> {
+    let mut reply = common::Reply::default();
+    let mut granted = false;
+    loop {
+        let (id, frame) = launched.wire.recv()?;
+        if id != 1 {
+            continue;
+        }
+        match frame {
+            Frame::RespHead(head) => reply.status = head.status,
+            Frame::RespBody(bytes) => reply.body.extend_from_slice(&bytes),
+            Frame::RespAbort { .. } => reply.aborted = true,
+            Frame::Done { outcome } => {
+                reply.done = Some(outcome);
+                return Ok(reply);
+            }
+            Frame::RespEnd | Frame::Window { .. } => {}
+            other => return Err(format!("stream 1: unexpected {other:?}")),
+        }
+        if !granted && reply.body.len() == WINDOW {
+            granted = true;
+            launched.wire.send(
+                &Frame::Window {
+                    bytes: WINDOW as u32,
+                },
+                1,
+            )?;
+        }
+    }
+}
+
+/// The body that overflows in the head's own write is cut at the window: exactly the
+/// window goes out, then RESP_ABORT and DONE errored.
+fn a_refusal_body_in_the_rest_of_the_head_is_cut_at_the_window(host: &Host) -> Result<(), String> {
+    let (reply, stderr) = refuse_once(host, "refusal-rest", REST_FLOOD)?;
+    check_cut(&reply)?;
+    check_named_cut(&stderr)
+}
+
+/// One byte past the window in the head's own write: the window is delivered, then the cut.
+fn a_refusal_body_one_byte_past_the_window_delivers_exactly_the_window(
+    host: &Host,
+) -> Result<(), String> {
+    let (reply, stderr) = refuse_once(host, "refusal-plus-one", WINDOW_PLUS_ONE)?;
+    check_cut(&reply)?;
+    check_named_cut(&stderr)
+}
+
+/// A body that straddles the window: the bytes that fit go out, and the rest is cut.
+fn a_refusal_body_straddling_the_window_delivers_the_bytes_that_fit(
+    host: &Host,
+) -> Result<(), String> {
+    let (reply, stderr) = refuse_once(host, "refusal-straddle", STRADDLE)?;
+    check_cut(&reply)?;
+    check_named_cut(&stderr)
+}
+
+/// A WINDOW granted mid-refusal pays for the body past the first window: the answer
+/// ends whole, with DONE completed and no cut.
+fn a_window_grant_mid_refusal_lets_a_body_past_the_window_through_whole(
+    host: &Host,
+) -> Result<(), String> {
+    let mut launched = boot(host, "refusal-granted", GRANTED_REFUSAL)?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    let reply = reply_granting_once(&mut launched);
+    common::kill_and_reap(launched.pid);
+    let stderr = common::stderr_text(launched.stderr);
+    let reply = reply.map_err(|err| format!("{err}; the view said: {stderr}"))?;
+    if reply.status != 401
+        || reply.body != vec![b'A'; 2 * WINDOW]
+        || reply.aborted
+        || reply.done != Some(DoneOutcome::Completed)
+    {
+        return Err(format!(
+            "the granted refusal was not whole: status {}, {} body bytes, aborted {}, done {:?}: {stderr}",
+            reply.status,
+            reply.body.len(),
+            reply.aborted,
+            reply.done
+        ));
+    }
+    if stderr.contains("cut off") {
+        return Err(format!("a granted body was cut off: {stderr}"));
     }
     Ok(())
 }
