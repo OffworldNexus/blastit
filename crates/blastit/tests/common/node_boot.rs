@@ -37,6 +37,8 @@ mod node_app;
 #[path = "nodes.rs"]
 mod nodes;
 #[cfg(feature = "node")]
+#[allow(unused_imports)]
+// root legs use the candidates and the probe; the rest take `nodes_under_test`
 pub use nodes::{NodeUnderTest, node_candidates, nodes_under_test, probe_node};
 
 // Each suite re-uses a different subset of these (the websocket legs use `prepared_app`
