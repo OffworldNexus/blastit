@@ -51,3 +51,10 @@ harness = false
 name = "critical_node_pin_links"
 path = "tests/critical_node_pin_links.rs"
 harness = false
+
+# The shim's per-flow CPU surface: `threadCpuNs()` and `encodeCost` through the real
+# addon and the canonical `blastit-frame` decoder (ADR-0018 point 7).
+[[test]]
+name = "critical_cost_shim"
+path = "tests/critical_cost_shim.rs"
+harness = false
