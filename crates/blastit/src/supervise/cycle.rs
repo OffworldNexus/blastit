@@ -5,6 +5,7 @@ use std::ffi::CString;
 use std::os::fd::{AsRawFd, BorrowedFd};
 #[cfg(feature = "python")]
 use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use blastit_events::Component;
@@ -12,9 +13,7 @@ use blastit_frame::Ctl;
 use blastit_sys::{Pid, Signal, kill, pipe};
 
 use crate::child::Deadline;
-#[cfg(feature = "python")]
 use crate::dev_reload;
-#[cfg(feature = "python")]
 use blastit_manifest::Manifest;
 
 use super::{Adoption, ComponentFds, Supervisor};
@@ -33,7 +32,6 @@ pub(super) struct Cycle {
 }
 
 /// The two states of a cycle that can be observed between wakeups.
-#[cfg_attr(not(feature = "python"), allow(dead_code))]
 enum CycleStage {
     /// `Ctl::Reload` is out; wait for every view to be reaped.
     Draining,
@@ -57,7 +55,10 @@ impl<'a> Supervisor<'a> {
     ///
     /// Under `--learn` the manifest cycle does not run at all: the one-pass
     /// tally lives in this image and a re-exec would discard it (§4.6 step 0).
-    #[cfg(feature = "python")]
+    ///
+    /// Feature-independent: a `blastit dev` build without `python` runs the same
+    /// cycle. Only the compile check of a changed Python source is `python`-only
+    /// ([`Self::changed_sources_compile`]).
     pub(super) fn begin_cycle(&mut self, fire: &dev_reload::Fire) {
         if self.learn.is_some() {
             self.warn(
@@ -85,9 +86,42 @@ impl<'a> Supervisor<'a> {
                 return;
             }
         };
+        if !self.changed_sources_compile(&fire.files) {
+            return;
+        }
+        // One `dev.reload` naming "every route serving after the reload" — the
+        // new manifest's view routes, in order.
+        let routes: Vec<String> = manifest
+            .routes()
+            .iter()
+            .map(|route| route.name().to_string())
+            .collect();
+        self.emit_reload(&routes, &fire.files, fire.reason);
+        // §4.6 step 2, before `Ctl::Reload`: dbproxy's allowlist is refreshed
+        // from the new manifest's own pairs, so the first query a replacement
+        // view runs is decided by the new grants. A refusal or a timeout keeps
+        // the previous grants and warns once; the retirement below continues
+        // either way, because a dev save never fails and never blocks.
+        self.refresh_policy(&manifest);
+        self.send_ctl(&Ctl::Reload);
+        self.reloading = true;
+        self.cycle = Some(Cycle {
+            stage: CycleStage::Draining,
+            deadline: Deadline::after(CYCLE_GRACE),
+        });
+    }
+
+    /// Refuses a save whose changed `preload` Python source does not compile
+    /// (§4.6 step 1), and returns `false` after the one warning that names it.
+    ///
+    /// A deleted file or a non-`.py` file is not checked; the manifest itself is
+    /// never a source. A save this boot cannot preflight (no interpreter) warns
+    /// and is let through, so the reload is never abandoned silently.
+    #[cfg(feature = "python")]
+    fn changed_sources_compile(&self, files: &[PathBuf]) -> bool {
         // A `preload` module mid-write is the same story one import later: the
         // old preload keeps serving until every changed module compiles.
-        for path in &fire.files {
+        for path in files {
             if path == &self.cfg.manifest {
                 continue;
             }
@@ -116,29 +150,17 @@ impl<'a> Supervisor<'a> {
             };
             if let Err(err) = runtime.check_syntax(&bytes, path.as_os_str().as_bytes()) {
                 self.warn(crate::py::refusal_message(&err));
-                return;
+                return false;
             }
         }
-        // One `dev.reload` naming "every route serving after the reload" — the
-        // new manifest's view routes, in order.
-        let routes: Vec<String> = manifest
-            .routes()
-            .iter()
-            .map(|route| route.name().to_string())
-            .collect();
-        self.emit_reload(&routes, &fire.files, fire.reason);
-        // §4.6 step 2, before `Ctl::Reload`: dbproxy's allowlist is refreshed
-        // from the new manifest's own pairs, so the first query a replacement
-        // view runs is decided by the new grants. A refusal or a timeout keeps
-        // the previous grants and warns once; the retirement below continues
-        // either way, because a dev save never fails and never blocks.
-        self.refresh_policy(&manifest);
-        self.send_ctl(&Ctl::Reload);
-        self.reloading = true;
-        self.cycle = Some(Cycle {
-            stage: CycleStage::Draining,
-            deadline: Deadline::after(CYCLE_GRACE),
-        });
+        true
+    }
+
+    /// A build without `python` has no interpreter to compile a changed source
+    /// with, so there is no syntax check to run and nothing to refuse here.
+    #[cfg(not(feature = "python"))]
+    fn changed_sources_compile(&self, _files: &[PathBuf]) -> bool {
+        true
     }
 
     /// Moves a cycle along: stop the scheduler once no view is left, then
@@ -332,7 +354,6 @@ impl<'a> Supervisor<'a> {
 /// The cycle reports the **first** problem only: one event, one sentence, and
 /// the previous topology keeps serving (§4.6 step 1). A refusal with no
 /// position (a structural read error) still carries the path.
-#[cfg(feature = "python")]
 fn manifest_sentence(
     path: &std::path::Path,
     error: Option<&blastit_manifest::ManifestError>,

@@ -2,19 +2,13 @@
 //! sends, the one-byte ack it waits for, and the warnings a listener-set change
 //! owes.
 
-#[cfg(feature = "python")]
 use std::collections::BTreeSet;
-#[cfg(feature = "python")]
 use std::os::fd::{AsFd, BorrowedFd};
-#[cfg(feature = "python")]
 use std::sync::atomic::Ordering;
-#[cfg(feature = "python")]
 use std::time::Duration;
 
-#[cfg(feature = "python")]
 use blastit_manifest::Manifest;
 
-#[cfg(feature = "python")]
 use crate::child::{Deadline, wait_readable, wait_writable};
 
 use super::Supervisor;
@@ -26,7 +20,6 @@ use super::Supervisor;
 /// is the whole cost a save can add: one hundred milliseconds at worst, after
 /// which the old grants stay in force and one `manifest.warning` says so. It is
 /// deliberately the design's number, not a guess.
-#[cfg(feature = "python")]
 pub const POLICY_ACK_TIMEOUT: Duration = Duration::from_millis(100);
 
 impl<'a> Supervisor<'a> {
@@ -52,7 +45,6 @@ impl<'a> Supervisor<'a> {
     /// ([`POLICY_ACK_TIMEOUT`], measured in
     /// `the_ack_wait_is_bounded_by_the_design_s_deadline`), the one deviation
     /// from §4.6's `policy_ack` poll state, recorded in this node's `RESULT.md`.
-    #[cfg(feature = "python")]
     pub(super) fn refresh_policy(&self, manifest: &Manifest) {
         let Some(adoption) = self.adoption.as_ref() else {
             return;
@@ -108,7 +100,6 @@ impl<'a> Supervisor<'a> {
 
     /// The one warning a save whose document changes the `(route, proxy)` set
     /// owes (§4.8), or `None` when the set is unchanged.
-    #[cfg(feature = "python")]
     fn changed_pairs(&self, manifest: &Manifest) -> Option<String> {
         store_set_warning(&self.boot_pairs, manifest)
     }
@@ -123,7 +114,6 @@ impl<'a> Supervisor<'a> {
 /// grants are now empty. The document is still sent afterwards: an entry that
 /// exists is applied and an entry that does not is never widened, so this
 /// warning never stands in for the refresh and nothing fails open.
-#[cfg(feature = "python")]
 fn store_set_warning(
     boot_pairs: &BTreeSet<(String, String)>,
     manifest: &blastit_manifest::Manifest,
@@ -209,7 +199,6 @@ pub(crate) fn policy_pairs(manifest: &blastit_manifest::Manifest) -> Vec<(String
 /// A one-line reason when the document cannot be encoded or exceeds
 /// [`blastit_dbproxy::MAX_POLICY_DOCUMENT`]; it never contains a literal, a
 /// parameter or a credential (its members are the manifest's own grant text).
-#[cfg(feature = "python")]
 fn policy_document(manifest: &Manifest) -> Result<Vec<u8>, String> {
     let proxies = postgres_proxies(manifest);
     let mut policies: Vec<serde_json::Value> = Vec::new();
@@ -262,7 +251,6 @@ fn policy_document(manifest: &Manifest) -> Result<Vec<u8>, String> {
 /// later save may try again) and "the answer cannot be trusted" (a byte was left
 /// on the socket, the peer went away, or nothing arrived) — after which no later
 /// save may report a swap it did not get.
-#[cfg(feature = "python")]
 enum PolicyOutcome {
     /// `0x00`: the whole map was replaced.
     Swapped,
@@ -291,7 +279,6 @@ enum PolicyOutcome {
 /// # Errors
 ///
 /// A one-line cause naming the stage. It never carries a byte of the document.
-#[cfg(feature = "python")]
 fn exchange_policy(fd: BorrowedFd<'_>, document: &[u8], deadline: Deadline) -> PolicyOutcome {
     let millis = POLICY_ACK_TIMEOUT.as_millis();
     // The stray-ack check: one non-blocking read before anything is written.

@@ -2,9 +2,8 @@
 //! only ones it can serve.
 
 use crate::logs::Emitter;
-use crate::stage1::emit_ready;
-use crate::stage1::serve::boot_and_seed_reload;
-use crate::supervise::{Parts, Supervisor};
+use crate::stage1::serve::{announce_ready, boot_and_seed_reload, supervisor_parts};
+use crate::supervise::Supervisor;
 
 use super::Serving;
 
@@ -19,6 +18,10 @@ use super::Serving;
 /// interpreter to fork, and a save is served by repinning the entry, not by
 /// re-execing an image.
 ///
+/// The reload **cycle** is the same one a WSGI build runs: the supervisor gets
+/// the cycle's adoption fields from [`supervisor_parts`], so a save of the
+/// `Blastfile` re-execs stage 1 here too.
+///
 /// A `SPAWN` for a slot this build cannot fork is still a protocol violation,
 /// and [`Supervisor`] fails the boot on it rather than ignoring it.
 pub(super) fn serve_without_interpreter(emitter: &Emitter, serving: Serving) -> ! {
@@ -27,35 +30,7 @@ pub(super) fn serve_without_interpreter(emitter: &Emitter, serving: Serving) -> 
     // needs no interpreter, so this build reloads saves the same way. The no-op
     // `between` is the one difference — there is no `preload` import here.
     let (reload, ()) = boot_and_seed_reload(emitter, &serving, |_| ());
-    emit_ready(emitter, &serving.config, serving.declared_routes);
-    let mut supervisor = Supervisor::new(
-        Parts {
-            cfg: serving.config,
-            limits: serving.limits,
-            routes: serving.routes,
-            #[cfg(feature = "php")]
-            php: serving.php,
-            #[cfg(feature = "node")]
-            node: serving.node,
-            egress: serving.egress,
-            plans: serving.plans,
-            #[cfg(not(feature = "python"))]
-            _runtime: std::marker::PhantomData,
-            ctl: serving.ctl,
-            signals: serving.signals,
-            mask: serving.mask,
-            components: serving.components,
-            py_fds: serving.py_fds,
-            dev: serving.dev,
-            learn: serving.learn,
-            reload,
-            reload_source: None,
-            chan: None,
-            policy: None,
-            learn_fds: None,
-            boot_pairs: serving.boot_pairs,
-        },
-        emitter,
-    );
+    announce_ready(emitter, &serving);
+    let mut supervisor = Supervisor::new(supervisor_parts(serving, reload), emitter);
     supervisor.run()
 }

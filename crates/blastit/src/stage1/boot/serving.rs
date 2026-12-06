@@ -66,17 +66,13 @@ pub(in crate::stage1) struct Serving {
     /// The scheduler's end of `http.chan`, kept for a dev boot with reload on
     /// (and for a replacement image that adopted it) so the cycle can hand it
     /// to the new scheduler without `http` losing its peer (§4.6 step 5).
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
     pub(in crate::stage1) chan: Option<OwnedFd>,
     /// This image's end of the dev-only dbproxy policy socket.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
     pub(in crate::stage1) policy: Option<OwnedFd>,
     /// The `--learn` descriptor numbers, for the next adoption document.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
     pub(in crate::stage1) learn_fds: Option<(RawFd, Option<RawFd>)>,
     /// What a reload cycle re-execs with; `None` on every boot that cannot
     /// cycle.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
     pub(in crate::stage1) reload_source: Option<crate::supervise::ReloadSource>,
     /// Whether this image is the first half of a run (`true`) or the replacement
     /// half of a reload (`false`, which repeats neither the boot line nor

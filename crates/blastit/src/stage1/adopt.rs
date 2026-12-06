@@ -236,7 +236,6 @@ pub(super) fn open(fd: RawFd) -> Result<(), String> {
 /// `/proc/self/cmdline` up to the first `--stage=1` token — never
 /// `/proc/self/exe`, which for a wheel is the interpreter. At most eight
 /// tokens, and never an empty prefix.
-#[cfg(feature = "python")]
 pub(super) fn stage1_program(restart: Option<&[String]>) -> Result<Vec<std::ffi::CString>, String> {
     let argv: Vec<String> = match restart {
         Some(argv) => argv.to_vec(),
@@ -265,7 +264,6 @@ pub(super) fn stage1_program(restart: Option<&[String]>) -> Result<Vec<std::ffi:
 }
 
 /// The `--dev-root` this image was started with, from its own argv.
-#[cfg(feature = "python")]
 ///
 /// The runtime root is stage 0's, and `crate::dev_learn::Dev` keeps it private;
 /// the replacement image needs the same absolute path to re-exec itself with.
