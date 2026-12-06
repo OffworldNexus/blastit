@@ -30,7 +30,7 @@ Symptom → fix. Read the [`boot` and `sql.denied` events](reference/log-events.
 | `carries file capabilities` | a rootless start used the shared interpreter: use a [dedicated copy](deploy/compose-traefik.md#rootless) |
 | a directory `is not readable and traversable` | production only: a view uid cannot reach the interpreter, the stdlib or your project. Keep developing with `blastit dev`; for production, install Python under a world-readable prefix (`UV_PYTHON_INSTALL_DIR=/opt/uv-python` before `uv python install`) |
 | `is writable by another uid` | a directory on the import path belongs to someone else: your route uids could plant a module. `chmod go-w` it, or start Blastit in the code tree |
-| `could be replaced by another uid: the symbolic link … is owned by uid N` | a link on a deployed path belongs to a uid other than root or init's own: as root, `chown -h root <link>`, then start again; [release layout](deploy/release-layout.md) |
+| `is a symbolic link owned by uid N; only root or init's uid (X) may own it` | a link or folder on a deployed path belongs to another uid: as root, `chown -h root <link>` (a folder: `chown root <folder>`), then start again; [release layout](deploy/release-layout.md) |
 | `is the uid the layout hands out` | the service uid collides with `BLASTIT_UID_BASE + 1…3` or a route's uid |
 | `memory: … is above BLASTIT_MEM_HIGH_WATERMARK` | `blastit dev` stops rather than serve `503`s: the memory the kernel cannot reclaim is over the knob. Free memory, or raise `BLASTIT_MEM_HIGH_WATERMARK` |
 

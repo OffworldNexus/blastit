@@ -479,10 +479,11 @@ mod tests {
             "a path through a link is named: {found:?}"
         );
         let err = binary_is_protected(0, &found).expect_err("refused");
+        let link = base.join("dir-link").display().to_string();
         assert!(
             err.contains(&format!(
-                "the symbolic link {} is owned by uid {euid}",
-                base.join("dir-link").display()
+                "{link} is a symbolic link owned by uid {euid}; only root or init's uid (0) may \
+                 own it. Fix: chown -h root {link}."
             )),
             "{err}"
         );
@@ -501,10 +502,11 @@ mod tests {
         let base = fs::canonicalize(scratch.path()).expect("the scratch directory");
         let found = resolve(Some(&link), NodeScope::Deployment).expect("resolves");
         let err = binary_is_protected(0, &found).expect_err("refused");
+        let link = base.join("link/node").display().to_string();
         assert!(
             err.contains(&format!(
-                "the symbolic link {} is owned by uid {euid}",
-                base.join("link/node").display()
+                "{link} is a symbolic link owned by uid {euid}; only root or init's uid (0) may \
+                 own it. Fix: chown -h root {link}."
             )),
             "{err}"
         );
@@ -523,8 +525,15 @@ mod tests {
             .expect("resolves")
             .binary;
         let err = object_is_protected(0, "the node binary", &resolved).expect_err("refused");
-        assert!(err.contains(&resolved.display().to_string()), "{err}");
-        assert!(err.contains(&format!("owned by uid {}", owner())), "{err}");
+        let shown = resolved.display();
+        assert!(
+            err.contains(&format!(
+                "{shown} is a file owned by uid {}; only root or init's uid (0) may own it. Fix: \
+                 chown root {shown}.",
+                owner()
+            )),
+            "{err}"
+        );
     }
 
     #[test]
@@ -552,7 +561,13 @@ mod tests {
         // The host decides whether its shell is protected: a root-owned file in a
         // tree no other uid can write. If not, there is nothing to admit here.
         let facts = crate::host::facts_of(&resolved).expect("the system shell's facts");
-        if facts.owner != 0 || facts.writable_by_others || facts.directory_writable_by_others {
+        if facts.owner != 0
+            || facts.writable_by_others
+            || facts
+                .directories
+                .iter()
+                .any(|folder| folder.writable_by_others)
+        {
             eprintln!(
                 "skipped: {} is not a root-owned, protected file on this host ({facts:?})",
                 resolved.display()
@@ -582,10 +597,12 @@ mod tests {
         // A root-owned node: the claim clears the group bit, so `writable_by_others`
         // is what `writable_beyond_root_group` says, and the decision admits it.
         let admitted = Facts {
+            file: std::path::PathBuf::from("/usr/bin/node"),
+            file_kind: blastit_sys::pin::PinnedKind::File,
             owner: 0,
             writable_by_others: false,
             writable_beyond_root_group: false,
-            directory_writable_by_others: false,
+            directories: Vec::new(),
             links: Vec::new(),
         };
         protected(&admitted, 0).expect("a root-owned node that root's group may write is admitted");

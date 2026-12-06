@@ -3,10 +3,22 @@
 //!
 //! A suite describes a boot with a [`BootCommand`]: the binary, its directory, its
 //! arguments, the variables it inherits from the test process by name, and the
-//! variables it adds. The environment is cleared first, and the coverage sink
-//! (`LLVM_PROFILE_FILE`) is always forwarded. Nothing here reads the environment or
-//! picks a value: the suites differ on purpose (a passthrough `PATH` in one, a fixed
-//! one in another, a memory watermark in some), so each passes its own.
+//! variables it adds. The environment is cleared first. Two things are always
+//! forwarded from the test process: the coverage sink (`LLVM_PROFILE_FILE`) and the
+//! lab budgets in `lab.rs` (`BLASTIT_PROBE_TIMEOUT_MS`), so a lab's patience reaches
+//! every boot. Nothing else is read here or picked: the suites differ on purpose (a
+//! passthrough `PATH` in one, a fixed one in another, a memory watermark in some), so
+//! each passes its own.
+//!
+//! Order of the environment a boot gets, last write wins:
+//! 1. the cleared environment;
+//! 2. the inherited names and the coverage sink ([`BootCommand::inherit`]);
+//! 3. the lab budgets, which overwrite an inherited copy of the same name;
+//! 4. the suite's [`BootCommand::env`] calls, in the order given.
+//!
+//! A lab default ([`lab::Forwarded::from_process_or_lab_default`]) is part of layer 3,
+//! not a `.env` call: a process-exported value beats it, and a suite's `.env` beats
+//! both. [`BootCommand::new`] adds no default, so a boot that needs one names it.
 //!
 //! [`BootCommand::spawn`] starts the child as a [`Running`]. Its stdout and stderr
 //! are each read to their end on a thread ([`Lines`]), so every wait here is bounded
@@ -26,6 +38,14 @@ use blastit_testkit::wait;
 use crate::exec;
 use crate::views::{self, Body, Response};
 
+/// The lab budgets a boot is given (`lab.rs`). `node_boot.rs` loads the same file for the
+/// Node boots that build their own command, so a suite that includes both loads it twice:
+/// the duplicate is the one shared source, compiled once per module path.
+#[allow(clippy::duplicate_mod)]
+#[path = "lab.rs"]
+pub mod lab;
+use lab::Forwarded;
+
 /// How long a boot may take to exit after `SIGTERM`, before it is killed.
 const GRACE: Duration = Duration::from_secs(15);
 
@@ -41,23 +61,34 @@ pub struct BootCommand {
     dir: Option<PathBuf>,
     args: Vec<String>,
     inherit: Vec<String>,
+    budgets: Forwarded,
     vars: Vec<(String, OsString)>,
     host: String,
     hook: Option<Hook>,
 }
 
 impl BootCommand {
-    /// A boot of `binary`, inheriting nothing, serving on `127.0.0.1`.
+    /// A boot of `binary`, inheriting nothing, serving on `127.0.0.1`. The lab budgets
+    /// the test process exports are forwarded unless [`BootCommand::budgets`] replaces
+    /// them.
     pub fn new(binary: impl AsRef<Path>) -> Self {
         Self {
             binary: binary.as_ref().to_path_buf(),
             dir: None,
             args: Vec::new(),
             inherit: Vec::new(),
+            budgets: Forwarded::from_process(),
             vars: Vec::new(),
             host: "127.0.0.1".to_owned(),
             hook: None,
         }
+    }
+
+    /// Replaces the lab budgets this boot is given, for a case that names its own (a
+    /// probe budget small enough to refuse on a loaded host).
+    pub fn budgets(mut self, budgets: Forwarded) -> Self {
+        self.budgets = budgets;
+        self
     }
 
     /// Lets the suite finish the command itself, after its environment is set: a
@@ -139,6 +170,7 @@ impl BootCommand {
         }
         let names: Vec<&str> = self.inherit.iter().map(String::as_str).collect();
         exec::inherit(&mut command, &names);
+        self.budgets.apply(&mut command);
         for (name, value) in &self.vars {
             command.env(name, value);
         }

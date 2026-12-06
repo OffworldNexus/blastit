@@ -153,7 +153,9 @@ impl Provenance {
     /// `B2`: one path another uid could replace, and the fix.
     ///
     /// A symbolic link on the path is judged like the file it names: its owner
-    /// by the same rule, and every directory it is reached through (#404).
+    /// by the same rule, and every directory it is reached through (#404). Every
+    /// folder on that way, the real chain of the target included, is held to the
+    /// owner rule as well (#478).
     fn cannot_be_replaced(&self, claim: &Claim) -> Result<(), String> {
         let mut facts = facts_of(&claim.path).map_err(|err| {
             format!(
@@ -168,13 +170,9 @@ impl Provenance {
         }
         protected(&facts, self.init_uid).map_err(|wrong| {
             format!(
-                "{} ({}) could be replaced by another uid: {wrong}. chown it to root (or to \
-                 init's uid, {}), remove the group and other write bits (chmod 0644 for a file, \
-                 0755 for a directory), do the same to every directory above it and to every \
-                 symbolic link on its path (`chown -h` for a link, which has no mode)",
+                "{} ({}) could be replaced by another uid: {wrong}",
                 claim.what,
-                claim.path.display(),
-                self.init_uid
+                claim.path.display()
             )
         })
     }
@@ -209,7 +207,7 @@ impl Provenance {
             if let Err(wrong) = protected(&facts, self.init_uid) {
                 return Err(format!(
                     "{} ({}) has a DT_RPATH/DT_RUNPATH entry {entry:?} naming {}, which another \
-                     uid could write: {wrong}. The loader resolves the object's DT_NEEDED from \
+                     uid could write: {wrong} The loader resolves the object's DT_NEEDED from \
                      there, so that uid chooses code this worker loads: relink it with no \
                      `-rpath` (a distro package does), or with a directory only root or init's \
                      uid can write",

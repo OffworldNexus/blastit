@@ -86,7 +86,9 @@ impl Root {
             .map_err(|err| format!("it cannot be created ({err})"))?;
         // `Scratch` panics on a base it cannot write, so the base is probed first:
         // an unwritable candidate is one more reason, not a crash.
-        let probe = base.join(format!(".blastit-links-probe-{}", std::process::id()));
+        // Unique per case: the cases of one process share its pid, and two of them
+        // probing the same name race (one removes the probe the other still needs).
+        let probe = base.join(format!(".blastit-links-probe-{}-{tag}", std::process::id()));
         blastit_testkit::fs::create_dirs(&probe)
             .map_err(|err| format!("it is not writable ({err})"))?;
         fs::remove_dir(&probe).map_err(|err| format!("its probe cannot be removed ({err})"))?;
