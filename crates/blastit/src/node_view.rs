@@ -9,7 +9,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use blastit_frame::Limits;
 use blastit_manifest::Manifest;
@@ -23,7 +23,7 @@ use crate::config::Config;
 use crate::dev_learn::Dev;
 use crate::py::PyForkHooks;
 use crate::stage1::ViewChildPlans;
-use crate::supervise::Forked;
+use crate::supervise::{Forked, view_home, view_nproc};
 
 /// The descriptor budget a Node view has: the same one a WSGI view gets
 /// (`py_view::VIEW_NOFILE`), so the two runtimes are bounded alike.
@@ -72,6 +72,20 @@ pub(crate) struct NodeSlot<'a> {
     pub(crate) report: Option<blastit_view::LoadedReport>,
 }
 
+/// What stage 1 holds when it probes the entry, before the supervisor exists.
+pub(crate) struct BootProbe<'a> {
+    pub(crate) config: &'a Config,
+    pub(crate) routes: &'a [RouteInfo],
+    pub(crate) egress: &'a [bool],
+    pub(crate) plans: &'a ViewChildPlans,
+    pub(crate) limits: Limits,
+    pub(crate) dev: Option<&'a Dev>,
+    /// The probe's CPU budget (`BLASTIT_PROBE_TIMEOUT_MS`).
+    pub(crate) cpu: Duration,
+    /// The probe's wall limit, where the configuration sets one.
+    pub(crate) wall: Option<Duration>,
+}
+
 impl NodeBoot {
     /// Whether view slot `slot` is a Node view. `entrypoint node` names the whole
     /// file, so every route from `first_slot` on is one (`--learn`'s fallback slot,
@@ -88,6 +102,12 @@ impl NodeBoot {
     ///
     /// A slot with no decided identity, or whatever the fork refuses with.
     pub(crate) fn fork_slot(&self, slot: NodeSlot<'_>) -> io::Result<Forked> {
+        self.fork_view(slot).map(Forked::from)
+    }
+
+    /// Forks one Node view and returns it as the Node crate has it, for the
+    /// supervisor's `SPAWN` and for the boot probe alike.
+    fn fork_view(&self, slot: NodeSlot<'_>) -> io::Result<ForkedNodeView> {
         let NodeSlot {
             index,
             info,
@@ -133,7 +153,74 @@ impl NodeBoot {
         };
         let forker = |protocol| crate::forking::fork_for(protocol, hooks);
         self.fork(ctx, dir, protocol, &forker, report)
-            .map(Forked::from)
+    }
+
+    /// The boot probe's refusal sentence: the entry's path and why it did not boot.
+    fn refusal(&self, reason: &dyn std::fmt::Display) -> String {
+        format!("Node entry {:?}: {reason}", self.runtime.entry_path())
+    }
+
+    /// [`NodeBoot::probe`] for the boot's first Node slot, built from what stage 1
+    /// holds when it calls this: no supervisor exists yet, so the slot's identity,
+    /// filter and limits are the ones every later `SPAWN` of that slot gets.
+    ///
+    /// # Errors
+    ///
+    /// The refusal sentence, naming the entry.
+    pub(crate) fn probe_boot(&self, boot: BootProbe<'_>) -> Result<(), String> {
+        let BootProbe {
+            config,
+            routes,
+            egress,
+            plans,
+            limits,
+            dev,
+            cpu,
+            wall,
+        } = boot;
+        let index = self.first_slot;
+        let refuse = |reason: &dyn std::fmt::Display| self.refusal(reason);
+        let info = routes
+            .get(index)
+            .ok_or_else(|| refuse(&"this boot has no view slot for it"))?;
+        let mask = blastit_sys::current_signal_mask().map_err(|err| refuse(&err))?;
+        let (dir, drop_privileges) = view_home(dev, index, info.uid);
+        let slot = NodeSlot {
+            index,
+            info,
+            plans,
+            egress: egress.get(index).copied().unwrap_or(false),
+            dir: &dir,
+            nproc: view_nproc(config.view_worker_cap(), drop_privileges),
+            limits,
+            mask,
+            hooks: None,
+            report: None,
+        };
+        self.probe(slot, probe_budget(cpu, wall))
+    }
+
+    /// Proves the entry boots before anything listens (`ADR-0018` point 5): forks
+    /// one view under the first Node slot's identity and filter, waits for its
+    /// `READY`, and ends it. A module that exports neither `handler` nor `default`
+    /// never reports it, so the boot refuses with the bootstrap's sentence instead
+    /// of the first request answering `502`.
+    ///
+    /// A Vite `dev` boot loads the entry on its first request and has nothing to
+    /// prove here. The entry's top-level code runs once more for the probe.
+    ///
+    /// # Errors
+    ///
+    /// The refusal sentence, naming the entry.
+    pub(crate) fn probe(&self, slot: NodeSlot<'_>, within: Duration) -> Result<(), String> {
+        if self.mode == NodeMode::Vite {
+            return Ok(());
+        }
+        let refuse = |reason: &dyn std::fmt::Display| self.refusal(reason);
+        let slot_route = slot.info.name.clone();
+        let forked = self.fork_view(slot).map_err(|err| refuse(&err))?;
+        blastit_view_node::await_ready(forked, &slot_route, within)
+            .map_err(|reason| refuse(&reason))
     }
 
     /// Re-records the entry for a dev reload that restarts the views (see
@@ -228,6 +315,12 @@ pub fn bind(
         project,
         mode,
     }))
+}
+
+/// The boot probe's budget for the view's `READY`: the configured wall limit, else
+/// six CPU budgets with a 30 s floor (the php probe's own budget, `stage1::adopt`).
+fn probe_budget(cpu: Duration, wall: Option<Duration>) -> Duration {
+    wall.unwrap_or_else(|| (cpu * 6).max(Duration::from_secs(30)))
 }
 
 /// Whether the project has Vite installed beside its `Blastfile` and a

@@ -39,6 +39,27 @@ fn may_fork(children: &ChildTable, route: usize, ceiling: u32) -> bool {
     children.count_for(route) < ceiling
 }
 
+/// Where a view starts and whether its uid drops: `dev` keeps the caller's uid and
+/// names the directory by slot, production names it by uid (`R19`, `R20`). Every
+/// view takes this decision here, so a `SPAWN` and the Node boot probe agree on it.
+pub(crate) fn view_home(
+    dev: Option<&crate::dev_learn::Dev>,
+    index: usize,
+    uid: u32,
+) -> (std::path::PathBuf, bool) {
+    match dev {
+        Some(dev) => (dev.view_dir(index), false),
+        None => (crate::config::view_dir(uid), true),
+    }
+}
+
+/// `RLIMIT_NPROC` for a view: its worker cap plus the supervisor's margin where the
+/// privileges drop, and `None` under `dev`, which shares the caller's uid (`R21`).
+#[cfg(feature = "node")]
+pub(crate) fn view_nproc(worker_cap: u32, drop_privileges: bool) -> Option<u64> {
+    drop_privileges.then(|| u64::from(worker_cap.saturating_add(VIEW_PROCESS_MARGIN)))
+}
+
 /// What one view fork is for: the slot's data, its scratch directory, and its
 /// report socket (which the WSGI arm takes and the PHP arm has none of).
 struct Spawn<'a> {
@@ -154,10 +175,7 @@ impl<'a> Supervisor<'a> {
         // Production gives each route its own uid and `<scratch>/views/<uid>`;
         // `dev` gives every view the caller's uid and names the directory by
         // route index instead (`R19`, `R20`).
-        let (dir, drop_privileges) = match &self.dev {
-            Some(dev) => (dev.view_dir(index), false),
-            None => (crate::config::view_dir(info.uid), true),
-        };
+        let (dir, drop_privileges) = view_home(self.dev.as_ref(), index, info.uid);
         // A save can land before the watcher's debounce fired, or
         // before this boot's very first request. A PHP worker forked from a
         // stale `EntryPin` answers every request with "changed since this boot
@@ -293,11 +311,7 @@ impl<'a> Supervisor<'a> {
                 plans: &self.plans,
                 egress,
                 dir,
-                nproc: drop_privileges.then(|| {
-                    self.cfg
-                        .view_worker_cap()
-                        .saturating_add(VIEW_PROCESS_MARGIN) as u64
-                }),
+                nproc: view_nproc(self.cfg.view_worker_cap(), drop_privileges),
                 limits: self.limits,
                 mask: self.mask,
                 hooks: self.hooks,

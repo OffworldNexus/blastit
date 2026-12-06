@@ -7,6 +7,8 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- A Node entry with no usable export (`handler`, else `default`) is now refused at boot, outside `blastit dev` with Vite, before it binds: `blastit` exits `1`, naming the file and the exports it found, instead of answering `502` on the first request. `blastit` loads the entry once in a contained probe view before it serves (its top-level code runs one extra time); `blastit check` starts no view, so it does not report this refusal.
+- The Node view runs the exact `node` file it verified, through its checked descriptor, not a path re-resolved after the check.
 - **Security:** Node views: a symlinked pinned file's link is held to the owner rule and re-checked by identity (#394).
 - **Fixed:** a production boot now recycles a view whose CPU, spent with no request open, passes `BLASTIT_FQ_MAX_DEBT` for `BLASTIT_FQ_DEBT_TTL` (`process.unowned` with `action: "recycled"`, then `process.retired` with `cpu_without_request`). The production mode never reached the scheduler, so a production view was only warned about, as `blastit dev` does.
 - `blastit dev` live reload no longer misses a save of a file that only one of a route's several workers loaded: a second worker forked under load used to close the first worker's loaded-file report, so that worker's files were never watched and their saves never reloaded. Every worker now reports on its own, and queued reports are absorbed before a save is judged.
