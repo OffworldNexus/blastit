@@ -110,7 +110,7 @@ CRITICAL_SKIP_PATTERN := \#\[[[:space:]]*ignore|\bneeds_root[[:space:]]*\(|pytes
         docs-serve docs-serve-stage docs-serve-check install uninstall php-sapi php-sapi-e2e py-sapi node-shim \
         rs-test-php rs-test-php-image php-suites python-runtime standalone standalone-glibc \
         zed-check \
-        packages packages-test
+        packages packages-test load-rig
 
 help: ## Show available Make targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -349,6 +349,14 @@ py-lint: ## Lint and format-check Python package and harness tools
 	$(UVX) ruff check python tools
 	$(UVX) ruff format --check python tools
 
+# Load and flake proofs never run on this host (CPU burners, `yes`, 100-run loops): one
+# short-lived droplet runs CMD and is deleted by its recorded id (tools/load_rig.py).
+# CMD is passed as ONE argument, which the droplet runs as shell text (`sh -c`); make expands
+# it, so write `$$` for a `$`.
+load-rig: ## Run CMD on a short-lived droplet, never here (BRANCH=<b> CMD='<cmd>' [BURNERS=N] [CAP=min] [REGION=nyc1])
+	@test -n '$(subst ','\'',$(BRANCH))' && test -n '$(subst ','\'',$(CMD))' || { echo "usage: make load-rig BRANCH=<branch> CMD='<command>' [BURNERS=N] [CAP=minutes] [REGION=nyc1]" >&2; exit 2; }
+	$(UV) run --no-project tools/load_rig.py run --branch '$(subst ','\'',$(BRANCH))' $(if $(BURNERS),--burners '$(subst ','\'',$(BURNERS))') $(if $(CAP),--cap-minutes '$(subst ','\'',$(CAP))') $(if $(REGION),--region '$(subst ','\'',$(REGION))') -- '$(subst ','\'',$(CMD))'
+
 # A comment is prose, not a construct: the guard strips `//` lines from the Rust
 # files and `#` lines from the Python ones *before* matching, so it cannot be
 # satisfied only by avoiding a word in a doc comment. `#[ignore]` begins with
@@ -397,7 +405,8 @@ docs-blocks-check: ## Assert the generated language blocks match packaging/langu
 docs-unit: ## Run the package's offline Python suites (no wheel build)
 	UV_OFFLINE=1 PYTHONPATH="$(CURDIR)/python" $(UV) run --no-project python -m unittest \
 		python/tests/test_check_pytest_gate.py python/tests/test_launcher.py \
-		python/tests/test_packaging_matrix.py python/tests/test_rerun_unstarted.py python/tests/test_vendor_git_deps.py
+		python/tests/test_packaging_matrix.py python/tests/test_rerun_unstarted.py python/tests/test_vendor_git_deps.py \
+		tools/tests/test_load_rig.py
 
 # Stage Zensical `site/` + minimal static `Blastfile` and verify portable standalone `blastit`.
 # #218: pin the staged modes, not the caller's umask (production refuses group/other-writable shims).
@@ -571,16 +580,40 @@ e2e-prod: ## Both production presets in containers (uids, caps, /proc, fair queu
 E2E_ROOT_TRIPLE := $(shell rustc -vV 2>/dev/null | sed -n 's/^host: //p')
 E2E_ROOT_RUNNER_VAR := CARGO_TARGET_$(shell echo '$(E2E_ROOT_TRIPLE)' | tr 'a-z-' 'A-Z_')_RUNNER
 E2E_ROOT_TMPDIR ?= /tmp/ev
+# The websocket heartbeat legs pick their Node from `BLASTIT_NODE`, else `~/.nvm`, else
+# `PATH`. The runner has no `HOME` and no caller `PATH`, so the Node is named here:
+# the caller's `BLASTIT_NODE`, else the `node` on the caller's `PATH` (only when that
+# is an absolute path). Empty (and so absent from the runner's environment) when
+# neither exists, and the legs then fail naming `BLASTIT_NODE`.
+E2E_ROOT_NODE ?= $(or $(BLASTIT_NODE),$(filter /%,$(shell command -v node 2>/dev/null)))
+E2E_ROOT_NODE_ENV = $(if $(E2E_ROOT_NODE),BLASTIT_NODE=$(E2E_ROOT_NODE))
+# The runner string is split on whitespace and shell quoting, so a value carrying either
+# would inject a second assignment (`/x PATH=/tmp/evil`). Refuse it before the recipe runs.
+ifneq ($(filter e2e-root,$(MAKECMDGOALS)),)
+lparen := (
+rparen := )
+ifneq ($(E2E_ROOT_NODE),)
+ifneq ($(words $(E2E_ROOT_NODE)),1)
+$(error E2E_ROOT_NODE must be one word, with no whitespace: got '$(E2E_ROOT_NODE)')
+endif
+ifeq ($(filter /%,$(E2E_ROOT_NODE)),)
+$(error E2E_ROOT_NODE must be an absolute path (BLASTIT_NODE=/path/to/node): got '$(E2E_ROOT_NODE)')
+endif
+ifneq ($(strip $(foreach c,$$ " ' \ ; & | < > $(lparen) $(rparen),$(findstring $(c),$(E2E_ROOT_NODE)))),)
+$(error E2E_ROOT_NODE must hold no shell metacharacter: got '$(E2E_ROOT_NODE)')
+endif
+endif
+endif
 
 # The test's exit status is kept (`|| status=$$?`), and the readability fix runs
 # either way; a failed fix turns a green run red, because the upload would be empty.
-e2e-root: python-runtime php-sapi ## The uid-0 legs (per-view uids, writable-tree refusal, socket table) under sudo
+e2e-root: python-runtime php-sapi node-shim ## The uid-0 legs (per-view uids, writable-tree refusal, socket table) under sudo
 	@# The `sudo chmod -R` below follows a symlink planted at the scratch root on a shared
 	@# host, so refuse anything that is not a directory this caller owns.
 	if [ -L "$(E2E_ROOT_TMPDIR)" ] || { [ -e "$(E2E_ROOT_TMPDIR)" ] && { [ ! -d "$(E2E_ROOT_TMPDIR)" ] || [ ! -O "$(E2E_ROOT_TMPDIR)" ]; }; }; then echo "e2e-root: $(E2E_ROOT_TMPDIR) must be a directory you own, not a symlink" >&2; exit 1; fi
 	install -d -m 0755 "$(E2E_ROOT_TMPDIR)"; \
 	status=0; \
-	$(RUST_ENV) $(E2E_ROOT_RUNNER_VAR)="sudo --non-interactive env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin TMPDIR=$(E2E_ROOT_TMPDIR) PYO3_PYTHON=$(PYO3_BIN) PYTHONHOME=$(PYO3_PREFIX) LD_LIBRARY_PATH=$(PYO3_LIBDIR)" \
+	$(RUST_ENV) $(E2E_ROOT_RUNNER_VAR)="sudo --non-interactive env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin TMPDIR=$(E2E_ROOT_TMPDIR) PYO3_PYTHON=$(PYO3_BIN) PYTHONHOME=$(PYO3_PREFIX) LD_LIBRARY_PATH=$(PYO3_LIBDIR) $(E2E_ROOT_NODE_ENV)" \
 		$(CARGO) test -p blastit --locked --features python --test e2e_prod_refusals -- --ignored --test-threads=1 --nocapture || status=$$?; \
 	sudo --non-interactive chmod -R a+rX "$(E2E_ROOT_TMPDIR)" || { echo "e2e-root: cannot make $(E2E_ROOT_TMPDIR) readable by the runner" >&2; [ "$$status" -ne 0 ] || status=1; }; \
 	exit "$$status"

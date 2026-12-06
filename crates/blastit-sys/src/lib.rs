@@ -159,7 +159,7 @@ pub mod pin;
 pub use crate::caps::{Capabilities, Capability, Held, PrivilegeMode};
 pub use crate::child::set_env;
 pub use crate::error::Error;
-pub use crate::exec::{exe_path, exec};
+pub use crate::exec::{exe_path, exec, exec_fd, execveat_fd};
 pub use crate::fanotify::{Event, Readout, Watcher, WatcherError};
 pub use crate::fd::{close_fds_except, dup_onto, open_dir_nofollow, set_cloexec};
 pub use crate::pid::{ExitStatus, Pid};

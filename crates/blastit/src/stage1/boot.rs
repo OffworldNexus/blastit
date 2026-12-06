@@ -212,6 +212,23 @@ pub fn run(options: Options, colour: Colour) -> ! {
         Ok(node) => node,
         Err(message) => fail(&emitter, dev.as_ref(), &message),
     };
+    // `ADR-0018` point 5: one contained view proves the entry reaches `READY`
+    // (it exports `handler` or `default`) before the listener binds.
+    #[cfg(feature = "node")]
+    if let Some(node) = node.as_ref()
+        && let Err(message) = node.probe_boot(crate::node_view::BootProbe {
+            config: &config,
+            routes: &routes,
+            egress: &egress,
+            plans: &plans,
+            limits,
+            dev: dev.as_ref(),
+            cpu: php_probe_limits.cpu,
+            wall: php_probe_limits.wall,
+        })
+    {
+        fail(&emitter, dev.as_ref(), &message);
+    }
     let table = if dev.is_some() && learn {
         match learn_routing_table(&manifest) {
             Ok(table) => table,
