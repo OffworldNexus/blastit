@@ -2266,7 +2266,7 @@ fn production_node_boot(blastit: &Path, node: &Path, tag: &str) -> (Option<i32>,
     let manifest = dir.path().join("Blastfile").to_string_lossy().into_owned();
     let node = node.to_string_lossy().into_owned();
     let uid_base = DEPLOY_UID_BASE.to_string();
-    run_bounded_as(
+    run_bounded(
         blastit,
         dir.path(),
         &[],
