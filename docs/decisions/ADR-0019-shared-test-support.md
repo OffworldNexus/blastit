@@ -1,6 +1,6 @@
 # ADR-0019: Shared Test Support Lives in One Dev-Only Crate, `blastit-testkit`, Guarded by Cargo's Graph and Clippy's Disallowed Methods
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 - **Node:** #275. Decides the location question of #238, #443, #270, #237; leaves #206 (port lock files) where it is.
 - **Owner:** architect
