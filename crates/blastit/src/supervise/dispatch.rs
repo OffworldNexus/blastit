@@ -2,7 +2,7 @@
 //! then the signal, `ctl.chan`, log-pipe and reload wakeups it found ready (§4.5).
 
 use std::os::fd::{AsRawFd, BorrowedFd};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use blastit_events::{Component, Event, EventKind, ManifestWarning};
 use blastit_frame::{Ctl, Frame};
@@ -20,6 +20,7 @@ impl<'a> Supervisor<'a> {
         loop {
             self.poll_once();
             self.reap_children();
+            self.progress_probe();
             self.progress_cycle();
             self.progress_shutdown();
         }
@@ -44,6 +45,12 @@ impl<'a> Supervisor<'a> {
         if let Some(cycle) = self.cycle.as_ref() {
             let left = cycle.deadline.left();
             timeout = Some(timeout.map_or(left, |current| current.min(left)));
+        }
+        // A load probe has no descriptor in the poll set: it is looked at on a short
+        // tick until it ends (its `SIGCHLD` wakes the loop too).
+        if self.probe.is_some() {
+            let tick = Duration::from_millis(25);
+            timeout = Some(timeout.map_or(tick, |current| current.min(tick)));
         }
         // The reload's descriptors are appended last: the watcher's poll
         // duplicate first, then every live report end (§4.5).

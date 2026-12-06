@@ -35,6 +35,8 @@ Each part must hold, or the boot refuses the path:
 | `releases/N` | `root` | no group or other write bit |
 | `Blastfile` and the files a route reads | `root` | no group or other write bit |
 | every folder above the link and above the release, `/srv/app` included | `root` | no group or other write bit |
+| `node` for a Node view (the file it resolves to, in `/usr/local/bin` or `/usr/bin`) | `root` | `0755`, or `0775` with root's group; no other-write, no non-root group write, no access ACL |
+| the Node shim `libblastit_node-<arch>-<libc>.node`, and the entry | `root` | no group or other write bit |
 
 ## Deploy a release
 
@@ -71,6 +73,22 @@ The refusal prints the exact command for the path it names: run `chown -h root <
 and `chown root <folder>` for a folder. A folder or link that is group- or other-writable also
 refuses the boot, even when its owner is root: `chmod go-w` it.
 
+## A Node view { #node-view }
+
+A Node view pins `node`, the shim and the entry, and every folder and link on their paths, to the
+owner rule above. The bootstrap is sealed in memory and has no path, so there is nothing to judge
+for it.
+
+The `node` binary also has its own write rule. `0755` is admitted, and so is `0775` when its group
+is root's (gid `0`). Any other-write bit, a write by a non-root group, or an access ACL is refused.
+A `node` that is a symbolic link, as `update-alternatives` makes `/usr/bin/node`, is followed to the
+file it names, and each link on the way is judged by its own owner. A refusal that reaches the file
+through a link says so:
+
+```text
+the node binary (/opt/node/bin/node, reached via /usr/local/bin/node) is other-writable (mode 777, owned by uid 0). Fix: chmod go-w /opt/node/bin/node.
+```
+
 ## Static roots, rootless and containers
 
 - A `static` root is not judged for owner or mode: the responder only has to read it. A symbolic
@@ -86,3 +104,4 @@ refuses the boot, even when its owner is root: `chmod go-w` it.
 - [Anywhere else](anything-else.md): every lever, plus Docker, systemd and Kubernetes.
 - [Deployments](index.md): the choices a deploy makes before the layout.
 - [Troubleshooting](../troubleshooting.md): the refusal as a symptom row.
+- [Node views and ownership rules](../frameworks/node/security.md): the `node` write rule and each refusal.

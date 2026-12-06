@@ -141,6 +141,16 @@ impl<'a> Supervisor<'a> {
     fn handle_reaped(&mut self, reaped: Vec<(Pid, ExitStatus)>) {
         for (pid, status) in reaped {
             let raw = pid.as_raw();
+            // The load probe is no view and no component: its status is the answer
+            // its save waits for (#513), kept until `progress_probe` reads it.
+            if let Some(probe) = self
+                .probe
+                .as_mut()
+                .filter(|probe| probe.pid.as_raw() == raw)
+            {
+                probe.exited = Some(status);
+                continue;
+            }
             if let Some(component) = self.components.get(&raw).copied() {
                 self.components.remove(&raw);
                 self.component_exit(component, pid, status);
@@ -239,6 +249,7 @@ impl<'a> Supervisor<'a> {
                 let _ = kill(pid, signal);
             }
         }
+        self.signal_probe(signal);
     }
 
     /// `SIGKILL` to every live child.

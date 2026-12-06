@@ -33,7 +33,7 @@ mod node_app;
 /// facade (`boot.rs`) loads the same file, and a suite that includes both loads it twice.
 #[allow(clippy::duplicate_mod)]
 #[path = "lab.rs"]
-mod lab;
+pub mod lab;
 
 /// Which Nodes the legs run on (`nodes.rs`).
 #[cfg(feature = "node")]
@@ -172,6 +172,42 @@ pub struct BootSpec<'a> {
     pub ready: &'a str,
 }
 
+/// `blastit dev` on `project` for a run that must refuse the boot, and returns its
+/// output once it exits. `budgets` are the lab budgets the case states (a
+/// [`lab::Forwarded::from_pairs`] over `LAB_BUDGETS`), then `env` on top; a run still
+/// going at `within` is killed, and the case fails with what it wrote.
+#[cfg(feature = "node")]
+pub fn dev_refusal(
+    project: &Path,
+    budgets: &lab::Forwarded,
+    env: &[(&str, String)],
+    within: Duration,
+) -> std::process::Output {
+    crate::ports::boot_on_free_port(
+        |port| {
+            let mut command = Command::new(BINARY);
+            command
+                .arg("dev")
+                .arg("--port")
+                .arg(port.to_string())
+                .current_dir(project)
+                .env_clear()
+                .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+                .env("HOME", std::env::var_os("HOME").unwrap_or_default())
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            budgets.apply(&mut command);
+            for (name, value) in env {
+                command.env(name, value);
+            }
+            let mut child = command.spawn().expect("spawn blastit dev");
+            blastit_testkit::child::output(&mut child, within)
+        },
+        crate::ports::output_lost_the_port,
+    )
+}
+
 /// The environment of a boot on the Node at `node`: `BLASTIT_NODE` names it, then `extra`.
 #[cfg(feature = "node")]
 pub fn node_env<'a>(node: &Path, extra: &[(&'a str, &str)]) -> Vec<(&'a str, String)> {
@@ -265,7 +301,17 @@ impl Boot {
     ) -> (Self, Response) {
         boot_on_ports(
             choose,
-            |port| Self::try_start(project, tag, env, args, ready, port),
+            |port| {
+                Self::try_start(
+                    project,
+                    tag,
+                    &lab::Forwarded::default(),
+                    env,
+                    args,
+                    ready,
+                    port,
+                )
+            },
             |booted: &Result<(Self, Response), String>| {
                 booted.as_ref().is_err_and(|text| lost_the_port(text))
             },
@@ -273,11 +319,33 @@ impl Boot {
         .unwrap_or_else(|text| panic!("{text}"))
     }
 
+    /// [`Boot::start_with`] with the case's own lab budgets: `budgets` is applied over
+    /// the process's budgets and the lab default, and `env` last, so a case states its
+    /// probe limit through the typed list (`lab::Forwarded::from_pairs`).
+    pub fn start_budgeted(
+        project: &Path,
+        tag: &str,
+        budgets: &lab::Forwarded,
+        env: &[(&str, String)],
+        ready: &str,
+    ) -> Self {
+        boot_on_ports(
+            free_port,
+            |port| Self::try_start(project, tag, budgets, env, &[], ready, port),
+            |booted: &Result<(Self, Response), String>| {
+                booted.as_ref().is_err_and(|text| lost_the_port(text))
+            },
+        )
+        .unwrap_or_else(|text| panic!("{text}"))
+        .0
+    }
+
     /// One boot on `port`. `Err` is the boot's exit, with its log, when it ended
     /// before it answered `ready`.
     fn try_start(
         project: &Path,
         tag: &str,
+        budgets: &lab::Forwarded,
         env: &[(&str, String)],
         args: &[&str],
         ready: &str,
@@ -305,6 +373,7 @@ impl Boot {
         // The lab budgets, defaulted where the process exports none; the leg's own
         // `env` below is applied last and wins over both.
         lab::forward_with_lab_default(&mut command);
+        budgets.apply(&mut command);
         for (name, value) in env {
             command.env(name, value);
         }

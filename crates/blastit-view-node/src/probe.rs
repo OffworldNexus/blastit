@@ -5,6 +5,8 @@
 //! `READY`, so an entry with no usable export exits `1` first. The composition root
 //! forks one view before anything listens, calls [`await_ready`], and refuses the
 //! boot with what this returns instead of letting the first request answer `502`.
+//! The probe waits under the same clock limit the PHP probe does,
+//! `BLASTIT_PROBE_TIMEOUT_MS` (`ADR-0010` §3).
 //!
 //! While it waits, the probe keeps the view's stdout and stderr open and reads both,
 //! so a top-level write neither meets a closed pipe nor blocks on a full one. The
@@ -19,7 +21,7 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::time::{Duration, Instant};
 
-use blastit_sys::{ExitStatus, Pid, Signal};
+use blastit_sys::{ExitStatus, Pid, Signal, not_loaded_refusal};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::io::Errno;
 
@@ -48,7 +50,8 @@ const TAIL_BUDGET: Duration = Duration::from_millis(250);
 /// the first frame a view writes is `READY`. The view is then killed and reaped,
 /// because the probe exists to prove the boot, not to serve. A closed channel is
 /// the view having exited first, and the status and the bootstrap's own sentence
-/// come back as the refusal.
+/// come back as the refusal. A view that is still silent at `within` is stopped and
+/// the refusal names the limit.
 ///
 /// # Errors
 ///
@@ -79,11 +82,7 @@ pub fn await_ready(view: ForkedNodeView, route: &str, within: Duration) -> Resul
         }
         Verdict::Silent => {
             end(pid);
-            Err(format!(
-                "the view did not report READY within {} s, so it was stopped; raise \
-                 BLASTIT_PROBE_TIMEOUT_MS if the entry needs longer to load",
-                within.as_secs().max(1)
-            ))
+            Err(not_loaded_refusal("Node app", within))
         }
         Verdict::Failed(reason) => {
             end(pid);
@@ -110,7 +109,8 @@ struct Pipes {
     tail: Vec<u8>,
 }
 
-/// Polls the channel and both pipes together until one of them says something.
+/// Polls the channel and both pipes together until one of them says something, or
+/// `within` has passed.
 fn watch(channel: &OwnedFd, pipes: &mut Pipes, within: Duration) -> Verdict {
     let deadline = Instant::now() + within;
     let mut buf = [0_u8; 4096];

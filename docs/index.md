@@ -1,5 +1,5 @@
 ---
-description: "A Linux zero-trust application server for Python WSGI, embedded PHP and static sites: one sandbox per route, no database credentials in the app."
+description: "A Linux zero-trust application server for Python WSGI, embedded PHP, Node/Vite and static sites: one sandbox per route, no database credentials in the app."
 hide:
   - toc
 ---
@@ -8,35 +8,50 @@ hide:
 
 # Small bird. Small blast radius.
 
-**Blastit is a Linux application server that runs behind your ingress.** Traefik,
-DigitalOcean App Platform, Cloudflare or nginx terminate TLS and HTTP/2; blastit
-isolates what they forward — one `view` per route, with its own process, uid and
-SQL allowlist — so a bug in the least important page is worth that page.
+**Blastit is a Linux application server behind your ingress.** Traefik, DigitalOcean,
+Cloudflare or nginx terminate TLS; blastit isolates what they forward, one `view` per
+route with its own process, uid and SQL allowlist. Linux only; on macOS or Windows run it
+in Docker/Compose or a Linux VM ([Local](local.md)).
 
-[Get started](getting-started.md){ .md-button .md-button--primary }
-[How it works](how-it-works.md){ .md-button }
+[Get started](getting-started.md){ .md-button .md-button--primary } [How it works](how-it-works.md){ .md-button }
+
+Python views need CPython 3.13, 3.14 or 3.15 on the host ([install table](install.md#one-package-per-language-version)); on another version use the pinned path under `blastit check` below. The `export` and heredocs are bash/zsh; in fish, use `fish_add_path ~/.local/bin`.
 
 ```console
 $ curl -fsSL https://offworldnexus.github.io/blastit/install.sh | sh
-$ blastit dev
-$ blastit check
+$ export PATH="$HOME/.local/bin:$PATH"   # printed when ~/.local/bin is not on PATH (no root)
 ```
 
-The installer adds the signed Blastit APT (Debian/Ubuntu) or RPM
-(Fedora/RHEL/Rocky/Alma) repository and installs `blastit` plus a
-`blastit-python-*` / `blastit-php-*` shim for each runtime it finds; where it cannot
-use a package manager it puts the release archive in `~/.local/bin` instead
-([install reference](install.md)).
+```sh title="the two files"
+cat > hello.py <<'EOF'
+def application(environ, start_response):
+    start_response("200 OK", [("Content-Type", "text/plain")])
+    return [b"hello from blastit\n"]
+EOF
+cat > Blastfile <<'EOF'
+app "hello"
 
-!!! note "Linux, and one file for every interface"
+entrypoint python "hello:application"
 
-    `entrypoint python "module:attr"` starts a WSGI callable; `entrypoint php
-    "public/index.php"` runs a PSR-7/PSR-15 front controller on the host's embedded
-    NTS `libphp` (one shim per minor the [install table](install.md#one-package-per-language-version) lists); no `entrypoint` plus a `static` mount
-    serves a built front end. One `blastit` binary serves all three. `blastit-lsp`
-    runs natively on Linux, macOS and Windows; on a macOS or Windows laptop, run
-    the server in Docker/Compose or a Linux VM, because serving rests on Linux
-    kernel facilities ([why Linux](local.md)).
+view hello GET "/*" {
+}
+EOF
+```
+
+```console
+$ blastit dev
+  view  hello  GET, HEAD  /.*
+$ curl localhost:8080/whatever      # in a second terminal
+hello from blastit
+```
+
+```console
+$ uv init --app --python 3.14
+$ uv add --dev blastit pytest
+$ blastit check     # exits 3 with "no tests ran" until you add a test
+```
+
+`blastit check` fails on an unrouted request, a dead or missing grant, an unexercised view or an undeclared body; production is `blastit --preset digitalocean-paas` under real uids.
 
 ## One file, no code changes
 
@@ -74,6 +89,22 @@ use a package manager it puts the release archive in `~/.local/bin` instead
     }
     ```
 
+=== "Node (Vite)"
+    ```js title="handler.mjs"
+    export default {
+      fetch: () => new Response("hello from your handler\n", { headers: { "content-type": "text/plain" } }),
+    };
+    ```
+
+    ```text title="Blastfile"
+    app "site"
+
+    entrypoint node "handler.mjs"
+
+    view site GET "/*" {
+    }
+    ```
+
 === "Static & SPA"
     ```text title="Blastfile"
     static "/" {
@@ -83,45 +114,13 @@ use a package manager it puts the release archive in `~/.local/bin` instead
     }
     ```
 
-Views, grants and the entry point live in one file; your framework keeps its own
-routing, and views are tried in the order written. Every served file carries an
-`ETag`, so a deploy invalidates cached copies. The three commands above do not
-change: `blastit dev` on your machine, `blastit check` in CI, and
-`blastit --preset digitalocean-paas` under real uids in production.
+!!! note "Node needs a blastit built with the Node view"
 
-## The trust boundary
+    The installer's `blastit` 0.2.1 stops on a Node file. A Node view needs `entrypoint node` and the shim beside `blastit`; `make node-shim` writes `target/node-shim/libblastit_node-<arch>-<libc>.node`, which `blastit dev` and `blastit check` find only when run from that `target/`. With Vite 6+ in `node_modules` beside a `vite.config.*` or an `index.html`, `blastit dev` runs Vite inside the view, with or without a server entry; a handler entry adds `entrypoint node`.
 
 ```mermaid
 flowchart LR
-    client(["client"]) --> edge["cloud ingress · TLS, HTTP/2"]
-    edge --> ingress["ingress · validates"] --> sched["scheduler · fair queue"] --> view["view · one uid per view"]
-    view -- "socket" --> dbproxy["dbproxy · the only credentials"]
-    dbproxy --> db[("PostgreSQL")]
+    client(["client"]) --> view["view · own uid"] -- "socket" --> dbproxy["dbproxy · the only credentials"] --> db[("PostgreSQL")]
 ```
 
-No view holds a database password, and no view opens a TCP socket unless its own
-block says so. [Security model](security.md) has the argument.
-
-## What you get
-
-| | |
-|---|---|
-| **One sandbox per view** | own process and uid; a misrouted request lands in an allowlist that does not fit |
-| **No credentials in the app** | the real URL stays in a proxy; your code gets a local one |
-| **Only the SQL it needs** | statements and table/column grants, checked on the wire |
-| **One command to prove it** | `blastit check` fails on an unrouted request, a missing or dead grant, an unexercised view, or an undeclared body |
-
-??? note "Platforms"
-
-    Linux x86_64 and aarch64, glibc and musl: one `py3-none` wheel per platform
-    runs `blastit check`, `fmt` and `fold` on any CPython 3.12+, and serving WSGI
-    views needs one of the CPython minors the [install
-    table](install.md#one-package-per-language-version) lists. PHP is the distro's NTS
-    `libphp`, one shim per minor there. Static sites need no language runtime. On musl,
-    `apk add libgcc`.
-
-## Where next
-
-* [Getting started](getting-started.md) · [The Blastfile](blastfile.md)
-* [Install](install.md) · [Local](local.md) · [CI/CD](ci.md)
-* [Deployments](deploy/index.md) · [Security](security.md)
+No view holds a database password or opens a TCP socket unless its own block says so ([Security model](security.md)). Next: [Getting started](getting-started.md) · [The Blastfile](blastfile.md) · [Vite & Node](frameworks/node/index.md) · [Install](install.md) · [CI/CD](ci.md) · [Deployments](deploy/index.md)

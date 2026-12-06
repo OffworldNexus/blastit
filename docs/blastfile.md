@@ -44,6 +44,21 @@ $ blastit fmt --check
     }
     ```
 
+=== "Node (Vite)"
+    ```text title="Blastfile"
+    app "shop"
+
+    entrypoint node "dist/server/handler.mjs"
+
+    static "/" {
+        root "dist/client"
+        immutable "/assets/*"
+    }
+
+    view site GET "/*" {
+    }
+    ```
+
 === "Static & SPA"
     ```text title="Blastfile"
     static "/" {
@@ -55,7 +70,8 @@ $ blastit fmt --check
 
 `entrypoint` is declared once at top level and every runtime declares itself there;
 grants nest inside the `view` that may run them. Views are tried in the order
-written, so a specific pattern goes above a catch-all.
+written, so a specific pattern goes above a catch-all. A Node view takes websocket
+upgrades through an `upgrade` export in its handler; nothing is declared here.
 
 ```mermaid
 flowchart LR
@@ -74,21 +90,13 @@ flowchart LR
 `DATABASE_URL` is the app's normal libpq URL; the real password stays with Blastit,
 which hands the app a local socket URL ([Local development](local.md)).
 
-=== "Python (WSGI)"
-    ```console
-    $ uv add blastit
-    $ blastit dev
-    ```
+```console
+$ uv add --dev blastit pytest    # Python (WSGI) and PHP; static needs no runtime
+$ blastit dev
+```
 
-=== "PHP"
-    ```console
-    $ blastit dev              # the archive, plus the host's NTS libphp
-    ```
-
-=== "Static & SPA"
-    ```console
-    $ blastit dev              # the release archive; no language runtime
-    ```
+PHP runs on the host's NTS `libphp`; a static site needs no language runtime. A Node view
+needs Node 22 or later and a `blastit` built with the Node view and its shim ([Vite & Node](frameworks/node/index.md)).
 
 It binds `127.0.0.1:8080` (`--port` moves it) and reloads every view on save.
 `blastit dev --learn` allows what the file does not cover and records it: stop with
@@ -99,32 +107,21 @@ exact statements, never a `body` codec, and refuses an inlined value — bind it
 
 One unprivileged command proves nothing your suite exercised was left out:
 
-=== "Python (WSGI)"
-    ```console
-    $ blastit check
-    ```
+```console
+$ blastit check           # exits 3, "no tests ran", until a test exists
+$ blastit fmt --check      # the gate for a PHP front controller: parses and is canonical
+```
 
-=== "PHP"
-    ```console
-    $ blastit fmt --check      # parses and is canonical: the gate
-    $ blastit check            # manifest + every `root`; exit 2 without pytest
-    ```
-
-=== "Static & SPA"
-    ```console
-    $ blastit check
-    ```
-
-`fmt --check` is the gate for a front controller: the file parses and is canonical.
-`check` parses it and audits every `root`, then exits `2` without a pytest suite, so the
-HTTP smoke run in [CI/CD](ci.md) is what proves a PHP app answers. An all-static file
-audits its roots instead. Exit `0` clean, `1` findings, `2` could not start, `3` suite
-failed; `--json` adds one finding per problem and the `fix:` node it edits
-([the reference](reference/blastfile.md#blastit-check)).
+For PHP, `check` parses the file and audits every `root`, then exits `2` without a pytest
+suite, so the HTTP smoke run in [CI/CD](ci.md) is what proves a PHP app answers. A Node app
+runs the build its lockfile names first (`npm run build` for `package-lock.json`): `check`
+never builds or loads Vite, and audits every statement its tests make. An all-static file audits its roots only. Exit `0` clean, `1` findings, `2`
+could not start, `3` suite failed; `--json` adds one finding per problem and the `fix:` node
+it edits ([the reference](reference/blastfile.md#blastit-check)).
 
 ## Where next
 
 * [Local development](local.md) — PostgreSQL, `--learn`, a denial.
 * [CI/CD](ci.md) — the same gate in a runner.
 * [Deployments](deploy/index.md) — production refuses to start on one uid.
-* [Blastfile reference](reference/blastfile.md) · [CLI reference](reference/cli.md).
+* [Vite & Node](frameworks/node/index.md) · [Blastfile reference](reference/blastfile.md) · [CLI reference](reference/cli.md).
