@@ -1,0 +1,81 @@
+# Node troubleshooting
+
+Find the sentence you see in the table, then apply its fix. A boot refusal exits `1` before anything listens, and `blastit check` exits `2` on a stale or missing build. Boot and build sentences omit the `blastit` prefix; `blastit check` prints them after `blastit check:`. The view's own lines keep their `blastit view:` prefix.
+
+```mermaid
+flowchart LR
+    seen(["what you see"]) -->|"before listen"| gate["gate: node, build, owners"]
+    seen -->|"before READY"| probe["probe view: entry export"]
+    seen -->|"on a request"| live["live view: websocket, 502"]
+```
+
+## Boot and build refusals
+
+| Symptom (the sentence) | Cause | Fix |
+|---|---|---|
+| ``blastit dev: manifest ./Blastfile: 3:12: expected `python` or `php`, found `node` `` | This `blastit` is 0.2.1 or earlier: `entrypoint node` is listed under Unreleased in the CHANGELOG, after 0.2.1. | Use a build from after that release; `blastit --version` says which build you have. |
+| `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable: run make node-shim, or install the release archive that ships it` | The shim is missing from beside `blastit`. | No archive ships it today. Build it with `make node-shim`, which writes it under `target/node-shim/`, then copy the file beside `blastit`, owned by root and not group- or other-writable. |
+| `node at /usr/bin/node is v20.11.0; Node 22 or later is required: install Node 22 or later, or set BLASTIT_NODE to a Node 22+ binary` | The `node` found is older than 22. | Install Node 22, 24 or 26, or point `BLASTIT_NODE` at one. |
+| ``node at /usr/bin/node did not print a Node version for `--version`: install Node 22 or later, or set BLASTIT_NODE to its path`` | The file found is not a Node binary. | Point `BLASTIT_NODE` at a real Node binary. |
+| `BLASTIT_NODE: /opt/node does not exist or is not an executable file; point it at Node 22 or later` | The path is wrong, or the file lacks an execute bit. | Correct the path, or `chmod +x` it. |
+| `no node found in /usr/local/bin or /usr/bin: install Node 22 or later, or set BLASTIT_NODE to its path` | Production found no `node` in its two fixed folders. | Install Node there, or set `BLASTIT_NODE`. |
+| `no node found on PATH: install Node 22 or later, or set BLASTIT_NODE to its path` | `dev` or `check` found no absolute `PATH` entry with `node`. | Put Node on `PATH`, or set `BLASTIT_NODE`. |
+| `no node found on PATH: /usr/local/bin/node is a dangling symbolic link to /opt/node-22/bin/node; install Node 22 or later, or set BLASTIT_NODE to its path` | A link on `PATH` names a file that is gone. | Repair or remove the link, or set `BLASTIT_NODE`. |
+| `dist/server/handler.mjs is missing; run npm run build first` | The build has not written the entry. The command named follows the lockfile. | Run the build command the sentence names. |
+| `dist/server/handler.mjs is older than src/routes/+page.ts; run npm run build first` | A source file is newer than the built entry. | Rebuild and redeploy the new output. |
+| `dist/server/handler.mjs is missing; package.json has no scripts.build: add the script that writes the entry` | `package.json` has no `scripts.build`. | Add the script that writes the entry. |
+| `dist/server/handler.mjs is missing; add the lockfile your package manager writes (pnpm-lock.yaml, yarn.lock, bun.lock or package-lock.json) beside the Blastfile, so blastit can name the build` | No lockfile sits beside the Blastfile. | Add the lockfile your package manager writes. |
+| `dist/server/handler.mjs is older than pnpm-lock.yaml; pnpm-lock.yaml and package-lock.json disagree on the build command: keep one lockfile beside the Blastfile` | Several lockfiles name different build commands. | Keep one lockfile. |
+| `dist/server/handler.mjs is not a file; the entry is the built module` | The entry path is a folder, or a link to one. | Point the entry at the built file. |
+| `dist/server/handler.mjs is missing; package.json is not valid JSON: fix it, then run the build` | `package.json` does not parse. | Fix the JSON. |
+| `<python path>: pytest is not installed in the interpreter blastit runs on; install pytest: uv add --dev pytest` | `blastit check` runs the project's pytest suite, and its interpreter has no pytest, even on a Node-only project. | Run `uv add --dev pytest`, or skip `check` for a Node-only project. |
+
+## Entry and views
+
+| Symptom (the sentence) | Cause | Fix |
+|---|---|---|
+| ``GET / answers `500 handler failed`, and the view's stderr says `blastit view: the entry did not load: Failed to load url … Does the file exist?` `` | Under `blastit dev` with Vite, the entry loads on the first request, and the file `entrypoint node` names is missing. | The file the Blastfile's `entrypoint node` names must exist, as source or as built output. |
+| ``Node entry "<path>": exports "named"; add export function handler(req, res) or export default { fetch }`` | The entry exports no `handler` or `default` that blastit serves. | Export `handler` or `default`, as in [Vite and Node](index.md). |
+| ``Node entry "<path>": "handler" is not a (req, res) function or an object with fetch`` | `handler` or `default` exists but has the wrong shape. | Make it a `(req, res)` function or an object with `fetch`. |
+| ``Node entry "<path>": exports nothing; add export function handler(req, res) or export default { fetch }`` | The entry has no exports. | Add an export. |
+| ``Node entry "<path>": the Node app did not finish loading within 120000 ms (BLASTIT_PROBE_TIMEOUT_MS, a clock-time limit in milliseconds, default 120000), so it was stopped; raise BLASTIT_PROBE_TIMEOUT_MS if this app needs longer to start`` | The entry's top-level code takes longer than the limit to load in the probe view. | Raise `BLASTIT_PROBE_TIMEOUT_MS`, or make the top-level code load faster; it runs once at boot. |
+| ``Node entry "<path>": the view stopped (<status>) before it reported READY while loading the entry; its own error is not copied here, so run `node <entry file>` from the project to see what it prints`` | The probe view exited while loading. | Run `node <entry file>` from the project to see its error. |
+| `entry /srv/app/dist/server/handler.mjs was replaced after boot (its contents or metadata changed (ctime)); restart blastit so the pins are taken again` | The file changed after blastit pinned it. | Restart `blastit`. |
+| `the node binary (/usr/bin/node) has an access ACL that can grant write; run setfacl -b` | Production found an access ACL on the `node` binary. | Run `setfacl -b` on it. |
+
+## Ownership and mode refusals
+
+| Symptom (the sentence) | Cause | Fix |
+|---|---|---|
+| `the node binary (/usr/bin/node) is other-writable (mode 777, owned by uid 0). Fix: chmod go-w /usr/bin/node.` | The `node` binary can be written by others. | Run the `chmod` the sentence names. |
+| `the node binary (/usr/bin/node) could be replaced by another uid: /usr/bin/node is a file owned by uid 1000; only root or init's uid (0) may own it. Fix: chown root /usr/bin/node.` | The binary is owned by a uid other than root. | Run the `chown` the sentence names. |
+| `the node binary (/usr/local/bin/node) could be replaced by another uid: /usr/local/bin/node is a symbolic link owned by uid 1000; only root or init's uid (0) may own it. Fix: chown -h root /usr/local/bin/node.` | A link on the `node` path is owned by another uid. | Run `chown -h root` on the link, as the sentence names. |
+| `the tree (/srv/app) could be replaced by another uid: /srv/app is a folder owned by uid 1000; only root or init's uid (0) may own it. Fix: chown root /srv/app.` | A folder on the Blastfile's path is owned by another uid. | Run the `chown` the sentence names. |
+| `/tmp/app is group- or other-writable (a temporary folder such as /tmp is the usual one). Fix: chmod go-w /tmp/app.` | A folder on the path is group- or other-writable. | Run the `chmod` the sentence names. |
+| `node: the shim /usr/local/bin/libblastit_node-x86_64-gnu.node (mode 666) is group- or other-writable; production refuses it. Fix: chmod go-w on the file(s) named above` | `dev` or `check` prints this advisory; production refuses the same file. | Run `chmod go-w` on the file it names. |
+
+## Dev with Vite
+
+| Symptom (the sentence) | Cause | Fix |
+|---|---|---|
+| `blastit view: vite dev server in the view; the entry loads on the first request Vite passes on` | `blastit dev` found Vite, and the entry loads on the first request. The first request is slow, and an entry error shows there. | Expected. Point the Blastfile at a source entry, or run `npm run build` first when it names `dist/`. |
+| ``blastit view: serving the handler export`` or ``blastit view: serving the default export`` | No `node_modules/vite` sits beside the Blastfile, so the view serves the entry as it is. The name is whichever export it serves. | Install Vite 6 or later in the project if you want Vite; otherwise this is the expected line. |
+| `vite 5.4.0 is installed; blastit dev needs vite 6 or later` | The Vite in `node_modules` is older than 6. | Upgrade Vite in the project. |
+
+## Websockets and requests
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `no upgrade export in <entry>, so this websocket is refused with 403` (`<entry>` is the entry's file name) | The Node view has no `upgrade` export, so the upgrade is refused with `403`. | Add the `upgrade` export, as in [Websockets](websockets.md). |
+| An upgrade answers `501` (no sentence is printed) | The route is a Python or PHP view, and neither takes a websocket. | Send the socket to a Node view. |
+| An upgrade answers `404` (no sentence is printed) | The path is a static file, or no view matches it. | Route the path to a Node view with an `upgrade` export. |
+| A request answers `502` (no sentence is printed) | The view that served it died mid-request. | Read the boot log for the view's own error. |
+| The app's port does not answer (no sentence is printed) | Blastit serves only the entry's `handler` or `default`, and a port the app opens itself is not a Blastit route. Without `egress any` the view cannot create a socket, so `listen()` fails. | Export `handler` or `default`, and serve the app through its route, as [Production](production.md) describes. |
+
+!!! note "Exit codes"
+
+    A boot refusal exits `1`, and `blastit check` exits `2` on a stale or missing build. The `check` refusals print the same sentences as boots, after `blastit check:`.
+
+## Where next
+
+[Production](production.md) gives the boot order and the build command. [Security](security.md) lists the ownership rules. [Dev](dev.md) covers `blastit dev` with Vite, and [Websockets](websockets.md) covers the upgrade export.
