@@ -16,14 +16,12 @@
 //! * `refusals`: `403` for a module with no upgrade export, `--learn` routing, and
 //!   `501` for WSGI and PHP.
 //! * `sigterm`: `SIGTERM` closes an open socket `1001` before `blastit dev` exits.
+//! * `port_race`: a boot whose first port another process holds is relaunched on a
+//!   fresh one, and a boot that fails for another reason is not.
 //!
 //! Each leg runs on every Node under test (22, 24, 26) through `common/node_boot.rs`,
 //! and speaks the wire with `common/ws_wire.rs` (standard library only).
 
-/// Directory creation with an explicit mode (see `mkdir.rs`).
-#[path = "../common/mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
 #[path = "../common/node_boot.rs"]
 mod node_boot;
 #[path = "../common/ports.rs"]
@@ -54,6 +52,8 @@ mod heartbeat;
 mod hmr;
 #[cfg(feature = "node")]
 mod malformed;
+#[cfg(feature = "node")]
+mod port_race;
 mod refusals;
 #[cfg(feature = "node")]
 mod sigterm;

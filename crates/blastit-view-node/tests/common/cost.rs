@@ -218,7 +218,8 @@ pub fn ws_libs() -> Result<PathBuf, String> {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/node-ws");
     if !dir.join(MARKER).is_file() {
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
+        blastit_testkit::fs::create_dirs(&dir)
+            .map_err(|err| format!("create {}: {err}", dir.display()))?;
         for name in ["package.json", "package-lock.json"] {
             fs::copy(fixture.join(name), dir.join(name))
                 .map_err(|err| format!("copy {name}: {err}"))?;

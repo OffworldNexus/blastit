@@ -31,6 +31,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::Instant;
 
+use blastit_testkit::scratch::Scratch;
+
 use blastit_sys::child::{self, ChildIo, ChildPlan, Filter, Privileges};
 use blastit_sys::{Rlimits, SeccompRole, dumpable};
 
@@ -317,10 +319,14 @@ fn check_group_leader() -> Result<(), String> {
 }
 
 fn check_symlink_cwd() -> Result<(), String> {
-    let scratch = Scratch::new("symlink-cwd")?;
-    let real = scratch.dir.join("real");
-    std::fs::create_dir(&real).map_err(|err| format!("the real directory: {err}"))?;
-    let link = scratch.dir.join("link");
+    let scratch = Scratch::shared(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "child-sequence",
+        "symlink-cwd",
+    );
+    let real = scratch.path().join("real");
+    blastit_testkit::fs::create_dirs(&real).map_err(|err| format!("the real directory: {err}"))?;
+    let link = scratch.path().join("link");
     symlink(&real, &link).map_err(|err| format!("the symlink: {err}"))?;
 
     let control = spawn_probe(SYMLINK_CWD, Some(real.as_path()))?;
@@ -415,26 +421,4 @@ fn expect_fact(output: &Output, key: &str, want: &str) -> Result<(), String> {
             stdout_of(output)
         )
     })
-}
-
-/// A directory under the workspace's own target tree, removed when dropped.
-struct Scratch {
-    dir: PathBuf,
-}
-
-impl Scratch {
-    fn new(tag: &str) -> Result<Self, String> {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("child-sequence-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)
-            .map_err(|err| format!("the scratch directory {}: {err}", dir.display()))?;
-        Ok(Self { dir })
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
 }

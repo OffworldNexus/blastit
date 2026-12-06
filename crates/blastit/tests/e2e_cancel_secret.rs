@@ -19,10 +19,6 @@
 #[path = "common/ports.rs"]
 mod ports;
 
-/// Directory creation with an explicit mode (see `mkdir.rs`).
-#[path = "common/mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
 /// The temporary directory each case runs in, removed when the case ends.
 #[allow(dead_code)]
 #[path = "common/project.rs"]
@@ -371,7 +367,7 @@ fn refuses_the_connection_without_a_source(tag: &str, make_source: fn(&Path)) {
     let source = dir.join("urandom");
     make_source(&source);
     let tmp = dir.join("tmp");
-    mkdir::create_dirs(&tmp).expect("a temporary directory");
+    blastit_testkit::fs::create_dirs(&tmp).expect("a temporary directory");
     let (listener, path) = bind_listener(dir);
     let plan = Plan {
         listener: &listener,
@@ -440,7 +436,7 @@ fn dbproxy_refuses_the_boot_when_the_ca_bundle_name_cannot_be_drawn() {
     let source = dir.join("urandom");
     socket_node(&source);
     let tmp = dir.join("tmp");
-    mkdir::create_dirs(&tmp).expect("a temporary directory");
+    blastit_testkit::fs::create_dirs(&tmp).expect("a temporary directory");
     let (listener, _path) = bind_listener(dir);
     let plan = Plan {
         listener: &listener,
@@ -478,7 +474,7 @@ fn dbproxy_issues_its_key_from_a_readable_urandom() {
     let project = Project::new("readable");
     let dir = project.dir.as_path();
     let tmp = dir.join("tmp");
-    mkdir::create_dirs(&tmp).expect("a temporary directory");
+    blastit_testkit::fs::create_dirs(&tmp).expect("a temporary directory");
     let (listener, path) = bind_listener(dir);
     let plan = Plan {
         listener: &listener,

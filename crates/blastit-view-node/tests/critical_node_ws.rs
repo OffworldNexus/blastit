@@ -302,7 +302,8 @@ fn install_fixture(name: &str, marker: &str) -> Result<PathBuf, String> {
         .join(name);
     if !dir.join(marker).is_file() {
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
+        blastit_testkit::fs::create_dirs(&dir)
+            .map_err(|err| format!("create {}: {err}", dir.display()))?;
         for name in ["package.json", "package-lock.json"] {
             fs::copy(fixture.join(name), dir.join(name))
                 .map_err(|err| format!("copy {name}: {err}"))?;

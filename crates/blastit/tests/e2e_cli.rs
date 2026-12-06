@@ -45,11 +45,6 @@ mod exec;
 #[path = "common/ports.rs"]
 mod ports;
 
-/// Directory creation with an explicit mode (see `mkdir.rs`).
-#[path = "common/mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
-
 use ports::{boot_on_free_port, output_lost_the_port};
 
 /// The binary cargo built for this suite.
@@ -69,7 +64,7 @@ impl Cli {
         let dir =
             std::env::temp_dir().join(format!("blastit-e2e-cli-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        mkdir::create_private_dirs(&dir).expect("a fresh CLI directory");
+        blastit_testkit::fs::create_private_dirs(&dir).expect("a fresh CLI directory");
         Self { dir }
     }
 
@@ -543,7 +538,7 @@ impl Project {
         for root in roots() {
             let dir = root.join(format!("blastit-e2e-cli-{}-{tag}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
-            if let Err(err) = mkdir::create_private_dirs(&dir) {
+            if let Err(err) = blastit_testkit::fs::create_private_dirs(&dir) {
                 tried.push(format!("{}: {err}", root.display()));
                 continue;
             }
@@ -757,7 +752,8 @@ fn a_candidate_that_is_this_image_does_not_hand_off() {
     let real = Path::new(BINARY);
     let image = project.path("global/blastit");
     let link = project.path(".venv/bin/blastit");
-    mkdir::create_dirs(link.parent().expect("the shim's directory")).expect("create .venv/bin");
+    blastit_testkit::fs::create_dirs(link.parent().expect("the shim's directory"))
+        .expect("create .venv/bin");
     let runnable = exec::link_running_image(real, &link, &image);
     // A parent another uid can write is exactly what the tree rule skips — so a
     // candidate that was *not* recognised as this image would be reported. The
@@ -970,7 +966,7 @@ fn a_symlink_inside_the_project_hands_off_and_one_into_an_unsafe_tree_does_not()
     let real = project.path(".venv/lib/blastit");
     let good_marker = project.path("ran-good.txt");
     write_script(&real, &good_marker);
-    mkdir::create_dirs(&project.path(".venv/bin")).expect("create .venv/bin");
+    blastit_testkit::fs::create_dirs(&project.path(".venv/bin")).expect("create .venv/bin");
     std::os::unix::fs::symlink("../lib/blastit", project.path(".venv/bin/blastit"))
         .expect("link the console script the way a venv does");
     let output = project.run(&["dev"], &[]);
@@ -981,7 +977,7 @@ fn a_symlink_inside_the_project_hands_off_and_one_into_an_unsafe_tree_does_not()
     );
 
     let outside = project.path("outside");
-    mkdir::create_dirs(&outside).expect("create the outside directory");
+    blastit_testkit::fs::create_dirs(&outside).expect("create the outside directory");
     let bad_marker = project.path("ran-bad.txt");
     write_script(&outside.join("blastit"), &bad_marker);
     fs::set_permissions(&outside, fs::Permissions::from_mode(0o777))
@@ -1007,7 +1003,8 @@ fn a_symlink_inside_the_project_hands_off_and_one_into_an_unsafe_tree_does_not()
 fn an_elf_candidate_runs_from_the_verified_descriptor() {
     let project = project!("elf");
     let victim = project.path(".venv/bin/blastit");
-    mkdir::create_dirs(victim.parent().expect("the shim's directory")).expect("create .venv/bin");
+    blastit_testkit::fs::create_dirs(victim.parent().expect("the shim's directory"))
+        .expect("create .venv/bin");
     let bytes = fs::read("/bin/true").expect("/bin/true exists on a Linux host");
     exec::write_executable(&victim, bytes);
     let output = project.run(&["dev"], &[]);
@@ -1090,10 +1087,10 @@ const CHURN_DEADLINE: Duration = Duration::from_secs(60);
 fn a_swapped_path_never_runs_a_program_that_verification_skipped() {
     let project = project!("toctou");
     let candidate = project.path(".venv/bin/blastit");
-    mkdir::create_dirs(candidate.parent().expect("the shim's directory"))
+    blastit_testkit::fs::create_dirs(candidate.parent().expect("the shim's directory"))
         .expect("create .venv/bin");
     let scratch = project.path("churn");
-    mkdir::create_dirs(&scratch).expect("create the churn directory");
+    blastit_testkit::fs::create_dirs(&scratch).expect("create the churn directory");
     let marker = project.path("swapped-ran.txt");
     let good = fs::read("/bin/true").expect("/bin/true exists on a Linux host");
     let evil = format!("#!/bin/sh\n: > '{}'\n", marker.display()).into_bytes();
@@ -1146,7 +1143,8 @@ fn a_swapped_path_never_runs_a_program_that_verification_skipped() {
 fn a_file_that_is_neither_an_elf_image_nor_a_script_is_not_run() {
     let project = project!("not-a-program");
     let victim = project.path(".venv/bin/blastit");
-    mkdir::create_dirs(victim.parent().expect("the shim's directory")).expect("create .venv/bin");
+    blastit_testkit::fs::create_dirs(victim.parent().expect("the shim's directory"))
+        .expect("create .venv/bin");
     exec::write_executable(
         &victim,
         "@echo off\r\nrem a batch file a `node_modules` shim might ship\r\n",
@@ -1278,7 +1276,7 @@ fn an_explicit_blastit_bin_that_is_this_image_is_not_refused() {
     let project = project!("self-explicit");
     let real = Path::new(BINARY);
     let dir = project.path("usr/local/bin");
-    mkdir::create_dirs(&dir).expect("create the candidate's directory");
+    blastit_testkit::fs::create_dirs(&dir).expect("create the candidate's directory");
     // The parent a real `docker run -v` mount has: `0777` under
     // `debian:trixie-slim`, which is exactly what the tree rule refuses.
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o777))
@@ -1297,7 +1295,7 @@ fn an_explicit_blastit_bin_that_is_this_image_is_not_refused() {
         "static \"/\" {\n    root \"site\"\n}\n",
     )
     .expect("write the manifest");
-    mkdir::create_dirs(&project.path("site")).expect("create the static root");
+    blastit_testkit::fs::create_dirs(&project.path("site")).expect("create the static root");
     fs::write(project.path("site/index.html"), "hello from the fixture\n").expect("write the page");
     // One run per port `boot_on_free_port` takes: a run that lost its port to
     // another process is retried on a fresh one.

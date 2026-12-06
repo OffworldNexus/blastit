@@ -348,6 +348,10 @@ impl From<ForkedNodeView> for Forked {
 
 /// The directory one boot's bootstrap is written into. Each boot gets its own
 /// fresh name, so a replaced bootstrap cannot be mistaken for this boot's.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the per-boot Node scratch is named fresh each boot and keeps its current mode; a named mode is a follow-up (ADR-0019)"
+)]
 fn scratch_dir(dev: Option<&Dev>) -> io::Result<PathBuf> {
     let base = match dev {
         // `<dev root>/views/<index>`: two levels up is the dev root, which is the

@@ -1,10 +1,11 @@
-//! What the bounded, load-free walk reads from a host `libphp` (`ADR-0010` §3):
-//! the `.dynsym` names, the `php_version` body and the string it returns. No
-//! `dlopen`, no `mmap`: every read goes through `blastit_sys::elf`.
+//! What the bounded, load-free walk reads from a host `libphp` (`ADR-0010` §3): the
+//! symbols the dynamic loader resolves, the `php_version` body and the string it
+//! returns. No `dlopen`, no `mmap`: every read goes through `blastit_sys::elf`, and
+//! no section header is consulted.
 
 use std::io::{Read, Seek};
 
-use blastit_sys::elf::{Elf, MAX_SECTION_BYTES, SHF_ALLOC, SHF_WRITE, STT_FUNC};
+use blastit_sys::elf::{Elf, MAX_TABLE_BYTES, STT_FUNC};
 
 use super::version::PhpVersion;
 
@@ -13,12 +14,11 @@ pub const EM_X86_64: u16 = 62;
 /// `EM_AARCH64`: the machine whose `adrp`/`add` body is read.
 pub const EM_AARCH64: u16 = 183;
 
-/// What the static `.dynsym` inspection says about one shared object
-/// (`ADR-0010` §3).
+/// What the static symbol inspection says about one shared object (`ADR-0010` §3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ZendAbi {
-    /// `executor_globals` is exported and `tsrm_startup` is not: the
-    /// Non-Thread-Safe build, the only one an embedded worker may load.
+    /// `executor_globals` is exported and `tsrm_startup` is not: the Non-Thread-Safe
+    /// build, the only one an embedded worker may load.
     Nts,
     /// `tsrm_startup` is exported: a thread-safe (ZTS) build.
     Zts,
@@ -29,41 +29,38 @@ pub(super) enum ZendAbi {
 /// What the bounded, load-free walk says about one object (`ADR-0010` §3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ObjectFacts {
-    /// Which Zend build the `.dynsym` names.
+    /// Which Zend build the loader resolves.
     pub(super) abi: ZendAbi,
     /// Whether `php_version` is exported — the symbol the worker resolves before
     /// `php_module_startup`.
     ///
-    /// Presence comes from the **name** in the `.dynsym` and nothing else: an
-    /// object that exports it as `STT_NOTYPE`, or with `st_size == 0`, does
-    /// export it, and refusing it as "exports no `php_version`" was a false
-    /// sentence. What the body says is [`ObjectFacts::version`].
+    /// Presence comes from the **name** the loader resolves and nothing else: an
+    /// object that exports it as `STT_NOTYPE`, or with `st_size == 0`, does export it,
+    /// and refusing it as "exports no `php_version`" was a false sentence. What the body
+    /// says is [`ObjectFacts::version`].
     pub(super) exports_php_version: bool,
-    /// The compile-time version `php_version()` returns, read from the string
-    /// its body points at; `None` when the body is not the shape this walk
-    /// understands.
+    /// The compile-time version `php_version()` returns, read from the string its body
+    /// points at; `None` when the body is not the shape this walk understands.
     pub(super) version: Option<PhpVersion>,
 }
 
-/// Reads the `.dynsym` of `file` and — when the path stated no minor — the
-/// compile-time version the object carries (`ADR-0010` §3).
+/// Reads the symbols the loader resolves from `file` and — when the path stated no
+/// minor — the compile-time version the object carries (`ADR-0010` §3).
 ///
-/// No `dlopen`, no `mmap`: [`blastit_sys::elf`] `seek`s/`read`s the header, the
-/// section header table and one section at a time with every offset and length
-/// bounds-checked, and this walk adds only what a Zend object means — the
-/// `.dynsym`, its linked string table, the `php_version` body (bounded) and the
-/// string it returns (bounded). A file that is not a little-endian ELF, has no
-/// `.dynsym`, or is truncated is an `Err` naming what was wrong.
+/// No `dlopen`, no `mmap`: [`blastit_sys::elf`] reads the program headers, the dynamic
+/// tables they name and one bounded body at a time, with every offset and length
+/// checked, and this walk adds only what a Zend object means. A file that is not a
+/// little-endian ELF, has no dynamic segment, or is truncated is an `Err` naming what
+/// was wrong, never an object read as "not a libphp".
 pub(super) fn inspect_object(file: &mut std::fs::File) -> Result<ObjectFacts, String> {
     let mut elf = Elf::parse(file).map_err(|err| err.to_string())?;
     let symbols = elf
-        .dynsym_symbols(MAX_SECTION_BYTES)
+        .dynsym_symbols(MAX_TABLE_BYTES)
         .map_err(|err| err.to_string())?;
-    // `blastit_sys::elf` owns the walk and the `st_shndx` rule; what is left here
-    // is only "which Zend names matter". PHP's documented rule is presence of
-    // the name  — a synthetic gate fixture may state it without a
-    // section index — so this filter deliberately does not consult `defined`;
-    // the Python loader's gate does.
+    // `blastit_sys::elf` owns the walk and the `st_shndx` rule; what is left here is
+    // only "which Zend names matter". PHP's documented rule is presence of the name — a
+    // synthetic gate fixture may state it without a section index — so this filter
+    // deliberately does not consult `defined`; the Python loader's gate does.
     let exported = |name: &str| symbols.iter().any(|symbol| symbol.name == name);
     let abi = match (exported("executor_globals"), exported("tsrm_startup")) {
         (true, false) => ZendAbi::Nts,
@@ -82,34 +79,36 @@ pub(super) fn inspect_object(file: &mut std::fs::File) -> Result<ObjectFacts, St
     })
 }
 
-/// `st_size`: how many bytes the symbol's body occupies.
 /// The compile-time version `php_version()` returns, read statically.
 ///
-/// The function is `return PHP_VERSION;` in every PHP 8.3+ build: one
-/// PC-relative `lea` (`x86_64`) or `adrp`/`add` pair (`aarch64`) whose target
-/// is the string in the object's own read-only data — on Alpine it is the
-/// `8.4.27` inside the `X-Powered-By: PHP/8.4.27` literal, which is why a
-/// search for a bare version string would miss it. Decoding the body is
-/// precise: it reads exactly the constant the loader will receive, and
-/// anything this walk does not understand is `None` (a refusal), never a guess
-/// at a neighbouring library's version.
+/// The function is `return PHP_VERSION;` in every PHP 8.3+ build: one PC-relative
+/// `lea` (`x86_64`) or `adrp`/`add` pair (`aarch64`) whose target is the string in the
+/// object's own read-only data — on Alpine it is the `8.4.27` inside the
+/// `X-Powered-By: PHP/8.4.27` literal, which is why a search for a bare version string
+/// would miss it. Decoding the body is precise: it reads exactly the constant the loader
+/// will receive, and anything this walk does not understand is `None` (a refusal),
+/// never a guess at a neighbouring library's version.
+///
+/// Both addresses are mapped through the loader's own `PT_LOAD` ([`Elf::file_span`]),
+/// so a spoofed section table cannot point the decode at other bytes.
 fn php_version_string(
     elf: &mut Elf<impl Read + Seek>,
     (value, size): (u64, u64),
 ) -> Option<PhpVersion> {
-    // 32 bytes is more than the longest body either decoder reads; a bigger
-    // symbol is not a `return <constant>;` and is left to the refusal.
-    let len = usize::try_from(size.min(32)).ok().filter(|len| *len > 0)?;
-    let body_offset = vaddr_to_offset(elf, value)?;
+    // 32 bytes is more than the longest body either decoder reads; a bigger symbol is
+    // not a `return <constant>;` and is left to the refusal.
+    let (body_offset, body_available) = elf.file_span(value).ok()?;
+    let len = usize::try_from(size.min(32).min(body_available))
+        .ok()
+        .filter(|len| *len > 0)?;
     let body = elf.read(body_offset, len).ok()?;
     let string_vaddr = match elf.machine() {
         EM_X86_64 => decode_x86_64(&body, value)?,
         EM_AARCH64 => decode_aarch64(&body, value)?,
         _ => return None,
     };
-    let string_offset = vaddr_to_offset(elf, string_vaddr)?;
-    let available = usize::try_from(elf.file_len().checked_sub(string_offset)?).ok()?;
-    let wanted = available.min(32);
+    let (string_offset, available) = elf.file_span(string_vaddr).ok()?;
+    let wanted = usize::try_from(available.min(32)).ok()?;
     if wanted == 0 {
         return None;
     }
@@ -117,27 +116,6 @@ fn php_version_string(
     let end = bytes.iter().position(|byte| *byte == 0)?;
     let text = std::str::from_utf8(bytes.get(..end)?).ok()?;
     version_prefix(text)
-}
-
-/// The file offset of `vaddr`, from the section that contains it.
-///
-/// A section's `sh_addr` is its load address and `sh_offset` its file offset;
-/// the difference is the mapping, so no program header is needed.
-fn vaddr_to_offset(elf: &mut Elf<impl Read + Seek>, vaddr: u64) -> Option<u64> {
-    for index in 0..elf.section_count() {
-        let section = elf.section(index).ok()?;
-        // A body and the constant it returns live in mapped, read-only
-        // sections; a pointer into `.data` or `.bss` is not the shape this
-        // walk understands.
-        if section.flags & SHF_ALLOC == 0 || section.flags & SHF_WRITE != 0 {
-            continue;
-        }
-        let end = section.addr.checked_add(section.size)?;
-        if vaddr >= section.addr && vaddr < end {
-            return section.offset.checked_add(vaddr.checked_sub(section.addr)?);
-        }
-    }
-    None
 }
 
 /// `"8.4.27"` -> PHP 8.4: the first two dot-separated components.
@@ -179,8 +157,8 @@ pub fn decode_x86_64(body: &[u8], at: u64) -> Option<u64> {
     Some(next.wrapping_add_signed(i64::from(disp)))
 }
 
-/// The target of `php_version`'s body on `aarch64`: `adrp` + `add` with the
-/// low 12 bits, the PIC sequence a `return <constant>;` compiles to.
+/// The target of `php_version`'s body on `aarch64`: `adrp` + `add` with the low 12
+/// bits, the PIC sequence a `return <constant>;` compiles to.
 pub fn decode_aarch64(body: &[u8], at: u64) -> Option<u64> {
     // `bti c` is what `-mbranch-protection` prefixes to the function.
     let mut cursor: usize = if u32::from_le_bytes(body.get(..4)?.try_into().ok()?) == 0xd503_245f {
@@ -217,4 +195,206 @@ pub fn decode_aarch64(body: &[u8], at: u64) -> Option<u64> {
 fn sign_extend(value: i64, bits: u32) -> i64 {
     let shift = 64u32.saturating_sub(bits);
     (value << shift) >> shift
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::fs::File;
+    use std::path::PathBuf;
+
+    use super::*;
+
+    const FILE: usize = 0x1000;
+
+    /// A scratch object that is removed when the test ends.
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    /// A little-endian ELF64 image written the way a linker lays one out: a
+    /// `PT_DYNAMIC` whose `DT_SYMTAB`/`DT_STRTAB`/`DT_HASH` name `dynamic` (every name
+    /// defined) when `Some`, and a section table whose `.dynsym` names `sections`
+    /// when `Some`.
+    fn elf64(dynamic: Option<&[&str]>, sections: Option<&[&str]>) -> Vec<u8> {
+        let mut file = vec![0_u8; FILE];
+        let mut phdrs = Vec::new();
+        if let Some(names) = dynamic {
+            let (table, strtab) = dynsym(names);
+            let strtab_at = 0x300 + table.len();
+            let mut array = Vec::new();
+            for (tag, value) in [
+                (6_u64, 0x300_u64),
+                (5, strtab_at as u64),
+                (10, strtab.len() as u64),
+                (4, 0x280),
+                (0, 0),
+            ] {
+                array.extend(tag.to_le_bytes());
+                array.extend(value.to_le_bytes());
+            }
+            let hash = sysv(names.len() + 1);
+            file[0x200..0x200 + array.len()].copy_from_slice(&array);
+            file[0x280..0x280 + hash.len()].copy_from_slice(&hash);
+            file[0x300..0x300 + table.len()].copy_from_slice(&table);
+            file[strtab_at..strtab_at + strtab.len()].copy_from_slice(&strtab);
+            phdrs.push(phdr(1, 0));
+            phdrs.push(phdr(2, 0x200));
+        }
+        let mut shdrs = Vec::new();
+        if let Some(names) = sections {
+            let (table, strtab) = dynsym(names);
+            file[0x800..0x800 + strtab.len()].copy_from_slice(&strtab);
+            file[0x900..0x900 + table.len()].copy_from_slice(&table);
+            shdrs.push(vec![0_u8; 64]);
+            shdrs.push(shdr(3, 0x800, strtab.len() as u64, 0, 0));
+            shdrs.push(shdr(11, 0x900, table.len() as u64, 1, 24));
+        }
+        let shoff = file.len();
+        let mut head = vec![0_u8; 64];
+        head[..4].copy_from_slice(b"\x7fELF");
+        head[4] = 2;
+        head[5] = 1;
+        head[6] = 1;
+        head[0x10..0x12].copy_from_slice(&3_u16.to_le_bytes());
+        head[0x12..0x14].copy_from_slice(&62_u16.to_le_bytes());
+        head[0x14..0x18].copy_from_slice(&1_u32.to_le_bytes());
+        head[0x20..0x28].copy_from_slice(&64_u64.to_le_bytes());
+        if !shdrs.is_empty() {
+            head[0x28..0x30].copy_from_slice(&(shoff as u64).to_le_bytes());
+        }
+        head[0x34..0x36].copy_from_slice(&64_u16.to_le_bytes());
+        head[0x36..0x38].copy_from_slice(&56_u16.to_le_bytes());
+        head[0x38..0x3a].copy_from_slice(&(phdrs.len() as u16).to_le_bytes());
+        head[0x3a..0x3c].copy_from_slice(&64_u16.to_le_bytes());
+        head[0x3c..0x3e].copy_from_slice(&(shdrs.len() as u16).to_le_bytes());
+        file[..64].copy_from_slice(&head);
+        for (index, phdr) in phdrs.iter().enumerate() {
+            let at = 64 + index * 56;
+            file[at..at + 56].copy_from_slice(phdr);
+        }
+        if !shdrs.is_empty() {
+            file.resize(shoff + shdrs.len() * 64, 0);
+            for (index, shdr) in shdrs.iter().enumerate() {
+                let at = shoff + index * 64;
+                file[at..at + 64].copy_from_slice(shdr);
+            }
+        }
+        file
+    }
+
+    /// The null symbol and `names` (defined) as an ELF64 `.dynsym` and its `.dynstr`.
+    fn dynsym(names: &[&str]) -> (Vec<u8>, Vec<u8>) {
+        let mut strtab = vec![0_u8];
+        let mut table = vec![0_u8; 24];
+        for (index, name) in names.iter().enumerate() {
+            let at = strtab.len() as u32;
+            strtab.extend_from_slice(name.as_bytes());
+            strtab.push(0);
+            let mut symbol = vec![0_u8; 24];
+            symbol[0..4].copy_from_slice(&at.to_le_bytes());
+            symbol[4] = 0x12;
+            symbol[6..8].copy_from_slice(&1_u16.to_le_bytes());
+            symbol[8..16].copy_from_slice(&(0x1000 + 0x10 * index as u64).to_le_bytes());
+            symbol[16..24].copy_from_slice(&0x10_u64.to_le_bytes());
+            table.extend(symbol);
+        }
+        (table, strtab)
+    }
+
+    /// A one-bucket SysV `.hash` over `count` symbols.
+    fn sysv(count: usize) -> Vec<u8> {
+        let mut words = vec![1_u32, count as u32, u32::from(count > 1)];
+        for index in 0..count {
+            let next = if index >= 1 && index + 1 < count {
+                index + 1
+            } else {
+                0
+            };
+            words.push(next as u32);
+        }
+        words.iter().flat_map(|word| word.to_le_bytes()).collect()
+    }
+
+    /// A file-backed `PT_LOAD` (`kind` 1) or `PT_DYNAMIC` (`kind` 2) at `offset`.
+    fn phdr(kind: u32, offset: u64) -> Vec<u8> {
+        let mut bytes = vec![0_u8; 56];
+        let filesz = if kind == 1 { FILE as u64 } else { 80 };
+        bytes[0..4].copy_from_slice(&kind.to_le_bytes());
+        bytes[4..8].copy_from_slice(&4_u32.to_le_bytes());
+        bytes[8..16].copy_from_slice(&offset.to_le_bytes());
+        bytes[16..24].copy_from_slice(&offset.to_le_bytes());
+        bytes[24..32].copy_from_slice(&offset.to_le_bytes());
+        bytes[32..40].copy_from_slice(&filesz.to_le_bytes());
+        bytes[40..48].copy_from_slice(&filesz.to_le_bytes());
+        bytes
+    }
+
+    /// A 64-byte section header of `kind` at `offset`, `size` bytes long.
+    fn shdr(kind: u32, offset: u64, size: u64, link: u32, entsize: u64) -> Vec<u8> {
+        let mut bytes = vec![0_u8; 64];
+        bytes[4..8].copy_from_slice(&kind.to_le_bytes());
+        bytes[0x18..0x20].copy_from_slice(&offset.to_le_bytes());
+        bytes[0x20..0x28].copy_from_slice(&size.to_le_bytes());
+        bytes[0x28..0x2c].copy_from_slice(&link.to_le_bytes());
+        bytes[0x38..0x40].copy_from_slice(&entsize.to_le_bytes());
+        bytes
+    }
+
+    /// Runs the PHP gate's reader over `bytes` written to a scratch file.
+    fn inspect(tag: &str, bytes: &[u8]) -> Result<ObjectFacts, String> {
+        let path =
+            std::env::temp_dir().join(format!("blastit-php-gate-{}-{tag}", std::process::id()));
+        std::fs::write(&path, bytes).expect("a scratch object can be written");
+        let _scratch = Scratch(path.clone());
+        let mut file = File::open(&path).expect("the scratch object opens");
+        inspect_object(&mut file)
+    }
+
+    #[test]
+    fn a_dynamic_table_that_exports_tsrm_startup_is_zts_whatever_the_sections_say() {
+        // The loader resolves `tsrm_startup`; the section table names a clean `.dynsym`.
+        let facts = inspect("zts", &elf64(Some(&["tsrm_startup"]), Some(&[]))).expect("an ELF");
+        assert_eq!(facts.abi, ZendAbi::Zts);
+    }
+
+    #[test]
+    fn the_host_libphp_is_read_as_nts_with_its_version_when_one_is_installed() {
+        // A real distro `libphp`, when this host ships one: its loader-mapped
+        // `php_version` body is the only version source for a file with no minor.
+        let path = std::path::Path::new("/usr/lib/libphp8.4.so");
+        if !path.is_file() {
+            eprintln!("skip: {} is not installed on this host", path.display());
+            return;
+        }
+        let mut file = File::open(path).expect("an installed libphp can be opened");
+        let facts = inspect_object(&mut file).expect("a real libphp is readable");
+        assert_eq!(facts.abi, ZendAbi::Nts);
+        assert!(facts.exports_php_version);
+        assert_eq!(facts.version, Some(PhpVersion::new(8, 4)));
+    }
+
+    #[test]
+    fn a_sysv_nchain_that_stops_short_cannot_hide_tsrm_startup() {
+        // Bucket 0 chains symbol 1 to symbol 2, `tsrm_startup`; `nchain` says two. The
+        // loader follows the chain and resolves it, so the gate must see the ZTS build.
+        let mut bytes = elf64(Some(&["helper", "tsrm_startup"]), None);
+        bytes[0x284..0x288].copy_from_slice(&2_u32.to_le_bytes());
+        let facts = inspect("nchain", &bytes).expect("an ELF");
+        assert_eq!(facts.abi, ZendAbi::Zts);
+    }
+
+    #[test]
+    fn an_object_with_no_dynamic_segment_is_refused_not_read_as_nts() {
+        // `executor_globals` is named only by the sections: the loader resolves nothing.
+        let refused = inspect("sections", &elf64(None, Some(&["executor_globals"])));
+        assert!(
+            refused.is_err(),
+            "no PT_DYNAMIC is a refusal, not an NTS: {refused:?}"
+        );
+    }
 }

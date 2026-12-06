@@ -69,7 +69,8 @@ fn main() -> ExitCode {
 fn scratch(name: &str) -> Result<PathBuf, String> {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("exec-fd-{name}"));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
+    blastit_testkit::fs::create_dirs(&dir)
+        .map_err(|err| format!("create {}: {err}", dir.display()))?;
     Ok(dir)
 }
 

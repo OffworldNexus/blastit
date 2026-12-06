@@ -174,14 +174,16 @@ pub fn scratch(name: &str) -> Result<PathBuf, String> {
         .map_or(0, |elapsed| elapsed.as_nanos());
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("node-view-{name}-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
+    blastit_testkit::fs::create_dirs(&dir)
+        .map_err(|err| format!("create {}: {err}", dir.display()))?;
     Ok(dir)
 }
 
 /// Writes `source` to `path`, creating its parent directories.
 pub fn write_file(path: &Path, source: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
+        blastit_testkit::fs::create_dirs(parent)
+            .map_err(|err| format!("create {}: {err}", parent.display()))?;
     }
     fs::write(path, source).map_err(|err| format!("write {}: {err}", path.display()))
 }
@@ -200,7 +202,8 @@ pub fn prepare_in(
     entry: &Path,
     mode: NodeMode,
 ) -> Result<NodeRuntime, String> {
-    fs::create_dir_all(root).map_err(|err| format!("create {}: {err}", root.display()))?;
+    blastit_testkit::fs::create_dirs(root)
+        .map_err(|err| format!("create {}: {err}", root.display()))?;
     NodeRuntime::prepare_in_mode(
         root,
         &host.node,
@@ -243,7 +246,8 @@ pub fn launch(
     work: &Path,
     env: Vec<(String, String)>,
 ) -> Result<Launched, String> {
-    fs::create_dir_all(work).map_err(|err| format!("create {}: {err}", work.display()))?;
+    blastit_testkit::fs::create_dirs(work)
+        .map_err(|err| format!("create {}: {err}", work.display()))?;
     let ctx = SpawnContext {
         route: "app".to_owned(),
         uid: rustix::process::getuid().as_raw(),

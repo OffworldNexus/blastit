@@ -344,6 +344,159 @@ pub fn symbol(class: Class, name: u32, shndx: u16, value: u64, size: u64, info: 
     bytes
 }
 
+/// `SHT_STRTAB`, `SHT_DYNAMIC` and `SHT_DYNSYM`: the section types a spoofed table names.
+pub const SHT_STRTAB: u32 = 3;
+pub const SHT_DYNAMIC: u32 = 6;
+pub const SHT_DYNSYM: u32 = 11;
+
+/// `DT_HASH`, `DT_SYMTAB`, `DT_STRSZ` and `DT_GNU_HASH`: the loader's symbol tags.
+pub const DT_HASH: u64 = 4;
+pub const DT_SYMTAB: u64 = 6;
+pub const DT_STRSZ: u64 = 10;
+pub const DT_GNU_HASH: u64 = 0x6fff_fef5;
+
+/// `STB_GLOBAL << 4 | STT_FUNC`.
+pub const GLOBAL_FUNC: u8 = 0x12;
+
+/// Where [`dynamic_symbols`] puts its hash table and its symbol table.
+pub const HASH_AT: usize = 0x280;
+pub const SYMTAB_AT: usize = 0x400;
+
+/// Which hash table [`dynamic_symbols`] names.
+#[derive(Clone, Copy, Debug)]
+pub enum Hash {
+    /// `DT_HASH`: the SysV table, whose `nchain` is the symbol count.
+    Sysv,
+    /// `DT_GNU_HASH`: the table whose chains the loader walks to the end bit.
+    Gnu,
+}
+
+/// A loadable image whose `PT_DYNAMIC` names its symbols through `hash`, with **no**
+/// section table (a stripped object).
+///
+/// Symbol 0 is the null symbol; symbol `i` (1-based) is `names[i - 1]` with
+/// `st_shndx` `.1` (`0` imports it). The body is one `PT_LOAD` mapped at its own
+/// offset, and the dynamic array sits at [`BODY`].
+#[must_use]
+pub fn dynamic_symbols(class: Class, names: &[(&str, u16)], hash: Hash) -> Object {
+    dynamic_symbols_with(class, names, hash, &[])
+}
+
+/// [`dynamic_symbols`] with `extra` `(d_tag, d_val)` entries after the four the loader
+/// needs and before `DT_NULL`: a hostile or duplicated tag the test wants the walk to
+/// see. The array must still fit in front of [`HASH_AT`] (at most three extra entries).
+#[must_use]
+pub fn dynamic_symbols_with(
+    class: Class,
+    names: &[(&str, u16)],
+    hash: Hash,
+    extra: &[(u64, u64)],
+) -> Object {
+    let (table, strtab) = symbol_table(class, names);
+    let count = names.len() + 1;
+    let (tag, hash_bytes) = match hash {
+        Hash::Sysv => (DT_HASH, sysv_hash(count)),
+        Hash::Gnu => (DT_GNU_HASH, gnu_hash(class, count)),
+    };
+    let strtab_at = SYMTAB_AT + table.len();
+    let mut entries = vec![
+        (DT_SYMTAB, SYMTAB_AT as u64),
+        (DT_STRTAB, strtab_at as u64),
+        (DT_STRSZ, strtab.len() as u64),
+        (tag, HASH_AT as u64),
+    ];
+    entries.extend_from_slice(extra);
+    let array = dynamic_array(class, &entries);
+    let mut object = Object::new(class);
+    object
+        .put(BODY, &array)
+        .put(HASH_AT, &hash_bytes)
+        .put(SYMTAB_AT, &table)
+        .put(strtab_at, &strtab);
+    let len = object.body_len();
+    object
+        .segment(Segment::load(0, 0, len, len))
+        .segment(Segment::dynamic(
+            BODY as u64,
+            BODY as u64,
+            array.len() as u64,
+        ));
+    object
+}
+
+/// Writes a section table that names `names` as a `.dynsym` and its `.dynstr`, both
+/// laid at `at` in the body: what a spoofed or stale section table says the symbols
+/// are. The sections are not mapped by any `PT_LOAD`, so the loader never reads them.
+pub fn spoofed_sections(object: &mut Object, class: Class, names: &[(&str, u16)], at: usize) {
+    let (table, strtab) = symbol_table(class, names);
+    let table_at = at + strtab.len().next_multiple_of(8);
+    object.put(at, &strtab).put(table_at, &table);
+    object
+        .section(Section {
+            kind: SHT_STRTAB,
+            offset: at as u64,
+            size: strtab.len() as u64,
+            link: 0,
+            entsize: 0,
+        })
+        .section(Section {
+            kind: SHT_DYNSYM,
+            offset: table_at as u64,
+            size: table.len() as u64,
+            link: 1,
+            entsize: 24,
+        });
+}
+
+/// The null symbol and `names` as an `Elf*_Sym` table, plus the `.dynstr` its name
+/// offsets index (`"\0"` then each name NUL-terminated).
+fn symbol_table(class: Class, names: &[(&str, u16)]) -> (Vec<u8>, Vec<u8>) {
+    let mut strtab = vec![0_u8];
+    let mut table = symbol(class, 0, 0, 0, 0, 0);
+    for (index, (name, shndx)) in names.iter().enumerate() {
+        let at = as_u32(strtab.len() as u64);
+        strtab.extend_from_slice(name.as_bytes());
+        strtab.push(0);
+        let value = 0x1000 + 0x10 * index as u64;
+        table.extend(symbol(class, at, *shndx, value, 0x10, GLOBAL_FUNC));
+    }
+    (table, strtab)
+}
+
+/// A SysV `.hash`: one bucket that chains symbols `1..count` to the last.
+pub fn sysv_hash(count: usize) -> Vec<u8> {
+    let mut words = vec![1_u32, as_u32(count as u64)];
+    words.push(u32::from(count > 1));
+    for index in 0..count {
+        let next = if index >= 1 && index + 1 < count {
+            index + 1
+        } else {
+            0
+        };
+        words.push(as_u32(next as u64));
+    }
+    words.iter().flat_map(|word| word.to_le_bytes()).collect()
+}
+
+/// A `.gnu.hash` with one bucket, `symoffset` 1 and one all-ones bloom word: the
+/// chain for symbols `1..count` ends at the last one, whose end bit is set.
+fn gnu_hash(class: Class, count: usize) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for word in [1_u32, 1, 1, 6] {
+        bytes.extend(word.to_le_bytes());
+    }
+    if class.is_64() {
+        bytes.extend(u64::MAX.to_le_bytes());
+    } else {
+        bytes.extend(u32::MAX.to_le_bytes());
+    }
+    bytes.extend(u32::from(count > 1).to_le_bytes());
+    for index in 1..count {
+        bytes.extend(u32::from(index + 1 == count).to_le_bytes());
+    }
+    bytes
+}
+
 fn as_u64(value: usize) -> u64 {
     u64::try_from(value).expect("a test offset fits u64")
 }
