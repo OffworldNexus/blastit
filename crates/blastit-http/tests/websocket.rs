@@ -875,6 +875,27 @@ async fn a_normal_request_still_works_on_the_same_server_after_a_websocket() {
     assert_eq!(plain.exact(2).await, b"ok");
 }
 
+#[tokio::test]
+async fn a_stream_the_front_end_fails_still_reports_its_socket_closed_1011() {
+    // A stream may hold no more than 1 KiB, so a 2 KiB message fails it. Nothing
+    // else will end the socket for the scheduler, which may be waiting for its
+    // `WS_DISCONNECT` (a drain does), so the report goes out anyway.
+    let cfg = HttpConfig {
+        stream_buffer_bytes: 1024,
+        ..HttpConfig::default()
+    };
+    let (mut sched, addr) = start(cfg).await;
+    let (_client, id, _) = accepted(addr, &mut sched, "", "").await;
+    let message = Frame::WsSend(WsOutput::Message(WsMessage::Bytes(vec![7u8; 2048])));
+    sched.send(id, &message).await;
+    // The failed stream is cancelled first; then the socket reports `1011`.
+    let mut next = sched.next().await;
+    if next == (id, Frame::Cancel) {
+        next = sched.next().await;
+    }
+    assert_eq!(next, (id, Frame::WsDisconnect { code: 1011 }));
+}
+
 /// Assert `event` is a close with `code`.
 fn assert_close(event: WsEvent, code: u16) {
     match event {

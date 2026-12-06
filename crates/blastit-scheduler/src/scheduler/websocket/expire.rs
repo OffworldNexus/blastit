@@ -43,13 +43,27 @@ impl Scheduler {
         Ok(())
     }
 
-    /// Ends an open socket the scheduler stops serving: close `1013` to http,
-    /// `WS_DISCONNECT 1013` to its view, and the CPU it spent so far charged. Its
-    /// waiting messages are dropped, so nothing more reaches the view. The view's
-    /// own `COST` and `DONE` then free the slot, and later `COST` is ignored.
+    /// Ends an open socket the scheduler stops serving because it cannot serve
+    /// it now: close `1013` to http, `WS_DISCONNECT 1013` to its view ([`ws_end`]).
     pub(in crate::scheduler) fn ws_cancel(
         &mut self,
         stream_id: u32,
+        outcome: Outcome,
+    ) -> Result<(), SchedulerError> {
+        self.ws_end(stream_id, TRY_AGAIN_LATER, TRY_AGAIN_REASON, outcome)
+    }
+
+    /// Ends an open socket with `code` and `reason`: the close goes to http, and
+    /// `WS_DISCONNECT` with the same code to its view, and the CPU it spent so
+    /// far is charged. Its waiting messages are dropped, so nothing more reaches
+    /// the view. The view's own `COST` and `DONE` then free the slot, and later
+    /// `COST` is ignored. Every ending of a socket by the scheduler goes through
+    /// here, so the close and the view's notice cannot diverge.
+    pub(in crate::scheduler) fn ws_end(
+        &mut self,
+        stream_id: u32,
+        code: u16,
+        reason: &str,
         outcome: Outcome,
     ) -> Result<(), SchedulerError> {
         let view = self
@@ -59,20 +73,14 @@ impl Scheduler {
         self.http_push(
             stream_id,
             Frame::WsSend(WsOutput::Close {
-                code: TRY_AGAIN_LATER,
-                reason: TRY_AGAIN_REASON.to_string(),
+                code,
+                reason: reason.to_string(),
             }),
         )?;
         self.set_ws_phase(stream_id, WsPhase::Ended);
         self.close_intake(stream_id);
         if let Some((key, id)) = view {
-            self.view_push(
-                key,
-                id,
-                Frame::WsDisconnect {
-                    code: TRY_AGAIN_LATER,
-                },
-            )?;
+            self.view_push(key, id, Frame::WsDisconnect { code })?;
         }
         if let Some(request) = self.requests.get_mut(&stream_id) {
             request.complete = true;
