@@ -150,7 +150,7 @@ impl Scheduler {
                     }
                 }
             }
-            // The identity the kernel floor is trusted by (ADR-0018 point 7).
+            // The identity the kernel total is trusted by (ADR-0018 point 7).
             self.remember_view_identity(key);
             // §8 Sizing: this is the first moment the view's share of the
             // preloaded heap exists in the aggregate reading.
@@ -277,7 +277,7 @@ impl Scheduler {
             self.release(stream_id);
         }
         // Every request of this view has closed and been charged above, so its
-        // kernel-floor bookkeeping is no longer needed; a new process with the
+        // kernel-total bookkeeping is no longer needed; a new process with the
         // same pid starts from nothing.
         self.view_cpu.remove(&key);
         if removed.is_some() && !ready {

@@ -1,17 +1,19 @@
-//! The kernel floor (ADR-0018 point 7, `R19`) over real sockets and real
+//! The kernel total (ADR-0018 point 7, `R19`) over real sockets and real
 //! processes: every fake view stands for a live child, so `/proc/<pid>/stat` is
 //! read for real.
 //!
-//! TESTING_PLAN story: enforcing fair queuing so slow views cannot starve fast
-//! ones. A view that spends CPU pays the CPU its process spent, whether or not it
-//! reports it, so it cannot buy its way past a quiet one by staying silent.
+//! TESTING_PLAN story (`TESTING_PLAN.md` line 98): noisy neighbours cannot starve
+//! others. A close pays the CPU its view reported for its request, so a client is
+//! never billed for CPU its view spent for nobody. The rest of the process's
+//! kernel total is the view's own unowned budget (ADR-0018 point 7).
 //!
-//! What is covered: a bailed-out view that never reports pays its kernel total;
-//! a view that streams its whole kernel total pays it exactly once; an
-//! under-reporting view pays its total once across requests; a quiet view pays
-//! nothing; a view whose process is gone fails closed to the wall time it held; a
-//! request no view ever saw is charged nothing; and a pid's start time tells one
-//! process from the next one that reuses it.
+//! What is covered: a bailed-out view that never reports pays its kernel total
+//! (the one close that does, since its view is retired right after); a view that
+//! streams its whole kernel total pays it exactly once; an under-reporting view
+//! pays only what it reports, and its kernel total stays unowned; a quiet view
+//! pays nothing; a view whose process is gone fails closed to the wall time it
+//! held; a request no view ever saw is charged nothing; and a pid's start time
+//! tells one process from the next one that reuses it.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -54,9 +56,11 @@ fn pid_of(world: &World, index: usize) -> u32 {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_view_that_burns_cpu_and_bails_out_pays_its_kernel_floor() {
+async fn a_view_that_burns_cpu_and_bails_out_pays_its_unpaid_kernel_total() {
     // The view bails out of a `500` it answered, and never sends a COST or an
-    // end report: all the CPU it spent is its kernel floor.
+    // end report. A bailout is the one close that pays the kernel total its flows
+    // have not paid: the view is retired right after it, so that CPU could never be
+    // recycled from its unowned budget.
     let bail = Script::Raw {
         frames: vec![
             resp_head(500, 0),
@@ -119,9 +123,12 @@ async fn a_burning_view_that_streams_its_kernel_total_pays_it_once() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_under_reporting_view_pays_its_kernel_total_exactly_once() {
-    // Two requests on the same burning view, each reporting `0` ns of CPU: the
-    // first close pays the whole kernel total, the second adds nothing.
+async fn an_under_reporting_view_pays_only_what_it_reports_and_its_kernel_total_stays_unowned() {
+    // Two requests on the same burning view, each reporting `0` ns of CPU. The
+    // process spent its whole kernel total without a flow asking for it: that CPU
+    // is the view's unowned budget (ADR-0018 point 7), not a client's bill. Both
+    // closes pay what the view reported, and neither pays the total. (Before the
+    // unowned budget, the first close paid the whole total.)
     let lying = Script::Cost {
         body: b"ok".to_vec(),
         cost: RequestCost::new(0, Some(0)),
@@ -142,16 +149,20 @@ async fn an_under_reporting_view_pays_its_kernel_total_exactly_once() {
     get(&mut world, 2, CLIENT, "/second").await;
     world.until(|w| w.event_by_path("/second").is_some()).await;
 
-    assert_eq!(world.cost_of("/first"), kernel, "the first close");
+    assert_eq!(
+        world.cost_of("/first"),
+        0,
+        "the first close paid the view's kernel total, which the view did not report"
+    );
     assert_eq!(
         world.cost_of("/second"),
         0,
-        "the same kernel total was charged twice"
+        "a later close paid the view's kernel total"
     );
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_quiet_view_pays_nothing_from_the_kernel_floor() {
+async fn a_quiet_view_pays_nothing_from_its_kernel_total() {
     let answer = Script::Answer {
         body: b"ok".to_vec(),
     };
@@ -215,6 +226,45 @@ async fn a_request_no_view_ever_saw_is_charged_nothing() {
     );
 }
 
+/// Kills the real process `pid` and reaps it, and leaves its fake view task alive:
+/// the view can still answer, but `/proc` no longer knows its pid.
+fn kill_process(world: &World, pid: u32) {
+    let mut log = world.log.lock().expect("log lock");
+    let index = log
+        .processes
+        .iter()
+        .position(|(seen, _)| *seen == pid)
+        .expect("the view's process");
+    let (_, mut child) = log.processes.swap_remove(index);
+    child.kill().expect("the view's process can be killed");
+    child::wait_or_kill(&mut child, wait::PATIENCE).expect("the view's process can be reaped");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bailed_out_request_whose_process_is_gone_is_charged_its_wall_time() {
+    // The view holds its request, and then its process dies, so its kernel total is
+    // unreadable. The view then answers `500` and bails out. A bailout pays the
+    // kernel total its flows have not paid; with no total to read, the close falls
+    // back to the wall time its request was in flight (`R19`), not to nothing.
+    let gate = Arc::new(Semaphore::new(0));
+    let script = Script::BailOut { gate: gate.clone() };
+    let mut world = World::start(options(script, ViewProcess::Idle, false));
+    get(&mut world, 1, CLIENT, "/bail").await;
+    world.until(|w| !w.dispatched_targets().is_empty()).await;
+    let pid = pid_of(&world, 0);
+    kill_process(&world, pid);
+    blastit_sys::process_cpu(pid).expect_err("a reaped process is still readable");
+
+    world.advance(Duration::from_millis(25)).await;
+    gate.add_permits(1);
+    world.until(|w| w.event_by_path("/bail").is_some()).await;
+    assert_eq!(
+        world.cost_of("/bail"),
+        25_000_000,
+        "a bailed-out request whose process is gone was not charged its wall time"
+    );
+}
+
 /// A real `sleep` that is killed and reaped when it goes out of scope.
 struct Sleeper(Child);
 
@@ -232,7 +282,7 @@ impl Drop for Sleeper {
 }
 
 /// The kernel's start time tells a pid's process apart from the process that
-/// reuses the pid later: the scheduler trusts a view's kernel floor only while
+/// reuses the pid later: the scheduler trusts a view's kernel total only while
 /// its start time is the one recorded when the view became ready.
 ///
 /// The scheduler's own comparison cannot be driven here, because forcing a
