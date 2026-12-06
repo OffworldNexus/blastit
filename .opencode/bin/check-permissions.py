@@ -133,6 +133,29 @@ CASES = {
         ("gh workflow run publish-pypi.yml", D),
         ("python3 x.py", D),
         ("pip install x", D),
+        # the load rig: lead alone deletes droplets and ssh keys, and only by id
+        ("make load-rig BRANCH=HEAD CMD=true", A),
+        (
+            "doctl compute droplet create blastit-load-0a1b2c3d --size c-16 --tag-names blastit-load,blastit-load-0a1b2c3d --wait -o json",
+            A,
+        ),
+        ("doctl compute droplet list --tag-name blastit-load -o json", A),
+        ("doctl compute droplet get 900000001 -o json", A),
+        ("doctl compute droplet delete 900000001 --force", A),
+        (
+            "doctl compute ssh-key import blastit-load-0a1b2c3d --public-key-file k.pub",
+            A,
+        ),
+        ("doctl compute ssh-key delete 4242 --force", A),
+        ("doctl compute size list -o json", A),
+        ("ssh -i k root@192.0.2.10 true", A),
+        ("scp a root@192.0.2.10:b", A),
+        ("ssh-keygen -q -t ed25519 -f k", A),
+        ("doctl compute firewall delete fw1 --force", D),
+        ("doctl compute volume delete v1 --force", D),
+        ("doctl compute domain delete example.invalid --force", D),
+        ("doctl compute tag delete blastit-load --force", D),
+        ("rsync -a src/ root@192.0.2.10:src/", D),
     ],
     "conductor": [
         (".opencode/bin/merge-pr 162", A),
@@ -150,6 +173,14 @@ CASES = {
         ("git push origin develop", D),
         ("git branch -D develop", D),
         ("gh api -X PUT repos/OffworldNexus/blastit/pulls/1/merge", D),
+        # boot reap is the only rig step conductor runs; it deletes nothing by hand
+        ("uv run --no-project tools/load_rig.py reap", A),
+        ("doctl compute droplet delete 1 --force", D),
+        ("doctl compute droplet delete 900000001 --force", D),
+        ("doctl compute droplet list --tag-name blastit-load", D),
+        ("doctl compute ssh-key delete 4242 --force", D),
+        ("doctl compute firewall delete fw1 --force", D),
+        ("ssh root@192.0.2.10 true", D),
     ],
     "architect": [
         (f"git -C {WT} add docs/decisions/ADR-0018.md", A),
@@ -172,6 +203,11 @@ CASES = {
         ("git push -u origin x", D),
         ("gh pr create --base develop", D),
         ("gh pr merge 1", D),
+        ("doctl compute droplet delete 900000001 --force", D),
+        ("doctl compute droplet list", D),
+        ("doctl compute droplet delete 1 --force", D),
+        ("doctl compute ssh-key delete 4242 --force", D),
+        ("ssh root@192.0.2.10 true", D),
     ],
     "planner": [
         ("gh issue create --parent 100 --title t --body-file f", A),
@@ -188,6 +224,8 @@ CASES = {
         ("git show origin/101-node-adr:ARCHITECTURE.md", A),
         ("gh api -X DELETE repos/OffworldNexus/blastit/issues/164", D),
         ("git commit -m x", D),
+        ("doctl compute droplet delete 900000001 --force", D),
+        ("doctl compute ssh-key delete 4242 --force", D),
     ],
     "curator": [
         (f"git -C {WT} add crates/blastit/src/a.rs", A),
@@ -208,8 +246,16 @@ CASES = {
         ("git diff ba4457b", A),
         ("cargo clippy", A),
         (f"git -C {WT} commit -m x", D),
+        ("doctl compute droplet delete 900000001 --force", D),
+        ("doctl compute volume delete v1 --force", D),
+        ("doctl compute ssh-key delete 4242 --force", D),
     ],
-    "writer": [("make docs-check", A), (f"git -C {WT} add docs/a.md", D)],
+    "writer": [
+        ("make docs-check", A),
+        (f"git -C {WT} add docs/a.md", D),
+        ("doctl compute droplet delete 900000001 --force", D),
+        ("ssh-keygen -q -t ed25519 -f k", D),
+    ],
 }
 
 bad = 0

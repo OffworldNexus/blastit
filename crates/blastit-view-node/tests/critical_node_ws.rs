@@ -756,7 +756,7 @@ fn an_outbound_frame_over_the_frame_limit_is_a_fault(host: &Host) -> Result<(), 
     let mut launched = boot(host, "oversize", &raw_frame(OVERSIZE))?;
     launched.wire.send(&connect("/", &[]), 1)?;
     expect_accept(&mut launched, 1, "")?;
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let stderr = common::stderr_text(launched.stderr);
     if status.code() != Some(1) {
         return Err(format!("expected exit 1, got {status}: {stderr}"));
@@ -774,7 +774,7 @@ fn a_ws_recv_before_accept_is_a_fault_that_exits_cleanly(host: &Host) -> Result<
     launched
         .wire
         .send(&Frame::WsRecv(WsMessage::Text("early".to_owned())), 1)?;
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let stderr = common::stderr_text(launched.stderr);
     if status.code() != Some(1) {
         return Err(format!("expected exit 1, got {status}: {stderr}"));
@@ -788,7 +788,7 @@ fn a_ws_recv_before_accept_is_a_fault_that_exits_cleanly(host: &Host) -> Result<
 fn a_disconnect_for_a_stream_that_never_connected_is_a_fault(host: &Host) -> Result<(), String> {
     let mut launched = boot(host, "stray-disconnect", PLAIN)?;
     launched.wire.send(&Frame::WsDisconnect { code: 1001 }, 7)?;
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let stderr = common::stderr_text(launched.stderr);
     if status.code() != Some(1)
         || !stderr.contains("the scheduler closed upgrade 7, which is not open")
@@ -813,7 +813,7 @@ fn a_disconnect_with_a_code_the_wire_does_not_carry_is_a_decode_fault(
     let len = bytes.len();
     bytes[len - 2..].copy_from_slice(&1005_u16.to_le_bytes());
     launched.wire.send_raw(&bytes)?;
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let stderr = common::stderr_text(launched.stderr);
     if status.code() != Some(1) || !stderr.contains("view.chan") {
         return Err(format!(
@@ -980,7 +980,7 @@ fn a_websocket_message_after_done_is_a_fault(host: &Host) -> Result<(), String> 
     launched
         .wire
         .send(&Frame::WsRecv(WsMessage::Text("late".to_owned())), 1)?;
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let stderr = common::stderr_text(launched.stderr);
     if status.code() != Some(1) || !stderr.contains("which has ended") {
         return Err(format!("expected a named exit 1, got {status}: {stderr}"));
@@ -1024,7 +1024,7 @@ fn a_bad_handshake_written_to_the_socket_ends_the_view_in_plain_words(
 ) -> Result<(), String> {
     let mut launched = boot(host, "bad-handshake", BAD_HANDSHAKE)?;
     launched.wire.send(&connect("/", &[]), 1)?;
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let stderr = common::stderr_text(launched.stderr);
     if status.code() != Some(1) || !stderr.contains("wrote a bad handshake or body") {
         return Err(format!("expected a named exit 1, got {status}: {stderr}"));

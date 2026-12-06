@@ -1,0 +1,11 @@
+#!/bin/sh
+# Test double for ssh-keygen: writes a placeholder key pair to the -f path. It creates no
+# key material; the rig only needs the files to exist for the fake doctl import.
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = "-f" ]; then key="$2"; fi
+    shift
+done
+printf 'ssh-keygen %s\n' "$key" >> "$FAKE_LOG"
+printf 'placeholder\n' > "$key"
+printf 'ssh-ed25519 AAAAplaceholder load-rig\n' > "$key.pub"
+chmod 600 "$key"

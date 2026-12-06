@@ -2,14 +2,15 @@
 //!
 //! The fork runs the view child sequence ([`blastit_sys::child::enter`]: the
 //! descriptors, the limits, the identity, the `View` seccomp filter), then execs
-//! the pinned `node` with the bootstrap, the shim and the entry named by path and
-//! the swapped environment. Nothing between the fork and the exec opens a file,
+//! the pinned `node` **by descriptor** (`execveat` with `AT_EMPTY_PATH`, no path
+//! resolved) with the bootstrap, the shim and the entry named by path and the
+//! swapped environment. Nothing between the fork and the exec opens a file,
 //! loads a library or reads the environment: those were all decided before the
 //! fork, in the parent.
 
 use std::ffi::CString;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -110,7 +111,7 @@ pub fn fork_node_view(spawn: NodeViewSpawn<'_>, forker: Forker<'_>) -> io::Resul
     // when this function returns: only the view writes and reads that end.
     let report_source = report.as_ref().map(|report| report.source);
     let report_fd: Option<OwnedFd> = report.map(|report| OwnedFd::from(report.socket));
-    let mut keep = vec![view_end.as_raw_fd(), runtime.node_fd()];
+    let mut keep = vec![view_end.as_raw_fd(), runtime.node_fd().as_raw_fd()];
     keep.extend(report_fd.as_ref().map(AsRawFd::as_raw_fd));
     let report_arg = report_fd
         .as_ref()
@@ -148,17 +149,18 @@ pub fn fork_node_view(spawn: NodeViewSpawn<'_>, forker: Forker<'_>) -> io::Resul
     }
 }
 
-/// What the child execs: the pinned `node`, its argument vector and environment.
-struct NodeExec {
-    path: CString,
+/// What the child execs: the pinned `node` descriptor, its argument vector and
+/// environment.
+struct NodeExec<'a> {
+    node: BorrowedFd<'a>,
     argv: Vec<CString>,
     env: Vec<(String, String)>,
 }
 
-impl NodeExec {
+impl<'a> NodeExec<'a> {
     /// `report` is the report end's descriptor and the source it speaks as.
     fn new(
-        runtime: &NodeRuntime,
+        runtime: &'a NodeRuntime,
         view_fd: RawFd,
         env: Vec<(String, String)>,
         mode: NodeMode,
@@ -182,8 +184,11 @@ impl NodeExec {
             .into_iter()
             .map(to_cstring)
             .collect::<io::Result<Vec<_>>>()?;
-        let path = to_cstring(runtime.node_exec_path().display().to_string())?;
-        Ok(Self { path, argv, env })
+        Ok(Self {
+            node: runtime.node_fd(),
+            argv,
+            env,
+        })
     }
 }
 
@@ -202,7 +207,7 @@ fn child_main(
     child_io: ChildIo,
     view_end: OwnedFd,
     report_fd: Option<OwnedFd>,
-    exec: NodeExec,
+    exec: NodeExec<'_>,
 ) -> ! {
     let plan = ChildPlan {
         name: format!("view {}", ctx.route),
@@ -225,6 +230,6 @@ fn child_main(
     {
         child_exit(&format!("view {}: report: {err}", ctx.route), 1);
     }
-    let err = blastit_sys::exec(&exec.path, &exec.argv, &exec.env);
+    let err = blastit_sys::exec_fd(exec.node, &exec.argv, &exec.env);
     child_exit(&format!("view {}: exec node: {err}", ctx.route), 1)
 }
