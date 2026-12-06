@@ -290,7 +290,7 @@ and its channel to the scheduler.
   status line, headers and body chunks; they never write raw bytes to the
   client.
 * Turns a client disconnect into `CANCEL` towards the scheduler.
-* Terminates WebSockets for Node views. It validates the RFC 6455 §4.2.1 handshake and computes `Sec-WebSocket-Accept`, and its framing runs through `blastit-ws`, a sans-IO RFC 6455 codec. The view sees whole messages only, as `WS_CONNECT`, `WS_ACCEPT`, `WS_RECV`, `WS_SEND` and `WS_DISCONNECT` (`0x0E`–`0x12`) on `view.chan`, with credit per message through `WINDOW`. Masks, opcodes, RSV bits, fragments, pings and UTF-8 checks never reach the view, `permessage-deflate` is never negotiated, and a socket over the debt cap (§2.4) is closed `1013`.
+* Terminates WebSockets for Node views. It validates the RFC 6455 §4.2.1 handshake and computes `Sec-WebSocket-Accept`, and its framing runs through `blastit-ws`, a sans-IO RFC 6455 codec. The view sees whole messages only, as `WS_CONNECT`, `WS_ACCEPT`, `WS_RECV`, `WS_SEND` and `WS_DISCONNECT` (`0x0E`–`0x12`) on `view.chan`, with credit per message through `WINDOW`. Masks, opcodes, RSV bits, fragments, pings and UTF-8 checks never reach the view, `permessage-deflate` is never negotiated, and a socket over its flow's debt cap (§2.4) is closed `1013`, as a plain request over it is cut (`503` before its head, `RESP_ABORT` after).
 
 ### 2.4 scheduler
 
