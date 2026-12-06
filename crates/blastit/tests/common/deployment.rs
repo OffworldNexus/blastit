@@ -33,11 +33,6 @@ use crate::{ROOT_RUNNER, require_root};
 #[path = "scratch.rs"]
 mod scratch;
 
-/// Directory creation with an explicit mode (see `mkdir.rs`).
-#[path = "mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
-
 /// How long a boot may take to announce `ready`.
 const READY: Duration = Duration::from_secs(30);
 
@@ -61,7 +56,7 @@ impl Fixture {
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = fs::remove_dir_all(&path);
-        mkdir::create_dirs(&path).expect("create the deployment fixture directory");
+        blastit_testkit::fs::create_dirs(&path).expect("create the deployment fixture directory");
         // Owned before the mode change: `Drop` releases it (removed on pass, kept on panic).
         let fixture = Self { path };
         fs::set_permissions(&fixture.path, fs::Permissions::from_mode(0o755))
@@ -132,7 +127,7 @@ impl StagedBinary {
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = fs::remove_dir_all(&dir);
-        mkdir::create_dirs(&dir).expect("create the staged binary directory");
+        blastit_testkit::fs::create_dirs(&dir).expect("create the staged binary directory");
         // Owned before anything else can panic: `Drop` releases the copy (removed on pass, kept on panic).
         let staged = Self { dir };
         fs::set_permissions(&staged.dir, fs::Permissions::from_mode(0o755))
@@ -216,7 +211,7 @@ impl StagedNode {
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = fs::remove_dir_all(&dir);
-        mkdir::create_dirs(&dir).expect("create the staged Node directory");
+        blastit_testkit::fs::create_dirs(&dir).expect("create the staged Node directory");
         // Owned before anything else can panic: `Drop` releases the copy.
         let staged = Self { dir };
         fs::set_permissions(&staged.dir, fs::Permissions::from_mode(0o755))
@@ -234,7 +229,7 @@ impl StagedNode {
     /// `npm ci` in `project` (the boot's fixture), run by the staged `node` and npm.
     pub fn install(&self, project: &Path) {
         let home = self.dir.join("home");
-        mkdir::create_dirs(&home).expect("npm's home directory");
+        blastit_testkit::fs::create_dirs(&home).expect("npm's home directory");
         let status = Command::new(self.path())
             .arg(self.dir.join("lib/node_modules/npm/bin/npm-cli.js"))
             .args(["ci", "--ignore-scripts", "--no-audit", "--no-fund"])
@@ -270,7 +265,7 @@ fn copy_file(from: &Path, to: &Path) {
 /// Copies a directory tree of regular files and directories. A symbolic link is left
 /// out: npm's own tree does not need one, and a link is a path outside this copy.
 fn copy_dir(from: &Path, to: &Path) {
-    mkdir::create_dirs(to).expect("a staged directory");
+    blastit_testkit::fs::create_dirs(to).expect("a staged directory");
     for entry in fs::read_dir(from).expect("read npm") {
         let entry = entry.expect("an npm entry");
         let file_type = entry.file_type().expect("an npm entry's type");

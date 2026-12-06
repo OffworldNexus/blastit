@@ -148,6 +148,10 @@ fn run() -> Result<String, String> {
     // 3. The real lockdown, rendered by the Rust side under test.
     let view_tmp = PathBuf::from("/tmp/blastit-php-probe-view");
     let view_tmp_text = view_tmp.to_string_lossy().into_owned();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "fixed shared path /tmp/blastit-php-probe-view: it is reused across runs and never removed, its mode is umask-dependent, and create_dir_all is not exclusive (it accepts a pre-existing directory or symlink); hardening is a follow-up (ADR-0019)"
+    )]
     std::fs::create_dir_all(&view_tmp)
         .map_err(|err| format!("cannot create {}: {err}", view_tmp.display()))?;
     let policy = IniPolicy::new(&fixtures, &view_tmp, 30, egress).map_err(|err| err.to_string())?;

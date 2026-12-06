@@ -15,9 +15,6 @@
 
 #[path = "common/held_shim.rs"]
 mod held_shim;
-#[path = "common/mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
 #[allow(dead_code)]
 #[path = "common/project.rs"]
 mod project;
@@ -118,7 +115,7 @@ fn wait_for_retry(child: &mut Child) -> bool {
 fn project_with_shim(tag: &str) -> (Project, PathBuf, PathBuf) {
     let project = Project::new(tag);
     let shim = project.path(SHIM);
-    mkdir::create_dirs(shim.parent().expect("the shim's directory"))
+    blastit_testkit::fs::create_dirs(shim.parent().expect("the shim's directory"))
         .expect("the venv bin directory");
     let marker = project.path("ran.txt");
     (project, shim, marker)

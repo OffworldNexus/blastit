@@ -23,40 +23,21 @@
 
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use blastit_sys::pin::{PinError, SharedObject};
+use blastit_testkit::scratch::Scratch;
 
-/// A directory with a name of its own, removed when dropped.
-struct Scratch {
-    dir: PathBuf,
-}
-
-impl Scratch {
-    fn new(tag: &str) -> Self {
-        let base = Path::new("/tmp/opencode");
-        let base = if std::fs::create_dir_all(base).is_ok() {
-            base.to_path_buf()
-        } else {
-            std::env::temp_dir()
-        };
-        let dir = base.join(format!("blastit-pin-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("the fixture directory");
-        Self { dir }
-    }
-
-    fn write(&self, name: &str, bytes: &[u8]) -> PathBuf {
-        let path = self.dir.join(name);
-        std::fs::write(&path, bytes).expect("a fixture file");
-        path
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+/// A private scratch directory named for `tag`, under `/tmp/opencode` or, when that
+/// cannot be made, the system temporary directory.
+fn fixture_scratch(tag: &str) -> Scratch {
+    let base = Path::new("/tmp/opencode");
+    let base = if blastit_testkit::fs::create_dirs(base).is_ok() {
+        base.to_path_buf()
+    } else {
+        std::env::temp_dir()
+    };
+    Scratch::private(&base, "blastit-pin", tag)
 }
 
 /// The `(st_dev, st_ino)` a path names right now.
@@ -69,7 +50,7 @@ fn identity_of(path: &Path) -> (u64, u64) {
 /// while the descriptor already pinned keeps the file it inspected.
 #[test]
 fn a_path_replaced_after_inspection_is_refused_with_both_inodes() {
-    let scratch = Scratch::new("replace");
+    let scratch = fixture_scratch("replace");
     let inspected = scratch.write("libpython3.14.so.1.0", b"the inspected object");
     let replacement = scratch.write("replacement", b"a different object");
     let pinned = SharedObject::open(&inspected, None).expect("a regular file pins");
@@ -117,7 +98,7 @@ fn a_path_replaced_after_inspection_is_refused_with_both_inodes() {
 /// `stage1/adopt.rs` refuses) no longer matches the identity stage 0 recorded.
 #[test]
 fn a_descriptor_swapped_under_the_pin_reports_the_new_inode() {
-    let scratch = Scratch::new("dup2");
+    let scratch = fixture_scratch("dup2");
     let inspected = scratch.write("libpython3.14.so.1.0", b"the inspected object");
     let replacement = scratch.write("replacement", b"a different object");
     let pinned = SharedObject::open(&inspected, None).expect("a regular file pins");

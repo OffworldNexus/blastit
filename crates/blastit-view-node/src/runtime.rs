@@ -226,6 +226,10 @@ impl NodeRuntime {
 
 /// Writes `scratch/bootstrap/view.mjs` and `upgrade.mjs` as `0444`, seals the
 /// directory `0555`, and returns the two paths.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "create_dir is the exclusive mkdir that refuses a reused scratch (AlreadyExists); the directory is sealed 0555 below, so the creation mode does not survive (ADR-0019)"
+)]
 fn write_bootstrap(scratch: &Path) -> Result<(PathBuf, PathBuf), NodeError> {
     let dir = scratch.join(BOOTSTRAP_DIR);
     let io_error = |what: &'static str, path: &Path| {

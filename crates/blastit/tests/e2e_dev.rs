@@ -59,10 +59,10 @@ mod static_assets;
 #[path = "common/ports.rs"]
 mod ports;
 
-/// Directory creation with an explicit mode (see `mkdir.rs`).
-#[path = "common/mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
+#[cfg(feature = "python")]
+#[path = "common/dev_roots.rs"]
+mod dev_roots;
+
 /// The temporary project root every fixture lives in.
 #[path = "common/project.rs"]
 mod project;
@@ -306,7 +306,7 @@ mod runtime_root {
     /// A `0700` directory at `path`, created if it is missing.
     fn private_dir(path: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        mkdir::create_private_dirs(path).expect("a runtime base directory");
+        blastit_testkit::fs::create_private_dirs(path).expect("a runtime base directory");
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
             .expect("a 0700 runtime base directory");
         path.to_path_buf()
@@ -1459,21 +1459,9 @@ fn a_long_tmpdir_does_not_break_the_dev_postgres_socket() {
     while rustix::net::SocketAddrUnix::new(tmp.join(".s.PGSQL.65535").as_path()).is_ok() {
         tmp = tmp.join("a-deliberately-long-directory-name");
     }
-    mkdir::create_dirs(&tmp).expect("the long TMPDIR");
+    blastit_testkit::fs::create_dirs(&tmp).expect("the long TMPDIR");
     let interpreter = python_for("3.13");
-    // `/tmp` is shared: boots that were killed leave roots behind, and the kernel
-    // reuses a pid after it wraps, so a root of this boot's pid can predate it.
-    // Only a root that did not exist before the boot is this boot's.
-    let own = format!("blastit-dev-{}-", rustix::process::geteuid().as_raw());
-    let roots_in_tmp = || -> std::collections::BTreeSet<String> {
-        std::fs::read_dir("/tmp")
-            .expect("/tmp")
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.starts_with(&own))
-            .collect()
-    };
-    let before = roots_in_tmp();
+    let before = dev_roots::snapshot();
     let mut dev = Dev::start(
         &project,
         &[
@@ -1490,25 +1478,18 @@ fn a_long_tmpdir_does_not_break_the_dev_postgres_socket() {
     assert_eq!(dev.0.get("/a/read").status, 200, "{}", dev.0.text());
 
     // The pid after the wait: a launch that lost its port was relaunched.
-    let prefix = format!("{own}{}-", dev.0.child.id());
-    let new_roots = || -> Vec<String> {
-        roots_in_tmp()
-            .difference(&before)
-            .filter(|name| name.starts_with(&prefix))
-            .cloned()
-            .collect()
-    };
-    assert_eq!(new_roots().len(), 1, "one short root under /tmp");
+    let pid = dev.0.child.id();
+    dev_roots::created_by(&before, pid);
     assert!(
         std::fs::read_dir(&tmp).expect("the long TMPDIR").count() == 0,
         "the long TMPDIR must stay untouched"
     );
 
     dev.0.stop();
+    let leftover = dev_roots::created_since(&before, pid);
     assert!(
-        new_roots().is_empty(),
-        "the runtime root outlived the boot: {:?}",
-        new_roots()
+        leftover.is_empty(),
+        "the runtime root outlived the boot: {leftover:?}"
     );
 }
 
@@ -3139,7 +3120,7 @@ fn a_reload_that_adds_a_route_leaves_every_view_directory_private_under_any_umas
         project.write("app.py", RELOAD_APP);
         project.write("models.py", "VERSION = 1\n");
         let runtime = project.path("run");
-        mkdir::create_private_dirs(&runtime).expect("a private runtime base");
+        blastit_testkit::fs::create_private_dirs(&runtime).expect("a private runtime base");
         let runtime_text = runtime.to_str().expect("a UTF-8 runtime base");
         let mut dev = Dev::start_under_umask(
             &project,
@@ -3193,10 +3174,10 @@ fn a_planted_view_directory_is_refused_and_never_chmodded_through() {
     project.write("app.py", RELOAD_APP);
     project.write("models.py", "VERSION = 1\n");
     let runtime = project.path("run");
-    mkdir::create_private_dirs(&runtime).expect("a private runtime base");
+    blastit_testkit::fs::create_private_dirs(&runtime).expect("a private runtime base");
     let runtime_text = runtime.to_str().expect("a UTF-8 runtime base");
     let outside = project.path("outside");
-    mkdir::create_dirs(&outside).expect("a directory outside the runtime root");
+    blastit_testkit::fs::create_dirs(&outside).expect("a directory outside the runtime root");
     // `create_dirs` is `0755` minus this test process's umask, so pin the mode
     // explicitly: under a `077` umask it would read `0700` before the boot runs.
     std::fs::set_permissions(
@@ -4152,7 +4133,7 @@ fn a_no_reload_boot_watches_nothing_and_a_cache_write_never_reloads() {
         dev.0.text()
     );
     std::fs::write(project.path("models.py"), "VERSION = 2\n").expect("the save");
-    mkdir::create_dirs(&project.path("__pycache__")).expect("a cache directory");
+    blastit_testkit::fs::create_dirs(&project.path("__pycache__")).expect("a cache directory");
     std::fs::write(project.path("__pycache__/app.cpython-314.pyc"), b"cache")
         .expect("a cache write");
     std::thread::sleep(Duration::from_millis(1200));
