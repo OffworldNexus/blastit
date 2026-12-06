@@ -79,8 +79,9 @@ SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 # this VM is throwaway and is deleted at the end of every run, with nothing of ours on it.
 SETUP_SCRIPT = f"""set -eu
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-apt-get update -qq >/dev/null
-apt-get install -y -qq build-essential pkg-config ca-certificates curl clang libclang-dev >/dev/null
+cloud-init status --wait >/dev/null 2>&1 || true
+apt-get -o DPkg::Lock::Timeout=600 update -qq >/dev/null
+apt-get -o DPkg::Lock::Timeout=600 install -y -qq build-essential pkg-config ca-certificates curl clang libclang-dev >/dev/null
 curl -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init" -o /root/rustup-init
 chmod +x /root/rustup-init
 /root/rustup-init -y -q --profile minimal --default-toolchain {TOOLCHAIN} >/dev/null

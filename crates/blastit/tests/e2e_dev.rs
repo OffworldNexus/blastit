@@ -40,7 +40,10 @@ mod pg_upstream;
 mod php_host;
 
 /// The HTTP client, request burst and calibration both concurrency legs read.
+// `views.rs` is shared with the Node legs, whose chunked request framing this crate does
+// not build; cfg cannot say "unused in this one test crate", so the module allow stays.
 #[path = "common/views.rs"]
+#[allow(dead_code)]
 mod views;
 
 #[cfg(any(feature = "python", feature = "php"))]

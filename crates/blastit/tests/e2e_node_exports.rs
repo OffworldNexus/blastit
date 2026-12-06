@@ -19,7 +19,6 @@
 //! * a module exporting `handler` and `default` boots, and `handler` answers.
 
 #[path = "common/node_boot.rs"]
-#[allow(dead_code)]
 mod node_boot;
 #[path = "common/ports.rs"]
 mod ports;

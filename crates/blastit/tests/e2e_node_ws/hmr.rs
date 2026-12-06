@@ -27,7 +27,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::node_boot::{Boot, NodeUnderTest, nodes_under_test, prepared_app};
+use crate::node_boot::{Boot, BootSpec, NodeUnderTest, nodes_under_test, prepared_app};
 use crate::ws_wire::{Msg, Socket, upgrade};
 
 /// The Vite-mode entry: `server.mjs` imports `lib/hot.js` through Vite's graph.
@@ -58,13 +58,21 @@ fn save(boot: &Boot, text: &str) {
 fn for_each_fresh_boot(test: &str, body: impl Fn(&Boot, &NodeUnderTest)) {
     let nodes = nodes_under_test();
     let project = prepared_app("node-vite", test, &nodes[0], VITE_BLASTFILE, &[]);
-    for node in &nodes {
-        std::fs::write(project.join("lib/hot.js"), hot_module(1)).expect("reset lib/hot.js");
-        let tag = format!("{test}-{}", node.version);
-        let env = [("BLASTIT_NODE", node.path.display().to_string())];
-        let boot = Boot::start(&project, &tag, &env);
-        body(&boot, node);
-    }
+    let spec = BootSpec {
+        tag: test,
+        env: &[],
+        args: &[],
+        ready: "/",
+    };
+    Boot::on_each_node(
+        &nodes,
+        &project,
+        &spec,
+        |project| {
+            std::fs::write(project.join("lib/hot.js"), hot_module(1)).expect("reset lib/hot.js");
+        },
+        body,
+    );
 }
 
 /// A browser's module request for `lib/hot.js`, which must serve `hot-v1`.
