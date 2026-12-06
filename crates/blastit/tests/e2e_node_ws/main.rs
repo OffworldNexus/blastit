@@ -15,6 +15,8 @@
 //! * `hmr`: Vite's HMR socket, edits, and a plugin that refuses a change.
 //! * `refusals`: `403` for a module with no upgrade export, `--learn` routing, and
 //!   `501` for WSGI and PHP.
+//! * `port_race`: a boot whose first port another process holds is relaunched on a
+//!   fresh one.
 //!
 //! Each leg runs on every Node under test (22, 24, 26) through `common/node_boot.rs`,
 //! and speaks the wire with `common/ws_wire.rs` (standard library only).
@@ -49,4 +51,6 @@ mod heartbeat;
 mod hmr;
 #[cfg(feature = "node")]
 mod malformed;
+#[cfg(feature = "node")]
+mod port_race;
 mod refusals;

@@ -22,12 +22,12 @@
 //! of its own, and any other failure fails the test at once. The node, dev and
 //! prod-refusal suites, `check_cli::dev_serves`, `e2e_cli`, `e2e_fair_queue`,
 //! `e2e_body_framing`, `e2e_reload_queue` and `common/deployment` all boot this
-//! way. A test that must bind the port itself, to hold it busy or to serve on
-//! it, takes it from [`hold_free_port`], which hands back the probe's listener
-//! still bound: a bind after [`free_port`] has returned is the same race, with
-//! nothing to retry it. `e2e_dev`'s `Dev::wait` retries through [`boot_on_ports`],
-//! and the racing-swap boots of `e2e_prod_refusals` take a fresh port from their
-//! caller's loop when they lost one. The bare [`free_port`] calls that remain
+//! way, and so does `common/node_boot.rs`'s `Boot` (the `e2e_node_ws` legs). A test
+//! that must bind the port itself, to hold it busy or to serve on it, takes it
+//! from [`hold_free_port`], which hands back the probe's listener still bound: a
+//! bind after [`free_port`] has returned is the same race, with nothing to retry
+//! it. `e2e_dev`'s `Dev::wait` retries through [`boot_on_ports`], and the racing-swap
+//! boots of `e2e_prod_refusals` go through [`boot_on_free_port`] too. The bare [`free_port`] calls that remain
 //! do not serve. A boot that only refuses exits before it binds, so it cannot
 //! lose a port to `EADDRINUSE` (`e2e_config_removed`'s refusals and
 //! `e2e_prod_refusals`' must-stay-closed ports). The dbproxy upstream ports in
@@ -158,6 +158,22 @@ pub fn hold_free_port() -> (u16, TcpListener) {
          listeners with `ss -ltnp`",
         dir.display()
     );
+}
+
+/// Takes a port from [`hold_free_port`] and keeps it busy for the rest of the
+/// process: a child's `bind` fails with `EADDRINUSE`, and a readiness probe gets
+/// an end of file at once. A thread owns the listener and closes every connection
+/// it accepts. Without that, the backlog takes the probe and never answers it,
+/// and the probe waits out the request timeout of `views.rs` before it gives up.
+#[allow(dead_code)] // only the boot-race legs hold a port busy
+pub fn hold_busy() -> u16 {
+    let (port, listener) = hold_free_port();
+    std::thread::spawn(move || {
+        while let Ok((stream, _)) = listener.accept() {
+            drop(stream);
+        }
+    });
+    port
 }
 
 /// How many ports a boot that another process beat to its port is given, the

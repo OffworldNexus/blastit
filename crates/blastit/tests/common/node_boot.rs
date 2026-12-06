@@ -16,7 +16,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use crate::ports::free_port;
+use crate::ports::{boot_on_ports, free_port, lost_the_port};
 use crate::views::{self, Response};
 
 /// Directory creation with an explicit mode (see `mkdir.rs`).
@@ -285,10 +285,9 @@ impl Boot {
     /// [`Boot::start`] with extra command-line `args` (such as `--learn`), waiting
     /// until `GET ready` answers, so a leg can wait on a path its own routes serve.
     ///
-    /// The port is reserved by [`free_port`], but a process outside the suite may still
-    /// bind it before the child does; there is no retry, so such a race fails the boot
-    /// (`ports.rs` documents the window, and `e2e_dev.rs`'s `PORT_ATTEMPTS` is the retry
-    /// the other suites use).
+    /// The port is [`free_port`]'s. A process outside the suite may bind it before the
+    /// child does, and that boot is relaunched on the next port, as `e2e_dev`'s
+    /// `Dev::wait` relaunches its own (`ports.rs` documents the window).
     pub fn start_with(
         project: &Path,
         tag: &str,
@@ -296,7 +295,38 @@ impl Boot {
         args: &[&str],
         ready: &str,
     ) -> Self {
-        let port = free_port();
+        Self::start_on_ports(free_port, project, tag, env, args, ready)
+    }
+
+    /// [`Boot::start_with`] with the port taken from `choose`, for the first boot and
+    /// for each relaunch [`boot_on_ports`] makes. A leg that holds its own first port
+    /// (the race test) passes its chooser here.
+    pub fn start_on_ports(
+        choose: impl FnMut() -> u16,
+        project: &Path,
+        tag: &str,
+        env: &[(&str, String)],
+        args: &[&str],
+        ready: &str,
+    ) -> Self {
+        boot_on_ports(
+            choose,
+            |port| Self::try_start_with(project, tag, env, args, ready, port),
+            |booted: &Result<Self, String>| booted.as_ref().is_err_and(|text| lost_the_port(text)),
+        )
+        .unwrap_or_else(|text| panic!("{text}"))
+    }
+
+    /// One boot on `port`, as [`Boot::start_on_ports`]. `Err` is the boot's exit, with
+    /// its log, when it ended before it answered `ready` (a lost port is one such exit).
+    fn try_start_with(
+        project: &Path,
+        tag: &str,
+        env: &[(&str, String)],
+        args: &[&str],
+        ready: &str,
+        port: u16,
+    ) -> Result<Self, String> {
         let dir = target_tmp("node-ws-boots").join(format!("{tag}-{port}"));
         mkdir::create_private_dirs(&dir).expect("boot log directory");
         let stdout = File::create(dir.join("stdout.txt")).expect("stdout log");
@@ -330,22 +360,23 @@ impl Boot {
             #[cfg(feature = "node")]
             project: project.to_path_buf(),
         };
-        boot.wait_until_answering(ready);
-        boot
+        boot.wait_until_answering(ready)?;
+        Ok(boot)
     }
 
-    /// Polls `GET ready` (bounded) until any answer arrives, or names the boot's log.
-    fn wait_until_answering(&mut self, ready: &str) {
+    /// Polls `GET ready` (bounded) until any answer arrives. `Err` names the boot's exit
+    /// and its log when the process ends first.
+    fn wait_until_answering(&mut self, ready: &str) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if let Ok(Some(status)) = self.child.try_wait() {
-                panic!(
+                return Err(format!(
                     "blastit dev exited ({status}) before serving:\n{}",
                     self.log()
-                );
+                ));
             }
             if views::request(self.port, "GET", ready).is_some() {
-                return;
+                return Ok(());
             }
             assert!(
                 Instant::now() < deadline,
@@ -423,6 +454,11 @@ impl Boot {
 
 impl Drop for Boot {
     fn drop(&mut self) {
+        // A boot that already exited is reaped here and not signalled: its pid may name
+        // another process by now (a relaunch drops the boot that lost its port).
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            return;
+        }
         // SIGTERM first: `blastit dev` stops its views and removes its runtime root.
         let _ = Command::new("kill")
             .arg("-TERM")
