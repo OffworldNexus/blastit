@@ -25,7 +25,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use blastit_sys::pin::{PinError, SharedObject};
+use blastit_sys::pin::{PinError, PinnedKind, SharedObject, owner_refusal};
 use blastit_testkit::scratch::Scratch;
 
 /// A private scratch directory named for `tag`, under the cargo target directory.
@@ -123,4 +123,36 @@ fn a_descriptor_swapped_under_the_pin_reports_the_new_inode() {
         .expect("the file the record names is still the inspected one");
     SharedObject::open(&inspected, Some(replacement_record))
         .expect_err("pinning the path against the wrong identity is refused");
+}
+
+/// #478: the owner rule every pinned path shares. Root and init's own uid are
+/// admitted; any other owner is refused with the path, the owner and the `chown`
+/// that fixes it, and a link is fixed with `chown -h`, the only way to change a
+/// link's own owner.
+#[test]
+fn the_owner_rule_admits_root_and_init_and_names_any_other_owner_with_its_fix() {
+    let file = Path::new("/srv/app/index.php");
+    assert_eq!(owner_refusal(file, PinnedKind::File, 0, 1000), None);
+    assert_eq!(owner_refusal(file, PinnedKind::File, 1000, 1000), None);
+    assert_eq!(
+        owner_refusal(file, PinnedKind::File, 1001, 1000).as_deref(),
+        Some(
+            "/srv/app/index.php is a file owned by uid 1001; only root or init's uid (1000) may \
+             own it. Fix: chown root /srv/app/index.php."
+        )
+    );
+    assert_eq!(
+        owner_refusal(Path::new("/srv/app/open"), PinnedKind::Folder, 1001, 1000).as_deref(),
+        Some(
+            "/srv/app/open is a folder owned by uid 1001; only root or init's uid (1000) may own \
+             it. Fix: chown root /srv/app/open."
+        )
+    );
+    assert_eq!(
+        owner_refusal(Path::new("/srv/app/current"), PinnedKind::Link, 1001, 1000).as_deref(),
+        Some(
+            "/srv/app/current is a symbolic link owned by uid 1001; only root or init's uid \
+             (1000) may own it. Fix: chown -h root /srv/app/current."
+        )
+    );
 }
