@@ -22,10 +22,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use blastit_frame::{DoneOutcome, Frame, RequestCost};
-use common::{
-    Options, Script, ViewProcess, World, get, head_from, resp_head, spawn_process,
-    wait_until_finished,
-};
+use blastit_testkit::{proc, wait};
+use common::{Options, Script, ViewProcess, World, get, head_from, resp_head, spawn_process};
 use tokio::sync::Semaphore;
 
 /// One route for every request, so one view serves them all.
@@ -72,7 +70,7 @@ async fn a_view_that_burns_cpu_and_bails_out_pays_its_kernel_floor() {
         .until(|w| !w.log.lock().unwrap().pids.is_empty())
         .await;
     let pid = pid_of(&world, 0);
-    wait_until_finished(pid);
+    proc::wait_until_finished(pid, wait::PATIENCE);
     let kernel = blastit_sys::process_cpu(pid)
         .expect("the finished process's CPU")
         .cpu_ns;
@@ -99,7 +97,7 @@ async fn a_burning_view_that_streams_its_kernel_total_pays_it_once() {
         .until(|w| !w.log.lock().unwrap().pids.is_empty())
         .await;
     let pid = pid_of(&world, 0);
-    wait_until_finished(pid);
+    proc::wait_until_finished(pid, wait::PATIENCE);
 
     get(&mut world, 1, CLIENT, "/stream").await;
     world.until(|w| !w.dispatched_targets().is_empty()).await;
@@ -133,7 +131,7 @@ async fn an_under_reporting_view_pays_its_kernel_total_exactly_once() {
         .until(|w| !w.log.lock().unwrap().pids.is_empty())
         .await;
     let pid = pid_of(&world, 0);
-    wait_until_finished(pid);
+    proc::wait_until_finished(pid, wait::PATIENCE);
     let kernel = blastit_sys::process_cpu(pid)
         .expect("the finished process's CPU")
         .cpu_ns;

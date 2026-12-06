@@ -15,7 +15,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use blastit_events::Event;
 use blastit_frame::{
@@ -919,42 +919,6 @@ fn close_view(log: &Arc<Mutex<Log>>, route: usize, pid: u32) {
     let mut log = log.lock().expect("log lock");
     log.closed.push(route);
     log.closed_by_process.push((route, pid));
-}
-
-/// How long a burning child may take to finish its CPU. Its CPU is fixed, but
-/// its wall time grows with the load on the host, so this bound is generous.
-const FINISH_WAIT: Duration = Duration::from_secs(120);
-
-/// The poll step of [`wait_until_finished`].
-const FINISH_POLL: Duration = Duration::from_millis(10);
-
-/// The state letter of `pid` in `/proc/<pid>/stat` (`R` running, `S` sleeping,
-/// `Z` exited and not yet reaped), or `None` once the process is gone.
-fn proc_state(pid: u32) -> Option<char> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let end = stat.rfind(')')?;
-    stat[end + 1..].trim_start().chars().next()
-}
-
-/// Waits in real time until the process `pid` has finished spending CPU, which
-/// is when it is a zombie: its counters stay in `/proc` and nothing else changes
-/// them. A process that vanishes first has no counters left, so that fails at
-/// once. Panics with the pid and the last state read if the bound passes.
-pub fn wait_until_finished(pid: u32) {
-    let deadline = Instant::now() + FINISH_WAIT;
-    let mut last = None;
-    loop {
-        match proc_state(pid) {
-            Some('Z') => return,
-            Some(state) => last = Some(state),
-            None => panic!("process {pid} vanished before it finished (last state {last:?})"),
-        }
-        assert!(
-            Instant::now() < deadline,
-            "process {pid} never finished within {FINISH_WAIT:?} (last state {last:?}: R running, S sleeping, D disk wait)"
-        );
-        std::thread::sleep(FINISH_POLL);
-    }
 }
 
 /// Stops the fake view task of `pid`, which drops its end of `view.chan` — the

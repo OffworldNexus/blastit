@@ -218,6 +218,7 @@ name = "blastit-lsp"
 version = "0.2.1"
 dependencies = [
  "blastit-manifest",
+ "blastit-testkit",
  "serde_json",
 ]
 
@@ -235,6 +236,9 @@ dependencies = [
 [[package]]
 name = "blastit-php-sapi"
 version = "0.2.1"
+dependencies = [
+ "blastit-testkit",
+]
 
 [[package]]
 name = "blastit-py-sapi"
@@ -251,6 +255,7 @@ dependencies = [
  "blastit-frame",
  "blastit-py-sapi",
  "blastit-sys",
+ "blastit-testkit",
  "blastit-view",
  "blastit-view-python",
  "pyo3",
@@ -267,6 +272,7 @@ dependencies = [
  "blastit-ingress",
  "blastit-manifest",
  "blastit-sys",
+ "blastit-testkit",
  "blastit-view",
  "blastit-view-static",
  "rustix 1.1.5",
@@ -297,6 +303,9 @@ dependencies = [
 [[package]]
 name = "blastit-testkit"
 version = "0.2.1"
+dependencies = [
+ "rustix 1.1.5",
+]
 
 [[package]]
 name = "blastit-view"
@@ -328,6 +337,7 @@ dependencies = [
  "blastit-manifest",
  "blastit-php-sapi",
  "blastit-sys",
+ "blastit-testkit",
  "blastit-view",
  "rustix 1.1.5",
  "serde_json",
