@@ -237,7 +237,7 @@ impl StagedNode {
         mkdir::create_dirs(&home).expect("npm's home directory");
         let status = Command::new(self.path())
             .arg(self.dir.join("lib/node_modules/npm/bin/npm-cli.js"))
-            .args(["ci", "--no-audit", "--no-fund"])
+            .args(["ci", "--ignore-scripts", "--no-audit", "--no-fund"])
             .env_clear()
             .env("PATH", format!("{}:/usr/bin:/bin", self.dir.display()))
             .env("HOME", &home)
@@ -418,6 +418,13 @@ impl Deployment {
     #[cfg(feature = "node")]
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// The root-owned copy of the Node this boot runs, for a Node boot: the path a
+    /// leg probes, since the caller's own binary never runs as root.
+    #[cfg(feature = "node")]
+    pub fn staged_node(&self) -> Option<PathBuf> {
+        self._node.as_ref().map(StagedNode::path)
     }
 
     /// Waits for the `ready` event — the ordered signal, not a port probe. Both
