@@ -15,6 +15,10 @@ use super::boot::Serving;
 use super::emit_ready;
 #[cfg(feature = "python")]
 use super::load::{self, Inputs, Loaded};
+#[cfg(feature = "python")]
+use super::load_watch::LoadWatch;
+#[cfg(feature = "python")]
+use blastit_sys::Pid;
 
 /// What the post-preload marking pass owes the boot line (§4.7, `T32`).
 ///
@@ -167,6 +171,24 @@ pub(super) fn serve(emitter: &Emitter, serving: Serving) -> ! {
             None => None,
         };
         let report_fd = preload.as_ref().map_or(-1, std::os::fd::AsRawFd::as_raw_fd);
+        // The import runs on this thread with the stop signals blocked, so a watchdog
+        // thread holds the limit and the stop for as long as it lasts.
+        let watch = LoadWatch {
+            emitter,
+            dev: serving.dev.as_ref(),
+            signals: &serving.signals,
+            limit: serving.load_limit,
+            // Only the first image owns the components it forked. A replacement's are
+            // the first image's still, so this watchdog never signals them.
+            owned: match serving.announce {
+                true => serving
+                    .components
+                    .keys()
+                    .filter_map(|raw| Pid::from_raw(*raw))
+                    .collect(),
+                false => Vec::new(),
+            },
+        };
         let inputs = Inputs {
             config: &serving.config,
             routes: serving.declared_routes,
@@ -175,6 +197,7 @@ pub(super) fn serve(emitter: &Emitter, serving: Serving) -> ! {
             report_fd,
             memory: serving.memory,
             announce: serving.announce,
+            watch: Some(&watch),
         };
         // The universal binary is the only installation: when stage 0 pinned a
         // runtime, this image `dlopen`s it (`Embed`); otherwise the manifest

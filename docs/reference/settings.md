@@ -76,7 +76,7 @@ needs none of them and says so in its banner.
 | `BLASTIT_VIEW_MAX_WORKERS` | `= MAX_WORKERS` | sizes one view process (and its `RLIMIT_NPROC`); adds no concurrent requests to a pooled route |
 | `BLASTIT_QUEUE_SIZE` | `256` | the bounded admission queue; beyond it the answer is `503` |
 | `BLASTIT_QUEUE_TIMEOUT` | `10s` | how long a request may wait for a worker before `503`; while a route's first view is still starting, the larger of this and `BLASTIT_REQUEST_TIMEOUT` (production refuses a view not ready by then; `blastit dev` has no bound, so the first request waits for the app's start-up or compile) |
-| `BLASTIT_PROBE_TIMEOUT_MS` | `120000` | the clock time, in milliseconds, that a PHP or Node entry's start-up check may take (default 120 s); an app that does not finish loading in that time is refused with a message that names this setting |
+| `BLASTIT_PROBE_TIMEOUT_MS` | `120000` | the time in milliseconds that a PHP, Node or Python app's start-up may take (default 120 s, i.e. 120000); an app that does not finish loading in that time is refused with a message that names this setting |
 | `BLASTIT_REQUEST_TIMEOUT` | `30s` | how long before the client gets a `504` |
 | `BLASTIT_STUCK_THREADS` | `4` | overdue threads before a view process is recycled |
 

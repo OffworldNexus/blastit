@@ -4048,3 +4048,113 @@ fn a_php_only_manifest_is_refused_by_the_php_discovery_gate() {
         "the discovery gate answered instead: {stderr}"
     );
 }
+
+// ------------------------------------------------- a Python app that never loads
+
+/// The one-view deployment fixture whose app is `source`, and the command that boots it
+/// as root from a staged copy of the binary, with the probe limit the lab gives it.
+#[cfg(feature = "python")]
+fn loading_boot(
+    tag: &str,
+    source: &str,
+    limit_ms: &str,
+    port: u16,
+) -> (Scratch, deployment::StagedBinary, BootCommand) {
+    let dir = fixture_in(&deployment::fixture_root(), tag, WSGI_MANIFEST);
+    // `MARKER` is the file the app creates once its import has begun.
+    let marker = dir.path().join("importing");
+    dir.write(
+        "app.py",
+        source.replace("MARKER", &marker.to_string_lossy()),
+    );
+    let staged = deployment::StagedBinary::new(tag);
+    let manifest = dir.path().join("Blastfile");
+    let boot = one_shot(
+        &staged.path(),
+        dir.path(),
+        &[],
+        &[
+            ("BLASTIT_APP", "app:application"),
+            ("BLASTIT_MANIFEST", &manifest.to_string_lossy()),
+            ("PYTHONPATH", &dir.path().to_string_lossy()),
+            ("BLASTIT_UID_BASE", "48500"),
+            ("BLASTIT_LOG_FORMAT", "json"),
+            ("PORT", &port.to_string()),
+        ],
+    )
+    .budgets(boot::lab::Forwarded::from_pairs(&[(
+        boot::lab::PROBE_TIMEOUT_MS,
+        limit_ms,
+    )]));
+    (dir, staged, boot)
+}
+
+/// A production boot whose app never finishes importing is refused when the probe limit
+/// passes: one sentence, exit `1`, no listener left behind.
+#[cfg(feature = "python")]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_app_that_never_finishes_loading_is_refused_at_the_limit() {
+    require_root("a_production_app_that_never_finishes_loading_is_refused_at_the_limit");
+    let port = free_port();
+    let (_dir, _staged, boot) = loading_boot("load-limit", "while True:\n    pass\n", "2000", port);
+    let collected = boot.run(BOOT);
+    let refusal = refusal_of(
+        &String::from_utf8_lossy(&collected.stdout),
+        &String::from_utf8_lossy(&collected.stderr),
+    );
+    assert_eq!(
+        collected.status.and_then(|status| status.code()),
+        Some(1),
+        "the boot must refuse with exit 1: {refusal}"
+    );
+    assert!(
+        refusal.contains("the Python app did not finish loading within 2000 ms")
+            && refusal.contains("BLASTIT_PROBE_TIMEOUT_MS"),
+        "the refusal names the app, the limit and the variable: {refusal}"
+    );
+    assert_port_closed(port, "a refused load");
+}
+
+/// `SIGTERM` stops a production boot that is still loading its app: exit `0`, port closed.
+#[cfg(feature = "python")]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn sigterm_stops_a_production_boot_that_is_still_loading() {
+    require_root("sigterm_stops_a_production_boot_that_is_still_loading");
+    let port = free_port();
+    let source = "open('MARKER', 'w').close()\nwhile True:\n    pass\n";
+    let (dir, _staged, boot) = loading_boot("load-sigterm", source, "120000", port);
+    let marker = dir.path().join("importing");
+    let mut running = boot.spawn(port);
+    let deadline = Instant::now() + BOOT;
+    while !marker.exists() {
+        assert!(
+            Instant::now() < deadline && running.child.try_wait().expect("the boot").is_none(),
+            "the app was never imported: {}{}",
+            running.stdout_text(),
+            running.stderr_text()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    running.sigterm();
+    let stopped = Instant::now() + BOOT;
+    let status = loop {
+        if let Some(status) = running.child.try_wait().expect("the boot") {
+            break status;
+        }
+        assert!(
+            Instant::now() < stopped,
+            "SIGTERM did not stop a boot that is still loading: {}{}",
+            running.stdout_text(),
+            running.stderr_text()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "a stop during the load is a clean exit"
+    );
+    assert_port_closed(port, "a stopped load");
+}

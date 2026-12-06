@@ -415,6 +415,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
                     program,
                     dev_root,
                     dev_host: dev.host().to_string(),
+                    load_limit: probe_timeout,
                 }),
                 Err(message) => fail(&emitter, Some(dev), &message),
             }
@@ -459,6 +460,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
         // instead of a silent refusal. A replacement image boots with the new
         // manifest, which is exactly why a change is warned on the save that
         // makes it (the first image) and not again on every later save.
+        load_limit: probe_timeout,
         boot_pairs: crate::supervise::policy_pairs(&manifest)
             .into_iter()
             .collect(),
