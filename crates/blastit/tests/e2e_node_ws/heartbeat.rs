@@ -13,55 +13,16 @@
 //!   the view is recycled, and the next connection is served. No leg sees `1003` for
 //!   a ping.
 //!
-//! The production boot is not run here: a production boot needs uid 0, and it is
-//! run by `make e2e-root`.
+//! The same three legs run against production `blastit` as root in
+//! `e2e_prod_refusals.rs` (run by `make e2e-root`); the app is `common/heartbeat_app.rs`.
 //!
 //! Story: "WebSocket heartbeat" (TESTING_PLAN.md; validated on #365, lands via PR #377).
 
 use std::time::{Duration, Instant};
 
+use crate::heartbeat_app::{BLASTFILE, HEARTBEAT};
 use crate::node_boot::{Boot, NodeUnderTest, for_each_node};
 use crate::ws_wire::{Msg, Socket, open_accepted};
-
-/// The `ws` heartbeat, at a 250 ms interval. A ping over 125 bytes is the one
-/// request that makes the app throw.
-const HEARTBEAT: &str = r#"import { WebSocketServer } from "ws";
-
-const INTERVAL_MS = 250;
-const wss = new WebSocketServer({ noServer: true });
-
-wss.on("connection", (ws) => {
-  ws.isAlive = true;
-  ws.on("pong", () => {
-    ws.isAlive = true;
-  });
-  ws.on("message", (data, binary) => {
-    if (data.toString() === "boom") ws.ping(Buffer.alloc(200));
-    else ws.send(data, { binary });
-  });
-  const beat = setInterval(() => {
-    if (!ws.isAlive) {
-      ws.terminate();
-      return;
-    }
-    ws.isAlive = false;
-    ws.ping();
-  }, INTERVAL_MS);
-  ws.on("close", () => clearInterval(beat));
-});
-
-export function upgrade(req, socket, head) {
-  wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
-}
-
-export default function handler(req, res) {
-  res.end("alive");
-}
-"#;
-
-/// The app's entry, served on every path, with its `upgrade` export.
-const BLASTFILE: &str =
-    "app \"heartbeat\"\n\nentrypoint node \"heartbeat.mjs\"\n\nview site \"/*\" {}\n";
 
 /// Upgrades `/` on the boot and returns the open socket.
 fn connect(boot: &Boot, line: &str) -> Socket {
