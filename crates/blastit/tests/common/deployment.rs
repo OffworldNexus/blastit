@@ -28,12 +28,21 @@ use std::time::Duration;
 use blastit_testkit::scratch::Scratch;
 
 use crate::ports::{boot_on_free_port, lost_the_port};
-use crate::{ROOT_RUNNER, require_root};
+use crate::root_legs::{ROOT_RUNNER, require_root};
 
 use crate::boot::{BootCommand, Running};
 
 /// How long a boot may take to announce `ready`.
 const READY: Duration = Duration::from_secs(30);
+
+/// A `Blastfile` whose one view is a WSGI route, for the Python deployment and
+/// release legs.
+pub const WSGI_MANIFEST: &str = "\
+app \"app\"
+entrypoint python \"app:application\"
+
+view app regex '.*' {}
+";
 
 /// A `0755` fixture tree in a directory other uids cannot write. The scratch ends
 /// the case: removed on a pass, kept on a panic.

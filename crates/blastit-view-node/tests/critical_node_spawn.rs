@@ -105,11 +105,18 @@ fn main() {
     }
 }
 
-/// A fresh scratch root with `entry` written, and a boot directory under it.
+/// A fresh scratch root with `entry` written, and a boot directory under it. Every
+/// mode is set here, not inherited: under a group-writable umask the folders and the
+/// entry would otherwise be refused for a mode this fixture never chose.
 fn fresh(name: &str, entry_source: &str) -> Result<(PathBuf, PathBuf), String> {
     let root = common::scratch(name)?;
-    let entry = root.join("app/entry.mjs");
+    let app = root.join("app");
+    let entry = app.join("entry.mjs");
     common::write_file(&entry, entry_source)?;
+    for (path, mode) in [(&root, 0o755), (&app, 0o755), (&entry, 0o644)] {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+            .map_err(|err| format!("the mode of {}: {err}", path.display()))?;
+    }
     Ok((root, entry))
 }
 
