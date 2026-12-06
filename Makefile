@@ -162,9 +162,14 @@ python-runtime: ## Build both CPython shims for the test gate (fails closed)
 # `libphp` with the shim this target builds first (`php-sapi` skips any minor with no
 # `php-config`). A host without that pair fails those legs with the install command
 # instead of passing them without a witness.
+#
+# Both `cargo test` suites (`--all-targets`, then `--doc`) always run, even when the
+# first one fails, so every failure is listed; the recipe exits with the first non-zero status.
 rs-test: python-runtime php-sapi node-shim ## Run all unprivileged Rust unit, integration (including critical_*), and doc tests
-	$(RUST_ENV) $(CARGO) test --workspace --all-targets --locked --features python
-	$(RUST_ENV) $(CARGO) test --workspace --doc --locked --features python
+	rc=0; \
+	$(RUST_ENV) $(CARGO) test --no-fail-fast --workspace --all-targets --locked --features python || rc=$$?; \
+	$(RUST_ENV) $(CARGO) test --no-fail-fast --workspace --doc --locked --features python || rc=$$?; \
+	exit $$rc
 
 # Reviewer-owned coverage audit (`MB.55`): rebuilds only the requested test
 # target into `target/cov` (never `target/debug`), runs it, and prints per-file
