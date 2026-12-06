@@ -418,10 +418,12 @@ def _node_description(node: languages.NodePackage) -> str:
     return "\n".join(
         [
             f"%description -n {node.package}",
-            "The libblastit_node shim is the Node-API addon that lets blastit serve\n"
-            "`entrypoint node` views in the host's Node.js, version 22 or later. The\n"
-            "blastit binary loads it into that node; it needs no Node of its own and\n"
-            "never bundles one. The package requires nodejs, so install it with blastit.",
+            (
+                "The libblastit_node shim is the Node-API addon that lets blastit serve\n"
+                "`entrypoint node` views in the host's Node.js, version 22 or later. The\n"
+                "blastit binary loads it into that node; it needs no Node of its own and\n"
+                "never bundles one. The package requires nodejs, so install it with blastit."
+            ),
         ]
     )
 
