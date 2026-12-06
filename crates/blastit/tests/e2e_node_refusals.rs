@@ -21,10 +21,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, SystemTime};
 
-/// Directory creation with an explicit mode (see `mkdir.rs`).
-#[path = "common/mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
 /// The loopback ports every boot here takes: a reserved one, never `8080`.
 #[path = "common/ports.rs"]
 mod ports;
@@ -49,7 +45,7 @@ impl Fixture {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("node-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        mkdir::create_private_dirs(&dir.join("empty")).expect("create the fixture");
+        blastit_testkit::fs::create_private_dirs(&dir.join("empty")).expect("create the fixture");
         fs::write(dir.join("Blastfile"), BLASTFILE).expect("write the Blastfile");
         Self { dir }
     }
@@ -57,7 +53,8 @@ impl Fixture {
     /// Writes `rel` with its modification time `age` seconds in the past.
     fn file(&self, rel: &str, body: &str, age: u64) {
         let path = self.dir.join(rel);
-        mkdir::create_dirs(path.parent().expect("a parent directory")).expect("create directory");
+        blastit_testkit::fs::create_dirs(path.parent().expect("a parent directory"))
+            .expect("create directory");
         fs::write(&path, body).expect("write the file");
         let time = SystemTime::now() - Duration::from_secs(age);
         fs::File::options()
@@ -71,7 +68,8 @@ impl Fixture {
     /// A `node` that answers `--version` with `version`, in its own directory.
     fn stub(&self, dir: &str, version: &str) -> PathBuf {
         let path = self.dir.join(dir).join("node");
-        mkdir::create_dirs(path.parent().expect("a parent directory")).expect("create directory");
+        blastit_testkit::fs::create_dirs(path.parent().expect("a parent directory"))
+            .expect("create directory");
         fs::write(&path, format!("#!/bin/sh\necho {version}\n")).expect("write the stub");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod the stub");
         path
@@ -379,7 +377,7 @@ fn a_symlinked_source_is_followed_for_freshness() {
     fixture.file("package-lock.json", "lock\n", 120);
     fixture.file("dist/server/handler.mjs", "export {};\n", 60);
     fixture.file("elsewhere/new.ts", "export {};\n", 0);
-    mkdir::create_dirs(&fixture.dir.join("src")).expect("create src");
+    blastit_testkit::fs::create_dirs(&fixture.dir.join("src")).expect("create src");
     symlink("../elsewhere/new.ts", fixture.dir.join("src/link.ts")).expect("link the source");
     let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
     assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
@@ -418,7 +416,8 @@ fn an_unreadable_src_is_an_error_that_names_it() {
 #[test]
 fn an_entry_that_is_not_a_file_is_refused() {
     let fixture = Fixture::new("entry-dir");
-    mkdir::create_dirs(&fixture.dir.join("dist/server/handler.mjs")).expect("make a directory");
+    blastit_testkit::fs::create_dirs(&fixture.dir.join("dist/server/handler.mjs"))
+        .expect("make a directory");
     let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
     assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
     assert_line(

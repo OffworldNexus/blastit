@@ -88,3 +88,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "net", "time", "sync", "macros"] }
+
+[dev-dependencies]
+# The fixture directory helpers and the `Scratch` guard (ADR-0019); dev-only.
+blastit-testkit = { path = "../blastit-testkit" }

@@ -59,10 +59,6 @@ mod static_assets;
 #[path = "common/ports.rs"]
 mod ports;
 
-/// Directory creation with an explicit mode (see `mkdir.rs`).
-#[path = "common/mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
 /// The temporary project root every fixture lives in.
 #[path = "common/project.rs"]
 mod project;
@@ -306,7 +302,7 @@ mod runtime_root {
     /// A `0700` directory at `path`, created if it is missing.
     fn private_dir(path: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        mkdir::create_private_dirs(path).expect("a runtime base directory");
+        blastit_testkit::fs::create_private_dirs(path).expect("a runtime base directory");
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
             .expect("a 0700 runtime base directory");
         path.to_path_buf()
@@ -1411,7 +1407,7 @@ fn a_long_tmpdir_does_not_break_the_dev_postgres_socket() {
     while rustix::net::SocketAddrUnix::new(tmp.join(".s.PGSQL.65535").as_path()).is_ok() {
         tmp = tmp.join("a-deliberately-long-directory-name");
     }
-    mkdir::create_dirs(&tmp).expect("the long TMPDIR");
+    blastit_testkit::fs::create_dirs(&tmp).expect("the long TMPDIR");
     let interpreter = python_for("3.13");
     // `/tmp` is shared: boots that were killed leave roots behind, and the kernel
     // reuses a pid after it wraps, so a root of this boot's pid can predate it.
@@ -3888,7 +3884,7 @@ fn a_no_reload_boot_watches_nothing_and_a_cache_write_never_reloads() {
         dev.0.text()
     );
     std::fs::write(project.path("models.py"), "VERSION = 2\n").expect("the save");
-    mkdir::create_dirs(&project.path("__pycache__")).expect("a cache directory");
+    blastit_testkit::fs::create_dirs(&project.path("__pycache__")).expect("a cache directory");
     std::fs::write(project.path("__pycache__/app.cpython-314.pyc"), b"cache")
         .expect("a cache write");
     std::thread::sleep(Duration::from_millis(1200));

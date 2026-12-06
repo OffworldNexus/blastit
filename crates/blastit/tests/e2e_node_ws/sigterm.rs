@@ -17,7 +17,6 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use crate::mkdir;
 use crate::node_boot::{BINARY, NodeUnderTest, nodes_under_test, prepared_app};
 use crate::ports::free_port;
 use crate::views;
@@ -58,7 +57,7 @@ impl Dev {
         // Beside the project, not inside it: a log written under the view's root
         // would look like a change to the app.
         let logs = project.with_extension("boot").join(version);
-        mkdir::create_private_dirs(&logs).expect("boot log directory");
+        blastit_testkit::fs::create_private_dirs(&logs).expect("boot log directory");
         let stdout = File::create(logs.join("stdout.txt")).expect("stdout log");
         let stderr = File::create(logs.join("stderr.txt")).expect("stderr log");
         let mut command = Command::new(BINARY);

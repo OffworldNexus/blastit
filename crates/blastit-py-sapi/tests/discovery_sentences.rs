@@ -18,54 +18,33 @@
 use std::path::{Path, PathBuf};
 
 use blastit_py_sapi::discovery::{DiscoveryEnv, ProductionEnv, discover};
+use blastit_testkit::scratch::Scratch;
 
-/// A directory with a name of its own, removed when dropped.
-struct Scratch {
-    dir: PathBuf,
-}
-
-impl Scratch {
-    fn new(tag: &str) -> Self {
-        let base = Path::new("/tmp/opencode");
-        let base = if std::fs::create_dir_all(base).is_ok() {
-            base.to_path_buf()
-        } else {
-            std::env::temp_dir()
-        };
-        let dir = base.join(format!("blastit-py-sentences-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("the fixture directory");
-        Self { dir }
-    }
-
-    fn write(&self, name: &str, bytes: &[u8]) -> PathBuf {
-        let path = self.dir.join(name);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).expect("a fixture parent directory");
-        }
-        std::fs::write(&path, bytes).expect("a fixture file");
-        path
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+/// A shared scratch directory named for `tag`, under `/tmp/opencode` or, when that
+/// cannot be made, the system temporary directory. Shared (`0755`) because discovery
+/// walks the ancestors of the paths it is given.
+fn fixture_scratch(tag: &str) -> Scratch {
+    let base = Path::new("/tmp/opencode");
+    let base = if blastit_testkit::fs::create_dirs(base).is_ok() {
+        base.to_path_buf()
+    } else {
+        std::env::temp_dir()
+    };
+    Scratch::shared(&base, "blastit-py-sentences", tag)
 }
 
 /// §2: a deployment reads only absolute paths, and says so with the fix.
 #[test]
 fn a_relative_blastit_python_is_refused_with_the_absolute_fix() {
-    let scratch = Scratch::new("relative");
+    let scratch = fixture_scratch("relative");
     let error = discover(
         &DiscoveryEnv::production(ProductionEnv {
             blastit_python: Some(PathBuf::from("bin/python3")),
             wheel_python: None,
-            exe_dir: scratch.dir.clone(),
+            exe_dir: scratch.path().to_path_buf(),
         }),
         "serve",
-        &scratch.dir,
+        scratch.path(),
     )
     .expect_err("a relative BLASTIT_PYTHON is refused in a deployment");
     assert_eq!(
@@ -73,7 +52,7 @@ fn a_relative_blastit_python_is_refused_with_the_absolute_fix() {
         format!(
             "blastit serve: BLASTIT_PYTHON (bin/python3) is not an absolute path; a deployment \
              reads only absolute paths — use an absolute path such as {}/bin/python3",
-            scratch.dir.join(".venv").display()
+            scratch.path().join(".venv").display()
         ),
         "the sentence names the value and the absolute fix"
     );
@@ -83,16 +62,16 @@ fn a_relative_blastit_python_is_refused_with_the_absolute_fix() {
 /// fix, and an executable one is accepted (so the refusal is about the value).
 #[test]
 fn an_absolute_path_that_is_no_executable_is_refused_and_an_executable_one_is_accepted() {
-    let scratch = Scratch::new("absolute");
-    let missing = scratch.dir.join("missing").join("python3");
+    let scratch = fixture_scratch("absolute");
+    let missing = scratch.path().join("missing").join("python3");
     let error = discover(
         &DiscoveryEnv::production(ProductionEnv {
             blastit_python: Some(missing.clone()),
             wheel_python: None,
-            exe_dir: scratch.dir.clone(),
+            exe_dir: scratch.path().to_path_buf(),
         }),
         "serve",
-        &scratch.dir,
+        scratch.path(),
     )
     .expect_err("a missing absolute BLASTIT_PYTHON is refused");
     assert_eq!(
@@ -101,7 +80,7 @@ fn an_absolute_path_that_is_no_executable_is_refused_and_an_executable_one_is_ac
             "blastit serve: BLASTIT_PYTHON ({}) is not an executable file; unset BLASTIT_PYTHON, \
              or point it at {}/bin/python3",
             missing.display(),
-            scratch.dir.join(".venv").display()
+            scratch.path().join(".venv").display()
         ),
         "the sentence names the value and the fix"
     );
@@ -120,10 +99,10 @@ fn an_absolute_path_that_is_no_executable_is_refused_and_an_executable_one_is_ac
         &DiscoveryEnv::production(ProductionEnv {
             blastit_python: Some(interpreter.clone()),
             wheel_python: None,
-            exe_dir: scratch.dir.clone(),
+            exe_dir: scratch.path().to_path_buf(),
         }),
         "serve",
-        &scratch.dir,
+        scratch.path(),
     )
     .expect_err("a bare prefix cannot serve a view");
     let sentence = error.to_string();

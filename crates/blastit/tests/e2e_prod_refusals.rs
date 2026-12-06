@@ -84,11 +84,6 @@ pub(crate) const ROOT_RUNNER: &str = "make e2e-root";
 #[path = "common/ports.rs"]
 mod ports;
 
-/// Directory creation with an explicit mode (see `mkdir.rs`).
-#[path = "common/mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
-
 /// Writing the executable stand-ins a boot is pointed at.
 #[path = "common/exec.rs"]
 #[allow(dead_code)]
@@ -171,7 +166,7 @@ impl Scratch {
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = fs::remove_dir_all(&dir);
-        mkdir::create_dirs(&dir).expect("a fixture directory");
+        blastit_testkit::fs::create_dirs(&dir).expect("a fixture directory");
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).expect("a readable fixture");
         fs::write(dir.join("Blastfile"), manifest).expect("write Blastfile");
         fs::set_permissions(dir.join("Blastfile"), fs::Permissions::from_mode(0o644))
@@ -953,7 +948,7 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     // The working directory itself, 0777 and 1777 (the sticky bit is answered,
     // not obeyed: its owner can still rename the entry below it).
     let cwd = dir.path().join("cwd");
-    mkdir::create_dirs(&cwd).expect("a cwd");
+    blastit_testkit::fs::create_dirs(&cwd).expect("a cwd");
     for mode in [0o777, 0o1777] {
         let (code, stdout, stderr) = walk(&cwd, "48300", mode);
         let refusal = refusal_of(&stdout, &stderr);
@@ -983,7 +978,7 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     // about `sub` is wrong, but a view uid can replace it.
     let parent = dir.path().join("parent");
     let started_in = parent.join("sub");
-    mkdir::create_dirs(&started_in).expect("the started-in directory");
+    blastit_testkit::fs::create_dirs(&started_in).expect("the started-in directory");
     fs::set_permissions(&parent, fs::Permissions::from_mode(0o777)).expect("a writable parent");
     fs::set_permissions(&started_in, fs::Permissions::from_mode(0o755)).expect("a plain subdir");
     let (code, stdout, stderr) = walk(&started_in, "48700", 0o755);
@@ -1000,7 +995,7 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     // `0777` directory there is a hole even when the working directory is fine,
     // and the refusal says where the entry comes from.
     let shared = dir.path().join("shared");
-    mkdir::create_dirs(&shared).expect("a shared directory");
+    blastit_testkit::fs::create_dirs(&shared).expect("a shared directory");
     fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).expect("a writable shared");
     let python_path = format!("{}:{}", dir.path().display(), shared.display());
     for mode in [0o777, 0o755] {
@@ -2976,7 +2971,7 @@ fn php_stage_one_on(dir: &Path, limits: &ProbeLimits, bound: Duration, port: u16
 
     let root = dir.join("devroot");
     for private in [root.clone(), root.join("views"), root.join("views/0")] {
-        mkdir::create_private_dirs(&private).expect("the dev root");
+        blastit_testkit::fs::create_private_dirs(&private).expect("the dev root");
         fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).expect("0700");
     }
     let libphp = dir.join("libphp8.4.so");
