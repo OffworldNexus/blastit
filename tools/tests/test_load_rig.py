@@ -401,6 +401,19 @@ class LoadRigTest(unittest.TestCase):
             self.deletes(), [("droplet", RIG_DROPLET), ("ssh-key", RIG_KEY)]
         )
 
+    def test_setup_waits_for_cloud_init_then_apt_with_the_lock_timeout_on_both_calls(
+        self,
+    ) -> None:
+        # A fresh droplet's first boot holds the apt lock; setup must wait, not fail on it.
+        lines = load_rig.SETUP_SCRIPT.splitlines()
+        wait = lines.index("cloud-init status --wait >/dev/null 2>&1 || true")
+        for verb in ("update -qq", "install -y -qq"):
+            (call,) = [
+                line for line in lines if line.startswith("apt-get") and verb in line
+            ]
+            self.assertIn("-o DPkg::Lock::Timeout=600", call)
+            self.assertLess(wait, lines.index(call))
+
     def test_the_droplet_gets_only_the_committed_tree(self) -> None:
         (self.repo / "a.txt").write_text("EDITED\n")  # an uncommitted edit
         (self.repo / ".env").write_text("SECRET=1\n")  # an untracked secret
