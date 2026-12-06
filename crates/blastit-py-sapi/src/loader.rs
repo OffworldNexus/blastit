@@ -31,7 +31,7 @@ use std::fs::File;
 use std::os::fd::RawFd;
 use std::path::{Path, PathBuf};
 
-use blastit_sys::elf::{Elf, ElfError, MAX_SECTION_BYTES};
+use blastit_sys::elf::{Elf, ElfError, MAX_TABLE_BYTES};
 use blastit_sys::pin::SharedObject;
 
 use crate::abi::{
@@ -103,7 +103,7 @@ pub enum LoadError {
         /// `dlerror()`'s message.
         detail: String,
     },
-    /// The `.dynsym` gate did not find every required entry point.
+    /// The symbol gate did not find every required entry point.
     MissingSymbols {
         /// The path stage 0 opened.
         path: PathBuf,
@@ -262,7 +262,8 @@ impl PinnedRef<'_> {
     }
 }
 
-/// The `.dynsym`/`DT_SONAME` gate of §2.4, over the pinned descriptor.
+/// The symbol and `DT_SONAME` gate of §2.4, over the pinned descriptor: what the loader
+/// resolves, read from `PT_DYNAMIC`, never from the section headers.
 ///
 /// `py_minor` is the minor the boot discovered; it only names the package in the
 /// refusal (`libpython3.14`). `command` is the boot's verb (`dev`, `check`,
@@ -308,11 +309,11 @@ pub fn gate_pinned(
         detail: err.to_string(),
     })?;
     let mut elf = Elf::parse(file).map_err(|err| not_an_elf(&source, &err))?;
-    let sonames = match elf.dynamic_strings(DT_SONAME, MAX_SECTION_BYTES) {
-        Ok(sonames) => sonames,
-        Err(ElfError::NoDynamic) => Vec::new(),
-        Err(err) => return Err(not_an_elf(&source, &err)),
-    };
+    // A libpython with no `PT_DYNAMIC` resolves no symbol at all, so there is nothing
+    // to gate and the object is refused, never read as an empty export list.
+    let sonames = elf
+        .dynamic_strings(DT_SONAME, MAX_TABLE_BYTES)
+        .map_err(|err| not_an_elf(&source, &err))?;
     if let Some(soname) = sonames.into_iter().find(|soname| soname.contains("t.so")) {
         return Err(LoadError::FreeThreaded {
             command: command.to_owned(),
@@ -320,11 +321,9 @@ pub fn gate_pinned(
             soname,
         });
     }
-    let exported = match elf.dynsym_names(MAX_SECTION_BYTES) {
-        Ok(symbols) => symbols,
-        Err(ElfError::NoDynsym) => Vec::new(),
-        Err(err) => return Err(not_an_elf(&source, &err)),
-    };
+    let exported = elf
+        .dynsym_names(MAX_TABLE_BYTES)
+        .map_err(|err| not_an_elf(&source, &err))?;
     let missing: Vec<String> = REQUIRED_SYMBOLS
         .into_iter()
         .filter(|name| {
@@ -634,4 +633,198 @@ pub(crate) fn take_slot(vtable: &BlastitPyVtableV1, slot: PyBufV1) -> Vec<u8> {
     };
     (vtable.free_buf)(slot);
     bytes
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::fs::File;
+    use std::os::fd::AsRawFd;
+    use std::path::PathBuf;
+
+    use super::*;
+
+    const FILE: usize = 0x1000;
+    const REQUIRED: [&str; 3] = ["Py_InitializeEx", "PyGILState_Ensure", "PyOS_BeforeFork"];
+
+    /// A scratch object that is removed when the test ends.
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    /// A little-endian ELF64 image written the way a linker lays one out: a
+    /// `PT_DYNAMIC` whose `DT_SYMTAB`/`DT_STRTAB`/`DT_HASH` name `dynamic` (every name
+    /// defined) when `Some`, and a section table whose `.dynsym` names `sections`
+    /// when `Some`.
+    fn elf64(dynamic: Option<&[&str]>, sections: Option<&[&str]>) -> Vec<u8> {
+        let mut file = vec![0_u8; FILE];
+        let mut phdrs = Vec::new();
+        if let Some(names) = dynamic {
+            let (table, strtab) = dynsym(names);
+            let strtab_at = 0x300 + table.len();
+            let mut array = Vec::new();
+            for (tag, value) in [
+                (6_u64, 0x300_u64),
+                (5, strtab_at as u64),
+                (10, strtab.len() as u64),
+                (4, 0x280),
+                (0, 0),
+            ] {
+                array.extend(tag.to_le_bytes());
+                array.extend(value.to_le_bytes());
+            }
+            let hash = sysv(names.len() + 1);
+            file[0x200..0x200 + array.len()].copy_from_slice(&array);
+            file[0x280..0x280 + hash.len()].copy_from_slice(&hash);
+            file[0x300..0x300 + table.len()].copy_from_slice(&table);
+            file[strtab_at..strtab_at + strtab.len()].copy_from_slice(&strtab);
+            phdrs.push(phdr(1, 0, FILE as u64));
+            phdrs.push(phdr(2, 0x200, array.len() as u64));
+        }
+        let mut shdrs = Vec::new();
+        if let Some(names) = sections {
+            let (table, strtab) = dynsym(names);
+            file[0x800..0x800 + strtab.len()].copy_from_slice(&strtab);
+            file[0x900..0x900 + table.len()].copy_from_slice(&table);
+            shdrs.push(vec![0_u8; 64]);
+            shdrs.push(shdr(3, 0x800, strtab.len() as u64, 0, 0));
+            shdrs.push(shdr(11, 0x900, table.len() as u64, 1, 24));
+        }
+        let shoff = file.len();
+        let mut head = vec![0_u8; 64];
+        head[..4].copy_from_slice(b"\x7fELF");
+        head[4] = 2;
+        head[5] = 1;
+        head[6] = 1;
+        head[0x10..0x12].copy_from_slice(&3_u16.to_le_bytes());
+        head[0x12..0x14].copy_from_slice(&62_u16.to_le_bytes());
+        head[0x14..0x18].copy_from_slice(&1_u32.to_le_bytes());
+        head[0x20..0x28].copy_from_slice(&64_u64.to_le_bytes());
+        if !shdrs.is_empty() {
+            head[0x28..0x30].copy_from_slice(&(shoff as u64).to_le_bytes());
+        }
+        head[0x34..0x36].copy_from_slice(&64_u16.to_le_bytes());
+        head[0x36..0x38].copy_from_slice(&56_u16.to_le_bytes());
+        head[0x38..0x3a].copy_from_slice(&(phdrs.len() as u16).to_le_bytes());
+        head[0x3a..0x3c].copy_from_slice(&64_u16.to_le_bytes());
+        head[0x3c..0x3e].copy_from_slice(&(shdrs.len() as u16).to_le_bytes());
+        file[..64].copy_from_slice(&head);
+        for (index, phdr) in phdrs.iter().enumerate() {
+            let at = 64 + index * 56;
+            file[at..at + 56].copy_from_slice(phdr);
+        }
+        if !shdrs.is_empty() {
+            file.resize(shoff + shdrs.len() * 64, 0);
+            for (index, shdr) in shdrs.iter().enumerate() {
+                let at = shoff + index * 64;
+                file[at..at + 64].copy_from_slice(shdr);
+            }
+        }
+        file
+    }
+
+    /// The null symbol and `names` (defined) as an ELF64 `.dynsym` and its `.dynstr`.
+    fn dynsym(names: &[&str]) -> (Vec<u8>, Vec<u8>) {
+        let mut strtab = vec![0_u8];
+        let mut table = vec![0_u8; 24];
+        for (index, name) in names.iter().enumerate() {
+            let at = strtab.len() as u32;
+            strtab.extend_from_slice(name.as_bytes());
+            strtab.push(0);
+            let mut symbol = vec![0_u8; 24];
+            symbol[0..4].copy_from_slice(&at.to_le_bytes());
+            symbol[4] = 0x12;
+            symbol[6..8].copy_from_slice(&1_u16.to_le_bytes());
+            symbol[8..16].copy_from_slice(&(0x1000 + 0x10 * index as u64).to_le_bytes());
+            symbol[16..24].copy_from_slice(&0x10_u64.to_le_bytes());
+            table.extend(symbol);
+        }
+        (table, strtab)
+    }
+
+    /// A one-bucket SysV `.hash` over `count` symbols.
+    fn sysv(count: usize) -> Vec<u8> {
+        let mut words = vec![1_u32, count as u32, u32::from(count > 1)];
+        for index in 0..count {
+            let next = if index >= 1 && index + 1 < count {
+                index + 1
+            } else {
+                0
+            };
+            words.push(next as u32);
+        }
+        words.iter().flat_map(|word| word.to_le_bytes()).collect()
+    }
+
+    /// A `PT_*` program header covering `filesz` bytes of the file at `offset`.
+    fn phdr(kind: u32, offset: u64, filesz: u64) -> Vec<u8> {
+        let mut bytes = vec![0_u8; 56];
+        bytes[0..4].copy_from_slice(&kind.to_le_bytes());
+        bytes[4..8].copy_from_slice(&4_u32.to_le_bytes());
+        bytes[8..16].copy_from_slice(&offset.to_le_bytes());
+        bytes[16..24].copy_from_slice(&offset.to_le_bytes());
+        bytes[24..32].copy_from_slice(&offset.to_le_bytes());
+        bytes[32..40].copy_from_slice(&filesz.to_le_bytes());
+        bytes[40..48].copy_from_slice(&filesz.to_le_bytes());
+        bytes
+    }
+
+    /// A 64-byte section header of `kind` at `offset`, `size` bytes long.
+    fn shdr(kind: u32, offset: u64, size: u64, link: u32, entsize: u64) -> Vec<u8> {
+        let mut bytes = vec![0_u8; 64];
+        bytes[4..8].copy_from_slice(&kind.to_le_bytes());
+        bytes[0x18..0x20].copy_from_slice(&offset.to_le_bytes());
+        bytes[0x20..0x28].copy_from_slice(&size.to_le_bytes());
+        bytes[0x28..0x2c].copy_from_slice(&link.to_le_bytes());
+        bytes[0x38..0x40].copy_from_slice(&entsize.to_le_bytes());
+        bytes
+    }
+
+    /// Runs the gate over `bytes` written to a scratch file the descriptor names.
+    fn gate(tag: &str, bytes: &[u8]) -> Result<(), LoadError> {
+        let path =
+            std::env::temp_dir().join(format!("blastit-py-gate-{}-{tag}", std::process::id()));
+        std::fs::write(&path, bytes).expect("a scratch object can be written");
+        let _scratch = Scratch(path.clone());
+        let file = File::open(&path).expect("the scratch object opens");
+        let object = PinnedRef {
+            fd: file.as_raw_fd(),
+            source: &path,
+        };
+        gate_pinned(object, 314, "dev", Path::new("/usr/bin/python3.14"))
+    }
+
+    #[test]
+    fn a_libpython_that_loads_every_required_symbol_is_accepted() {
+        gate("dynamic", &elf64(Some(&REQUIRED[..]), None)).expect("the loader resolves every name");
+    }
+
+    #[test]
+    fn the_host_libpython_exports_every_required_symbol_when_one_is_installed() {
+        // A real distro `libpython`, when this host ships one: the gate reads its
+        // `PT_DYNAMIC` table, the same table the loader resolves the three names from.
+        let path = Path::new("/usr/lib/x86_64-linux-gnu/libpython3.13.so.1.0");
+        if !path.is_file() {
+            eprintln!("skip: {} is not installed on this host", path.display());
+            return;
+        }
+        let file = File::open(path).expect("an installed libpython can be opened");
+        let object = PinnedRef {
+            fd: file.as_raw_fd(),
+            source: path,
+        };
+        gate_pinned(object, 313, "dev", Path::new("/usr/bin/python3.13"))
+            .expect("a real libpython exports every required symbol");
+    }
+
+    #[test]
+    fn a_libpython_with_no_dynamic_segment_is_refused_even_when_its_sections_define_every_symbol() {
+        let err = gate("sections", &elf64(None, Some(&REQUIRED[..])))
+            .expect_err("no PT_DYNAMIC: the loader resolves nothing");
+        assert!(matches!(err, LoadError::NotAnElf { .. }), "{err}");
+    }
 }

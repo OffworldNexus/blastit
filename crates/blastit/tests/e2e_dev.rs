@@ -59,6 +59,10 @@ mod static_assets;
 #[path = "common/ports.rs"]
 mod ports;
 
+#[cfg(feature = "python")]
+#[path = "common/dev_roots.rs"]
+mod dev_roots;
+
 /// The temporary project root every fixture lives in.
 #[path = "common/project.rs"]
 mod project;
@@ -1409,19 +1413,7 @@ fn a_long_tmpdir_does_not_break_the_dev_postgres_socket() {
     }
     blastit_testkit::fs::create_dirs(&tmp).expect("the long TMPDIR");
     let interpreter = python_for("3.13");
-    // `/tmp` is shared: boots that were killed leave roots behind, and the kernel
-    // reuses a pid after it wraps, so a root of this boot's pid can predate it.
-    // Only a root that did not exist before the boot is this boot's.
-    let own = format!("blastit-dev-{}-", rustix::process::geteuid().as_raw());
-    let roots_in_tmp = || -> std::collections::BTreeSet<String> {
-        std::fs::read_dir("/tmp")
-            .expect("/tmp")
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.starts_with(&own))
-            .collect()
-    };
-    let before = roots_in_tmp();
+    let before = dev_roots::snapshot();
     let mut dev = Dev::start(
         &project,
         &[
@@ -1438,25 +1430,18 @@ fn a_long_tmpdir_does_not_break_the_dev_postgres_socket() {
     assert_eq!(dev.0.get("/a/read").status, 200, "{}", dev.0.text());
 
     // The pid after the wait: a launch that lost its port was relaunched.
-    let prefix = format!("{own}{}-", dev.0.child.id());
-    let new_roots = || -> Vec<String> {
-        roots_in_tmp()
-            .difference(&before)
-            .filter(|name| name.starts_with(&prefix))
-            .cloned()
-            .collect()
-    };
-    assert_eq!(new_roots().len(), 1, "one short root under /tmp");
+    let pid = dev.0.child.id();
+    dev_roots::created_by(&before, pid);
     assert!(
         std::fs::read_dir(&tmp).expect("the long TMPDIR").count() == 0,
         "the long TMPDIR must stay untouched"
     );
 
     dev.0.stop();
+    let leftover = dev_roots::created_since(&before, pid);
     assert!(
-        new_roots().is_empty(),
-        "the runtime root outlived the boot: {:?}",
-        new_roots()
+        leftover.is_empty(),
+        "the runtime root outlived the boot: {leftover:?}"
     );
 }
 

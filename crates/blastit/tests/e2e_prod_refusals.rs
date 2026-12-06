@@ -94,6 +94,10 @@ mod exec;
 #[allow(dead_code)]
 mod retired;
 
+#[cfg(feature = "python")]
+#[path = "common/dev_roots.rs"]
+mod dev_roots;
+
 use ports::{boot_on_free_port, free_port, lost_the_port};
 use std::fs;
 #[cfg(any(feature = "python", feature = "php"))]
@@ -1527,29 +1531,13 @@ fn json_body(response: &str) -> serde_json::Value {
     serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"))
 }
 
-/// The ephemeral root a `dev` boot created, from `/tmp`.
-#[cfg(feature = "python")]
-fn dev_root(pid: u32) -> PathBuf {
-    let prefix = format!("blastit-dev-{}-{pid}-", effective_uid());
-    fs::read_dir(std::env::temp_dir())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(&prefix))
-        })
-        .unwrap_or_else(|| panic!("no ephemeral root for pid {pid}"))
-}
-
 /// §6: only a route with a grant gets a PostgreSQL socket; the ungranted route
 /// gets `ENOENT`, and both the socket (`0600`) and the route's directory
 /// (`0700`) are private to it.
 #[cfg(feature = "python")]
 #[test]
 fn only_a_granted_route_gets_a_pg_socket() {
+    let before = dev_roots::snapshot();
     let server = pg_upstream::PgUpstream::start();
     let url = database_url(&server);
     let dir = Scratch::new(
@@ -1599,7 +1587,7 @@ view ungranted regex '/ungranted/.*' {}
         boot.all_text()
     );
 
-    let root = dev_root(boot.pid());
+    let root = dev_roots::created_by(&before, boot.pid());
     let granted = root.join("views/0/.s.PGSQL.5432");
     let ungranted = root.join("views/1/.s.PGSQL.5432");
     assert_eq!(
@@ -1634,6 +1622,7 @@ view ungranted regex '/ungranted/.*' {}
 #[cfg(feature = "python")]
 #[test]
 fn an_empty_grant_gets_a_denying_listener() {
+    let before = dev_roots::snapshot();
     let server = pg_upstream::PgUpstream::start();
     let url = database_url(&server);
     let dir = Scratch::new(
@@ -1674,7 +1663,7 @@ view open regex '/open/.*' {
         boot.all_text()
     );
     assert_eq!(
-        fs::metadata(dev_root(boot.pid()).join("views/0/.s.PGSQL.5432"))
+        fs::metadata(dev_roots::created_by(&before, boot.pid()).join("views/0/.s.PGSQL.5432"))
             .expect("the empty grant's socket exists")
             .permissions()
             .mode()

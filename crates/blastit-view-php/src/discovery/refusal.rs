@@ -276,7 +276,7 @@ pub fn php_refusal_message(route: &str, entry: &str, refusal: &PhpRefusal) -> St
         }
         PhpRefusal::NoVersion { path } => format!(
             "{prefix}{} is an NTS libphp that exports `php_version` in its `.dynsym`, but the \
-             version that symbol returns could not be read from its sections (no readable \
+             version that symbol returns could not be read from its mapped bytes (no readable \
              `return PHP_VERSION;` body — a symbol typed `STT_NOTYPE` or sized `0` is one), and \
              neither its file name nor its directory states a PHP major.minor, so no shim can \
              be chosen for it; give it a versioned name (libphp8.4.so, or the same minor \

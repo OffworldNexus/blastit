@@ -14,10 +14,11 @@ mod common;
 use std::io::Cursor;
 
 use blastit_sys::elf::{
-    Class, Elf, ElfError, MAX_DYNAMIC_STRING_BYTES, MAX_DYNAMIC_STRING_TOTAL_BYTES, SHT_DYNAMIC,
-    SHT_STRTAB,
+    Class, Elf, ElfError, MAX_DYNAMIC_STRING_BYTES, MAX_DYNAMIC_STRING_TOTAL_BYTES,
 };
-use common::{BODY, DT_RPATH, DT_RUNPATH, Object, Section, Segment, dynamic_array};
+use common::{
+    BODY, DT_RPATH, DT_RUNPATH, Object, SHT_DYNAMIC, SHT_STRTAB, Section, Segment, dynamic_array,
+};
 
 const DT_NEEDED: u64 = 1;
 
