@@ -1,9 +1,11 @@
-//! The Node-API surface the bootstrap calls: a thin glue over [`crate::codec`] and
-//! [`crate::ws`].
+//! The Node-API surface the bootstrap calls: a thin glue over [`crate::codec`],
+//! [`crate::ws`] and the notice wait in [`crate::notice`].
 //!
-//! Each function returns the bytes to write to `view.chan` (or to the socket `ws`
+//! Each codec function returns the bytes to write to `view.chan` (or to the socket `ws`
 //! reads), or throws with the codec's one-line reason. None of them reads a
-//! descriptor or a clock.
+//! descriptor or a clock. The one exception is the notice wait in [`crate::notice`],
+//! which waits on a descriptor the bootstrap names, on a thread of its own, and never
+//! reads from it.
 
 use blastit_frame::{Frame, Limits, ReqHead, Scheme, WsMessage};
 use napi::bindgen_prelude::Buffer;
