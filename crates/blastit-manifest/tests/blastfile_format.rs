@@ -129,7 +129,11 @@ fn formatting_refuses_what_the_reader_refuses() {
     let rendered = fmt(&source)
         .expect_err("the canonical form is over the cap")
         .to_string();
-    assert!(rendered.contains("16777216"), "{rendered}");
+    assert!(
+        rendered.contains("; Blastfile is limited to 16 MiB "),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("16777216"), "{rendered}");
 }
 
 //

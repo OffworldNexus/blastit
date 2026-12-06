@@ -5,6 +5,18 @@ use blastit_sqlpolicy::TemplateKind;
 use super::*;
 use crate::model::ProxyName;
 
+/// A byte cap as the sentence states it: whole mebibytes (`16 MiB`), or the
+/// exact byte count when the cap is not a whole number of them, so the figure
+/// is never rounded.
+fn cap_text(bytes: usize) -> String {
+    const MIB: usize = 1024 * 1024;
+    if bytes.is_multiple_of(MIB) {
+        format!("{} MiB", bytes / MIB)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
 /// One problem with a manifest.
 ///
 /// Reading a `Blastfile` reports the structural ones
@@ -567,8 +579,8 @@ pub enum ManifestError {
     /// Position-less: the caller prefixes the path exactly once, giving
     /// `<path>: the file is <n> bytes; …` (§18).
     #[error(
-        "the file is {bytes} bytes; Blastfile is limited to {} bytes — split the grants into a `trait`, or delete a generated block",
-        crate::blastfile::MAX_SOURCE_BYTES
+        "the file is {bytes} bytes; Blastfile is limited to {} — split the grants into a `trait`, or delete a generated block",
+        cap_text(crate::blastfile::MAX_SOURCE_BYTES)
     )]
     TooLarge {
         /// The size that was refused: the metadata length, or the bytes read.
