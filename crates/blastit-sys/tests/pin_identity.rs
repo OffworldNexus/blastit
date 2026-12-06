@@ -141,9 +141,18 @@ fn a_held_descriptor_is_judged_by_its_inode_not_its_path() {
     verify_held(&pin, held.as_fd()).expect("the held descriptor is the recorded object");
 
     // A replacement renamed over the path: the descriptor still keeps the inode it opened.
+    // The rename unlinks that inode, and an unlink bumps its ctime, whenever the kernel's
+    // timestamp tick has moved on (the sleep makes that the case on every host, not only
+    // on the runners whose clock granularity shows it). So the held inode may report a
+    // ctime change, and must never be called a different file: the path swap is no change
+    // of device, inode or length.
+    std::thread::sleep(std::time::Duration::from_millis(50));
     let replacement = scratch.write("replacement", b"a different addon");
     std::fs::rename(&replacement, &inspected).expect("replace the path");
-    verify_held(&pin, held.as_fd()).expect("a swapped path is no change to a held inode");
+    match verify_held(&pin, held.as_fd()) {
+        Ok(()) | Err(VerifyError::Changed("its contents or metadata changed (ctime)")) => {}
+        other => panic!("a swapped path must not change a held inode's identity, got {other:?}"),
+    }
 
     // A rewrite of the held inode itself, through its own descriptor's `/proc` spelling:
     // the new length is what the check names.
