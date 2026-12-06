@@ -51,7 +51,9 @@ pub use nodes::{NodeUnderTest, node_candidates, nodes_under_test, probe_node};
 pub use node_app::plain_project;
 #[allow(unused_imports)]
 #[cfg(feature = "node")]
-pub use node_app::{APPS, Served, copy_tree, prepared_app, prepared_served};
+pub use node_app::{
+    APPS, Served, copy_tree, prepared_app, prepared_served, vite_served, write_vite_dev_blastfile,
+};
 
 /// The binary cargo built for the suite that includes this module.
 pub const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
@@ -141,7 +143,15 @@ pub fn for_each_leg(leg: &Leg, restore: impl Fn(&Path), body: impl Fn(&Boot, &st
         args: &[],
         ready: "/",
     };
-    Boot::on_each_node(&nodes, &project, &spec, restore, |boot, node| {
+    // Before each boot the project is put back (`restore`), and a Vite-served dev leg gets
+    // the Blastfile with no entrypoint (`vite_served`).
+    let before = |dir: &Path| {
+        restore(dir);
+        if leg.served == Served::FromSource && vite_served(leg.app) {
+            write_vite_dev_blastfile(dir);
+        }
+    };
+    Boot::on_each_node(&nodes, &project, &spec, before, |boot, node| {
         if let Some(line) = leg.serve {
             // A view writes its boot line before it serves, but the line reaches the
             // boot's log a moment later, so the wait is on the line itself.

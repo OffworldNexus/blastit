@@ -84,9 +84,9 @@ fn fixture_dir(name: &str) -> PathBuf {
 
 /// The project a dev or prod leg boots, for one test, on `node`. See [`Served`].
 ///
-/// The React Router scaffold (`create-react-router`) is kept only while its marker
-/// and `node_modules` are both present. Every other app's copy is rebuilt from the
-/// fixture each time, and a failing install panics with npm's own output.
+/// The React Router project is kept only while its marker and `node_modules` are both
+/// present. Every other app's copy is rebuilt from its fixture each time, and a failing
+/// install panics with npm's own output.
 #[cfg(feature = "node")]
 pub fn prepared_served(served: Served, app: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
     let root = match served {
@@ -117,9 +117,32 @@ pub fn prepared_served(served: Served, app: &str, test: &str, node: &NodeUnderTe
     dest
 }
 
-/// The official React Router scaffold and its own dependencies, then this fixture's
-/// `Blastfile` and handler over it. A `Built` project is also built; a `FromSource`
-/// project keeps the fixture's routes, which `blastit dev` serves from source.
+/// The Blastfile a `blastit dev` boot of a Vite-served app is given: one view and no
+/// entry, so Vite answers every request (`ADR-0018` point 6). The built shape keeps the
+/// fixture's own Blastfile, which names the entry.
+#[cfg(feature = "node")]
+pub const VITE_DEV_BLASTFILE: &str = "view site \"/*\" {\n    body raw unvalidated\n}\n";
+
+/// Whether `blastit dev` serves this app through Vite alone, so its dev Blastfile has no
+/// entrypoint. The Hono app is served as its entry and keeps its own.
+#[cfg(feature = "node")]
+pub fn vite_served(app: &str) -> bool {
+    matches!(app, "sveltekit" | "react-router")
+}
+
+/// Writes [`VITE_DEV_BLASTFILE`] into `project`, as the pins require (`0644`).
+#[cfg(feature = "node")]
+pub fn write_vite_dev_blastfile(project: &Path) {
+    let blastfile = project.join("Blastfile");
+    fs::write(&blastfile, VITE_DEV_BLASTFILE).expect("the dev Blastfile");
+    fs::set_permissions(&blastfile, fs::Permissions::from_mode(0o644)).expect("the Blastfile mode");
+}
+
+/// The React Router project: the official scaffold this repository commits as
+/// `e2e/apps/node/react-router-scaffold` (`create-react-router@8.5.3`, see
+/// `vite-scaffolds.md`), installed from its lock, then this fixture's `Blastfile` and
+/// handler over it. A `Built` project is also built; a `FromSource` project keeps the
+/// fixture's routes, which `blastit dev` serves from source.
 #[cfg(feature = "node")]
 fn scaffold_react_router(dest: &Path, source: &Path, path: &str, served: Served) {
     let marker = match served {
@@ -133,30 +156,8 @@ fn scaffold_react_router(dest: &Path, source: &Path, path: &str, served: Served)
             reason = "a fixed-path app copy under CARGO_TARGET_TMPDIR, replaced whole before its test: a cache keyed by name, not a per-run scratch tree"
         )]
         let _ = fs::remove_dir_all(dest);
-        let parent = dest.parent().expect("a parent directory");
-        blastit_testkit::fs::create_dirs(parent).expect("create the app directory");
-        let name = dest
-            .file_name()
-            .and_then(|name| name.to_str())
-            .expect("a UTF-8 directory name");
-        let status = Command::new("npx")
-            .env("PATH", path)
-            .current_dir(parent)
-            .args([
-                "--yes",
-                "create-react-router@8.5.3",
-                name,
-                "--yes",
-                "--no-install",
-                "--no-git-init",
-                "--no-agent-skills",
-                "--package-manager",
-                "npm",
-            ])
-            .status()
-            .expect("run npx create-react-router");
-        assert!(status.success(), "create-react-router failed");
-        npm(dest, path, &["install", "--no-audit", "--no-fund"]);
+        copy_tree(&Path::new(APPS).join("react-router-scaffold"), dest);
+        npm(dest, path, &["ci", "--no-audit", "--no-fund"]);
         if served == Served::Built {
             npm(dest, path, &["run", "build"]);
         }

@@ -156,7 +156,13 @@ pub fn run(options: Options, colour: Colour) -> ! {
     if let Some(message) = crate::stage0::no_python_support(&config, &manifest, learn) {
         fail(&emitter, dev.as_ref(), &message);
     }
-    let (routes, egress) = routes::route_table(&manifest, &layout, dev.as_ref(), learn);
+    let (routes, egress) = routes::route_table(
+        &manifest,
+        &layout,
+        dev.as_ref(),
+        learn,
+        config.node_entryless,
+    );
     // `view-crates-architecture` §4.4 D1: the view child's identity and its
     // filter are decided **here**, where the boot mode exists, and travel into
     // the view crate as values. Nothing downstream could decide them: a child

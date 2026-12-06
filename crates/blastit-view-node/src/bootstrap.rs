@@ -1,11 +1,11 @@
 //! The view bootstrap, composed into one module and sealed in memory (ADR-0018 point 4,
 //! #507).
 //!
-//! The bootstrap is three editable modules: `view.mjs` imports `upgrade.mjs` and
-//! `accounting.mjs` beside itself. Node resolves such an import by name, from the
+//! The bootstrap is five editable modules: `view.mjs` imports `upgrade.mjs`,
+//! `accounting.mjs`, `pages.mjs` and `entryless.mjs` beside itself. Node resolves such an import by name, from the
 //! directory the importing module was loaded from, so any directory the view's uid can
 //! write is a directory whose modules it can swap after the boot's check. This module
-//! joins the three into one ES module ([`compose`]) and seals its text in a `memfd`
+//! joins the four into one ES module ([`compose`]) and seals its text in a `memfd`
 //! ([`seal`]). `node` runs it from `/proc/self/fd/<n>`: the inode is fixed by the seals,
 //! and no name or directory is involved, so there is nothing to swap.
 
@@ -23,11 +23,20 @@ pub const UPGRADE_SOURCE: &str = include_str!("../bootstrap/upgrade.mjs");
 /// Per-flow CPU accounting (ADR-0018 point 7, #220).
 pub const ACCOUNTING_SOURCE: &str = include_str!("../bootstrap/accounting.mjs");
 
-/// The sibling modules the view imports beside itself: the specifier it names each by,
-/// its source, and the one name it exports and the view uses.
-const SIBLINGS: [(&str, &str, &str); 2] = [
+/// The answers of a Vite view whose entry file does not exist yet (ADR-0018 point 6).
+pub const PAGES_SOURCE: &str = include_str!("../bootstrap/pages.mjs");
+
+/// The no-entry answers and the dev failure sentences of a Vite view (ADR-0018 point 6).
+pub const ENTRYLESS_SOURCE: &str = include_str!("../bootstrap/entryless.mjs");
+
+/// The sibling modules the view imports beside itself, in composition order (a module
+/// that imports another comes after it): the specifier it names each by, its source,
+/// and the one name it exports and the view uses.
+const SIBLINGS: [(&str, &str, &str); 4] = [
     ("./upgrade.mjs", UPGRADE_SOURCE, "Upgrades"),
     ("./accounting.mjs", ACCOUNTING_SOURCE, "Accounting"),
+    ("./pages.mjs", PAGES_SOURCE, "Pages"),
+    ("./entryless.mjs", ENTRYLESS_SOURCE, "Entryless"),
 ];
 
 /// The name the sealed memory file is labelled with (`/proc/self/fd` shows it).
@@ -119,5 +128,7 @@ mod tests {
         assert!(!composed.lines().any(|line| line.starts_with("export ")));
         assert!(composed.contains("const { Upgrades } = (() => {"));
         assert!(composed.contains("const { Accounting } = (() => {"));
+        assert!(composed.contains("const { Pages } = (() => {"));
+        assert!(composed.contains("const { Entryless } = (() => {"));
     }
 }

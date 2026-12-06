@@ -25,7 +25,7 @@ use self::abort::dev_refuse;
 use self::abort::{dev_fail, fail_dev_root};
 use self::exec::{DevExec, exec_stage1_dev, fork_dbproxy_dev};
 use self::sockets::{dev_policy_channel, dev_view_sockets};
-use super::gates::{app_rule, emit_runtime, static_root_permission};
+use super::gates::{app_rule, emit_runtime, entryless_vite, static_root_permission};
 #[cfg(not(feature = "php"))]
 use super::no_php_support;
 #[cfg(not(feature = "python"))]
@@ -139,6 +139,9 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
         Ok(parsed) => parsed,
         Err(errors) => dev_fail(&format!("{errors}")),
     };
+    // `#520`: a Vite project's views with no entry are served by Vite; set before the gates
+    // below, which the flag exempts (no interpreter, no app, no entry).
+    config.node_entryless = entryless_vite(&config, &manifest);
     // `R13`: a site whose mounts answer every request needs no `app`; anything
     // else still names the setting, and a `BLASTIT_APP`
     // that could never run is refused rather than ignored.
@@ -185,7 +188,9 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
         Err(message) => dev_fail(&message),
     };
     config.node_handoff = node_gate.handoff;
-    if let Err(message) = app_rule(&config, &manifest) {
+    if !config.node_entryless
+        && let Err(message) = app_rule(&config, &manifest)
+    {
         dev_fail(&message);
     }
     // `R13` steps 4–5: the root has to exist, be listable, and be readable by

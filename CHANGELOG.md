@@ -70,6 +70,9 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 - **Fixed:** a `blastit dev` build without Python now re-reads the `Blastfile` on save: a changed route, grant or entrypoint is applied by the same reload cycle a Python build runs, instead of only restarting the views.
 - **Security:** a production boot admits a pinned Node or PHP file (the `node` binary, shim, bootstrap, entry, and a symbolic link to any of them) only when root or init's uid owns it, on every view route alike. A file owned by any other uid is refused, and the refusal names its path, owner and the `chown root` fix; the `node` binary keeps its root-group-writable exception. Refusing a non-UTF-8 data directory is now an error for the Node view (#289, #383).
 - **Security:** the Node view pins its `bootstrap` directory, so a rename of it between `blastit check` and start cannot load swapped code. The view also refuses to drop privileges when its scratch folder, or an ancestor of it (a sticky `/tmp`-style ancestor included), is writable by the view's uid; the refusal says to point the data directory under a root-owned folder (#354).
+- **Added:** `blastit dev` runs a plain Vite project from source (#520). The official create-vite templates (vanilla, react, vue, svelte, and their TypeScript variants) need only the one-line route `view site "/*" {` and `}`: no `entrypoint`, no build, and hot reload on the same URL.
+- **Fixed:** a Vite project with no server file answered `500 handler failed` on `/` (#520). Vite's transformed `index.html` now answers, SPA deep links included, and a path nothing answers is a plain `404` naming what is missing; in `blastit dev` a `500` now says what failed.
+- **Changed:** Vite is detected when `node_modules/vite` is present with a `vite.config.*` or an `index.html`, so the official vanilla scaffolds, which have no config, are recognised (#520).
 
 ## 0.2.1 (2026-11-22)
 

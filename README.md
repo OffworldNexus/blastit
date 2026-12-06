@@ -20,17 +20,15 @@ $ blastit dev
 $ blastit check
 ```
 
-The installer adds the signed Blastit APT (Debian/Ubuntu) or RPM
-(Fedora/RHEL/Rocky/Alma) repository and installs `blastit` plus a shim for each
-runtime it finds; where it cannot use a package manager it puts the release archive
-in `~/.local/bin` instead
-([install reference](https://offworldnexus.github.io/blastit/install/)).
+The installer adds the signed Blastit APT (Debian/Ubuntu) or RPM (Fedora/RHEL/Rocky/Alma)
+repository, installs `blastit` and a shim per runtime it finds, and falls back to
+`~/.local/bin` without a package manager ([install reference](https://offworldnexus.github.io/blastit/install/)).
 
-One binary serves all three interfaces. Python (WSGI) is a callable on CPython, PHP runs
-a front controller on the host's embedded NTS `libphp` — one shim per version, listed in
-[`packaging/languages.tsv`](packaging/languages.tsv) — or a `static` mount serves files.
-`blastit-lsp` runs natively on Linux, macOS and Windows; on a macOS or Windows
-laptop, run `blastit` in Docker/Compose or a Linux VM.
+One binary serves all four interfaces: Python (WSGI) is a callable on CPython, Node 22 or
+later runs a handler or your Vite app from source, PHP runs a front controller on the host's
+embedded NTS `libphp` (one shim per version, in [`packaging/languages.tsv`](packaging/languages.tsv)),
+or a `static` mount serves files. `blastit-lsp` runs natively on Linux, macOS and Windows; on a
+macOS or Windows laptop, run `blastit` in Docker/Compose or a Linux VM.
 
 ```mermaid
 flowchart LR
@@ -76,10 +74,24 @@ $ curl localhost:8080/whatever
 hello from blastit
 ```
 
-The server keeps the terminal; `curl` goes in another one. One line swaps the
-interface: `entrypoint php "public/index.php"` runs a PSR-7/PSR-15 front controller
-on the host's embedded NTS `libphp`, and a file with no `entrypoint` plus a
-`static` mount serves a built front end with no interpreter at all.
+Keep the server in one terminal and `curl` in another. `entrypoint php "public/index.php"` swaps in
+a PSR-7/PSR-15 front controller on the host's embedded NTS `libphp`; a `static` mount serves a built front end.
+
+## Try it with Vite
+
+```console
+$ npm create vite@latest my-app -- --template react
+$ cd my-app && npm install      # then write the Blastfile beside package.json
+$ blastit dev                   # open the URL it prints
+```
+
+```text title="Blastfile"
+view site "/*" {
+}
+```
+
+The React app runs from source on that one URL, with HMR through Vite's socket and no second port.
+`npm run build` writes `dist/` for a `static` mount in production; the entry rules and the production build are in [Vite & Node](https://offworldnexus.github.io/blastit/frameworks/node/).
 
 ## What `blastit check` prints
 
@@ -98,10 +110,9 @@ blastit check: 4 requests, 2 statements, 3/4 views, 2 proxies
 blastit check: 6 problems · `--json` for the machine-readable list
 ```
 
-A clean run with requests is one line — `blastit check: 412 requests, 977
-statements, 3/3 views, clean` — and that is the deploy gate. An all-static file
-prints nothing: it audits every `root` and runs no suite. `--json` is the same
-document for an agent.
+A clean run with requests is one line — `blastit check: 412 requests, 977 statements, 3/3 views, clean` — and
+that is the deploy gate. An all-static file prints nothing: it audits every `root` and runs no suite. `--json` is
+the same document for an agent.
 
 ## Where it sits
 

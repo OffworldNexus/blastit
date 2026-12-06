@@ -130,6 +130,33 @@ pub(crate) fn app_rule(config: &Config, manifest: &Manifest) -> Result<(), Strin
     Ok(())
 }
 
+/// `ADR-0018` point 6, #520: whether `blastit dev` serves this file's views through Vite with
+/// no entry. The file declares views and no `entrypoint` (Node, PHP or Python), and no app
+/// (the Blastfile's `app` or `BLASTIT_APP`), and the project has Vite. A build without the
+/// `node` feature never does: it has no Node view to serve them.
+pub(crate) fn entryless_vite(config: &Config, manifest: &Manifest) -> bool {
+    cfg!(feature = "node")
+        && manifest.node().is_none()
+        && manifest.php().is_none()
+        && !manifest.routes().is_empty()
+        && config.app.is_none()
+        && manifest.app().is_none()
+        && vite_project(&config.manifest_dir)
+}
+
+/// Whether the project has Vite installed beside its `Blastfile`, and something for Vite to
+/// serve: a `vite.config.*`, or an `index.html` in the root, which a client app with no config
+/// still has (`ADR-0018` point 6, #520). The version is the bootstrap's to check (it names the
+/// version it found), so this asks only for the files.
+pub(crate) fn vite_project(project: &Path) -> bool {
+    const CONFIGS: [&str; 6] = ["js", "mjs", "cjs", "ts", "mts", "cts"];
+    project.join("node_modules/vite/package.json").is_file()
+        && (project.join("index.html").is_file()
+            || CONFIGS
+                .iter()
+                .any(|ext| project.join(format!("vite.config.{ext}")).is_file()))
+}
+
 /// `ADR-0011` (superseding `ADR-0006` decision 3): the ingress gate the
 /// **production** path refuses with.
 ///
@@ -221,7 +248,8 @@ pub(crate) fn no_python_support(
              run a build with --features python"
         ));
     }
-    if runs_own_executors(manifest) {
+    // `#520`: a `blastit dev` Vite view with no entry needs no interpreter: its views are Node's.
+    if runs_own_executors(manifest) || config.node_entryless {
         return None;
     }
     if let Some(app) = config.app.as_deref() {
