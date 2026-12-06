@@ -14,7 +14,7 @@
 //! `blastit`.
 //!
 //! ```text
-//! NodeRuntime::prepare(scratch, node, shim, entry, privileges)   // pins, writes the bootstrap
+//! NodeRuntime::prepare(scratch, node, shim, entry, identity)    // pins, writes the bootstrap
 //! fork_node_view(NodeViewSpawn { ctx, runtime, working_dir, env }, forker)
 //!     -> ForkedNodeView { pid, scheduler_end, stdout, stderr, fork_ms }
 //! await_ready(forked, within)   // the boot probe: READY, or the refusal sentence
@@ -33,5 +33,7 @@ mod spawn;
 pub use crate::error::NodeError;
 pub use crate::pin::group_or_other_writable;
 pub use crate::probe::await_ready;
-pub use crate::runtime::{BOOTSTRAP_SOURCE, MIN_NODE_MAJOR, NodeMode, NodeRuntime, node_major};
+pub use crate::runtime::{
+    BOOTSTRAP_SOURCE, BootIdentity, MIN_NODE_MAJOR, NodeMode, NodeRuntime, node_major,
+};
 pub use crate::spawn::{ForkedNodeView, NodeViewSpawn, child_env, fork_node_view};

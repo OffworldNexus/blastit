@@ -2188,18 +2188,18 @@ fn a_production_node_another_uid_can_write_is_refused_by_name_and_a_root_group_i
             0o775,
             NON_ROOT_GROUP,
             Some(format!(
-                "is writable by group {NON_ROOT_GROUP} (mode 775); run chmod g-w"
+                "is writable by group {NON_ROOT_GROUP} (mode 775, owned by uid 0). Fix: chmod g-w "
             )),
         ),
         (
             0o777,
             0,
-            Some("is other-writable (mode 777); run chmod go-w".to_owned()),
+            Some("is other-writable (mode 777, owned by uid 0). Fix: chmod go-w ".to_owned()),
         ),
         (
             0o757,
             0,
-            Some("is other-writable (mode 757); run chmod go-w".to_owned()),
+            Some("is other-writable (mode 757, owned by uid 0). Fix: chmod go-w ".to_owned()),
         ),
     ];
     for (mode, gid, refused) in cases {
@@ -3580,6 +3580,109 @@ fn no_libphp_is_mapped_above_the_view_worker() {
     boot.stop();
 }
 
+/// A root-owned stage for the PHP files a uid-0 leg pins: a copy of the host's
+/// `libphp` and shim, made by this leg's root in a `0755` directory that root made.
+///
+/// The owner rule (`blastit_sys::pin`, #383 A) admits a pinned file owned by root or
+/// by init's uid, and under `make e2e-root` init is root. The host's shim is built
+/// under `target/php-sapi` by the user who ran `make php-sapi`, so a boot that pins it
+/// in place is refused by name. The deployment legs stage their binaries the same way
+/// (`deployment::StagedBinary`).
+#[cfg(feature = "php")]
+fn root_owned_php_stage(host: &php_host::HostPhp, tag: &str) -> Scratch {
+    require_root(tag);
+    let stage = Scratch::shared(&std::env::temp_dir(), "blastit-php-stage", tag);
+    fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o755))
+        .expect("a 0755 stage directory");
+    for source in [&host.libphp, &host.shim] {
+        let name = source.file_name().expect("a file name");
+        let copy = stage.path().join(name);
+        fs::copy(source, &copy).unwrap_or_else(|err| panic!("copy {}: {err}", source.display()));
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o644))
+            .expect("a 0644 copy of the library");
+    }
+    stage
+}
+
+/// The `BLASTIT_LIBPHP` and `BLASTIT_PHP_SHIM_DIR` a uid-0 PHP boot names: the staged
+/// copies of [`root_owned_php_stage`].
+#[cfg(feature = "php")]
+fn staged_php_paths(host: &php_host::HostPhp, stage: &Scratch) -> (String, String) {
+    let libphp = stage
+        .path()
+        .join(host.libphp.file_name().expect("a libphp file name"));
+    (
+        libphp.display().to_string(),
+        stage.path().display().to_string(),
+    )
+}
+
+/// A PHP entry another uid owns refuses the boot, and the refusal names the file, its
+/// owner and the `chown root` fix (#383 A). The library pair is the root-owned stage,
+/// so the entry is the only thing the owner rule can refuse.
+#[cfg(feature = "php")]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_php_entry_another_uid_owns_is_refused_naming_the_file_its_owner_and_the_fix() {
+    const LEG: &str =
+        "a_php_entry_another_uid_owns_is_refused_naming_the_file_its_owner_and_the_fix";
+    require_root(LEG);
+    let host = php_host::require_host_php("a PHP entry another uid owns");
+    let stage = root_owned_php_stage(&host, "php-owned-entry");
+    let (libphp, shim_dir) = staged_php_paths(&host, &stage);
+    let dir = fixture("php-owned-entry", PHP_MANIFEST);
+    dir.write("public/index.php", NORMAL_PHP);
+    let entry = dir.path().join("public/index.php");
+    std::os::unix::fs::chown(&entry, Some(1001), None).expect("the entry goes to route uid 1001");
+    let mut boot = Boot::start(
+        dir.path(),
+        &[
+            ("BLASTIT_LIBPHP", &libphp),
+            ("BLASTIT_PHP_SHIM_DIR", &shim_dir),
+        ],
+    );
+    let verdict = boot.await_boot();
+    let all = boot.all_text();
+    boot.stop();
+    assert!(
+        verdict.is_some(),
+        "an entry another uid owns must refuse the boot: {all}"
+    );
+    let owned = format!("{} is a file owned by uid 1001", entry.display());
+    let fix = format!("chown root {}", entry.display());
+    assert!(
+        all.contains(&owned) && all.contains(&fix),
+        "the refusal names the file, its owner and the fix: {owned} / {fix}\n{all}"
+    );
+}
+
+/// The allowed twin of the refusal above: a root-owned entry beside the root-owned
+/// stage is admitted, and the worker serves.
+#[cfg(feature = "php")]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_root_owned_php_entry_beside_the_root_owned_stage_is_served() {
+    const LEG: &str = "a_root_owned_php_entry_beside_the_root_owned_stage_is_served";
+    require_root(LEG);
+    let host = php_host::require_host_php("a root-owned PHP entry");
+    let stage = root_owned_php_stage(&host, "php-root-entry");
+    let (libphp, shim_dir) = staged_php_paths(&host, &stage);
+    let dir = fixture("php-root-entry", PHP_MANIFEST);
+    dir.write("public/index.php", NORMAL_PHP);
+    let mut boot = Boot::start(
+        dir.path(),
+        &[
+            ("BLASTIT_LIBPHP", &libphp),
+            ("BLASTIT_PHP_SHIM_DIR", &shim_dir),
+        ],
+    );
+    let verdict = boot.await_boot();
+    let all = boot.all_text();
+    assert!(verdict.is_none(), "a root-owned pair must be served: {all}");
+    assert!(boot.get("/").status == 200, "the worker answers");
+    boot.stop();
+}
+
 /// §6: there is no PHP server beside the library — no `php-fpm`, no FastCGI
 /// socket, no second listener. The route is served, so a process tree that
 /// carries one would be the fallback the architecture forbids.
@@ -3589,20 +3692,17 @@ fn no_libphp_is_mapped_above_the_view_worker() {
 fn no_php_server_stands_between_blastit_and_the_library() {
     require_root("no_php_server_stands_between_blastit_and_the_library");
     let host = php_host::require_host_php("no PHP server stands between blastit and the library");
+    // The host's shim is owned by the uid that built it, so the pair boots from the
+    // root-owned stage: the owner rule (#383 A) admits root's files under uid 0.
+    let stage = root_owned_php_stage(&host, "php-beside");
+    let (libphp, shim_dir) = staged_php_paths(&host, &stage);
     let dir = fixture("php-beside", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let mut boot = Boot::start(
         dir.path(),
         &[
-            ("BLASTIT_LIBPHP", &host.libphp.to_string_lossy()),
-            (
-                "BLASTIT_PHP_SHIM_DIR",
-                &host
-                    .shim
-                    .parent()
-                    .expect("a shim directory")
-                    .to_string_lossy(),
-            ),
+            ("BLASTIT_LIBPHP", &libphp),
+            ("BLASTIT_PHP_SHIM_DIR", &shim_dir),
         ],
     );
     assert!(

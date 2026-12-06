@@ -9,6 +9,8 @@ use std::time::Duration;
 use blastit_sys::child::{Filter, Privileges};
 use blastit_sys::pin::SharedObject;
 
+pub use blastit_sys::pin::EntryPin;
+
 use super::entry::{pin_entry, resolve_entry};
 
 /// Everything the child needs to load and run `entrypoint php`.
@@ -88,6 +90,9 @@ pub struct PhpBinding {
     /// `Seccomp(EmbeddedView { egress })` in every mode, `Off` only for an
     /// explicit `BLASTIT_SECCOMP=0`.
     pub filter: Filter,
+    /// This boot's effective uid, read once when the bindings were built: the owner
+    /// rule admits root and this uid, and every entry reload is judged by the same.
+    pub(crate) init_uid: u32,
 }
 
 impl PhpBinding {
@@ -121,7 +126,7 @@ impl PhpBinding {
         std::fs::metadata(&self.entry)
             .ok()
             .filter(std::fs::Metadata::is_file)
-            .is_some_and(|metadata| EntryPin::of(&metadata) == self.entry_pin)
+            .is_some_and(|metadata| self.entry_pin.changed(&EntryPin::of(&metadata)).is_none())
     }
 
     /// Records the `entrypoint php` again — the live-reload half of
@@ -144,52 +149,11 @@ impl PhpBinding {
     /// were already in force stay, so nothing fails open.
     pub fn repin_entry(&mut self, manifest_dir: &Path, declared_entry: &str) -> Result<(), String> {
         let entry = resolve_entry(manifest_dir, declared_entry, &self.route)?;
-        let (entry_pin, entry_fd) = pin_entry(&entry, &self.route, declared_entry)?;
+        let (entry_pin, entry_fd) = pin_entry(&entry, &self.route, declared_entry, self.init_uid)?;
         self.entry = entry;
         self.entry_pin = entry_pin;
         self.entry_fd = entry_fd;
         Ok(())
-    }
-}
-
-/// The `entrypoint php` as the boot recorded it (`ADR-0010` §3).
-///
-/// `(st_dev, st_ino)` says *which* file, and the pair alone is not enough: a
-/// rewrite **in place** — what `cp`, `tar -x` and a deploy script do — keeps the
-/// inode and changes only the bytes. `st_size` catches a rewrite that changes
-/// length; `st_ctime` catches one that does not **unless it lands inside the
-/// same coarse-clock tick (~1–4 ms) as this record** — the documented residual,
-/// `docs/security.md` "PHP front controllers" — because the kernel stamps it on
-/// every write and on every metadata change, and unlike `st_mtime` no user can
-/// set it back (only the clock can). The two together are the content half; the
-/// `O_PATH` descriptor held beside them (`PhpBinding::entry_fd`) is the identity
-/// half, so a freed inode number cannot be handed back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EntryPin {
-    /// `st_dev` of the recorded file.
-    pub dev: u64,
-    /// `st_ino` of the recorded file.
-    pub ino: u64,
-    /// `st_size` at record time.
-    pub size: u64,
-    /// `st_ctime`, whole seconds.
-    pub ctime_s: i64,
-    /// `st_ctime`, nanoseconds.
-    pub ctime_ns: i64,
-}
-
-impl EntryPin {
-    /// The record of `metadata` — the same five numbers the boot reads.
-    #[must_use]
-    pub fn of(metadata: &std::fs::Metadata) -> Self {
-        use std::os::unix::fs::MetadataExt;
-        Self {
-            dev: metadata.dev(),
-            ino: metadata.ino(),
-            size: metadata.size(),
-            ctime_s: metadata.ctime(),
-            ctime_ns: metadata.ctime_nsec(),
-        }
     }
 }
 

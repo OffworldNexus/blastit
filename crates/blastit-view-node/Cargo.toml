@@ -54,6 +54,12 @@ name = "critical_node_pin_links"
 path = "tests/critical_node_pin_links.rs"
 harness = false
 
+# The owner rule every pinned Node file answers to, for every route uid (#383 A, #289).
+[[test]]
+name = "critical_pin_routes"
+path = "tests/critical_pin_routes.rs"
+harness = false
+
 # The shim's per-flow CPU surface: `threadCpuNs()` and `encodeCost` through the real
 # addon and the canonical `blastit-frame` decoder (ADR-0018 point 7).
 [[test]]

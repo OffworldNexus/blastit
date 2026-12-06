@@ -16,7 +16,7 @@ use blastit_manifest::Manifest;
 use blastit_scheduler::RouteInfo;
 use blastit_sys::SignalMask;
 use blastit_view::spawn::{ForkProtocol, Forker, SpawnContext};
-use blastit_view_node::{ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn};
+use blastit_view_node::{BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn};
 
 use crate::child::Privileges;
 use crate::config::Config;
@@ -237,11 +237,16 @@ impl NodeBoot {
         forker: Forker<'_>,
         report: Option<blastit_view::LoadedReport>,
     ) -> io::Result<ForkedNodeView> {
+        // HOME and TMPDIR name the view's private directory, through the one helper
+        // every view crate uses (`blastit_sys::view_env`), so no view can name another.
+        let scratch = blastit_sys::view_env::scratch_vars(dir)?;
         let mut env = self.env.clone();
-        env.retain(|(key, _)| key != "HOME" && key != "TMPDIR");
-        let home = dir.display().to_string();
-        env.push(("HOME".to_owned(), home.clone()));
-        env.push(("TMPDIR".to_owned(), home));
+        env.retain(|(key, _)| !blastit_sys::view_env::SCRATCH_VARS.contains(&key.as_str()));
+        env.extend(
+            scratch
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value)),
+        );
         blastit_view_node::fork_node_view(
             NodeViewSpawn {
                 ctx,
@@ -302,7 +307,13 @@ pub fn bind(
     } else {
         NodeMode::Serve
     };
-    let runtime = NodeRuntime::prepare_in_mode(&scratch, &binary, &shim, &entry, privileges, mode)
+    // The boot's own uid, read at this composition point (the same euid stage 0 saw:
+    // `execve` keeps it), and passed in: the Node view never asks the process for it.
+    let identity = BootIdentity {
+        privileges,
+        init_uid: crate::stage0::current_uid(),
+    };
+    let runtime = NodeRuntime::prepare_in_mode(&scratch, &binary, &shim, &entry, identity, mode)
         .map_err(|err| refuse(&err))?;
     Ok(Some(NodeBoot {
         runtime,

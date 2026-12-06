@@ -5,7 +5,7 @@ use std::path::Path;
 
 use blastit_manifest::Manifest;
 use blastit_php_sapi::{Egress, IniPolicy};
-use blastit_sys::pin::SharedObject;
+use blastit_sys::pin::{PinnedKind, SharedObject, owner_clause};
 
 use super::binding::{PhpBinding, PhpBootLimits, PhpSlot};
 use super::entry::{boot_entry, pin_entry};
@@ -36,6 +36,7 @@ pub fn boot_bindings(
     libphp: Option<&PhpRuntime>,
     document_root: &Path,
     limits: PhpBootLimits,
+    init_uid: u32,
 ) -> Result<Vec<Option<PhpBinding>>, String> {
     let mut bindings: Vec<Option<PhpBinding>> = slots.iter().map(|_| None).collect();
     // §12.2: one `entrypoint php` for the whole file, so **every** view runs it.
@@ -55,7 +56,7 @@ pub fn boot_bindings(
             ));
         };
         let entry = boot_entry(document_root, &php.entry, &values.route)?;
-        let (entry_pin, entry_fd) = pin_entry(&entry, &values.route, &php.entry)?;
+        let (entry_pin, entry_fd) = pin_entry(&entry, &values.route, &php.entry, init_uid)?;
         // The same private directory the fork makes the child's `chdir`,
         // `HOME` and `TMPDIR`, so `sys_temp_dir` cannot disagree with them.
         let egress = if values.egress {
@@ -83,6 +84,7 @@ pub fn boot_bindings(
                 record.ino,
                 &values.route,
                 "libphp",
+                init_uid,
             )?,
             shim: pin_object(
                 &record.shim,
@@ -90,6 +92,7 @@ pub fn boot_bindings(
                 record.shim_ino,
                 &values.route,
                 "shim",
+                init_uid,
             )?,
             entry,
             declared_entry: php.entry.clone(),
@@ -105,6 +108,7 @@ pub fn boot_bindings(
             script_name: values.script_name.clone(),
             privileges: values.privileges,
             filter: values.filter,
+            init_uid,
         });
     }
     Ok(bindings)
@@ -127,8 +131,9 @@ fn pin_object(
     ino: u64,
     route: &str,
     what: &str,
+    init_uid: u32,
 ) -> Result<SharedObject, String> {
-    SharedObject::open(path, Some((dev, ino))).map_err(|err| {
+    let object = SharedObject::open(path, Some((dev, ino))).map_err(|err| {
         if matches!(err, blastit_sys::pin::PinError::IdentityChanged { .. }) {
             format!(
                 "route {route:?}: {what} {} is not the file stage 0 inspected (st_dev/st_ino \
@@ -139,5 +144,17 @@ fn pin_object(
         } else {
             format!("route {route:?}: {what}: {err}")
         }
-    })
+    })?;
+    // The owner rule (R7, #383 A): the object's owner, read from the descriptor just
+    // opened, must be root or this boot's uid.
+    let owner = object
+        .owner()
+        .map_err(|err| format!("route {route:?}: {what}: {err}"))?;
+    match owner_clause(path, PinnedKind::File, owner, init_uid) {
+        Some(clause) => Err(format!(
+            "route {route:?}: {what} {}: {clause}",
+            path.display()
+        )),
+        None => Ok(object),
+    }
 }

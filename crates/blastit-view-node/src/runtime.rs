@@ -79,6 +79,19 @@ pub fn node_major(version: &str) -> Option<u32> {
         .ok()
 }
 
+/// Who runs a Node view boot and who may own its files: the identity the owner rule
+/// judges every pinned object against (`blastit_sys::pin`, #383 A).
+///
+/// The caller reads the boot's effective uid once, at its composition root, and passes
+/// it in; the constructor never asks the process for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BootIdentity {
+    /// The identity each view keeps: `DropTo(uid)` in production, `Shared` in `dev`.
+    pub privileges: Privileges,
+    /// This boot's effective uid: root and this uid are the only owners a pin admits.
+    pub init_uid: u32,
+}
+
 /// The pinned objects of one Node view boot, and the bootstrap they lead to.
 pub struct NodeRuntime {
     node: OwnedFd,
@@ -93,6 +106,9 @@ pub struct NodeRuntime {
     entry: PathBuf,
     mode: NodeMode,
     privileges: Privileges,
+    /// This boot's effective uid, read once when the runtime was prepared: the owner
+    /// rule admits root and this uid, and no route's uid (`blastit_sys::pin`).
+    init_uid: u32,
 }
 
 impl NodeRuntime {
@@ -113,9 +129,9 @@ impl NodeRuntime {
         node: &Path,
         shim: &Path,
         entry: &Path,
-        privileges: Privileges,
+        identity: BootIdentity,
     ) -> Result<Self, NodeError> {
-        Self::prepare_in_mode(scratch, node, shim, entry, privileges, NodeMode::Serve)
+        Self::prepare_in_mode(scratch, node, shim, entry, identity, NodeMode::Serve)
     }
 
     /// [`NodeRuntime::prepare`] for a boot that runs its views in `mode`: a
@@ -130,29 +146,34 @@ impl NodeRuntime {
         node: &Path,
         shim: &Path,
         entry: &Path,
-        privileges: Privileges,
+        identity: BootIdentity,
         mode: NodeMode,
     ) -> Result<Self, NodeError> {
+        let BootIdentity {
+            privileges,
+            init_uid,
+        } = identity;
         require_absolute("scratch", scratch)?;
         require_absolute("node", node)?;
         require_absolute("shim", shim)?;
         require_absolute("entry", entry)?;
         check_entry_name(entry)?;
 
-        let node_pin = Pin::record("node", node, privileges, WriteRule::Binary)?;
+        let node_pin = Pin::record("node", node, privileges, WriteRule::Binary, init_uid)?;
         let node_object =
             open_pinned(node, Some(node_pin.identity())).map_err(|err| NodeError::Refused {
                 what: "node",
                 path: node.to_path_buf(),
                 reason: err.to_string(),
             })?;
-        let shim_pin = Pin::record("shim", shim, privileges, WriteRule::GroupAndOther)?;
+        let shim_pin = Pin::record("shim", shim, privileges, WriteRule::GroupAndOther, init_uid)?;
         let entry_pin = match mode {
             NodeMode::Serve => Some(Pin::record(
                 "entry",
                 entry,
                 privileges,
                 WriteRule::GroupAndOther,
+                init_uid,
             )?),
             NodeMode::Vite => None,
         };
@@ -162,13 +183,21 @@ impl NodeRuntime {
             &bootstrap,
             privileges,
             WriteRule::GroupAndOther,
+            init_uid,
         )?;
-        let upgrade_pin = Pin::record("upgrade", &upgrade, privileges, WriteRule::GroupAndOther)?;
+        let upgrade_pin = Pin::record(
+            "upgrade",
+            &upgrade,
+            privileges,
+            WriteRule::GroupAndOther,
+            init_uid,
+        )?;
         let accounting_pin = Pin::record(
             "accounting",
             &accounting,
             privileges,
             WriteRule::GroupAndOther,
+            init_uid,
         )?;
         Ok(Self {
             node: node_object,
@@ -181,6 +210,7 @@ impl NodeRuntime {
             entry: entry.to_path_buf(),
             mode,
             privileges,
+            init_uid,
         })
     }
 
@@ -199,6 +229,7 @@ impl NodeRuntime {
                 &self.entry,
                 self.privileges,
                 WriteRule::GroupAndOther,
+                self.init_uid,
             )?;
         }
         Ok(())

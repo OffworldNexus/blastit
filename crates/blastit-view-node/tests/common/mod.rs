@@ -28,7 +28,7 @@ use blastit_sys::{ExitStatus, Pid, Rlimits, SeccompRole, current_signal_mask, fo
 use blastit_testkit::wait;
 use blastit_view::spawn::{ForkProtocol, SpawnContext};
 use blastit_view_node::{
-    MIN_NODE_MAJOR, NodeMode, NodeRuntime, NodeViewSpawn, fork_node_view, node_major,
+    BootIdentity, MIN_NODE_MAJOR, NodeMode, NodeRuntime, NodeViewSpawn, fork_node_view, node_major,
 };
 
 /// The `node` every suite runs (a `0755` scratch copy, see [`sealed_node`]) and the
@@ -209,15 +209,14 @@ pub fn prepare_in(
 ) -> Result<NodeRuntime, String> {
     blastit_testkit::fs::create_dirs(root)
         .map_err(|err| format!("create {}: {err}", root.display()))?;
-    NodeRuntime::prepare_in_mode(
-        root,
-        &host.node,
-        &host.shim,
-        entry,
-        Privileges::Shared,
-        mode,
-    )
-    .map_err(|err| err.to_string())
+    // The boot is this process: `Shared` keeps its uid, and the owner rule judges the
+    // files against it.
+    let identity = BootIdentity {
+        privileges: Privileges::Shared,
+        init_uid: rustix::process::geteuid().as_raw(),
+    };
+    NodeRuntime::prepare_in_mode(root, &host.node, &host.shim, entry, identity, mode)
+        .map_err(|err| err.to_string())
 }
 
 /// The environment a view is started with: a `DATABASE_URL` that names the proxy
