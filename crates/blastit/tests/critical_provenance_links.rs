@@ -8,8 +8,12 @@
 //! uid can write, so the lexical ancestors of every path pass, and a refusal can
 //! only come from a link or from a directory the link leads through. Every
 //! fixture is removed on drop. A host with no such directory fails the suite,
-//! naming the variable to fix: a suite that cannot build its fixtures proves
-//! nothing.
+//! naming every candidate it refused: a suite that cannot build its fixtures
+//! proves nothing.
+//!
+//! The `DT_RUNPATH` cases link a real executable with `cc`, so the search path
+//! is the one a loader reads from the file, not one the test asserts about
+//! itself.
 //!
 //! This is the provenance decision itself (the tier of the existing `critical_*`
 //! provenance legs), driven through `Provenance` and `plain_is_protected`. The
@@ -22,6 +26,7 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use blastit::host::{Claim, Provenance, facts_of, plain_is_protected};
 use blastit_testkit::scratch::Scratch;
@@ -40,21 +45,59 @@ struct Root {
 }
 
 impl Root {
-    /// The first candidate base whose own path passes the owner and mode rule,
-    /// or `None` when none does.
-    fn protected(tag: &str) -> Option<Self> {
-        let bases = [
-            std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
-            Some(PathBuf::from(env!("CARGO_TARGET_TMPDIR"))),
+    /// The first candidate base that can hold a root no other uid can write, or
+    /// why every candidate was refused. Each refusal names its candidate, so a
+    /// host with none says which variable or directory to fix.
+    ///
+    /// The cargo target directory is last: a checkout made with `umask 002` puts
+    /// a group-writable directory on the chain above it, which refuses every
+    /// fixture under it. `$HOME` is usually `0700` or `0755` owned by its user.
+    fn protected(tag: &str) -> Result<Self, String> {
+        let candidates = [
+            (
+                "$XDG_RUNTIME_DIR",
+                std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
+            ),
+            ("$HOME", std::env::var_os("HOME").map(PathBuf::from)),
+            (
+                "the cargo target temporary directory",
+                Some(PathBuf::from(env!("CARGO_TARGET_TMPDIR"))),
+            ),
         ];
-        bases.into_iter().flatten().find_map(|base| {
-            blastit_testkit::fs::create_dirs(&base).ok()?;
-            let scratch = Scratch::shared(&base, "blastit-links", tag);
-            fs::set_permissions(scratch.path(), fs::Permissions::from_mode(0o755)).ok()?;
-            let admitted = facts_of(scratch.path())
-                .is_ok_and(|facts| blastit::host::protected(&facts, euid()).is_ok());
-            admitted.then_some(Self { scratch })
-        })
+        let mut refused = Vec::new();
+        for (name, base) in candidates {
+            let Some(base) = base else {
+                refused.push(format!("{name} is unset"));
+                continue;
+            };
+            match Self::under(&base, tag) {
+                Ok(root) => return Ok(root),
+                Err(why) => refused.push(format!("{name} ({}): {why}", base.display())),
+            }
+        }
+        Err(refused.join("; "))
+    }
+
+    /// A root made under `base`, or why `base` cannot hold one. The whole chain
+    /// from `/` down to the root is judged by [`facts_of`], so a base under a
+    /// group-writable directory is refused here, before any fixture is built.
+    fn under(base: &Path, tag: &str) -> Result<Self, String> {
+        blastit_testkit::fs::create_dirs(base)
+            .map_err(|err| format!("it cannot be created ({err})"))?;
+        // `Scratch` panics on a base it cannot write, so the base is probed first:
+        // an unwritable candidate is one more reason, not a crash.
+        let probe = base.join(format!(".blastit-links-probe-{}", std::process::id()));
+        blastit_testkit::fs::create_dirs(&probe)
+            .map_err(|err| format!("it is not writable ({err})"))?;
+        fs::remove_dir(&probe).map_err(|err| format!("its probe cannot be removed ({err})"))?;
+        let scratch = Scratch::shared(base, ".blastit-links", tag);
+        fs::set_permissions(scratch.path(), fs::Permissions::from_mode(0o755))
+            .map_err(|err| format!("its mode cannot be set ({err})"))?;
+        let facts =
+            facts_of(scratch.path()).map_err(|err| format!("it cannot be inspected ({err})"))?;
+        blastit::host::protected(&facts, euid())
+            .map_err(|wrong| format!("it is not protected: {wrong}"))?;
+        Ok(Self { scratch })
     }
 
     /// The absolute path of `relative` under the root.
@@ -87,20 +130,54 @@ impl Root {
     }
 }
 
-/// The fixture root. Panics, naming the variable to fix, when neither candidate
-/// is a directory no other uid can write: a silent skip would leave the suite
-/// with nothing to witness.
+/// The fixture root. Panics, naming every candidate it refused, when none is a
+/// directory no other uid can write: a silent skip would leave the suite with
+/// nothing to witness.
 fn fixture_root(tag: &str) -> Root {
-    Root::protected(tag).unwrap_or_else(|| {
+    Root::protected(tag).unwrap_or_else(|refused| {
         panic!(
-            "no fixture directory this suite can use is one no other uid can write: \
-             $XDG_RUNTIME_DIR and the cargo target temporary directory were both refused. \
-             Make $XDG_RUNTIME_DIR (a systemd user session sets it to /run/user/<uid>) a \
-             directory owned by uid {} with no group or other write bit, under parents that \
-             are not writable by others, and rerun",
+            "no fixture directory this suite can use is one no other uid can write: {refused}. \
+             A systemd user session sets $XDG_RUNTIME_DIR to /run/user/<uid>, and a login sets \
+             $HOME: make one of them a directory owned by uid {} with no group or other write \
+             bit, under parents that are not writable by others, and rerun",
             euid()
         )
     })
+}
+
+/// Links a real executable at `binary` whose dynamic section names `runpath` as
+/// its `DT_RUNPATH`, the search path `check_objects` reads. The program is empty:
+/// only its dynamic section is under test. `--enable-new-dtags` makes the linker
+/// write `DT_RUNPATH` rather than the legacy `DT_RPATH`, and `-Xlinker` hands the
+/// path to `ld` whole.
+fn runpath_binary(root: &Root, binary: &Path, runpath: &Path) -> PathBuf {
+    let source = root.file("prog.c", "int main(void) { return 0; }\n", 0o644);
+    let status = Command::new("cc")
+        .arg("-o")
+        .arg(binary)
+        .arg(&source)
+        .args([
+            "-Xlinker",
+            "--enable-new-dtags",
+            "-Xlinker",
+            "-rpath",
+            "-Xlinker",
+        ])
+        .arg(runpath)
+        .status()
+        .expect(
+            "this suite links a fixture binary with `cc`, and no `cc` is on PATH: install a C \
+             compiler (Debian/Ubuntu: `apt install build-essential`; Alpine: `apk add build-base`)",
+        );
+    assert!(
+        status.success(),
+        "linking {} with a DT_RUNPATH failed: {status}",
+        binary.display()
+    );
+    // The linker keeps the umask: a `0002` one leaves the binary group-writable,
+    // which is the refusal these cases are not about.
+    fs::set_permissions(binary, fs::Permissions::from_mode(0o755)).expect("a fixture mode");
+    binary.to_path_buf()
 }
 
 /// The tree decision for `path`, the way a deployment boot asks it.
@@ -293,4 +370,53 @@ fn an_object_link_is_judged_by_the_directory_its_target_sits_in() {
     objects(&good).expect("a link to a binary in a protected directory is admitted");
     let err = objects(&bad).expect_err("a link to a binary in a writable directory is refused");
     assert!(err.contains("group- or other-writable"), "{err}");
+}
+
+#[test]
+fn a_runpath_through_a_link_to_a_missing_directory_is_judged_where_the_link_leads() {
+    let root = fixture_root("runpath-refused");
+    root.dir("app", 0o755);
+    // The link leads into a real directory another uid can write, and the search
+    // path names a subdirectory under the link that does not exist yet.
+    root.dir("open", 0o777);
+    root.dir("open/sub", 0o755);
+    root.link(&root.at("open/sub"), "app/dist");
+    let runpath = root.at("app/dist/lib");
+    let binary = runpath_binary(&root, &root.at("app/prog"), &runpath);
+    // The case under test: `facts_of` answers `NotFound`, and the decision is made
+    // for the nearest existing directory, the link (`host::provenance`).
+    let missing = facts_of(&runpath).expect_err("`lib` is not there yet");
+    assert_eq!(missing.kind(), io::ErrorKind::NotFound, "{missing}");
+    let err = objects(&binary)
+        .expect_err("a search directory through a link into a writable directory is refused");
+    assert!(err.contains("DT_RPATH/DT_RUNPATH entry"), "{err}");
+    assert!(err.contains(&runpath.display().to_string()), "{err}");
+    assert!(err.contains("group- or other-writable"), "{err}");
+}
+
+#[test]
+fn a_runpath_through_a_link_to_a_missing_directory_in_a_protected_directory_is_admitted() {
+    let root = fixture_root("runpath-admitted");
+    root.dir("app", 0o755);
+    root.dir("good", 0o755);
+    root.link(&root.at("good"), "app/dist");
+    let runpath = root.at("app/dist/lib");
+    let binary = runpath_binary(&root, &root.at("app/prog"), &runpath);
+    let missing = facts_of(&runpath).expect_err("`lib` is not there yet");
+    assert_eq!(missing.kind(), io::ErrorKind::NotFound, "{missing}");
+    objects(&binary)
+        .expect("a search directory through a link into a protected directory is admitted");
+}
+
+#[test]
+fn a_runpath_through_a_dangling_link_is_an_error_not_an_admission() {
+    let root = fixture_root("runpath-dangling");
+    root.dir("app", 0o755);
+    root.link(&root.at("nowhere"), "app/dist");
+    let runpath = root.at("app/dist/lib");
+    let binary = runpath_binary(&root, &root.at("app/prog"), &runpath);
+    let dangling = facts_of(&runpath).expect_err("the link names nothing");
+    assert_ne!(dangling.kind(), io::ErrorKind::NotFound, "{dangling}");
+    let err = objects(&binary).expect_err("a search path through a dangling link cannot be judged");
+    assert!(err.contains("cannot be inspected"), "{err}");
 }
