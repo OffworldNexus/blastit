@@ -11,10 +11,11 @@ const DT_RPATH: u64 = 15;
 /// `DT_RUNPATH`: the same for the modern linker (`--enable-new-dtags`).
 const DT_RUNPATH: u64 = 29;
 
-/// The largest dynamic string table this walk will read into memory. An object's
-/// `DT_STRTAB` is a few hundred bytes; this is the bound that keeps a hostile
-/// file from being an allocation.
-const MAX_DYNAMIC_STRTAB: u64 = 4 * 1024 * 1024;
+/// The largest `SHT_DYNAMIC` array this walk will read into memory: a few hundred
+/// bytes for a real object. The string table is not bounded here: each name is
+/// read on its own (`blastit_sys::elf`), so a stock Node's 7.8 MB `.dynstr` is
+/// read as the two search paths it holds.
+const MAX_DYNAMIC_ARRAY: u64 = 1024 * 1024;
 
 /// The directories an ELF object's `DT_RPATH`/`DT_RUNPATH` add to the dynamic
 /// loader's search path, read from the file itself.
@@ -37,7 +38,7 @@ pub fn dynamic_search_paths(path: &Path) -> Result<Vec<String>, String> {
     let mut file = std::fs::File::open(path)
         .map_err(|err| format!("{}: it cannot be read ({err})", path.display()))?;
     let mut elf = Elf::parse(&mut file).map_err(|err| object_error(path, &err))?;
-    let entries = match elf.dynamic_strings_any(&[DT_RPATH, DT_RUNPATH], MAX_DYNAMIC_STRTAB) {
+    let entries = match elf.dynamic_strings_any(&[DT_RPATH, DT_RUNPATH], MAX_DYNAMIC_ARRAY) {
         Ok(entries) => entries,
         // An object with no dynamic section has no search path at all; a
         // dynamic entry that is not a string is a refusal, never "nothing".

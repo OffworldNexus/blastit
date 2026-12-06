@@ -1,0 +1,52 @@
+#!/bin/sh
+# Test double for doctl, behaving as the real one does with `-o json`: an API error is a JSON
+# document on STDOUT, stderr stays empty, and the exit status is 1. It never reaches the
+# network, and it fails loudly on any call it does not know.
+# FAKE_CREATE_REFUSE: the create answers a 422. FAKE_CREATE_HANG: the create never prints.
+# FAKE_CREATE_NO_TAGS: the droplet carries no tags. FAKE_DELETE_SLEEP: a delete takes this long.
+# FAKE_DELETE_GONE: a delete answers 404 after removing the droplet (someone else deleted it).
+printf 'doctl %s\n' "$*" >> "$FAKE_LOG"
+
+api_error() {
+    printf '{"errors":[{"detail":"%s","status":%s,"id":"api_error"}]}\n' "$2" "$1"
+    exit 1
+}
+
+case "$1 $2 $3" in
+    "compute size list") cat "$FAKE_STATE/sizes.json" ;;
+    "compute droplet list") cat "$FAKE_STATE/tagged.json" ;;
+    "compute droplet create")
+        if [ -n "${FAKE_CREATE_REFUSE:-}" ]; then
+            api_error 422 "POST https://api.digitalocean.com/v2/droplets: 422 region is not available"
+        fi
+        if [ -n "${FAKE_CREATE_HANG:-}" ]; then exec sleep 300; fi
+        if [ -n "${FAKE_CREATE_NO_TAGS:-}" ]; then tags='[]'; else tags="[\"blastit-load\", \"$4\"]"; fi
+        printf '{"id": 777001, "name": "%s", "status": "new", "tags": %s, "created_at": "%s", "networks": {"v4": [{"type": "public", "ip_address": "192.0.2.10"}]}}\n' \
+            "$4" "$tags" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$FAKE_STATE/droplet-777001.json"
+        printf '[%s]\n' "$(cat "$FAKE_STATE/droplet-777001.json")" ;;
+    "compute droplet get")
+        f="$FAKE_STATE/droplet-$4.json"
+        if [ -f "$f" ]; then
+            printf '[%s]\n' "$(sed 's/"new"/"active"/' "$f")"
+        else
+            api_error 404 "GET https://api.digitalocean.com/v2/droplets/$4: 404 (request fake-id) The resource you were accessing could not be found."
+        fi ;;
+    "compute droplet delete")
+        [ -z "${FAKE_DELETE_SLEEP:-}" ] || sleep "$FAKE_DELETE_SLEEP"
+        if [ -n "${FAKE_DELETE_GONE:-}" ]; then
+            rm -f "$FAKE_STATE/droplet-$4.json"
+            api_error 404 "DELETE https://api.digitalocean.com/v2/droplets/$4: 404 (request fake-id) The resource you were accessing could not be found."
+        fi
+        rm -f "$FAKE_STATE/droplet-$4.json" ;;
+    "compute ssh-key import")
+        printf '{"id": 4242, "name": "%s"}\n' "$4" > "$FAKE_STATE/key-4242.json"
+        printf '[%s]\n' "$(cat "$FAKE_STATE/key-4242.json")" ;;
+    "compute ssh-key get")
+        if [ -f "$FAKE_STATE/key-$4.json" ]; then
+            printf '[%s]\n' "$(cat "$FAKE_STATE/key-$4.json")"
+        else
+            api_error 404 "GET https://api.digitalocean.com/v2/account/keys/$4: 404 (request fake-id) The resource you were accessing could not be found."
+        fi ;;
+    "compute ssh-key delete") rm -f "$FAKE_STATE/key-$4.json" ;;
+    *) echo "fake doctl: unexpected call: $*" >&2; exit 9 ;;
+esac

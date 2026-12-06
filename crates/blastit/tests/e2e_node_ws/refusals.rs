@@ -33,6 +33,8 @@ use std::fs;
 use std::path::PathBuf;
 #[cfg(feature = "python")]
 use std::process::{Command, Stdio};
+#[cfg(feature = "node")]
+use std::time::Duration;
 
 /// The RFC 6455 worked key: any valid 16-byte key will do for a refusal.
 #[cfg(any(feature = "python", feature = "php"))]
@@ -63,10 +65,10 @@ fn a_node_module_without_an_upgrade_export_refuses_the_websocket_with_403() {
                 "{line}: no upgrade export is 403:\n{}",
                 answer.head
             );
-            assert!(
-                boot.log().contains("so this websocket is refused with 403"),
-                "{line}: the boot names the refusal:\n{}",
-                boot.log()
+            boot.await_log(
+                "so this websocket is refused with 403",
+                Duration::from_secs(30),
+                line,
             );
             assert_eq!(
                 boot.get("/").body,

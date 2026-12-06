@@ -44,6 +44,11 @@ pub struct Host {
 /// One case: a name for the report and the function that runs it.
 pub type Case = fn(&Host) -> Result<(), String>;
 
+/// How long a frame from the view, or a view's exit, may take. A Node view under
+/// a loaded host can take far longer to start and answer than on an idle one, so
+/// this bound is generous and every wait on it ends on the real event.
+pub const WAIT_LIMIT: Duration = Duration::from_secs(120);
+
 /// The host's `node` and shim. A host with no `node` 22 or newer is an error, not a
 /// skip: these suites are the Node view's only proof, and a silent pass would be
 /// an empty one.
@@ -283,6 +288,8 @@ pub fn wait_exit(pid: Pid, timeout: Duration) -> Result<ExitStatus, String> {
                     .ok_or_else(|| "the view stopped instead of exiting".to_owned());
             }
             Ok(None) => {}
+            // `WNOHANG` does not block, but a signal may still interrupt the call.
+            Err(rustix::io::Errno::INTR) => {}
             Err(err) => return Err(format!("waitpid {pid}: {err}")),
         }
         if Instant::now() > deadline {
@@ -342,7 +349,7 @@ impl Wire {
     fn new(fd: OwnedFd) -> Result<Self, String> {
         let stream = UnixStream::from(fd);
         stream
-            .set_read_timeout(Some(Duration::from_secs(20)))
+            .set_read_timeout(Some(WAIT_LIMIT))
             .map_err(|err| err.to_string())?;
         Ok(Self {
             stream,
@@ -376,10 +383,18 @@ impl Wire {
                 return Ok(next);
             }
             let mut buf = vec![0_u8; 64 * 1024];
-            let read = self
-                .stream
-                .read(&mut buf)
-                .map_err(|err| format!("view.chan read: {err}"))?;
+            let read = loop {
+                match self.stream.read(&mut buf) {
+                    Ok(read) => break read,
+                    Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                    Err(err)
+                        if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+                    {
+                        return Err(format!("no frame from the view within {WAIT_LIMIT:?}"));
+                    }
+                    Err(err) => return Err(format!("view.chan read: {err}")),
+                }
+            };
             if read == 0 {
                 return Err("view.chan closed before the expected frame".to_owned());
             }
@@ -389,32 +404,44 @@ impl Wire {
 
     /// Asserts the view sends nothing for `within`. A frame that arrives in that time is
     /// the error, so a test can see a message the view sent before its credit allowed.
+    /// A signal's `EINTR` is retried with the time that is left, so the window stays
+    /// `within` long.
     pub fn quiet_for(&mut self, within: Duration) -> Result<(), String> {
         if let Some((id, frame)) = self.decoder.next_frame().map_err(|err| err.to_string())? {
             return Err(format!(
                 "the view sent on stream {id} while quiet: {frame:?}"
             ));
         }
-        self.stream
-            .set_read_timeout(Some(within))
-            .map_err(|err| err.to_string())?;
+        let deadline = Instant::now() + within;
         let mut buf = vec![0_u8; 64 * 1024];
-        let outcome = match self.stream.read(&mut buf) {
-            Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(()),
-            Ok(0) => Err("view.chan closed while the view was quiet".to_owned()),
-            Ok(read) => {
-                self.decoder.push(&buf[..read]);
-                match self.decoder.next_frame() {
-                    Ok(Some((id, frame))) => Err(format!(
-                        "the view sent on stream {id} while quiet: {frame:?}"
-                    )),
-                    _ => Err("the view sent bytes while quiet".to_owned()),
-                }
+        let outcome = loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break Ok(());
             }
-            Err(err) => Err(format!("view.chan read: {err}")),
+            self.stream
+                .set_read_timeout(Some(left))
+                .map_err(|err| err.to_string())?;
+            match self.stream.read(&mut buf) {
+                Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    break Ok(());
+                }
+                Ok(0) => break Err("view.chan closed while the view was quiet".to_owned()),
+                Ok(read) => {
+                    self.decoder.push(&buf[..read]);
+                    break match self.decoder.next_frame() {
+                        Ok(Some((id, frame))) => Err(format!(
+                            "the view sent on stream {id} while quiet: {frame:?}"
+                        )),
+                        _ => Err("the view sent bytes while quiet".to_owned()),
+                    };
+                }
+                Err(err) => break Err(format!("view.chan read: {err}")),
+            }
         };
         self.stream
-            .set_read_timeout(Some(Duration::from_secs(20)))
+            .set_read_timeout(Some(WAIT_LIMIT))
             .map_err(|err| err.to_string())?;
         outcome
     }

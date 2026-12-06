@@ -66,6 +66,9 @@ The parent turns `SUMMARY` + `EVIDENCE` into the issue comment and each `FOLLOWU
   because they make every other lead's timing tests fail (see #401).
 - **Parallel read-only reviews:** `review-arch` and `review-ux` together, against `<base sha>`.
 - **Gate split:** tasks run `make fast-check` (or `make docs-check`); `make check` runs once per epic.
+- **Load and flake proofs run on the rig:** CPU burners, `yes`, busy loops and 100-run loops never run
+  on the local host; use `make load-rig BRANCH=<b> CMD='…'` (`tools/load_rig.py`). Locally, one cargo job
+  at a time. Burners are the lead's to stop; the rig stops its own.
 
 ## Escalation ladder
 

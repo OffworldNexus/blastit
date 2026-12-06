@@ -15,10 +15,22 @@ pub struct NodeUnderTest {
     pub path: PathBuf,
 }
 
-/// The Nodes the legs run on, in order (see the module doc).
+/// The Nodes the legs run on, in order (see the module doc), each probed in place.
+/// A leg that runs its Node as root stages a copy first and probes that instead
+/// (see [`node_candidates`]).
 pub fn nodes_under_test() -> Vec<NodeUnderTest> {
+    node_candidates()
+        .iter()
+        .map(|(path, origin)| probe_node(path, origin))
+        .collect()
+}
+
+/// Where the Nodes the legs run on are, in order, each with the source it was found
+/// by. Nothing is executed here: a root leg must stage each copy before it runs one
+/// (`deployment.rs`), so the caller's own binary never runs as uid 0.
+pub fn node_candidates() -> Vec<(PathBuf, &'static str)> {
     if let Some(explicit) = std::env::var_os("BLASTIT_NODE") {
-        return vec![probe_node(Path::new(&explicit), "BLASTIT_NODE")];
+        return vec![(PathBuf::from(explicit), "BLASTIT_NODE")];
     }
     let mut nvm = Vec::new();
     if let Some(home) = std::env::var_os("HOME") {
@@ -30,10 +42,10 @@ pub fn nodes_under_test() -> Vec<NodeUnderTest> {
         }
     }
     if nvm.len() == TESTED_MAJORS.len() {
-        return nvm.iter().map(|path| probe_node(path, "~/.nvm")).collect();
+        return nvm.into_iter().map(|path| (path, "~/.nvm")).collect();
     }
     if let Some(path) = node_on_path() {
-        return vec![probe_node(&path, "PATH")];
+        return vec![(path, "PATH")];
     }
     panic!(
         "no Node 22 or newer for the legs: set BLASTIT_NODE to a Node 22+ binary, or install \
@@ -62,8 +74,9 @@ fn node_on_path() -> Option<PathBuf> {
 }
 
 /// Runs `node --version` on `path` and refuses anything under Node 22. `origin` is
-/// where the path came from, for the message.
-fn probe_node(path: &Path, origin: &str) -> NodeUnderTest {
+/// where the path came from, for the message. It runs `path` as the caller, so a root
+/// leg passes the staged copy, never the user's binary.
+pub fn probe_node(path: &Path, origin: &str) -> NodeUnderTest {
     let output = Command::new(path)
         .arg("--version")
         .output()

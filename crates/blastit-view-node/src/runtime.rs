@@ -1,20 +1,21 @@
 //! The four pinned objects a Node view runs from, and the bootstrap this crate
 //! writes for it (ADR-0018 points 1 and 4).
 //!
-//! `node` is held open as a descriptor and exec'd by `/proc/self/fd/<n>`, so the
-//! inode that was admitted is the one that runs. The shim, the bootstrap and the
+//! `node` is held open as a descriptor and started with `execveat(fd, "",
+//! AT_EMPTY_PATH)`, so the inode that was admitted is the one that runs and no path
+//! is resolved again. The shim, the bootstrap and the
 //! entry are loaded by path, so they are pinned by identity and re-checked
 //! before the view is used: a replacement is [`NodeError::Replaced`], never a
 //! silent reload.
 
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::Write;
-use std::os::fd::RawFd;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use blastit_sys::child::Privileges;
-use blastit_sys::pin::SharedObject;
+use blastit_sys::pin::open_pinned;
 
 use crate::error::NodeError;
 use crate::pin::Pin;
@@ -75,7 +76,7 @@ pub fn node_major(version: &str) -> Option<u32> {
 
 /// The pinned objects of one Node view boot, and the bootstrap they lead to.
 pub struct NodeRuntime {
-    node: SharedObject,
+    node: OwnedFd,
     node_pin: Pin,
     shim_pin: Pin,
     bootstrap_pin: Pin,
@@ -133,13 +134,12 @@ impl NodeRuntime {
         check_entry_name(entry)?;
 
         let node_pin = Pin::record("node", node, privileges)?;
-        let node_object = SharedObject::open(node, Some(node_pin.identity())).map_err(|err| {
-            NodeError::Refused {
+        let node_object =
+            open_pinned(node, Some(node_pin.identity())).map_err(|err| NodeError::Refused {
                 what: "node",
                 path: node.to_path_buf(),
                 reason: err.to_string(),
-            }
-        })?;
+            })?;
         let shim_pin = Pin::record("shim", shim, privileges)?;
         let entry_pin = match mode {
             NodeMode::Serve => Some(Pin::record("entry", entry, privileges)?),
@@ -218,14 +218,9 @@ impl NodeRuntime {
         &self.entry
     }
 
-    /// The `node` descriptor the fork keeps, so the exec can name it.
-    pub(crate) fn node_fd(&self) -> RawFd {
-        self.node.as_raw_fd()
-    }
-
-    /// `/proc/self/fd/<n>`: the spelling `execve` takes to run the pinned inode.
-    pub(crate) fn node_exec_path(&self) -> PathBuf {
-        self.node.path()
+    /// The pinned `node` descriptor: the fork keeps it, and the exec runs it.
+    pub(crate) fn node_fd(&self) -> BorrowedFd<'_> {
+        self.node.as_fd()
     }
 }
 

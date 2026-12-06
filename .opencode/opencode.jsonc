@@ -228,6 +228,15 @@
     { "action": "shell", "resource": "pip *", "effect": "deny" },
     { "action": "shell", "resource": "pip3 *", "effect": "deny" },
 
+    // 4b. Remote load rig (issue #410): doctl, ssh and scp are denied to every agent. Only `lead`
+    //     re-allows the subset it needs (agent frontmatter), and the rig tool (tools/load_rig.py)
+    //     deletes its own droplet and key by recorded id, never through these shell rules.
+    { "action": "shell", "resource": "doctl *", "effect": "deny" },
+    { "action": "shell", "resource": "ssh *", "effect": "deny" },
+    { "action": "shell", "resource": "scp *", "effect": "deny" },
+    { "action": "shell", "resource": "rsync *", "effect": "deny" },
+    { "action": "shell", "resource": "ssh-keygen *", "effect": "deny" },
+
     // 5. Keep agents strictly inside this repo, tool caches, and /tmp.
     { "action": "external_directory", "resource": "*", "effect": "deny" },
     { "action": "external_directory", "resource": "/tmp/*", "effect": "allow" },

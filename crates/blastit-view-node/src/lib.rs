@@ -17,6 +17,7 @@
 //! NodeRuntime::prepare(scratch, node, shim, entry, privileges)   // pins, writes the bootstrap
 //! fork_node_view(NodeViewSpawn { ctx, runtime, working_dir, env }, forker)
 //!     -> ForkedNodeView { pid, scheduler_end, stdout, stderr, fork_ms }
+//! await_ready(forked, within)   // the boot probe: READY, or the refusal sentence
 //! NodeRuntime::verify_pins()   // before the view is used again: a replaced file is refused
 //! ```
 
@@ -25,10 +26,12 @@
 
 mod error;
 mod pin;
+mod probe;
 mod runtime;
 mod spawn;
 
 pub use crate::error::NodeError;
 pub use crate::pin::group_or_other_writable;
+pub use crate::probe::await_ready;
 pub use crate::runtime::{BOOTSTRAP_SOURCE, MIN_NODE_MAJOR, NodeMode, NodeRuntime, node_major};
 pub use crate::spawn::{ForkedNodeView, NodeViewSpawn, child_env, fork_node_view};
