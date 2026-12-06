@@ -123,8 +123,9 @@ fn shim_file_name() -> String {
 }
 
 /// The addon a Node view `require()`s: beside the running executable, which is how
-/// a release archive ships it, and in `target/node-shim` for `dev` and `check`
-/// (where `make node-shim` writes it, whatever the working directory was).
+/// a release archive, `make install` and the `blastit-node` package ship it, and in
+/// `target/node-shim` for `dev` and `check` (where `make install` and `make node-shim`
+/// write it, whatever the working directory was).
 fn locate_shim(scope: NodeScope) -> Result<PathBuf, String> {
     let name = shim_file_name();
     let mut dirs = Vec::new();
@@ -145,8 +146,10 @@ fn locate_shim(scope: NodeScope) -> Result<PathBuf, String> {
         .find(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file()))
         .ok_or_else(|| {
             format!(
-                "no Node view shim ({name}) beside the blastit executable: run make node-shim, \
-                 or install the release archive that ships it"
+                "no Node view shim ({name}) beside the blastit executable: install the \
+                 blastit-node package (apt-get or dnf install blastit-node; it needs Node 22 or \
+                 later) or the release archive, which both ship it; from a source checkout run \
+                 make install"
             )
         })
 }
@@ -266,8 +269,8 @@ fn resolve(override_path: Option<&Path>, scope: NodeScope) -> Result<Located, St
         })
         .unwrap_or_default();
     Err(format!(
-        "no node found {where_to_look}: {dangling}install Node {MIN_MAJOR} or later, or set \
-         BLASTIT_NODE to its path"
+        "no node found {where_to_look}: {dangling}install Node {MIN_MAJOR} or later (NodeSource \
+         packages it), or set BLASTIT_NODE to its path"
     ))
 }
 
@@ -336,13 +339,14 @@ fn require_version(found: &Located) -> Result<(), String> {
         Some(major) if major >= MIN_MAJOR => Ok(()),
         Some(_) => Err(format!(
             "node at {} is {}; Node {MIN_MAJOR} or later is required: install Node \
-             {MIN_MAJOR} or later, or set BLASTIT_NODE to a Node {MIN_MAJOR}+ binary",
+             {MIN_MAJOR} or later (NodeSource packages it), or set BLASTIT_NODE to a Node \
+             {MIN_MAJOR}+ binary",
             found.at(),
             answer.unwrap_or_default()
         )),
         None => Err(format!(
             "node at {} did not print a Node version for `--version`: install Node \
-             {MIN_MAJOR} or later, or set BLASTIT_NODE to its path",
+             {MIN_MAJOR} or later (NodeSource packages it), or set BLASTIT_NODE to its path",
             found.at()
         )),
     }
