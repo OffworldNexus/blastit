@@ -30,6 +30,7 @@ mod children;
 mod ctl;
 mod cycle;
 mod dispatch;
+mod handoff;
 mod policy;
 mod reload;
 mod shutdown;
@@ -37,6 +38,7 @@ mod spawn;
 
 use children::ChildTable;
 use cycle::Cycle;
+pub(crate) use handoff::receive_manifest;
 pub(crate) use policy::policy_pairs;
 #[cfg(feature = "python")]
 pub use reload::open_preload_report;

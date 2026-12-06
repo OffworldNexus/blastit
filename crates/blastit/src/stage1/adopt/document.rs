@@ -27,6 +27,25 @@ pub(super) fn number(value: &serde_json::Value, name: &str) -> Result<RawFd, Str
     i32::try_from(raw).map_err(|_| format!("adoption document: `{name}` is not a descriptor"))
 }
 
+/// Refuses a document that names a Python descriptor, in a build with no
+/// interpreter to verify one with.
+///
+/// The pair is verified and held only by a build that links the interpreter
+/// (`adopt_py_fds`). Here it would be read and then dropped, so the document is
+/// refused rather than half-adopted.
+#[cfg(not(feature = "python"))]
+fn refuse_python_keys(object: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    for key in ["py_lib", "py_shim"] {
+        if object.contains_key(key) {
+            return Err(format!(
+                "adoption document: `{key}` names a Python descriptor, and this build has no \
+                 python support"
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Adoption {
     /// Reads and validates the document on `fd`.
     ///
@@ -61,6 +80,8 @@ impl Adoption {
                 return Err(format!("adoption document: unknown key `{key}`"));
             }
         }
+        #[cfg(not(feature = "python"))]
+        refuse_python_keys(object)?;
         if object.get("version").and_then(serde_json::Value::as_u64) != Some(1) {
             return Err("adoption document: `version` must be 1".to_string());
         }
@@ -135,5 +156,36 @@ impl Adoption {
             policy,
             py_fds,
         })
+    }
+}
+
+#[cfg(all(test, not(feature = "python")))]
+mod tests {
+    use std::io::Write;
+    use std::os::fd::IntoRawFd;
+
+    use super::super::Adoption;
+
+    /// A build with no interpreter refuses a document that names a Python
+    /// descriptor, and the refusal names the key.
+    #[test]
+    fn a_python_descriptor_is_refused_without_python_support() {
+        for key in ["py_lib", "py_shim"] {
+            let Ok((read, write)) = blastit_sys::pipe() else {
+                panic!("a pipe for the adoption document");
+            };
+            let document = format!("{{\"version\":1,\"{key}\":3}}");
+            let mut file = std::fs::File::from(write);
+            file.write_all(document.as_bytes())
+                .unwrap_or_else(|err| panic!("writing the adoption document: {err}"));
+            drop(file);
+            let Err(err) = Adoption::read(read.into_raw_fd()) else {
+                panic!("a `{key}` document was adopted by a build with no python support");
+            };
+            assert!(
+                err.contains(key) && err.contains("no python support"),
+                "the refusal names the key and the build: {err}"
+            );
+        }
     }
 }
