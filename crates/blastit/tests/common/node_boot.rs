@@ -29,6 +29,12 @@ use crate::views::{self, Body, Response};
 #[path = "node_app.rs"]
 mod node_app;
 
+/// The lab budgets and their default (`lab.rs`), which a Node boot forwards too. The
+/// facade (`boot.rs`) loads the same file, and a suite that includes both loads it twice.
+#[allow(clippy::duplicate_mod)]
+#[path = "lab.rs"]
+mod lab;
+
 /// Which Nodes the legs run on (`nodes.rs`).
 #[cfg(feature = "node")]
 #[path = "nodes.rs"]
@@ -286,6 +292,9 @@ impl Boot {
             .stdin(Stdio::null())
             .stdout(stdout)
             .stderr(stderr);
+        // The lab budgets, defaulted where the process exports none; the leg's own
+        // `env` below is applied last and wins over both.
+        lab::forward_with_lab_default(&mut command);
         for (name, value) in env {
             command.env(name, value);
         }

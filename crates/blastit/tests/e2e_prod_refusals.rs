@@ -3155,6 +3155,61 @@ fn a_probe_that_spins_is_refused_by_its_cpu_budget() {
     );
 }
 
+/// `ADR-0010` §3 (#313) and the lab budgets (`common/lab.rs`): a budget the case
+/// forwards through the facade (`Forwarded::from_pairs`) reaches stage 0 and then the
+/// real entrypoint probe of a boot that starts from an empty environment. Process
+/// forwarding is the same `from_lookup` path with `std::env::var_os` as its source;
+/// this case does not read the process environment. The budget is far below the 5000
+/// ms default, so the spinning shim is refused by its CPU budget, and the refusal
+/// quotes the forwarded number.
+#[cfg(feature = "php")]
+#[test]
+fn a_lab_probe_budget_from_the_caller_reaches_the_entry_probe() {
+    const LAB_CPU_MS: &str = "400";
+    let dir = fixture("php-lab-budget", PHP_MANIFEST);
+    dir.write("public/index.php", NORMAL_PHP);
+    let libphp = php_pair(dir.path(), SPIN_SHIM_STUB_C);
+    let libphp_text = libphp.to_string_lossy();
+    let shim_dir = dir.path().to_string_lossy();
+    let (code, stdout, stderr) = boot_on_free_port(
+        |port| {
+            let collected = Boot::command(
+                dir.path(),
+                &[
+                    ("BLASTIT_LIBPHP", &libphp_text),
+                    ("BLASTIT_PHP_SHIM_DIR", &shim_dir),
+                ],
+                port,
+            )
+            .budgets(boot::lab::Forwarded::from_pairs(&[(
+                "BLASTIT_PROBE_TIMEOUT_MS",
+                LAB_CPU_MS,
+            )]))
+            .run(BOOT);
+            (
+                collected.status.and_then(|status| status.code()),
+                String::from_utf8_lossy(&collected.stdout).into_owned(),
+                String::from_utf8_lossy(&collected.stderr).into_owned(),
+            )
+        },
+        |(_, stdout, stderr): &(Option<i32>, String, String)| {
+            lost_the_port(stdout) || lost_the_port(stderr)
+        },
+    );
+    let all = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert_eq!(code, Some(1), "{all}");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert_php_refusal(&refusal, "lab probe budget");
+    assert!(
+        refusal.contains(&format!("{LAB_CPU_MS} ms CPU budget")),
+        "the probe ran under the caller's lab budget, not the 5000 ms default: {refusal}"
+    );
+    assert!(
+        !announced_ready(&stdout),
+        "a refused boot is never ready: {all}"
+    );
+}
+
 /// §6/`ADR-0010` §3 (#313): a healthy pair is accepted under a small CPU budget
 /// (it needs milliseconds of CPU, not seconds), and the boot goes on to serve.
 #[cfg(feature = "php")]
