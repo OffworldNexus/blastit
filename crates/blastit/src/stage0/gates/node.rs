@@ -367,7 +367,7 @@ fn major_of(version: &str) -> Option<u32> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use std::fs;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
 
     use blastit_testkit::scratch::Scratch;
@@ -439,7 +439,14 @@ mod tests {
             err.contains(&format!("reached via {}", link.display())),
             "{err}"
         );
-        assert!(err.contains("is other-writable (mode 777)"), "{err}");
+        // The owner is the stub's own uid (`owner()`), and the fix names the real file the
+        // refusal judged, which is the canonical path `found.binary`.
+        let owner = fs::metadata(&found.binary).expect("the real node").uid();
+        let refusal = format!(
+            "is other-writable (mode 777, owned by uid {owner}). Fix: chmod go-w {}.",
+            found.binary.display()
+        );
+        assert!(err.contains(&refusal), "{err}");
     }
 
     /// The euid these tests run as, which owns the links they create. Init is taken

@@ -2376,9 +2376,14 @@ fn a_production_node_reached_through_a_link_names_the_link_in_its_refusal() {
     let (code, stdout, stderr) = production_node_boot(&blastit.path(), &link, "node-link-via");
     let refusal = refusal_of(&stdout, &stderr);
     assert_eq!(code, Some(1), "{refusal}");
+    // The refusal names the real file it judged (canonical), owned by root: this leg is root.
+    let real = fs::canonicalize(staged_node.path()).expect("the staged node's real path");
     assert!(
         refusal.contains(&format!("reached via {}", link.display()))
-            && refusal.contains("is other-writable (mode 757); run chmod go-w"),
+            && refusal.contains(&format!(
+                "is other-writable (mode 757, owned by uid 0). Fix: chmod go-w {}.",
+                real.display()
+            )),
         "the refusal names the file, the link it was reached through, and the fix: {refusal}"
     );
 }
