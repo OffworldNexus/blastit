@@ -154,6 +154,7 @@ pub mod elf;
 pub mod fanotify;
 pub mod kernel;
 pub mod mem;
+pub mod node_binary;
 pub mod pin;
 
 pub use crate::caps::{Capabilities, Capability, Held, PrivilegeMode};

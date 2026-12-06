@@ -32,6 +32,9 @@ pub struct Claim {
     pub what: String,
     /// The path, resolved as the boot will open it.
     pub path: PathBuf,
+    /// Whether a group write is admitted when the group is root's (gid 0). Set
+    /// only for the `node` binary (`ADR-0018` §4); every other write is refused.
+    pub root_group_may_write: bool,
 }
 
 impl Claim {
@@ -41,7 +44,16 @@ impl Claim {
         Self {
             what: what.into(),
             path: path.into(),
+            root_group_may_write: false,
         }
+    }
+
+    /// Admits a group write when the group is root's, so a file only root can write
+    /// passes whatever its group is for root. Other writers are still refused.
+    #[must_use]
+    pub fn root_group_may_write(mut self) -> Self {
+        self.root_group_may_write = true;
+        self
     }
 }
 
@@ -140,7 +152,7 @@ impl Provenance {
 
     /// `B2`: one path another uid could replace, and the fix.
     fn cannot_be_replaced(&self, claim: &Claim) -> Result<(), String> {
-        let facts = facts_of(&claim.path).map_err(|err| {
+        let mut facts = facts_of(&claim.path).map_err(|err| {
             format!(
                 "{} ({}): it cannot be inspected ({err}), so the boot cannot tell whether \
                  another uid could replace it",
@@ -148,6 +160,9 @@ impl Provenance {
                 claim.path.display()
             )
         })?;
+        if claim.root_group_may_write {
+            facts.writable_by_others = facts.writable_beyond_root_group;
+        }
         protected(&facts, self.init_uid).map_err(|wrong| {
             format!(
                 "{} ({}) could be replaced by another uid: {wrong}. chown it to root (or to \

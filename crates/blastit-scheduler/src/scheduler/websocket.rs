@@ -6,7 +6,8 @@
 //! accept gives that slot back, and the stream keeps its view's request id until
 //! the view's `DONE`. Each inbound `WS_RECV` is a queue item under the route's
 //! websocket key ([`ws_route_key`]): it never takes a worker slot, and it waits
-//! only for a live view.
+//! only for a live view and for room in that view (at most
+//! `blastit_frame::WS_VIEW_INFLIGHT` unacknowledged messages per socket).
 //!
 //! A frame out of order is a fault ([`Scheduler::ws_fault`]): an accepted socket
 //! is closed `1011`, a stream that never accepted is answered `502`, and the
@@ -74,6 +75,9 @@ pub(super) struct WsStream {
     pub(super) offered: Vec<String>,
     /// Inbound items waiting for admission, oldest first.
     pub(super) inbound: VecDeque<Inbound>,
+    /// Admitted items the view has not acknowledged yet. At
+    /// [`blastit_frame::WS_VIEW_INFLIGHT`] the socket waits outside the queue.
+    pub(super) in_view: usize,
 }
 
 impl WsStream {
@@ -83,6 +87,7 @@ impl WsStream {
             phase: WsPhase::Connecting,
             offered,
             inbound: VecDeque::new(),
+            in_view: 0,
         }
     }
 }

@@ -212,6 +212,8 @@ pub struct Http {
     inbox: VecDeque<(u32, Frame)>,
     /// Request-body bytes this client may still send per stream.
     upload: HashMap<u32, u32>,
+    /// Every `WINDOW` the scheduler sent, as `(stream, bytes)`, in arrival order.
+    pub grants: Vec<(u32, u32)>,
 }
 
 /// What the test client queues for [`writer_task`].
@@ -249,6 +251,7 @@ impl Http {
             decoder: Decoder::new(Limits::default()),
             inbox: VecDeque::new(),
             upload: HashMap::new(),
+            grants: Vec::new(),
         }
     }
 
@@ -260,6 +263,7 @@ impl Http {
         self.decoder.push(bytes);
         while let Ok(Some((id, frame))) = self.decoder.next_frame() {
             if let Frame::Window { bytes } = frame {
+                self.grants.push((id, bytes));
                 let credit = self.upload.entry(id).or_insert(INITIAL_WINDOW);
                 *credit = credit.saturating_add(bytes);
                 continue;

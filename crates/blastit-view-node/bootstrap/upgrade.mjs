@@ -14,7 +14,12 @@
 //   - what the scheduler sends: WS_RECV becomes one masked RFC 6455 frame, WS_PONG
 //     a masked pong (`ws` emits 'pong'), and WS_DISCONNECT a close frame carrying
 //     its code, then the end of the stream, so `ws` finishes with that code (a
-//     dropped client's 1001 is a clean close for `ws`, never 1006).
+//     dropped client's 1001 is a clean close for `ws`, never 1006);
+//   - what the view acknowledges: each WS_RECV and WS_PONG is answered with a
+//     WINDOW once it is pushed into the readable side for `ws` to read, its credit
+//     the message's length (at least 1), so the scheduler keeps only a few of a
+//     flood's messages in this view. A frame still held in the view's queue is not
+//     acknowledged.
 // A refusal body (what `ws` writes after a non-101 head) is paid from the download
 // credit http grants by WINDOW, which starts at the initial window (1 MiB). The bytes
 // that fit that credit go out; a chunk past it cuts the answer off once: RESP_ABORT,
@@ -80,6 +85,8 @@ export class UpgradeSocket extends Duplex {
   #queue = [];
   #refusalCredit = INITIAL_WINDOW;
   #wanted = false;
+  // Scheduler frames waiting for `ws` to read: `{ frame, credit }` for a message or a
+  // pong (acknowledged when handed over), `{ end: true }` after the close.
 
   constructor(id, { shim, maxFrame, link }) {
     super();
@@ -114,13 +121,13 @@ export class UpgradeSocket extends Duplex {
 
   /** WS_RECV: one message, as one frame for `ws` to read once it reads. */
   receive(binary, data) {
-    this.#queue.push({ frame: this.#shim.wsFrame(binary ? OP_BINARY : OP_TEXT, data, randomMask()) });
+    this.#queue.push({ frame: this.#shim.wsFrame(binary ? OP_BINARY : OP_TEXT, data, randomMask()), credit: creditOf(data) });
     this.#drain();
   }
 
   /** WS_PONG: the client's pong answers a ping the view sent. `ws` reads it as a masked pong and emits 'pong'. */
   receivePong(data) {
-    this.#queue.push({ frame: this.#shim.wsFrame(OP_PONG, data, randomMask()) });
+    this.#queue.push({ frame: this.#shim.wsFrame(OP_PONG, data, randomMask()), credit: creditOf(data) });
     this.#drain();
   }
 
@@ -295,7 +302,7 @@ export class UpgradeSocket extends Duplex {
       if (item.kind === 'message' || item.kind === 'ping') {
         // What the scheduler spends for the same frame: its length, never less than one
         // byte, so an empty ping cannot leave this credit a byte above the scheduler's.
-        const cost = Math.max(1, item.data.length);
+        const cost = creditOf(item.data);
         if (cost > this.#credit) break;
         this.#credit -= cost;
         this.#outbox.shift();
@@ -376,6 +383,8 @@ export class UpgradeSocket extends Duplex {
         return;
       }
       this.#wanted = this.push(entry.frame);
+      // The message has left this view's queue for `ws`: acknowledge it (one WINDOW per item).
+      if (entry.credit !== undefined) this.#link.send(this.#shim.encodeWindow(this.#id, entry.credit));
     }
   }
 }
@@ -539,6 +548,16 @@ function isHttpOwned(name) {
 /** The first line of an error's message: what a stderr line can name, with no payload. */
 function firstLine(err) {
   return String(err?.message ?? err?.name ?? err).split('\n')[0];
+}
+
+/**
+ * The credit a message or a ping costs: its length, and never less than one byte, as
+ * `WsMessage::credit` counts it. It is the `bytes` of the acknowledgement a WS_RECV gets:
+ * the scheduler counts one ack per frame and ignores its bytes, so this value is for the
+ * frame's readers, not for the scheduler's arithmetic.
+ */
+function creditOf(data) {
+  return Math.max(data.length, 1);
 }
 
 /** A fresh mask for a frame the view writes for `ws` to read (RFC 6455 §5.3). */

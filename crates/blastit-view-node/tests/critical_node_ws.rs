@@ -19,7 +19,7 @@ use std::time::Duration;
 use blastit_frame::{DoneOutcome, Frame, Limits, ReqHead, Scheme, WsMessage, WsOutput};
 use blastit_testkit::child;
 use blastit_view_node::{NodeError, NodeMode};
-use common::{Case, Host, Launched};
+use common::{Case, Host, Launched, Reply};
 
 const CASES: &[(&str, Case)] = &[
     (
@@ -29,6 +29,10 @@ const CASES: &[(&str, Case)] = &[
     (
         "hono_node_ws_echoes_text_and_binary",
         hono_node_ws_echoes_text_and_binary,
+    ),
+    (
+        "a_websocket_view_acknowledges_only_what_ws_has_taken",
+        a_websocket_view_acknowledges_only_what_ws_has_taken,
     ),
     (
         "no_upgrade_export_refuses_the_connect_with_403",
@@ -183,6 +187,30 @@ export function upgrade(req, socket, head) {
 }
 export default function handler(req, res) {
   res.end('alive');
+}
+"#;
+
+/// A `ws` server whose socket reads only when the app says so. `/count` answers how
+/// many messages `ws` has taken, `/resume` lets `ws` read, and `/close` ends the
+/// socket from the app's side.
+const WS_ACK: &str = r#"import { WebSocketServer } from 'ws';
+const wss = new WebSocketServer({ noServer: true });
+let held = null;
+let taken = 0;
+wss.on('connection', (socket) => {
+  held = socket;
+  socket._socket.pause();
+  socket.on('message', () => {
+    taken += 1;
+  });
+});
+export function upgrade(req, socket, head) {
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+}
+export default function handler(req, res) {
+  if (req.url === '/resume') held._socket.resume();
+  if (req.url === '/close') held.close(1000);
+  res.end(req.url === '/count' ? String(taken) : 'ok');
 }
 "#;
 
@@ -440,8 +468,8 @@ fn expect_accept(launched: &mut Launched, id: u32, subprotocol: &str) -> Result<
     }
 }
 
-/// The next `WS_SEND` of stream `id`. Nothing else may come first: the view returns
-/// no `WINDOW` for a message it was handed (the scheduler already credited it).
+/// The next `WS_SEND` of stream `id`. Nothing else may come first, so a `WINDOW`
+/// that acknowledges a `WS_RECV` is read by [`expect_output_acked`] instead.
 fn expect_send(launched: &mut Launched, id: u32) -> Result<WsOutput, String> {
     match next(launched, id)? {
         Frame::WsSend(output) => Ok(output),
@@ -457,6 +485,30 @@ fn expect_output(launched: &mut Launched, id: u32, want: WsOutput) -> Result<(),
     } else {
         Err(format!("expected {want:?}, got {got:?}"))
     }
+}
+
+/// The `WS_SEND` `want`, and the `WINDOW` that acknowledges the `WS_RECV` of `credit`
+/// bytes that caused it, read in either order: the view acknowledges a message once
+/// `ws` has it, and the reply it causes can reach the wire before or after that.
+fn expect_output_acked(
+    launched: &mut Launched,
+    id: u32,
+    want: WsOutput,
+    credit: u32,
+) -> Result<(), String> {
+    let (mut sent, mut acked) = (false, false);
+    while !(sent && acked) {
+        match next(launched, id)? {
+            Frame::WsSend(got) if !sent && got == want => sent = true,
+            Frame::Window { bytes } if !acked && bytes == credit => acked = true,
+            other => {
+                return Err(format!(
+                    "expected {want:?} and a WINDOW of {credit}, got {other:?}"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The `DONE` that closes stream `id`, and nothing before it.
@@ -492,21 +544,24 @@ fn ws_echoes_text_and_binary_then_closes_cleanly(host: &Host) -> Result<(), Stri
     let mut launched = boot_libs(host, "ws-echo", "ws-echo.mjs", WS_ECHO)?;
     launched.wire.send(&connect("/echo", &[]), 1)?;
     expect_accept(&mut launched, 1, "")?;
+    // Each message is acknowledged with a WINDOW of its credit, its length in bytes.
     launched
         .wire
         .send(&Frame::WsRecv(WsMessage::Text("hello".to_owned())), 1)?;
-    expect_output(
+    expect_output_acked(
         &mut launched,
         1,
         WsOutput::Message(WsMessage::Text("hello".to_owned())),
+        5,
     )?;
     launched
         .wire
         .send(&Frame::WsRecv(WsMessage::Bytes(vec![1, 2, 3])), 1)?;
-    expect_output(
+    expect_output_acked(
         &mut launched,
         1,
         WsOutput::Message(WsMessage::Bytes(vec![1, 2, 3])),
+        3,
     )?;
     // The scheduler's disconnect with 1001 (a dropped client): `ws` sees a clean close.
     launched.wire.send(&Frame::WsDisconnect { code: 1001 }, 1)?;
@@ -526,6 +581,137 @@ fn ws_echoes_text_and_binary_then_closes_cleanly(host: &Host) -> Result<(), Stri
         return Err("the view did not serve after the websocket closed".to_owned());
     }
     Ok(())
+}
+
+/// Six 128 KiB messages reach a view whose `ws` is not reading. The view acknowledges a
+/// message only once it has pushed it into the readable side for `ws`, and that side
+/// stops taking pushes at its high-water mark: 16 KiB on older Node, 64 KiB on Node 22
+/// and later. A 128 KiB message passes either mark on its own, so the view pushes one
+/// message, acknowledges it, and keeps the other five in its queue with no `WINDOW`.
+/// That count of one rests on the buffering, so the case proves that acks wait for the
+/// view's queue, not that nothing is buffered. When `ws` is let read, each of the six
+/// is taken and acknowledged once, with its length as its credit. A message that
+/// arrives after the app closed its socket is dropped, neither taken nor acknowledged.
+fn a_websocket_view_acknowledges_only_what_ws_has_taken(host: &Host) -> Result<(), String> {
+    const MESSAGE: usize = 128 * 1024;
+    let mut launched = boot_libs(host, "ws-ack", "ws-ack.mjs", WS_ACK)?;
+    let result = acks_follow_what_ws_takes(&mut launched, MESSAGE);
+    common::kill_and_reap(launched.pid);
+    result
+}
+
+fn acks_follow_what_ws_takes(launched: &mut Launched, size: usize) -> Result<(), String> {
+    launched.wire.send(&connect("/", &[]), 1)?;
+    expect_accept(launched, 1, "")?;
+    for _ in 0..6 {
+        launched
+            .wire
+            .send(&Frame::WsRecv(WsMessage::Bytes(vec![b'a'; size])), 1)?;
+    }
+    let mut paused = Vec::new();
+    let taken = get_and_watch(launched, 2, "/count", 1, &mut paused)?;
+    expect_body(&taken, b"0", "ws took a message while it was not reading")?;
+    if windows(&paused) != vec![size as u32] {
+        return Err(format!(
+            "while ws was paused the view acknowledged {:?}, expected one {size}-byte WINDOW",
+            windows(&paused)
+        ));
+    }
+
+    let mut resumed = Vec::new();
+    get_and_watch(launched, 3, "/resume", 1, &mut resumed)?;
+    let counted = get_and_watch(launched, 4, "/count", 1, &mut resumed)?;
+    expect_body(
+        &counted,
+        b"6",
+        "ws did not take all six messages after the resume",
+    )?;
+    if windows(&resumed) != vec![size as u32; 5] {
+        return Err(format!(
+            "after the resume the view acknowledged {:?}, expected five {size}-byte WINDOWs",
+            windows(&resumed)
+        ));
+    }
+
+    let mut closing = Vec::new();
+    get_and_watch(launched, 5, "/close", 1, &mut closing)?;
+    let close = Frame::WsSend(WsOutput::Close {
+        code: 1000,
+        reason: String::new(),
+    });
+    if !closing.contains(&close) {
+        return Err(format!(
+            "the app's close never reached the view: {closing:?}"
+        ));
+    }
+    launched
+        .wire
+        .send(&Frame::WsRecv(WsMessage::Bytes(vec![b'z'; 4])), 1)?;
+    let mut late = Vec::new();
+    let counted = get_and_watch(launched, 6, "/count", 1, &mut late)?;
+    if !windows(&late).is_empty() {
+        return Err(format!(
+            "a message after the close was acknowledged: {:?}",
+            windows(&late)
+        ));
+    }
+    expect_body(&counted, b"6", "ws took a message after its close")?;
+
+    launched.wire.send(&Frame::WsDisconnect { code: 1000 }, 1)?;
+    match expect_done(launched, 1)? {
+        DoneOutcome::Completed => Ok(()),
+        other => Err(format!("DONE after the disconnect was {other:?}")),
+    }
+}
+
+/// Sends `GET path` on stream `id`, and reads the view's frames up to that stream's
+/// `DONE`. The `WINDOW`s and `WS_SEND`s the view sent on stream `ws` meanwhile (its
+/// `COST`s aside) are appended to `watched`. The view answers in the order it was given
+/// frames, so an acknowledgement that arrives before the reply was produced before the
+/// request was answered.
+fn get_and_watch(
+    launched: &mut Launched,
+    id: u32,
+    path: &str,
+    ws: u32,
+    watched: &mut Vec<Frame>,
+) -> Result<Reply, String> {
+    launched
+        .wire
+        .send(&common::head("GET", path, &[("host", "app.test")]), id)?;
+    let mut reply = Reply::default();
+    loop {
+        let (got, frame) = launched.wire.recv()?;
+        if got == ws && !matches!(frame, Frame::Cost { .. }) {
+            watched.push(frame);
+        } else if got == id && common::cost::apply(&mut reply, id, frame)? {
+            return Ok(reply);
+        }
+    }
+}
+
+/// The credit of each `WINDOW` in `frames`, in order.
+fn windows(frames: &[Frame]) -> Vec<u32> {
+    frames
+        .iter()
+        .filter_map(|frame| match frame {
+            Frame::Window { bytes } => Some(*bytes),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Fails unless the reply's body is `want`.
+fn expect_body(reply: &Reply, want: &[u8], what: &str) -> Result<(), String> {
+    if reply.body == want {
+        Ok(())
+    } else {
+        Err(format!(
+            "{what}: the body was {:?}, expected {:?}",
+            String::from_utf8_lossy(&reply.body),
+            String::from_utf8_lossy(want)
+        ))
+    }
 }
 
 /// How long the view may take to write the line a case waits for after the reply that
@@ -576,18 +762,20 @@ fn hono_node_ws_echoes_text_and_binary(host: &Host) -> Result<(), String> {
     launched
         .wire
         .send(&Frame::WsRecv(WsMessage::Text("ping me".to_owned())), 1)?;
-    expect_output(
+    expect_output_acked(
         &mut launched,
         1,
         WsOutput::Message(WsMessage::Text("ping me".to_owned())),
+        7,
     )?;
     launched
         .wire
         .send(&Frame::WsRecv(WsMessage::Bytes(vec![9, 8, 7])), 1)?;
-    expect_output(
+    expect_output_acked(
         &mut launched,
         1,
         WsOutput::Message(WsMessage::Bytes(vec![9, 8, 7])),
+        3,
     )?;
     launched.wire.send(&Frame::WsDisconnect { code: 1000 }, 1)?;
     let outcome = expect_done(&mut launched, 1)?;

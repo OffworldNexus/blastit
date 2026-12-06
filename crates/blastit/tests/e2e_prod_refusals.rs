@@ -98,6 +98,8 @@ mod retired;
 #[path = "common/dev_roots.rs"]
 mod dev_roots;
 
+#[cfg(all(feature = "python", feature = "node"))]
+use blastit_sys::node_binary::ACCESS_ACL;
 use ports::{boot_on_free_port, free_port, lost_the_port};
 use std::fs;
 #[cfg(any(feature = "python", feature = "php"))]
@@ -2138,6 +2140,164 @@ fn boot_text(deployment: &deployment::Deployment) -> String {
         deployment.stdout_text(),
         deployment.stderr_text()
     )
+}
+
+/// `ADR-0018` §4, `R7`: in production only root may write the `node` binary. The boot
+/// is real, as root, on a root-owned copy of the candidate Node whose mode and group
+/// this leg sets. `0755` is admitted for any group, and so is `0775` whose group is
+/// root's (gid 0): stage 0 gets past the binary and stops at the missing build, which
+/// names `is missing`. `0775` with another group, `0777` and `0757` are refused by name
+/// before anything runs. Needs root: the copy's owner and group are root's to set, and
+/// an unprivileged process never reaches the production gate.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_node_another_uid_can_write_is_refused_by_name_and_a_root_group_is_admitted() {
+    require_root(
+        "a_production_node_another_uid_can_write_is_refused_by_name_and_a_root_group_is_admitted",
+    );
+    const NON_ROOT_GROUP: u32 = 4_321;
+    let candidates = node_boot::node_candidates();
+    let (candidate, _) = candidates
+        .first()
+        .expect("a Node 22+ to copy: set BLASTIT_NODE to one");
+    let staged_node = deployment::StagedNode::new("node-mode", candidate);
+    let blastit = deployment::StagedBinary::new("node-mode");
+    let cases: [(u32, u32, Option<String>); 6] = [
+        (0o755, 0, None),
+        (0o755, NON_ROOT_GROUP, None),
+        (0o775, 0, None),
+        (
+            0o775,
+            NON_ROOT_GROUP,
+            Some(format!(
+                "is writable by group {NON_ROOT_GROUP} (mode 775); run chmod g-w"
+            )),
+        ),
+        (
+            0o777,
+            0,
+            Some("is other-writable (mode 777); run chmod go-w".to_owned()),
+        ),
+        (
+            0o757,
+            0,
+            Some("is other-writable (mode 757); run chmod go-w".to_owned()),
+        ),
+    ];
+    for (mode, gid, refused) in cases {
+        std::os::unix::fs::chown(staged_node.path(), None, Some(gid)).expect("the copy's group");
+        fs::set_permissions(staged_node.path(), fs::Permissions::from_mode(mode))
+            .expect("the copy's mode");
+        let (code, stdout, stderr) = production_node_boot(
+            &blastit.path(),
+            &staged_node.path(),
+            &format!("node-{mode:o}-{gid}"),
+        );
+        let refusal = refusal_of(&stdout, &stderr);
+        let case = format!("mode {mode:o}, group {gid}");
+        match refused {
+            Some(needle) => {
+                assert_eq!(code, Some(1), "{case}: {refusal}");
+                assert!(
+                    refusal.contains("the node binary") && refusal.contains(&needle),
+                    "{case}: the refusal names the file and the fix: {refusal}"
+                );
+            }
+            None => {
+                assert!(
+                    !refusal.contains("the node binary"),
+                    "{case}: admitted, so the binary is not named: {refusal}"
+                );
+                assert!(
+                    refusal.contains("is missing"),
+                    "{case}: the gate went past the binary to the build check: {refusal}"
+                );
+            }
+        }
+        assert!(!announced_ready(&stdout), "{case}: {stdout}");
+    }
+
+    // An access ACL that grants a uid write. The kernel sets the group class of the mode
+    // to the ACL mask, so the root-owned copy reads `0775` with gid 0: the shape the
+    // root-group admission would take. It is refused by name, and admitted once the
+    // attribute is removed (`setfacl -b`).
+    std::os::unix::fs::chown(staged_node.path(), None, Some(0)).expect("the copy's group");
+    fs::set_permissions(staged_node.path(), fs::Permissions::from_mode(0o755))
+        .expect("the copy's mode");
+    rustix::fs::setxattr(
+        staged_node.path(),
+        ACCESS_ACL,
+        &access_acl_naming(NON_ROOT_GROUP),
+        rustix::fs::XattrFlags::empty(),
+    )
+    .expect("an access ACL on the copy");
+    let (code, stdout, stderr) =
+        production_node_boot(&blastit.path(), &staged_node.path(), "node-acl");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert_eq!(code, Some(1), "{refusal}");
+    assert!(
+        refusal.contains("the node binary")
+            && refusal.contains("has an access ACL that can grant write; run setfacl -b"),
+        "the ACL refusal names the file and the fix: {refusal}"
+    );
+    rustix::fs::removexattr(staged_node.path(), ACCESS_ACL).expect("setfacl -b on the copy");
+    let (_, stdout, stderr) =
+        production_node_boot(&blastit.path(), &staged_node.path(), "node-acl-removed");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert!(
+        !refusal.contains("the node binary"),
+        "without the ACL the binary is admitted: {refusal}"
+    );
+    assert!(
+        refusal.contains("is missing"),
+        "the gate went past the binary to the build check: {refusal}"
+    );
+}
+
+/// The production boot the node-binary legs make: the staged `blastit` under
+/// `BLASTIT_NODE=node`, in a fresh root-owned fixture whose Blastfile declares one Node
+/// entry that is not built. Stage 0 judges the binary before anything else can refuse.
+#[cfg(all(feature = "python", feature = "node"))]
+fn production_node_boot(blastit: &Path, node: &Path, tag: &str) -> (Option<i32>, String, String) {
+    const BLASTFILE: &str =
+        "entrypoint node \"dist/server/handler.mjs\"\n\nview page GET \"/*\" {}\n";
+    let dir = fixture_in(&deployment::fixture_root(), tag, BLASTFILE);
+    let manifest = dir.path().join("Blastfile").to_string_lossy().into_owned();
+    let node = node.to_string_lossy().into_owned();
+    let uid_base = DEPLOY_UID_BASE.to_string();
+    run_bounded_as(
+        blastit,
+        dir.path(),
+        &[],
+        &[
+            ("BLASTIT_NODE", node.as_str()),
+            ("BLASTIT_MANIFEST", manifest.as_str()),
+            ("BLASTIT_UID_BASE", uid_base.as_str()),
+            ("BLASTIT_LOG_FORMAT", "json"),
+        ],
+        BOOT,
+    )
+}
+
+/// The `posix_acl_xattr` value `setfacl -m u:<uid>:rwx` stores: version 2, then the
+/// owner, the named user, the group, the mask and the other entry in kernel order.
+#[cfg(all(feature = "python", feature = "node"))]
+fn access_acl_naming(uid: u32) -> Vec<u8> {
+    const UNDEFINED: u32 = u32::MAX;
+    fn entry(tag: u16, perm: u16, id: u32) -> Vec<u8> {
+        let mut bytes = tag.to_le_bytes().to_vec();
+        bytes.extend(perm.to_le_bytes());
+        bytes.extend(id.to_le_bytes());
+        bytes
+    }
+    let mut value = 2_u32.to_le_bytes().to_vec();
+    value.extend(entry(0x01, 6, UNDEFINED));
+    value.extend(entry(0x02, 7, uid));
+    value.extend(entry(0x04, 4, UNDEFINED));
+    value.extend(entry(0x10, 7, UNDEFINED));
+    value.extend(entry(0x20, 4, UNDEFINED));
+    value
 }
 
 /// The heartbeat keeps a client that answers its pings: in production, the view stays

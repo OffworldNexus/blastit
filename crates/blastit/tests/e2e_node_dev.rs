@@ -601,22 +601,19 @@ fn the_quick_start_blastfile_and_handler_serve_from_a_fresh_project() {
     );
 }
 
-/// `R7` in `dev`: a `node` another uid could write is accepted and served, and the
-/// boot says so once, naming the file, its mode and the fix. A reload restarts the
-/// view but never repeats the advisory: it is stage 0's, once per boot. The `node`
-/// is a copy this test owns; the host's binary is never chmodded.
+/// `R7` in `dev`: a `node` another uid can write (`0775`, `0777`, `0757`) starts
+/// and serves, and no line of the boot names it. The binary's rule is production's,
+/// and `dev` admits it silently; the shim and the entry keep their own advisory.
+/// Each `node` is a copy this test owns; the host's binary is never chmodded.
 #[test]
-fn dev_serves_a_group_writable_node_and_warns_once_across_a_reload() {
+fn dev_starts_a_node_another_uid_can_write_without_a_line_about_it() {
     let node = nodes_under_test().remove(0);
     let scratch = Scratch::shared(
         Path::new(env!("CARGO_TARGET_TMPDIR")),
         "e2e-node-dev",
-        "group-writable",
+        "node-writable",
     );
     let dir = scratch.path().to_path_buf();
-    let copy = dir.join("node");
-    fs::copy(&node.path, &copy).expect("copy node");
-    fs::set_permissions(&copy, fs::Permissions::from_mode(0o775)).expect("chmod the copy");
     fs::write(
         dir.join("Blastfile"),
         "app \"site\"\n\nentrypoint node \"handler.mjs\"\n\nview site \"/*\" {}\n",
@@ -632,64 +629,29 @@ fn dev_serves_a_group_writable_node_and_warns_once_across_a_reload() {
             .expect("the project mode");
     }
 
-    // The control: the same binary at `0755`, in its own directory, boots with no
-    // advisory naming it. The assertion is about that path alone, because the shim
-    // and the entry are also pinned, and either may be group-writable on a `002`
-    // checkout (the advisory then names them on the same line, which is fine).
-    let control_dir = dir.join("control");
-    blastit_testkit::fs::create_dirs(&control_dir).expect("the control directory");
-    let control = control_dir.join("node");
-    fs::copy(&node.path, &control).expect("copy node for the control");
-    fs::set_permissions(&control, fs::Permissions::from_mode(0o755)).expect("chmod the control");
-    let quiet = start_dev(&dir, &control, "group-control");
-    let control_shown = control.display().to_string();
-    let named = quiet
-        .log()
-        .lines()
-        .any(|line| line.contains("group- or other-writable") && line.contains(&control_shown));
-    assert!(
-        !named,
-        "a 0755 node gets no advisory naming it:\n{}",
-        quiet.log()
-    );
-    drop(quiet);
-
-    let boot = start_dev(&dir, &copy, "group-writable");
-    let reply = boot.get("/");
-    assert_eq!(reply.status, 200, "{}", boot.log());
-    assert_eq!(reply.body, "hello from your handler");
-
-    let advisories = |boot: &Boot| -> Vec<String> {
-        boot.log()
+    for mode in [0o775, 0o777, 0o757] {
+        let copy_dir = dir.join(format!("node-{mode:o}"));
+        blastit_testkit::fs::create_dirs(&copy_dir).expect("the copy's directory");
+        let copy = copy_dir.join("node");
+        fs::copy(&node.path, &copy).expect("copy node");
+        fs::set_permissions(&copy, fs::Permissions::from_mode(mode)).expect("chmod the copy");
+        let boot = start_dev(&dir, &copy, &format!("writable-{mode:o}"));
+        let reply = boot.get("/");
+        assert_eq!(reply.status, 200, "mode {mode:o}: {}", boot.log());
+        assert_eq!(reply.body, "hello from your handler", "mode {mode:o}");
+        let shown = copy.display().to_string();
+        let named: Vec<String> = boot
+            .log()
             .lines()
-            .filter(|line| line.contains("group- or other-writable"))
+            .filter(|line| line.contains(&shown))
             .map(str::to_owned)
-            .collect()
-    };
-    let once = advisories(&boot);
-    assert_eq!(once.len(), 1, "one advisory per boot:\n{}", boot.log());
-    let line = &once[0];
-    let shown = copy.display().to_string();
-    assert!(line.contains(&shown), "names the file: {line}");
-    assert!(line.contains("mode 775"), "names the mode: {line}");
-    assert!(
-        line.contains(&format!("chmod go-w {shown}")),
-        "names the fix: {line}"
-    );
-
-    settle();
-    let entry = dir.join("handler.mjs");
-    let mut edited = fs::read_to_string(&entry).expect("handler.mjs");
-    edited.push_str("\n// edited by the test\n");
-    fs::write(&entry, edited).expect("edit handler.mjs");
-    await_reload(&boot, "handler.mjs", "group-writable");
-    sleep(Duration::from_millis(400));
-    assert_eq!(
-        advisories(&boot).len(),
-        1,
-        "a reload does not repeat the advisory:\n{}",
-        boot.log()
-    );
+            .collect();
+        assert!(
+            named.is_empty(),
+            "mode {mode:o}: no line names the binary: {named:?}\n{}",
+            boot.log()
+        );
+    }
 }
 
 /// The app's own start-up work, put before the Hono entry: its `fetch` is exported
