@@ -12,14 +12,16 @@ mod common;
 
 use std::fs;
 use std::io::Read;
+use std::os::fd::AsFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use blastit_frame::{DoneOutcome, Frame, Limits, ReqHead, Scheme, WsMessage, WsOutput};
 use blastit_view_node::{NodeError, NodeMode};
 use common::{Case, Host, Launched};
+use rustix::event::{PollFd, PollFlags, Timespec};
 
 const CASES: &[(&str, Case)] = &[
     (
@@ -351,8 +353,8 @@ fn vite_hmr_upgrade_is_answered_by_vites_own_socket_server(host: &Host) -> Resul
             .send(&Frame::WsDisconnect { code: 1000 }, 1)
             .and_then(|()| expect_done(&mut launched, 1))
     });
+    let stderr = stderr_until(&mut launched.stderr, "vite dev server in the view");
     common::kill_and_reap(launched.pid);
-    let stderr = common::stderr_text(launched.stderr);
     let outcome = outcome.map_err(|err| format!("{err}; the view said: {stderr}"))?;
     if outcome != DoneOutcome::Completed {
         return Err("DONE after the HMR disconnect was not completed".to_owned());
@@ -513,8 +515,8 @@ fn ws_echoes_text_and_binary_then_closes_cleanly(host: &Host) -> Result<(), Stri
         .wire
         .send(&common::head("GET", "/", &[("host", "app.test")]), 2)?;
     let after = launched.wire.reply(2)?;
+    let stderr = stderr_until(&mut launched.stderr, "closed 1001");
     common::kill_and_reap(launched.pid);
-    let stderr = common::stderr_text(launched.stderr);
     if outcome != DoneOutcome::Completed {
         return Err(format!("DONE after the disconnect was {outcome:?}"));
     }
@@ -525,6 +527,43 @@ fn ws_echoes_text_and_binary_then_closes_cleanly(host: &Host) -> Result<(), Stri
         return Err("the view did not serve after the websocket closed".to_owned());
     }
     Ok(())
+}
+
+/// How long the view may take to write the line a case waits for after the reply that
+/// caused it.
+const LINE_WAIT: Duration = Duration::from_secs(10);
+
+/// Reads the view's stderr until it names `needle`, [`LINE_WAIT`] passes, or the pipe
+/// closes, and returns what was read. The view writes its close line a moment after the
+/// reply that caused it, so one read after the view is killed can miss a line still in
+/// flight: the wait is on the line itself, bounded by a `poll` on the pipe.
+fn stderr_until(stderr: &mut fs::File, needle: &str) -> String {
+    let deadline = Instant::now() + LINE_WAIT;
+    let mut text = Vec::new();
+    let mut buf = [0_u8; 4096];
+    while !String::from_utf8_lossy(&text).contains(needle) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        let mut pollfd = [PollFd::from_borrowed_fd(stderr.as_fd(), PollFlags::IN)];
+        let timeout = Timespec {
+            tv_sec: left.as_secs().min(i64::MAX as u64) as _,
+            tv_nsec: left.subsec_nanos() as _,
+        };
+        match rustix::event::poll(&mut pollfd, Some(&timeout)) {
+            Ok(0) => {}
+            Ok(_) => match stderr.read(&mut buf) {
+                Ok(0) => break,
+                Ok(read) => text.extend_from_slice(&buf[..read]),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            },
+            Err(rustix::io::Errno::INTR) => {}
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&text).into_owned()
 }
 
 fn hono_node_ws_echoes_text_and_binary(host: &Host) -> Result<(), String> {
@@ -555,8 +594,8 @@ fn hono_node_ws_echoes_text_and_binary(host: &Host) -> Result<(), String> {
         .wire
         .send(&common::head("GET", "/", &[("host", "app.test")]), 2)?;
     let _ = launched.wire.reply(2)?;
+    let stderr = stderr_until(&mut launched.stderr, "closed 1000");
     common::kill_and_reap(launched.pid);
-    let stderr = common::stderr_text(launched.stderr);
     if outcome != DoneOutcome::Completed {
         return Err(format!("DONE after the disconnect was {outcome:?}"));
     }
@@ -570,11 +609,14 @@ fn no_upgrade_export_refuses_the_connect_with_403(host: &Host) -> Result<(), Str
     let mut launched = boot(host, "no-upgrade", PLAIN)?;
     launched.wire.send(&connect("/echo", &[]), 1)?;
     let body = expect_refusal(&mut launched, 1, 403);
+    let stderr = stderr_until(
+        &mut launched.stderr,
+        "no upgrade export in entry.mjs, so this websocket is refused with 403",
+    );
     common::kill_and_reap(launched.pid);
     if !body?.is_empty() {
         return Err("the 403 carried a body".to_owned());
     }
-    let stderr = common::stderr_text(launched.stderr);
     if !stderr.contains("no upgrade export in entry.mjs, so this websocket is refused with 403") {
         return Err(format!("the 403 names no cause: {stderr}"));
     }
@@ -1100,8 +1142,8 @@ fn a_failure_after_accept_closes_1011_with_the_failure_as_its_reason(
     );
     launched.wire.send(&Frame::WsDisconnect { code: 1011 }, 1)?;
     let outcome = expect_done(&mut launched, 1);
+    let stderr = stderr_until(&mut launched.stderr, "the upgrade handler failed: Error");
     common::kill_and_reap(launched.pid);
-    let stderr = common::stderr_text(launched.stderr);
     closed?;
     if outcome? != DoneOutcome::Completed {
         return Err("DONE after the failed socket was not completed".to_owned());
