@@ -75,7 +75,7 @@ The view never parses HTTP. `http` does that under its own uid, and the view rec
 | `export default { fetch }` or `export function handler(req, res)` | Yes, through the [handler contract](blastfile.md#the-handler-contract) |
 | Vite 6+ in `node_modules` and a `vite.config.*` beside a handler entry | Yes, inside `blastit dev`, with hot reload ([dev.md](dev.md)). A client-only app (`index.html` and `src/main.js`, no server entry) is not served. |
 | `export function upgrade(req, socket, head)` | Yes, for `ws` and `@hono/node-ws` ([websockets.md](websockets.md)) |
-| An app that calls `listen()` | No: the view has no network listener |
+| An app that calls `listen()` | Blastit serves the entry's `handler` or `default` through the route; a port the app opens itself is not a Blastit route. Without `egress any` the view cannot create an IPv4 or IPv6 socket, so `listen()` fails |
 | `blastit check` | Runs the Node gate (binary, version, fresh build), then your pytest suite |
 
 ## Where next

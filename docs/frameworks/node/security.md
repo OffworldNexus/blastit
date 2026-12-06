@@ -73,7 +73,7 @@ The other reasons are `the file is a different one (device or inode)`, `its leng
 
 !!! note "What a view sees"
 
-    A view starts with a secret-free environment: the `NODE_*`, `LD_*` and `BLASTIT_*` names are dropped. A `DATABASE_URL` names the proxy socket and carries no password, and every statement the view sends is checked against its grants. A view has no network listener, so your app's `listen()` call opens no port; the only listener in a production tree is the http port.
+    A view starts with a secret-free environment: the `NODE_*`, `LD_*` and `BLASTIT_*` names are dropped. A `DATABASE_URL` names the proxy socket and carries no password, and every statement the view sends is checked against its grants. Blastit serves only what the entry exports, through the route. A port your app opens itself is not a Blastit route, and a view without `egress any` cannot create an IPv4 or IPv6 socket, so `listen()` fails there. The only listener in a production tree is the http port.
 
 ## Where next
 

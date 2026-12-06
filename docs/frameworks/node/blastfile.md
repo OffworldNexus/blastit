@@ -65,7 +65,7 @@ export const handler = createRequestListener({ build });
 
 ## The boot probe
 
-Before the listener binds, `blastit` loads the entry once in a contained probe view. Top-level side effects in your entry therefore run one extra time. `blastit dev` with Vite skips the probe and loads the entry on the first request.
+Before the listener binds, `blastit` loads the entry once in a contained probe view. Top-level side effects in your entry therefore run one extra time. The probe is bounded by `BLASTIT_PROBE_TIMEOUT_MS`, a clock-time limit in milliseconds that defaults to `120000`; a probe still loading at that limit is stopped, and the refusal names the setting. `blastit dev` with Vite skips the probe and loads the entry on the first request.
 
 ```mermaid
 flowchart TB
@@ -84,7 +84,7 @@ Without Vite, an entry with no usable export is refused at boot, before anything
 
 ## An app that calls `listen()`
 
-A handler that calls `listen()` is not served. The view has no network listener, and `blastit` owns the port. Export `handler` or `default` instead of starting a server.
+Blastit serves what the entry exports, `handler` or `default`, through the route. A port the app opens itself is not a Blastit route, and nothing reaches it. Without `egress any` a view cannot create an IPv4 or IPv6 socket, so an app that calls `listen()` fails when it tries. Export `handler` or `default` instead of starting a server.
 
 ## Where next
 
