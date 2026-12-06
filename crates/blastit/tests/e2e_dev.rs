@@ -628,14 +628,38 @@ fn raw_request(port: u16, method: &str, target: &str, headers: &[(&str, &str)]) 
     })
 }
 
+/// How every launch of one boot is confined, relaunches included: the `errno` a
+/// seccomp filter answers `fanotify_init` with, and the umask the boot runs under
+/// (an `execve` keeps it, so every image the boot execs inherits it).
+#[derive(Clone, Copy, Default)]
+struct Launch {
+    deny: Option<i32>,
+    umask: Option<libc::mode_t>,
+}
+
+/// Sets `umask` in the child between `fork` and `exec`, so the test process keeps
+/// its own mask and no parallel test sees this one.
+fn set_umask(command: &mut Command, umask: Option<libc::mode_t>) {
+    use std::os::unix::process::CommandExt;
+
+    let Some(mask) = umask else { return };
+    // SAFETY: `umask(2)` takes an integer, touches no memory and is
+    // async-signal-safe, which the `pre_exec` hook must be.
+    unsafe {
+        command.pre_exec(move || {
+            libc::umask(mask);
+            Ok(())
+        })
+    };
+}
+
 /// A running `blastit dev`, with both streams collected line by line.
 struct Dev {
     dir: PathBuf,
     extra: Vec<(String, String)>,
     flags: Vec<String>,
-    /// The `errno` a seccomp filter answers `fanotify_init` with in every launch
-    /// of this boot, relaunches included, or `None` for a plain boot.
-    deny: Option<i32>,
+    /// How every launch of this boot is confined, relaunches included.
+    launch: Launch,
     /// The boot's own process (it `execve`s into stage 1 in place, so the pid is
     /// stable).
     child: Child,
@@ -663,7 +687,7 @@ impl Dev {
                 .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
                 .collect(),
             flags.iter().map(|flag| (*flag).to_owned()).collect(),
-            None,
+            Launch::default(),
             free_port(),
             boot_lock(),
         )
@@ -699,21 +723,44 @@ impl Dev {
                 .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
                 .collect(),
             Vec::new(),
-            Some(errno),
+            Launch {
+                deny: Some(errno),
+                ..Launch::default()
+            },
             port,
             boot_lock(),
         )
     }
 
-    /// One launch at `port`: the process, under `deny`'s filter when there is
-    /// one, its two streams collected, and the one-boot lock. The one place a
-    /// boot's process, its readers and its lock come into being, so a relaunch
-    /// is the same launch as the first.
+    /// [`Dev::start_with`] under `umask`, with live reload on: the boot and every
+    /// image it execs run with that mask, as a shell's `umask` would leave them.
+    #[cfg(feature = "python")]
+    fn start_under_umask(project: &Project, extra: &[(&str, &str)], umask: libc::mode_t) -> Self {
+        Self::spawn(
+            project.dir.clone(),
+            extra
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            Vec::new(),
+            Launch {
+                umask: Some(umask),
+                ..Launch::default()
+            },
+            free_port(),
+            boot_lock(),
+        )
+    }
+
+    /// One launch at `port`: the process, confined by `launch`, its two streams
+    /// collected, and the one-boot lock. The one place a boot's process, its
+    /// readers and its lock come into being, so a relaunch is the same launch as
+    /// the first.
     fn spawn(
         dir: PathBuf,
         extra: Vec<(String, String)>,
         flags: Vec<String>,
-        deny: Option<i32>,
+        launch: Launch,
         port: u16,
         serial: std::sync::MutexGuard<'static, ()>,
     ) -> Self {
@@ -725,7 +772,8 @@ impl Dev {
             let names: Vec<&str> = flags.iter().map(String::as_str).collect();
             dev_command(&dir, port, &pairs, &names)
         };
-        confine(&mut command, deny);
+        confine(&mut command, launch.deny);
+        set_umask(&mut command, launch.umask);
         let mut child = command.spawn().expect("spawn `blastit dev`");
         let stdout = Arc::new(Mutex::new(Vec::new()));
         let stderr = Arc::new(Mutex::new(Vec::new()));
@@ -752,7 +800,7 @@ impl Dev {
             dir,
             extra,
             flags,
-            deny,
+            launch,
             child,
             port,
             stdout,
@@ -864,7 +912,7 @@ impl Dev {
         let dir = self.dir.clone();
         let extra = std::mem::take(&mut self.extra);
         let flags = std::mem::take(&mut self.flags);
-        *self = Self::spawn(dir, extra, flags, self.deny, port, serial);
+        *self = Self::spawn(dir, extra, flags, self.launch, port, serial);
     }
 
     /// One request, or `None` while the boot does not answer.
@@ -3005,6 +3053,222 @@ fn a_denying_boot_that_loses_its_port_is_relaunched_under_the_same_filter() {
     );
     assert_eq!(unavailable[0]["errno"], "EPERM");
     assert_eq!(unavailable[0]["cause"], "seccomp");
+}
+
+/// The reload project's manifest plus one route, `third`, that the reload adds.
+#[cfg(feature = "python")]
+const RELOAD_WITH_THIRD_ROUTE: &str = "\
+app \"app\"
+entrypoint python \"app:app\" {
+    preload \"models\"
+}
+
+view app regex '.*' {}
+
+view other GET \"/other/*\" {}
+
+view third GET \"/third/*\" {}
+";
+
+/// The `--dev-root` of the boot at `pid`, from its command line: stage 1's after
+/// the `execve`, and the replacement image's after a reload.
+#[cfg(feature = "python")]
+fn dev_root_of(pid: u32) -> PathBuf {
+    let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).expect("the boot's command line");
+    bytes
+        .split(|byte| *byte == 0)
+        .filter_map(|arg| std::str::from_utf8(arg).ok())
+        .find_map(|arg| arg.strip_prefix("--dev-root="))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("no --dev-root in the command line of pid {pid}"))
+}
+
+/// Checks that the root, `views/` and `views/<n>` for each of the first `slots`
+/// routes are all directories, owned by the caller, `0700`. Each entry is read
+/// with `symlink_metadata`, so a symlink at a name is a failure, not a followed
+/// directory. Prints the listing, so a run shows the modes it found.
+#[cfg(feature = "python")]
+fn assert_private_view_tree(root: &Path, slots: usize) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let uid = rustix::process::geteuid().as_raw();
+    let views = root.join("views");
+    let mut paths = vec![root.to_path_buf(), views.clone()];
+    paths.extend((0..slots).map(|index| views.join(index.to_string())));
+    let mut listing = String::new();
+    let mut bad = Vec::new();
+    for path in &paths {
+        let line = match std::fs::symlink_metadata(path) {
+            Ok(meta) => {
+                let mode = meta.permissions().mode() & 0o777;
+                if !(meta.is_dir() && meta.uid() == uid && mode == 0o700) {
+                    bad.push(path.display().to_string());
+                }
+                format!(
+                    "{mode:04o} uid={} dir={} {}",
+                    meta.uid(),
+                    meta.is_dir(),
+                    path.display()
+                )
+            }
+            Err(err) => {
+                bad.push(path.display().to_string());
+                format!("missing ({err}) {}", path.display())
+            }
+        };
+        listing.push_str(&line);
+        listing.push('\n');
+    }
+    eprintln!("{listing}");
+    assert!(
+        bad.is_empty(),
+        "not every directory of the view tree is a private 0700 directory owned by the caller \
+         ({bad:?}):\n{listing}"
+    );
+}
+
+/// `R20`: a reload that adds a route creates that route's private directory, and
+/// stage 1 leaves every directory of the tree `0700` and owned by the caller,
+/// whatever umask the boot runs under.
+#[cfg(feature = "python")]
+#[test]
+fn a_reload_that_adds_a_route_leaves_every_view_directory_private_under_any_umask() {
+    for umask in [0o002, 0o077] {
+        let project = Project::new(&format!("views-umask-{umask:03o}"));
+        project.write("Blastfile", RELOAD_MANIFEST);
+        project.write("app.py", RELOAD_APP);
+        project.write("models.py", "VERSION = 1\n");
+        let runtime = project.path("run");
+        mkdir::create_private_dirs(&runtime).expect("a private runtime base");
+        let runtime_text = runtime.to_str().expect("a UTF-8 runtime base");
+        let mut dev = Dev::start_under_umask(
+            &project,
+            &[
+                ("BLASTIT_LOG_FORMAT", "json"),
+                ("XDG_RUNTIME_DIR", runtime_text),
+            ],
+            umask,
+        );
+        let dev = StopOnDrop(&mut dev);
+        dev.0.wait_ready("/");
+        dev.0.wait_event("ready");
+        require_live_reload(dev.0, "a reload that adds a route");
+        let root = dev_root_of(dev.0.child.id());
+        assert_private_view_tree(&root, 2);
+
+        std::fs::write(project.path("Blastfile"), RELOAD_WITH_THIRD_ROUTE)
+            .expect("the manifest with a third route");
+        std::fs::write(project.path("models.py"), "VERSION = 2\n").expect("the fixed module");
+        dev.0.wait_event_mentioning("dev.reload", "models.py");
+        // The replacement image serves only after it has made the new route's
+        // directory, so a `reload:2` body is the proof that the tree is final.
+        let deadline = Instant::now() + BOOT_TIMEOUT;
+        loop {
+            if dev
+                .0
+                .try_request("GET", "/")
+                .is_some_and(|response| response.body.contains("reload:2"))
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the replacement image never served the new module:\n{}",
+                dev.0.text()
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_private_view_tree(&root, 3);
+    }
+}
+
+/// `R20`: a view directory that already exists is verified, never chmodded
+/// through. A symlink planted at the new route's slot is refused by stage 1, and
+/// the directory it points at keeps its mode.
+#[cfg(feature = "python")]
+#[test]
+fn a_planted_view_directory_is_refused_and_never_chmodded_through() {
+    let project = Project::new("views-planted");
+    project.write("Blastfile", RELOAD_MANIFEST);
+    project.write("app.py", RELOAD_APP);
+    project.write("models.py", "VERSION = 1\n");
+    let runtime = project.path("run");
+    mkdir::create_private_dirs(&runtime).expect("a private runtime base");
+    let runtime_text = runtime.to_str().expect("a UTF-8 runtime base");
+    let outside = project.path("outside");
+    mkdir::create_dirs(&outside).expect("a directory outside the runtime root");
+    // `create_dirs` is `0755` minus this test process's umask, so pin the mode
+    // explicitly: under a `077` umask it would read `0700` before the boot runs.
+    std::fs::set_permissions(
+        &outside,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("a 0755 directory outside the runtime root");
+    let mut dev = Dev::start_under_umask(
+        &project,
+        &[
+            ("BLASTIT_LOG_FORMAT", "json"),
+            ("XDG_RUNTIME_DIR", runtime_text),
+        ],
+        0o002,
+    );
+    let dev = StopOnDrop(&mut dev);
+    dev.0.wait_ready("/");
+    dev.0.wait_event("ready");
+    require_live_reload(dev.0, "a planted view directory");
+    let root = dev_root_of(dev.0.child.id());
+    std::os::unix::fs::symlink(&outside, root.join("views").join("2"))
+        .expect("the planted link at the new route's slot");
+
+    std::fs::write(project.path("Blastfile"), RELOAD_WITH_THIRD_ROUTE)
+        .expect("the manifest with a third route");
+    std::fs::write(project.path("models.py"), "VERSION = 2\n").expect("the fixed module");
+    // Either stage 1 refuses and the boot exits, or it serves the new module.
+    let deadline = Instant::now() + BOOT_TIMEOUT;
+    let refused = loop {
+        if dev.0.child.try_wait().expect("the boot's state").is_some() {
+            break true;
+        }
+        if dev
+            .0
+            .try_request("GET", "/")
+            .is_some_and(|response| response.body.contains("reload:2"))
+        {
+            break false;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the boot neither refused nor served the reload:\n{}",
+            dev.0.text()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let mode = std::fs::metadata(&outside)
+        .expect("the directory outside the runtime root")
+        .permissions()
+        .mode()
+        & 0o777;
+    eprintln!(
+        "outside {mode:04o} uid={}",
+        std::fs::metadata(&outside).map_or(0, |m| m.uid())
+    );
+    assert_eq!(
+        mode,
+        0o755,
+        "stage 1 chmodded the directory a planted view link points at:\n{}",
+        dev.0.text()
+    );
+    assert!(
+        refused,
+        "stage 1 served a reload whose view directory is a planted symlink:\n{}",
+        dev.0.text()
+    );
+    assert!(
+        dev.0.text().contains("view directory:"),
+        "the refusal names the view directory:\n{}",
+        dev.0.text()
+    );
 }
 
 /// §4: a `Blastfile` or preloaded module that does not parse prints the
