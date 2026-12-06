@@ -20,7 +20,7 @@
 //! boot retries on a fresh port when it lost that race (`EADDRINUSE`): it goes
 //! through [`boot_on_free_port`], or through [`boot_on_ports`] with a chooser
 //! of its own, and any other failure fails the test at once. The node, dev and
-//! prod-refusal suites, `check_cli::dev_serves`, `e2e_cli`, `e2e_fair_queue`,
+//! prod-refusal suites, `e2e_check_fmt`'s `dev_serves`, `e2e_cli`, `e2e_fair_queue`,
 //! `e2e_body_framing`, `e2e_reload_queue` and `common/deployment` all boot this
 //! way, and so does `common/node_boot.rs`'s `Boot` (the `e2e_node_ws` legs). A test
 //! that must bind the port itself, to hold it busy or to serve on it, takes it

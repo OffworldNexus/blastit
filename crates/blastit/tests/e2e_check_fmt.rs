@@ -18,6 +18,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -37,21 +38,29 @@ mod ports;
 #[path = "common/project.rs"]
 mod project;
 
-use ports::{boot_on_free_port, output_lost_the_port};
+use ports::{boot_on_free_port, lost_the_port, output_lost_the_port};
 
 use pg_upstream::PgUpstream;
 use project::Project;
 
+/// The facade a `blastit dev` boot is started with (`common/boot.rs`).
+#[path = "common/boot.rs"]
+#[expect(dead_code, reason = "this suite uses one boot of the facade")]
+mod boot;
 #[path = "common/check_cli.rs"]
 mod check_cli;
 /// Running and writing the fixture files (`ETXTBSY`-safe exec).
 #[path = "common/exec.rs"]
 #[allow(dead_code)]
 mod exec;
+/// The wire reader the facade's requests go through (`common/views.rs`).
+#[path = "common/views.rs"]
+#[expect(dead_code, reason = "this suite makes one request, through the facade")]
+mod views;
 
 use check_cli::{
-    BINARY, DEV_ENV, dev_serves, document, env_of, env_pg, pg_url, project, run, run_bounded,
-    stderr, suite, text, write_static_root,
+    BINARY, DEV_ENV, document, env_of, env_pg, pg_url, project, run, run_bounded, stderr, suite,
+    text, write_static_root,
 };
 
 /// `blastit dev` on a port the shared helper reserves, never the default `8080`.
@@ -62,6 +71,41 @@ fn dev_run(dir: &Path, env: &[(&str, &str)]) -> std::process::Output {
         |port| run(dir, &["dev", "--port", &port.to_string()], env),
         output_lost_the_port,
     )
+}
+
+/// Starts `blastit dev` in `dir` on `port`, waits for `GET /` to answer `200`, and
+/// stops it. `Err` is the boot's output, when it exits or the deadline ends it first.
+fn serve_dev_on(dir: &Path, tmp: &Path, port: u16) -> Result<(), String> {
+    let mut command = boot::BootCommand::new(BINARY)
+        .dir(dir)
+        .args(&["dev", "--no-reload", "--port", &port.to_string()])
+        .inherit(&["LD_LIBRARY_PATH", "PYTHONHOME"])
+        .env("TMPDIR", tmp);
+    for (name, value) in DEV_ENV {
+        command = command.env(name, value);
+    }
+    let mut running = command.spawn(port);
+    let served = running.wait_answer("/", Duration::from_secs(20), |reply| reply.status == 200);
+    running.terminate();
+    served.map(|_| ())
+}
+
+/// Starts `blastit dev` in `dir`, waits for `GET /` to answer `200`, and stops
+/// it. Only a port another process took between the choice and the child's bind
+/// is retried on a fresh one; any other failure panics at once.
+fn dev_serves(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = dir.join("tmp");
+    let _ = blastit_testkit::fs::create_dirs(&tmp);
+    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+    let served = boot_on_free_port(
+        |port| serve_dev_on(dir, &tmp, port),
+        |run: &Result<(), String>| run.as_ref().is_err_and(|text| lost_the_port(text)),
+    );
+    if let Err(transcript) = served {
+        panic!("blastit dev never served `GET /` in {dir:?}\n{transcript}");
+    }
 }
 
 // ---------------------------------------------------------------------------

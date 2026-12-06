@@ -14,21 +14,23 @@
 //! ([`require_root`]). The fixture root is picked by the same probe a
 //! deployment's provenance check uses (`blastit::host::facts_of`); a host with no
 //! protected directory fails the leg, naming the fact.
+//!
+//! The boot itself is `boot.rs`'s [`Running`]: a [`Deployment`] derefs to it, so
+//! its streams, requests and exit are the facade's.
 
 use std::fs;
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::ops::{Deref, DerefMut};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
-use blastit_testkit::{scratch::Scratch, wait};
+use blastit_testkit::scratch::Scratch;
 
 use crate::ports::{boot_on_free_port, lost_the_port};
 use crate::{ROOT_RUNNER, require_root};
+
+use crate::boot::{BootCommand, Running};
 
 /// How long a boot may take to announce `ready`.
 const READY: Duration = Duration::from_secs(30);
@@ -238,19 +240,28 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// A running deployment boot, with both streams collected as they arrive.
+/// A running deployment boot, with the fixtures it runs from kept alive for as long
+/// as it runs. Every method of the boot ([`Running`]) is reachable through `Deref`.
 pub struct Deployment {
-    /// The boot itself: a caller that waits for its exit does so with
-    /// `blastit_testkit::child`, then calls [`Deployment::drain_readers`].
-    pub child: Child,
-    port: u16,
-    stdout: Arc<Mutex<Vec<String>>>,
-    stderr: Arc<Mutex<Vec<String>>>,
-    /// The pipe readers, joined (bounded) before an exit is read.
-    readers: Vec<JoinHandle<()>>,
+    /// The boot. Declared first, so it is stopped before its fixtures are removed.
+    running: Running,
     _fixture: Fixture,
     _binary: StagedBinary,
     _node: Option<StagedNode>,
+}
+
+impl Deref for Deployment {
+    type Target = Running;
+
+    fn deref(&self) -> &Running {
+        &self.running
+    }
+}
+
+impl DerefMut for Deployment {
+    fn deref_mut(&mut self) -> &mut Running {
+        &mut self.running
+    }
 }
 
 impl Deployment {
@@ -311,54 +322,32 @@ impl Deployment {
                 if let Some(stage) = &node_stage {
                     stage.install(&fixture.path);
                 }
-                let mut command = Command::new(staged.path());
-                command
+                let mut command = BootCommand::new(staged.path())
+                    .host("blastit.test")
                     .args(args)
-                    .env_clear()
                     .env("PORT", port.to_string())
                     .env("BLASTIT_MANIFEST", &manifest_path)
-                    .env("BLASTIT_UID_BASE", uid_base.to_string())
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped());
-                match &node_stage {
-                    Some(stage) => {
-                        command.env("BLASTIT_NODE", stage.path());
-                    }
-                    None => {
-                        command
-                            .env("BLASTIT_APP", "app:application")
-                            .env("PYTHONPATH", fixture.path.to_string_lossy().into_owned());
-                    }
-                }
+                    .env("BLASTIT_UID_BASE", uid_base.to_string());
+                command = match &node_stage {
+                    Some(stage) => command.env("BLASTIT_NODE", stage.path()),
+                    None => command
+                        .env("BLASTIT_APP", "app:application")
+                        .env("PYTHONPATH", fixture.path.as_os_str()),
+                };
                 for (name, value) in env {
-                    command.env(name, value);
+                    command = command.env(name, value);
                 }
                 if let Some(path) = library_path() {
-                    command.env("LD_LIBRARY_PATH", path);
-                }
-                let mut child = command.spawn().expect("the blastit binary starts");
-                let stdout = Arc::new(Mutex::new(Vec::new()));
-                let stderr = Arc::new(Mutex::new(Vec::new()));
-                let mut readers = Vec::new();
-                if let Some(pipe) = child.stdout.take() {
-                    readers.push(spawn_reader(pipe, Arc::clone(&stdout)));
-                }
-                if let Some(pipe) = child.stderr.take() {
-                    readers.push(spawn_reader(pipe, Arc::clone(&stderr)));
+                    command = command.env("LD_LIBRARY_PATH", path);
                 }
                 let mut deployment = Self {
-                    child,
-                    port,
-                    stdout,
-                    stderr,
-                    readers,
+                    running: command.spawn(port),
                     _fixture: fixture,
                     _binary: staged,
                     _node: node_stage,
                 };
-                match deployment.await_ready() {
-                    Ok(()) => Ok(deployment),
+                match deployment.running.wait_event("ready", READY) {
+                    Ok(_) => Ok(deployment),
                     // A lost port is the one failure a fresh attempt cures.
                     Err(text) if lost_the_port(&text) => Err(text),
                     // Any other failure panics here, so the fixture is kept on
@@ -371,139 +360,11 @@ impl Deployment {
         .unwrap_or_else(|text| panic!("{text}"))
     }
 
-    /// The loopback port the boot serves on (the Node legs connect to it).
-    #[cfg(feature = "node")]
-    pub fn port(&self) -> u16 {
-        self.port
-    }
-
     /// The root-owned copy of the Node this boot runs, for a Node boot: the path a
     /// leg probes, since the caller's own binary never runs as root.
     #[cfg(feature = "node")]
     pub fn staged_node(&self) -> Option<PathBuf> {
         self._node.as_ref().map(StagedNode::path)
-    }
-
-    /// Waits for the `ready` event — the ordered signal, not a port probe. Both
-    /// log formats are read, because a leg that is *about* the format asks for
-    /// `pretty` and the two spellings share nothing. `Err` is the boot's exit
-    /// (or its silence past [`READY`]), with both of its streams.
-    fn await_ready(&mut self) -> Result<(), String> {
-        let deadline = Instant::now() + READY;
-        while Instant::now() < deadline {
-            if self
-                .stdout_lines()
-                .iter()
-                .any(|line| line.contains("\"event\":\"ready\"") || line.contains("INFO  ready"))
-            {
-                return Ok(());
-            }
-            if let Some(status) = self.child.try_wait().ok().flatten() {
-                self.drain_readers();
-                return Err(format!(
-                    "the boot exited with {status} before `ready`\nstdout:\n{}\nstderr:\n{}",
-                    self.stdout_text(),
-                    self.stderr_text()
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        Err(format!(
-            "the boot was not ready within {READY:?}\nstdout:\n{}\nstderr:\n{}",
-            self.stdout_text(),
-            self.stderr_text()
-        ))
-    }
-
-    /// Waits, for at most a second, for the readers of an exited child to reach
-    /// end of file, so its transcript is complete. Bounded, so a grandchild that
-    /// still holds a pipe cannot wedge the wait.
-    pub fn drain_readers(&self) {
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while Instant::now() < deadline && !self.readers.iter().all(JoinHandle::is_finished) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    /// Every complete line stdout has produced so far.
-    pub fn stdout_lines(&self) -> Vec<String> {
-        self.stdout.lock().expect("the stdout buffer").clone()
-    }
-
-    pub fn stdout_text(&self) -> String {
-        self.stdout_lines().join("\n")
-    }
-
-    pub fn stderr_text(&self) -> String {
-        self.stderr.lock().expect("the stderr buffer").join("\n")
-    }
-
-    /// Every event of the given name that stdout has produced, parsed.
-    pub fn events(&self, name: &str) -> Vec<serde_json::Value> {
-        self.stdout_lines()
-            .iter()
-            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-            .filter(|value| value["event"].as_str() == Some(name))
-            .collect()
-    }
-
-    /// Waits until stdout holds a line containing `needle`.
-    pub fn wait_for_event(&self, needle: &str) -> bool {
-        let deadline = Instant::now() + wait::PATIENCE;
-        while Instant::now() < deadline {
-            if self.stdout_lines().iter().any(|line| line.contains(needle)) {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        false
-    }
-
-    /// `SIGTERM` to the boot: the operator's stop. A production boot drains its open
-    /// websockets (close `1001`) before it exits.
-    #[cfg(feature = "node")]
-    pub fn terminate(&self) {
-        let pid = self.child.id();
-        // SAFETY: `kill` takes a pid and a signal and touches no memory. The pid is this
-        // leg's own child, which is reaped only by `await_exit` or `drop`.
-        let sent = unsafe { libc::kill(pid as i32, libc::SIGTERM) };
-        assert_eq!(
-            sent,
-            0,
-            "SIGTERM to pid {pid}: {}",
-            std::io::Error::last_os_error()
-        );
-    }
-
-    /// `GET target`, answered in full.
-    pub fn get(&self, target: &str) -> Response {
-        self.request_with(target, &[])
-    }
-
-    /// The same, with headers of the caller's own: the trusted-client-header
-    /// rules are about what a request *says*, so a leg has to be able to lie.
-    pub fn request_with(&self, target: &str, extra: &[(&str, &str)]) -> Response {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap_or_else(|err| {
-            panic!(
-                "connecting for {target}: {err}\nstdout:\n{}",
-                self.stdout_text()
-            )
-        });
-        stream
-            .set_read_timeout(Some(Duration::from_secs(20)))
-            .expect("a read timeout");
-        let mut request =
-            format!("GET {target} HTTP/1.1\r\nHost: blastit.test\r\nConnection: close\r\n");
-        for (name, value) in extra {
-            request.push_str(&format!("{name}: {value}\r\n"));
-        }
-        request.push_str("\r\n");
-        stream
-            .write_all(request.as_bytes())
-            .expect("write the request");
-        let mut raw = Vec::new();
-        stream.read_to_end(&mut raw).expect("the answer");
-        parse_response(&raw)
     }
 
     /// The pids of the processes init forked, oldest first.
@@ -530,47 +391,6 @@ impl Deployment {
             .into_iter()
             .find(|pid| process_uid(*pid) == Some(uid))
     }
-}
-
-impl Drop for Deployment {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ =
-            blastit_testkit::child::wait_or_kill(&mut self.child, blastit_testkit::wait::PATIENCE);
-    }
-}
-
-/// One parsed response: the views' own type, so both clients read a response the same way.
-pub use crate::views::Response;
-
-/// Parses one raw response with the views' parser (`views::parse`), which owns the
-/// framing and the chunk decoding. A response that does not parse panics with the whole
-/// raw text, so its status line stays in the failure even when the body framing is bad.
-fn parse_response(raw: &[u8]) -> Response {
-    let text = String::from_utf8_lossy(raw);
-    crate::views::parse(&text).unwrap_or_else(|| {
-        panic!(
-            "a response that does not parse (no status line, or malformed chunk framing): {text:?}"
-        )
-    })
-}
-
-/// Reads a child's pipe into a shared list, one line at a time, on its own thread.
-fn spawn_reader(pipe: impl Read + Send + 'static, sink: Arc<Mutex<Vec<String>>>) -> JoinHandle<()> {
-    std::thread::spawn(move || {
-        let mut reader = std::io::BufReader::new(pipe);
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match std::io::BufRead::read_line(&mut reader, &mut line) {
-                Ok(0) | Err(_) => return,
-                Ok(_) => sink
-                    .lock()
-                    .expect("the line buffer")
-                    .push(line.trim_end_matches('\n').to_owned()),
-            }
-        }
-    })
 }
 
 /// The real uid of `pid`, from `/proc/<pid>/status`; `None` when it is gone.

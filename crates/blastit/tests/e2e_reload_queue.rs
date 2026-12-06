@@ -24,11 +24,12 @@
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::ExitStatus;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
-use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -42,7 +43,16 @@ mod ports;
 #[path = "common/project.rs"]
 mod project;
 
-use blastit_testkit::{child, wait};
+/// The boot facade every `blastit dev` launch goes through (`common/boot.rs`).
+#[path = "common/boot.rs"]
+#[expect(dead_code, reason = "this suite uses a subset of the boot facade")]
+mod boot;
+/// The wire reader the facade's requests go through (`common/views.rs`).
+#[path = "common/views.rs"]
+#[expect(dead_code, reason = "this suite reads its answers with its own client")]
+mod views;
+use boot::{BootCommand, Running};
+
 use ports::{PORT_ATTEMPTS, boot_on_ports, free_port, lost_the_port};
 use project::Project;
 
@@ -209,46 +219,25 @@ fn timeline(probes: &[Probe]) -> String {
 
 /// The environment every boot runs under: empty, plus the loader variables the
 /// embedded CPython needs, as the other `blastit dev` suites set them.
-fn dev_command(dir: &Path, port: u16, extra: &[(String, String)]) -> Command {
-    let mut command = Command::new(BINARY);
-    command
-        .arg("dev")
-        .arg("--port")
-        .arg(port.to_string())
-        .current_dir(dir)
-        .env_clear()
-        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    exec::inherit(&mut command, &["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"]);
+fn dev_boot(dir: &Path, port: u16, extra: &[(String, String)]) -> BootCommand {
+    let mut boot = BootCommand::new(BINARY)
+        .dir(dir)
+        .args(&["dev", "--port", &port.to_string()])
+        .inherit(&["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"])
+        .env("BLASTIT_MEM_HIGH_WATERMARK", "100");
     if let Some(shim) = python_shim_dir() {
-        command.env("BLASTIT_PY_SHIM_DIR", shim);
+        boot = boot.env("BLASTIT_PY_SHIM_DIR", shim);
     }
     for (name, value) in extra {
-        command.env(name, value);
+        boot = boot.env(name, value);
     }
-    command
+    boot
 }
 
 /// `target/py-sapi`, where `make py-sapi` writes the per-minor CPython shims.
 fn python_shim_dir() -> Option<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/py-sapi");
     dir.is_dir().then_some(dir)
-}
-
-/// Copies every line of `pipe` into `into`, until the pipe ends.
-fn collect(
-    pipe: impl std::io::Read + Send + 'static,
-    into: Arc<Mutex<Vec<String>>>,
-) -> JoinHandle<()> {
-    std::thread::spawn(move || {
-        use std::io::BufRead;
-        for line in std::io::BufReader::new(pipe).lines() {
-            let Ok(line) = line else { break };
-            into.lock().expect("a stream buffer").push(line);
-        }
-    })
 }
 
 /// How one launch's wait for `ready` ended.
@@ -260,15 +249,26 @@ enum Settled {
     Waiting,
 }
 
-/// A running `blastit dev` with both of its streams collected line by line.
+/// A running `blastit dev`: the facade's [`Running`] (reached through `Deref`, with its
+/// streams collected line by line), and the project and environment a relaunch uses.
 struct Boot {
     dir: PathBuf,
     extra: Vec<(String, String)>,
-    child: Child,
-    port: u16,
-    stdout: Arc<Mutex<Vec<String>>>,
-    stderr: Arc<Mutex<Vec<String>>>,
-    readers: Vec<JoinHandle<()>>,
+    running: Running,
+}
+
+impl Deref for Boot {
+    type Target = Running;
+
+    fn deref(&self) -> &Running {
+        &self.running
+    }
+}
+
+impl DerefMut for Boot {
+    fn deref_mut(&mut self) -> &mut Running {
+        &mut self.running
+    }
 }
 
 impl Boot {
@@ -281,49 +281,19 @@ impl Boot {
     }
 
     fn launch(dir: PathBuf, extra: Vec<(String, String)>, port: u16) -> Self {
-        let mut child = dev_command(&dir, port, &extra)
-            .spawn()
-            .expect("spawn `blastit dev`");
-        let stdout = Arc::new(Mutex::new(Vec::new()));
-        let stderr = Arc::new(Mutex::new(Vec::new()));
-        let readers = vec![
-            collect(
-                child.stdout.take().expect("the boot's stdout"),
-                Arc::clone(&stdout),
-            ),
-            collect(
-                child.stderr.take().expect("the boot's stderr"),
-                Arc::clone(&stderr),
-            ),
-        ];
+        let running = dev_boot(&dir, port, &extra).spawn(port);
         Self {
             dir,
             extra,
-            child,
-            port,
-            stdout,
-            stderr,
-            readers,
-        }
-    }
-
-    /// Waits for the readers of a reaped child to reach end of file, so the
-    /// transcript is complete. Bounded, so a grandchild that still holds a pipe
-    /// cannot wedge the wait.
-    fn drain_readers(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while Instant::now() < deadline && !self.readers.iter().all(JoinHandle::is_finished) {
-            std::thread::sleep(Duration::from_millis(10));
+            running,
         }
     }
 
     /// Stops a launch that lost its port to another process, and starts it
     /// again on `port`.
     fn relaunch(&mut self, port: u16) {
-        let _ = self.child.kill();
-        let _ = child::wait_or_kill(&mut self.child, wait::PATIENCE);
-        self.drain_readers();
-        *self = Self::launch(self.dir.clone(), self.extra.clone(), port);
+        self.running.kill();
+        self.running = dev_boot(&self.dir, port, &self.extra).spawn(port);
     }
 
     /// Waits until `ready` holds, or the child exits, or [`BOOT_TIMEOUT`] passes.
@@ -385,16 +355,12 @@ impl Boot {
 
     /// The boot's whole transcript: stdout, then stderr.
     fn text(&self) -> String {
-        let stdout = self.stdout.lock().expect("the stdout buffer").join("\n");
-        let stderr = self.stderr.lock().expect("the stderr buffer").join("\n");
-        format!("{stdout}\n{stderr}")
+        format!("{}\n{}", self.stdout_text(), self.stderr_text())
     }
 
     /// Every stdout line that parses as a JSON event.
     fn events(&self) -> Vec<serde_json::Value> {
-        self.stdout
-            .lock()
-            .expect("the stdout buffer")
+        self.stdout_lines()
             .iter()
             .filter_map(|line| serde_json::from_str(line).ok())
             .collect()
@@ -431,15 +397,6 @@ impl Boot {
                 self.text()
             )
         })
-    }
-}
-
-impl Drop for Boot {
-    fn drop(&mut self) {
-        if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
-            let _ = child::wait_or_kill(&mut self.child, wait::PATIENCE);
-        }
     }
 }
 
