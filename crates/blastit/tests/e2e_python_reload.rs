@@ -2,7 +2,8 @@
 //! a save that makes the Python app raise, or never finish loading, must not end
 //! `blastit dev` (#513). The boot keeps answering with the last working app, prints one
 //! warning that names the failure, and applies the next good save. Driven through the real
-//! binary with reload **on**, one tiny app per case.
+//! binary with reload **on**, one tiny app per case. A broken save made while a drain
+//! waits on a held request is covered too (#537): the same promise holds across the drain.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(feature = "python")]
@@ -123,6 +124,154 @@ fn output_names(running: &mut Running, needle: &str) {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// The app of the drain cases: `/block` announces itself in `entered` and waits until
+/// `release` exists; every other request answers `body`.
+fn holding_app(body: &str, entered: &Path, release: &Path) -> String {
+    format!(
+        r#"import os
+import time
+
+ENTERED = "{entered}"
+RELEASE = "{release}"
+
+
+def application(environ, start_response):
+    if environ.get("PATH_INFO", "/").endswith("/block"):
+        open(ENTERED, "w").close()
+        while not os.path.exists(RELEASE):
+            time.sleep(0.01)
+    start_response("200 OK", [("Content-Type", "text/plain")])
+    return [b"{body}"]
+"#,
+        entered = entered.display(),
+        release = release.display(),
+    )
+}
+
+/// How long a save made during a drain is given to reach the watcher before the drain
+/// is released. The watcher reports a change at most `MAX_WAIT` (250 ms) after it, so
+/// this is generous; a negative observation cannot wait on an event that must not come.
+const SETTLE: Duration = Duration::from_millis(1500);
+
+/// The end of the one refusal a probe owes (`load_probe.rs`): the boot names the failure
+/// once, with the old version still serving.
+const LAST_WORKING: &str = "the last working version still serves";
+
+/// Waits until `path` exists, or fails after the shared patience.
+fn wait_for_file(path: &Path) {
+    let deadline = Instant::now() + wait::PATIENCE;
+    while !path.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "`{}` never appeared",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A good save starts a reload cycle whose drain waits on a held request. A broken
+/// save made during that drain must not end the boot (#537): the drain ends with the
+/// file the broken save left, the load probe refuses it once, and the old app keeps
+/// answering. A later good save is then applied.
+fn a_save_during_the_drain_that_breaks_the_app_keeps_the_old_app(
+    tag: &str,
+    broken: &str,
+    named: &str,
+    budget: &str,
+) {
+    let project = Project::new(tag);
+    let entered = project.path("entered");
+    let release = project.path("release");
+    project.write("Blastfile", MANIFEST);
+    project.write("app.py", holding_app("old", &entered, &release));
+    let mut running = boot_on_free_port(
+        |port| dev_boot(&project.dir, port, limit(budget)).spawn(port),
+        |running| lost_the_port(&text(running)),
+    );
+    answers(&mut running, "old");
+
+    let port = running.port;
+    let holder = std::thread::spawn(move || views::request(port, "GET", "/block"));
+    wait_for_file(&entered);
+
+    // The good save starts the cycle; its drain waits for the held request.
+    project.write("app.py", holding_app("new", &entered, &release));
+    running
+        .wait_event("dev.reload", wait::PATIENCE)
+        .unwrap_or_else(|err| panic!("the good save started no cycle: {err}"));
+
+    // The broken save lands while the drain waits.
+    project.write("app.py", broken);
+    std::thread::sleep(SETTLE);
+
+    std::fs::write(&release, b"released\n").expect("the release");
+    let held = holder
+        .join()
+        .expect("the held request's thread")
+        .expect("the held request is answered");
+    assert_eq!(
+        held.status, 200,
+        "the held request is answered by its own view: {}",
+        held.head
+    );
+    assert_eq!(
+        held.body, "old",
+        "the held request was answered by the old app"
+    );
+
+    output_names(&mut running, LAST_WORKING);
+    assert!(
+        text(&running).contains(named),
+        "the refusal does not name `{named}`:\n{}",
+        text(&running)
+    );
+    assert_eq!(
+        text(&running).matches(LAST_WORKING).count(),
+        1,
+        "the broken save is refused exactly once:\n{}",
+        text(&running)
+    );
+    answers(&mut running, "old");
+    assert!(
+        running
+            .child
+            .try_wait()
+            .expect("the boot's state")
+            .is_none(),
+        "a broken save made during a drain ends no boot:\n{}",
+        text(&running)
+    );
+
+    project.write("app.py", holding_app("later", &entered, &release));
+    answers(&mut running, "later");
+    running.terminate();
+}
+
+/// A save made during a drain that makes the app raise: refused once, the boot stays up,
+/// and the next good save is served (#537).
+#[test]
+fn a_save_that_raises_during_a_drain_keeps_the_old_app_and_a_later_good_save_is_applied() {
+    a_save_during_the_drain_that_breaks_the_app_keeps_the_old_app(
+        "reload-drain-raises",
+        "raise RuntimeError(\"boom\")\n",
+        "boom",
+        "30000",
+    );
+}
+
+/// A save made during a drain whose import never finishes: refused at the probe limit,
+/// once, and the boot stays up (#537).
+#[test]
+fn a_save_that_never_finishes_loading_during_a_drain_is_refused_at_the_limit() {
+    a_save_during_the_drain_that_breaks_the_app_keeps_the_old_app(
+        "reload-drain-loops",
+        "while True:\n    pass\n",
+        "did not finish loading within 2000 ms",
+        SHORT_LIMIT_MS,
+    );
 }
 
 /// A save that makes the app raise is refused with its sentence: the boot is still

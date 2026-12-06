@@ -1,8 +1,8 @@
-//! The reload **cycle** (§4.6): validate the save, stop the scheduler once no
-//! view is left, then `execve` a fresh stage 1 that adopts `:8080`.
+//! The reload **cycle** (§4.6): validate the save, check the app before the scheduler
+//! is stopped, then `execve` a fresh stage 1 that adopts `:8080`. The re-exec itself is
+//! `reexec.rs`.
 
-use std::ffi::CString;
-use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
+use std::os::fd::OwnedFd;
 #[cfg(feature = "python")]
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
@@ -10,22 +10,22 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use blastit_events::{Component, ReloadReason};
 use blastit_frame::Ctl;
-use blastit_sys::{Pid, Signal, kill, pipe};
+use blastit_sys::{Pid, Signal, kill};
 
 use crate::child::Deadline;
 use crate::dev_reload;
 use blastit_manifest::Manifest;
 
-use super::load_probe::Pending;
+use super::Supervisor;
+use super::load_probe::{LoadProbe, Pending, Then};
 use super::retry::Deferred;
-use super::{Adoption, ComponentFds, Supervisor};
 
 /// Where one reload cycle is (§4.6 steps 3–6).
 ///
 /// The cycle never blocks inside a `poll` wakeup: [`Supervisor::apply_effects`]
 /// asks the scheduler for the all-views transaction and records `Draining`; the
 /// loop keeps polling (refusing new `SPAWN`s), and [`Supervisor::progress_cycle`]
-/// stops the scheduler once no view is left, then execs.
+/// checks the app and stops the scheduler once no view is left, then execs.
 pub(super) struct Cycle {
     stage: CycleStage,
     /// A bound on the wait, so a wedged scheduler is `SIGKILL`ed instead of
@@ -33,10 +33,10 @@ pub(super) struct Cycle {
     pub(super) deadline: Deadline,
     /// The validated Blastfile text, in a sealed memory file: the replacement
     /// parses these bytes instead of re-reading the path (§4.6 step 6).
-    handoff: OwnedFd,
+    pub(super) handoff: OwnedFd,
     /// The unix-nanosecond instant the replacement's one-shot reconcile counts
     /// from: taken before the validated read, so a later save is a change.
-    since: u128,
+    pub(super) since: u128,
     /// The changed files this cycle applies, and why: a retry names them again.
     pub(super) files: Vec<PathBuf>,
     pub(super) reason: ReloadReason,
@@ -47,10 +47,14 @@ pub(super) struct Cycle {
     pub(super) deferred: Deferred,
 }
 
-/// The two states of a cycle that can be observed between wakeups.
+/// The states of a cycle that can be observed between wakeups.
 enum CycleStage {
     /// `Ctl::Reload` is out; wait for every view to be reaped.
     Draining,
+    /// No view is left and a probe checks the app before the scheduler is stopped
+    /// (#537). The old image still serves from its preloaded heap, and the probe's
+    /// answer moves the cycle on.
+    Checking,
     /// The scheduler was asked to stop; wait for it to be reaped.
     Stopping,
 }
@@ -70,6 +74,14 @@ pub(super) const CYCLE_GRACE: Duration = Duration::from_secs(10);
 /// before a validation that itself follows the debounce), and it is never a
 /// lost save.
 const SINCE_MARGIN: Duration = Duration::from_millis(25);
+
+impl Cycle {
+    /// Whether a probe is checking the app: no view is left and the scheduler is not
+    /// yet stopped, so no poll timeout is owed to the cycle.
+    pub(super) fn checking(&self) -> bool {
+        matches!(self.stage, CycleStage::Checking)
+    }
+}
 
 impl<'a> Supervisor<'a> {
     /// Starts the reload **cycle** for a change to a file every view's heap
@@ -251,8 +263,8 @@ impl<'a> Supervisor<'a> {
         true
     }
 
-    /// Moves a cycle along: stop the scheduler once no view is left, then
-    /// replace this image (§4.6 steps 4–6).
+    /// Moves a cycle along: check the app and stop the scheduler once no view is
+    /// left, then replace this image (§4.6 steps 4–6).
     pub(super) fn progress_cycle(&mut self) {
         let Some(cycle) = self.cycle.as_mut() else {
             return;
@@ -261,16 +273,14 @@ impl<'a> Supervisor<'a> {
         match cycle.stage {
             CycleStage::Draining => {
                 if self.children.is_empty() {
-                    // Only the scheduler: `http` keeps the listener and every
-                    // accepted connection, dbproxy is untouched. `DRAIN` makes
-                    // the scheduler answer what is still queued (a `503` with
-                    // `Retry-After`: no worker is left to take it) and exit on
-                    // its own, so no queued request is dropped unanswered (§4.6
-                    // step 5, bug #318).
-                    self.send_ctl(&Ctl::Drain);
-                    if let Some(cycle) = self.cycle.as_mut() {
-                        cycle.stage = CycleStage::Stopping;
-                        cycle.deadline = Deadline::after(CYCLE_GRACE);
+                    // A save this drain deferred is in the disk the replacement will
+                    // import, and a broken app there ends the replacement (#537). It is
+                    // checked first, while the old app still serves; without such a save
+                    // the scheduler stops at once, as it always did.
+                    if self.cycle_saves() > 0 {
+                        self.probe_or_stop();
+                    } else {
+                        self.finish_drain();
                     }
                 } else if expired {
                     // Never `kill_all`: that would signal `http` and dbproxy
@@ -284,6 +294,9 @@ impl<'a> Supervisor<'a> {
                     self.abandon_cycle(&wedged);
                 }
             }
+            // The probe owns the next move: `progress_probe` stops the scheduler or
+            // abandons the cycle.
+            CycleStage::Checking => {}
             CycleStage::Stopping => {
                 if self.scheduler_pid().is_none() {
                     let Some(cycle) = self.cycle.take() else {
@@ -295,6 +308,36 @@ impl<'a> Supervisor<'a> {
                     let _ = kill(pid, Signal::KILL);
                 }
             }
+        }
+    }
+
+    /// Checks the app the disk holds before the scheduler is told to stop (#537). The
+    /// replacement imports that disk and a broken app ends it, so the probe asks first,
+    /// while the old image's preloaded app still serves. Without a probe (no interpreter
+    /// in this boot) the scheduler stops as it always did.
+    pub(super) fn probe_or_stop(&mut self) {
+        self.drop_probe();
+        let checked = self.cycle_saves();
+        match self.spawn_probe() {
+            Some(spawned) => {
+                self.probe = Some(LoadProbe::started(spawned, Then::Stop, checked));
+                if let Some(cycle) = self.cycle.as_mut() {
+                    cycle.stage = CycleStage::Checking;
+                }
+            }
+            None => self.finish_drain(),
+        }
+    }
+
+    /// Stops the scheduler once no view is left (§4.6 step 5). `DRAIN` makes the
+    /// scheduler answer what is still queued (a `503` with `Retry-After`: no worker
+    /// is left to take it) and exit on its own, so no queued request is dropped
+    /// unanswered (bug #318).
+    pub(super) fn finish_drain(&mut self) {
+        self.send_ctl(&Ctl::Drain);
+        if let Some(cycle) = self.cycle.as_mut() {
+            cycle.stage = CycleStage::Stopping;
+            cycle.deadline = Deadline::after(CYCLE_GRACE);
         }
     }
 
@@ -319,111 +362,6 @@ impl<'a> Supervisor<'a> {
             .find(|(_, component)| **component == Component::Scheduler)
             .and_then(|(pid, _)| Pid::from_raw(*pid))
     }
-
-    /// Replaces this image with a fresh stage 1 that adopts `:8080` (§4.6 step 6).
-    ///
-    /// An `execve` that returns is fatal: there is no event loop left to rebuild,
-    /// and a half-started reload must never keep serving.
-    fn exec_cycle(&mut self, cycle: Cycle) -> ! {
-        let Cycle { handoff, since, .. } = cycle;
-        let Some(source) = self.reload_source.as_ref() else {
-            self.fail("reload: there is no stage-1 program to re-exec");
-        };
-        let Some(adoption) = self.adoption.take() else {
-            self.fail("reload: this boot forked no components to adopt");
-        };
-        let document = match adoption_document(&adoption) {
-            Ok(document) => document,
-            Err(message) => self.fail(&message),
-        };
-        // The configuration bytes this image was started with, on a fresh pipe.
-        let (config_read, config_write) = match pipe() {
-            Ok(pair) => pair,
-            Err(err) => self.fail(&format!("reload: the configuration pipe: {err}")),
-        };
-        let (adopt_read, adopt_write) = match pipe() {
-            Ok(pair) => pair,
-            Err(err) => self.fail(&format!("reload: the adoption pipe: {err}")),
-        };
-        {
-            use std::io::Write as _;
-            for (fd, bytes) in [
-                (config_write, source.config.as_slice()),
-                (adopt_write, document.as_slice()),
-            ] {
-                let mut file = std::fs::File::from(fd);
-                if let Err(err) = file.write_all(bytes) {
-                    self.fail(&format!("reload: writing the reload pipes: {err}"));
-                }
-            }
-        }
-
-        let mut argv: Vec<CString> = source.program.clone();
-        for token in [
-            "--stage=1".to_string(),
-            format!("--config-fd={}", config_read.as_raw_fd()),
-            format!("--dev-root={}", source.dev_root.display()),
-            format!("--dev-host={}", source.dev_host),
-            "--dev-reload=on".to_string(),
-            format!("--dev-reload-since={since}"),
-            format!("--dev-adopt-fd={}", adopt_read.as_raw_fd()),
-            format!("--dev-manifest-fd={}", handoff.as_raw_fd()),
-        ] {
-            match CString::new(token) {
-                Ok(token) => argv.push(token),
-                Err(_) => self.fail("reload: a reload argument contains a NUL byte"),
-            }
-        }
-        let mut keep = vec![
-            config_read.as_raw_fd(),
-            adopt_read.as_raw_fd(),
-            handoff.as_raw_fd(),
-            adoption.chan.as_raw_fd(),
-            adoption.http.stdout,
-            adoption.http.stderr,
-            adoption.http.events,
-        ];
-        if let Some(dbproxy) = &adoption.dbproxy {
-            keep.extend([dbproxy.stdout, dbproxy.stderr, dbproxy.events]);
-        }
-        if let Some((obs, ctl)) = adoption.learn {
-            keep.push(obs);
-            if let Some(ctl) = ctl {
-                keep.push(ctl);
-            }
-        }
-        if let Some(policy) = &adoption.policy {
-            keep.push(policy.as_raw_fd());
-        }
-        if let Some((lib, shim)) = &adoption.py_fds {
-            keep.push(lib.as_raw_fd());
-            keep.push(shim.as_raw_fd());
-        }
-        for fd in keep {
-            // SAFETY: every number came from a descriptor this process owns.
-            let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
-            if let Err(err) = blastit_sys::set_cloexec(borrowed, false) {
-                self.fail(&format!("reload: clearing FD_CLOEXEC: {err}"));
-            }
-        }
-        let env: Vec<(String, String)> = std::env::vars_os()
-            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-            .collect();
-        let Some(program) = argv.first().cloned() else {
-            self.fail("reload: the stage-1 program prefix is empty");
-        };
-        if let Err(err) = blastit_sys::restore_signal_mask_in_child(self.mask) {
-            self.fail(&format!("reload: restoring the signal mask: {err}"));
-        }
-        crate::coverage::flush();
-        let err = blastit_sys::exec(&program, &argv, &env);
-        // A reload that never started must not keep serving.
-        self.kill_all();
-        crate::logs::write_line(libc::STDERR_FILENO, &format!("reload: exec stage 1: {err}"));
-        crate::coverage::flush();
-        // SAFETY: init is exiting; `_exit` runs no handler and cannot deadlock.
-        unsafe { libc::_exit(1) }
-    }
 }
 
 /// One `Blastfile` refusal as the editor sentence: `<path>:<line>:<col>: …`.
@@ -439,47 +377,6 @@ fn manifest_sentence(
         Some(error) => format!("{}: {error}", path.display()),
         None => format!("{}: refused", path.display()),
     }
-}
-
-/// The adoption document of §4.6 step 6, UTF-8 JSON and bounded.
-///
-/// Unknown or missing key in the new image refuses the boot; every descriptor
-/// named here was cleared of `FD_CLOEXEC` by [`Supervisor::exec_cycle`]. It is
-/// written as one line so a bound of 4096 bytes is a fact about the document
-/// a test can check, not a hope.
-fn adoption_document(adoption: &Adoption) -> Result<Vec<u8>, String> {
-    let component = |fds: &ComponentFds| {
-        serde_json::json!({
-            "pid": fds.pid,
-            "stdout": fds.stdout,
-            "stderr": fds.stderr,
-            "events": fds.events,
-        })
-    };
-    let mut document = serde_json::json!({
-        "version": 1,
-        "http": component(&adoption.http),
-        "chan": adoption.chan.as_raw_fd(),
-    });
-    if let Some(dbproxy) = &adoption.dbproxy {
-        document["dbproxy"] = component(dbproxy);
-    }
-    if let Some((obs, ctl)) = adoption.learn {
-        document["learn"] = match ctl {
-            Some(ctl) => serde_json::json!({ "obs": obs, "ctl": ctl }),
-            None => serde_json::json!({ "obs": obs }),
-        };
-    }
-    if let Some(policy) = &adoption.policy {
-        document["policy"] = serde_json::json!(policy.as_raw_fd());
-    }
-    // §1.2.1 item 6: the Python handoff crosses the same barrier, so the next
-    // image re-verifies the objects instead of re-opening them by path.
-    if let Some((lib, shim)) = &adoption.py_fds {
-        document["py_lib"] = serde_json::json!(lib.as_raw_fd());
-        document["py_shim"] = serde_json::json!(shim.as_raw_fd());
-    }
-    serde_json::to_vec(&document).map_err(|err| format!("reload: the adoption document: {err}"))
 }
 
 /// `at` as unix nanoseconds, the form `--dev-reload-since` carries. A clock

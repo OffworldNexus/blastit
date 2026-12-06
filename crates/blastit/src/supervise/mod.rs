@@ -33,6 +33,7 @@ mod dispatch;
 mod handoff;
 pub(crate) mod load_probe;
 mod policy;
+mod reexec;
 mod reload;
 mod retry;
 mod shutdown;
