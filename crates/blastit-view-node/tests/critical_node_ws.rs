@@ -353,8 +353,7 @@ fn vite_hmr_upgrade_is_answered_by_vites_own_socket_server(host: &Host) -> Resul
             .send(&Frame::WsDisconnect { code: 1000 }, 1)
             .and_then(|()| expect_done(&mut launched, 1))
     });
-    let stderr = stderr_until(&mut launched.stderr, "vite dev server in the view");
-    common::kill_and_reap(launched.pid);
+    let stderr = stop_once_logged(&mut launched, "vite dev server in the view");
     let outcome = outcome.map_err(|err| format!("{err}; the view said: {stderr}"))?;
     if outcome != DoneOutcome::Completed {
         return Err("DONE after the HMR disconnect was not completed".to_owned());
@@ -417,11 +416,7 @@ fn diagnose(launched: &Launched) -> String {
     if common::wait_exit(launched.pid, Duration::from_secs(5)).is_err() {
         common::kill_and_reap(launched.pid);
     }
-    let mut text = String::new();
-    if let Ok(mut file) = launched.stderr.try_clone() {
-        let _ = file.read_to_string(&mut text);
-    }
-    text
+    drain(launched)
 }
 
 /// A header list as `blastit-frame` carries it: name and value bytes.
@@ -515,8 +510,7 @@ fn ws_echoes_text_and_binary_then_closes_cleanly(host: &Host) -> Result<(), Stri
         .wire
         .send(&common::head("GET", "/", &[("host", "app.test")]), 2)?;
     let after = launched.wire.reply(2)?;
-    let stderr = stderr_until(&mut launched.stderr, "closed 1001");
-    common::kill_and_reap(launched.pid);
+    let stderr = stop_once_logged(&mut launched, "closed 1001");
     if outcome != DoneOutcome::Completed {
         return Err(format!("DONE after the disconnect was {outcome:?}"));
     }
@@ -566,6 +560,34 @@ fn stderr_until(stderr: &mut fs::File, needle: &str) -> String {
     String::from_utf8_lossy(&text).into_owned()
 }
 
+/// Everything the view has written to stderr, read to the end of the pipe. Call it once
+/// the view is stopped or gone: the pipe then holds every line it wrote.
+fn drain(launched: &Launched) -> String {
+    match launched.stderr.try_clone() {
+        Ok(file) => common::stderr_text(file),
+        Err(_) => String::new(),
+    }
+}
+
+/// Stops the view and returns all of its stderr, once the view has written `needle`.
+/// The view can write a line after the reply that caused it, so a kill straight after
+/// the reply could lose that line: the wait is on the line first, and the drain after the
+/// kill reads every line written before it.
+fn stop_once_logged(launched: &mut Launched, needle: &str) -> String {
+    let mut text = stderr_until(&mut launched.stderr, needle);
+    common::kill_and_reap(launched.pid);
+    text.push_str(&drain(launched));
+    text
+}
+
+/// Stops the view and returns all of its stderr, for a case with no line to wait for.
+/// Only use it where every line the case checks is written before the frame the case
+/// has already read, so the pipe holds it when the view is killed.
+fn stop_and_drain(launched: &mut Launched) -> String {
+    common::kill_and_reap(launched.pid);
+    drain(launched)
+}
+
 fn hono_node_ws_echoes_text_and_binary(host: &Host) -> Result<(), String> {
     let mut launched = boot_libs(host, "hono-echo", "hono-echo.mjs", HONO_ECHO)?;
     launched.wire.send(&connect("/echo", &[]), 1)?;
@@ -594,8 +616,7 @@ fn hono_node_ws_echoes_text_and_binary(host: &Host) -> Result<(), String> {
         .wire
         .send(&common::head("GET", "/", &[("host", "app.test")]), 2)?;
     let _ = launched.wire.reply(2)?;
-    let stderr = stderr_until(&mut launched.stderr, "closed 1000");
-    common::kill_and_reap(launched.pid);
+    let stderr = stop_once_logged(&mut launched, "closed 1000");
     if outcome != DoneOutcome::Completed {
         return Err(format!("DONE after the disconnect was {outcome:?}"));
     }
@@ -609,11 +630,10 @@ fn no_upgrade_export_refuses_the_connect_with_403(host: &Host) -> Result<(), Str
     let mut launched = boot(host, "no-upgrade", PLAIN)?;
     launched.wire.send(&connect("/echo", &[]), 1)?;
     let body = expect_refusal(&mut launched, 1, 403);
-    let stderr = stderr_until(
-        &mut launched.stderr,
+    let stderr = stop_once_logged(
+        &mut launched,
         "no upgrade export in entry.mjs, so this websocket is refused with 403",
     );
-    common::kill_and_reap(launched.pid);
     if !body?.is_empty() {
         return Err("the 403 carried a body".to_owned());
     }
@@ -627,8 +647,7 @@ fn a_handler_that_throws_before_accept_is_a_500_refusal(host: &Host) -> Result<(
     let mut launched = boot(host, "throws", THROWS)?;
     launched.wire.send(&connect("/echo", &[]), 1)?;
     let body = expect_refusal(&mut launched, 1, 500);
-    common::kill_and_reap(launched.pid);
-    let stderr = common::stderr_text(launched.stderr);
+    let stderr = stop_once_logged(&mut launched, "the upgrade handler failed: Error");
     if body? != b"handler failed" {
         return Err("the 500 carried more than the fixed body".to_owned());
     }
@@ -1007,12 +1026,14 @@ export default function handler(req, res) {
 "#;
 
 /// Ends stream 1, which is still connecting, with `end`. The view answers DONE
-/// aborted, then serves stream 2. Returns the view's stderr.
+/// aborted, then serves stream 2. Returns the view's stderr, read once it has logged
+/// `needle`.
 fn end_a_pending_upgrade(
     host: &Host,
     name: &str,
     source: &str,
     end: Frame,
+    needle: &str,
 ) -> Result<String, String> {
     let mut launched = boot(host, name, source)?;
     launched.wire.send(&connect("/", &[]), 1)?;
@@ -1022,8 +1043,7 @@ fn end_a_pending_upgrade(
         .wire
         .send(&common::head("GET", "/", &[("host", "app.test")]), 2)?;
     let after = launched.wire.reply(2);
-    common::kill_and_reap(launched.pid);
-    let stderr = common::stderr_text(launched.stderr);
+    let stderr = stop_once_logged(&mut launched, needle);
     if outcome? != DoneOutcome::Aborted {
         return Err(format!("DONE after the end was not aborted: {stderr}"));
     }
@@ -1043,6 +1063,7 @@ fn a_disconnect_before_accept_aborts_with_done_and_the_view_keeps_serving(
         "pre-accept-disconnect",
         SILENT,
         Frame::WsDisconnect { code: 1013 },
+        "the client left before the upgrade was accepted",
     )?;
     if !stderr.contains("the client left before the upgrade was accepted") {
         return Err(format!("the client leaving is not named: {stderr}"));
@@ -1053,7 +1074,13 @@ fn a_disconnect_before_accept_aborts_with_done_and_the_view_keeps_serving(
 /// The scheduler's timeout (CANCEL) for an upgrade that never accepted: aborted, and
 /// the timeout is named.
 fn a_cancel_while_connecting_aborts_and_names_the_timeout(host: &Host) -> Result<(), String> {
-    let stderr = end_a_pending_upgrade(host, "cancel-connecting", SILENT, Frame::Cancel)?;
+    let stderr = end_a_pending_upgrade(
+        host,
+        "cancel-connecting",
+        SILENT,
+        Frame::Cancel,
+        "the upgrade handler did not accept or refuse in time",
+    )?;
     if !stderr.contains("the upgrade handler did not accept or refuse in time") {
         return Err(format!("the timeout is not named: {stderr}"));
     }
@@ -1062,7 +1089,13 @@ fn a_cancel_while_connecting_aborts_and_names_the_timeout(host: &Host) -> Result
 
 /// A CANCEL while a handler awaits forever: the handler's socket is abandoned.
 fn a_cancel_while_the_handler_never_accepts_aborts_with_done(host: &Host) -> Result<(), String> {
-    let stderr = end_a_pending_upgrade(host, "cancel-never", NEVER_ACCEPTS, Frame::Cancel)?;
+    let stderr = end_a_pending_upgrade(
+        host,
+        "cancel-never",
+        NEVER_ACCEPTS,
+        Frame::Cancel,
+        "the upgrade handler did not accept or refuse in time",
+    )?;
     if !stderr.contains("the upgrade handler did not accept or refuse in time") {
         return Err(format!("the timeout is not named: {stderr}"));
     }
@@ -1142,8 +1175,7 @@ fn a_failure_after_accept_closes_1011_with_the_failure_as_its_reason(
     );
     launched.wire.send(&Frame::WsDisconnect { code: 1011 }, 1)?;
     let outcome = expect_done(&mut launched, 1);
-    let stderr = stderr_until(&mut launched.stderr, "the upgrade handler failed: Error");
-    common::kill_and_reap(launched.pid);
+    let stderr = stop_once_logged(&mut launched, "the upgrade handler failed: Error");
     closed?;
     if outcome? != DoneOutcome::Completed {
         return Err("DONE after the failed socket was not completed".to_owned());
@@ -1209,8 +1241,7 @@ fn a_refusal_body_over_the_window_is_cut_off_and_the_view_keeps_serving(
         }
         Ok(())
     });
-    common::kill_and_reap(launched.pid);
-    let stderr = common::stderr_text(launched.stderr);
+    let stderr = stop_once_logged(&mut launched, CUT_LINE);
     outcome?;
     check_named_cut(&stderr)
 }
@@ -1220,8 +1251,9 @@ fn a_refusal_body_exactly_at_the_window_is_delivered_whole(host: &Host) -> Resul
     let mut launched = boot(host, "refusal-exact", EXACT_WINDOW_REFUSAL)?;
     launched.wire.send(&connect("/", &[]), 1)?;
     let reply = launched.wire.reply(1);
-    common::kill_and_reap(launched.pid);
-    let stderr = common::stderr_text(launched.stderr);
+    // No line follows a completed refusal: a cut is logged before the RESP_ABORT that the
+    // reply would show, so the DONE this reply waited for orders the view's stderr.
+    let stderr = stop_and_drain(&mut launched);
     let reply = reply?;
     if reply.status != 401
         || reply.body != vec![b'A'; WINDOW]
@@ -1275,13 +1307,13 @@ fn check_cut(reply: &common::Reply) -> Result<(), String> {
     Ok(())
 }
 
-/// Boots `source`, sends one upgrade to `/`, and returns its answer and the view's stderr.
+/// Boots `source`, sends one upgrade to `/`, and returns its answer and the view's stderr,
+/// read once the view has logged the cut: each caller's refusal is cut at the window.
 fn refuse_once(host: &Host, name: &str, source: &str) -> Result<(common::Reply, String), String> {
     let mut launched = boot(host, name, source)?;
     launched.wire.send(&connect("/", &[]), 1)?;
     let reply = launched.wire.reply(1);
-    common::kill_and_reap(launched.pid);
-    let stderr = common::stderr_text(launched.stderr);
+    let stderr = stop_once_logged(&mut launched, CUT_LINE);
     let reply = reply.map_err(|err| format!("{err}; the view said: {stderr}"))?;
     Ok((reply, stderr))
 }
@@ -1353,8 +1385,8 @@ fn a_window_grant_mid_refusal_lets_a_body_past_the_window_through_whole(
     let mut launched = boot(host, "refusal-granted", GRANTED_REFUSAL)?;
     launched.wire.send(&connect("/", &[]), 1)?;
     let reply = reply_granting_once(&mut launched);
-    common::kill_and_reap(launched.pid);
-    let stderr = common::stderr_text(launched.stderr);
+    // As for the exact-window refusal: the DONE the reply waited for orders the stderr.
+    let stderr = stop_and_drain(&mut launched);
     let reply = reply.map_err(|err| format!("{err}; the view said: {stderr}"))?;
     if reply.status != 401
         || reply.body != vec![b'A'; 2 * WINDOW]
@@ -1388,10 +1420,13 @@ fn serve_mode_never_loads_vite_even_when_vite_is_installed(host: &Host) -> Resul
         .wire
         .send(&common::head("GET", "/", &[("host", "app.test")]), 1)?;
     let reply = launched.wire.reply(1);
-    common::kill_and_reap(launched.pid);
-    let stderr = common::stderr_text(launched.stderr);
+    // The view logs the export it serves before it answers, so that line is the wait.
+    let stderr = stop_once_logged(&mut launched, "serving the");
     if reply?.body != b"alive" {
         return Err("serve mode did not answer the entry".to_owned());
+    }
+    if !stderr.contains("serving the") {
+        return Err(format!("serve mode never logged its export: {stderr}"));
     }
     if stderr.contains("vite") {
         return Err(format!("serve mode named Vite: {stderr}"));
