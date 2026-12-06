@@ -2,19 +2,26 @@
 //! inspects statically.
 //!
 //! Two places in blastit read an ELF object **without loading it**: the boot's
-//! `DT_RPATH`/`DT_RUNPATH` provenance scan (`blastit::host`) and the
-//! `entrypoint php` discovery gate's `.dynsym` walk
-//! (`blastit_view_php::discovery`). Both need the same three things — the
-//! header, the section header table and the bytes of one section — and both are
-//! handed a file a deployment may not control, so both need the same guarantee:
-//! every offset and length is checked against the file's own length before a
-//! byte is read, and a truncated or hostile object is an [`ElfError`], never a
-//! panic.
+//! `DT_RPATH`/`DT_RUNPATH` provenance scan (`blastit::host`) and the `.dynsym`
+//! walks of the `entrypoint php` discovery gate and the Python loader gate
+//! (`blastit_view_php::discovery`, `blastit_py_sapi::loader`). Both are handed a
+//! file a deployment may not control, so both need the same guarantee: every
+//! offset and length is checked against the file's own length before a byte is
+//! read, and a truncated or hostile object is an [`ElfError`], never a panic.
 //!
-//! This module is that layer. It knows an ELF class, a section header and the
-//! little-endian widths; it does **not** know what a section *means*:
-//! `DT_RPATH` is the provenance scan's vocabulary and a Zend symbol the PHP
-//! gate's, so each keeps its own thin walk on top of [`Elf`].
+//! Each walk reads the part of the object its consumer needs. A search path is
+//! what the **dynamic loader** searches, so only that walk follows the program
+//! headers: the `PT_DYNAMIC` array and the `DT_STRTAB` it names, each mapped
+//! through the `PT_LOAD` that holds it (the `dynamic` module). The `.dynsym` walk
+//! reads the **section** header table, because the gates name symbols by their
+//! section; the loader itself resolves symbols through `DT_SYMTAB` and the hash
+//! table, not through sections. So a stripped object has no `.dynsym` walk here,
+//! and that walk refuses it, while the search-path walk still reads it.
+//!
+//! This module knows an ELF class, its program and section headers and the
+//! little-endian widths; it does **not** know what a segment *means*: `DT_RPATH`
+//! is the provenance scan's vocabulary and a Zend symbol the PHP gate's, so each
+//! keeps its own thin walk on top of [`Elf`].
 //!
 //! # Rules this module implements
 //!
@@ -22,12 +29,16 @@
 //!   little-endian, so a big-endian one is refused ([`ElfError::BigEndian`])
 //!   rather than misread; ELF32 and ELF64 differ only in field width.
 //! * **No `unsafe`, no `mmap`, no `dlopen`.** [`Elf`] wraps a `Read + Seek` the
-//!   caller already opened read-only and reads at most one section at a time.
+//!   caller already opened read-only and reads at most one entry at a time.
 //! * **No panics on file bytes.** Extractions go through [`slice::get`] with
 //!   `checked_add`/`checked_mul`; a short read or an oversized length is an `Err`.
-//! * **The caller owns the bound.** A section is read only through
-//!   [`Elf::section_bytes`], which takes the limit the caller's own walk is
-//!   willing to allocate: this layer never decides on its behalf.
+//! * **The caller owns the bound.** A section or a dynamic array is read only
+//!   under the limit the caller's own walk is willing to allocate: this layer
+//!   never decides on its behalf.
+//! * **The loader's view decides.** A search path is read where the loader reads
+//!   it. A section table may be absent (`strip`) or lie about the object, so it
+//!   is never the source of a search path, and an address the loader would map
+//!   twice, or not at all, is refused rather than guessed.
 //!
 //! ```
 //! use std::io::Cursor;
@@ -39,6 +50,8 @@
 //! ```
 
 use std::io::{self, Read, Seek, SeekFrom};
+
+mod dynamic;
 
 /// The four bytes every ELF object starts with.
 const MAGIC: &[u8; 4] = b"\x7fELF";
@@ -72,9 +85,8 @@ pub const SHN_UNDEF: u16 = 0;
 
 /// The largest section any walk in blastit reads into memory.
 ///
-/// A `libphp`/`libpython` `.dynsym` is tens of kilobytes and a `SHT_DYNAMIC`
-/// array a few hundred bytes; this is the bound that keeps a hostile file from
-/// being an allocation.
+/// A `libphp`/`libpython` `.dynsym` is tens of kilobytes; this is the bound that
+/// keeps a hostile file from being an allocation.
 pub const MAX_SECTION_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The longest name a dynamic entry may point at (`DT_RPATH`, `DT_RUNPATH`,
@@ -86,14 +98,14 @@ pub const MAX_SECTION_BYTES: u64 = 64 * 1024 * 1024;
 /// with no NUL inside that window is refused, never read on.
 pub const MAX_DYNAMIC_STRING_BYTES: u64 = 4096;
 
-/// The most bytes one dynamic walk may read from `.dynstr`, summed over every
-/// entry it matches.
+/// The most bytes one dynamic walk may read from its string table, summed over
+/// every entry it matches.
 ///
 /// Each matching entry costs a seek and a read of up to
-/// [`MAX_DYNAMIC_STRING_BYTES`], and a 1 MiB `SHT_DYNAMIC` array holds about
-/// 65 000 `DT_RUNPATH` entries: without a total the walk would pay for all of
-/// them. A real object carries a handful of search paths, so the budget admits
-/// sixteen full windows and refuses the seventeenth.
+/// [`MAX_DYNAMIC_STRING_BYTES`], and a 1 MiB dynamic array holds about 65 000
+/// `DT_RUNPATH` entries: without a total the walk would pay for all of them. A
+/// real object carries a handful of search paths, so the budget admits sixteen
+/// full windows and refuses the seventeenth.
 pub const MAX_DYNAMIC_STRING_TOTAL_BYTES: u64 = 64 * 1024;
 
 /// `SHF_WRITE`: the section is writable — never where a compile-time string is.
@@ -102,7 +114,7 @@ pub const SHF_WRITE: u64 = 0x1;
 /// `SHF_ALLOC`: the section is mapped into the process image.
 pub const SHF_ALLOC: u64 = 0x2;
 
-/// Which width of ELF header and section header a walk is reading.
+/// Which width of ELF header, program header and section header a walk is reading.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
     /// 32-bit (`e_ident[EI_CLASS] == 1`).
@@ -128,6 +140,16 @@ impl Class {
         }
     }
 
+    /// The size of one `Elf*_Phdr`: the only `e_phentsize` a program header table
+    /// may declare.
+    #[must_use]
+    pub const fn program_header_size(self) -> usize {
+        match self {
+            Self::Elf32 => 32,
+            Self::Elf64 => 56,
+        }
+    }
+
     /// The smallest `e_shentsize` that is a real section header.
     #[must_use]
     pub const fn section_header_size(self) -> usize {
@@ -137,7 +159,8 @@ impl Class {
         }
     }
 
-    /// The size of one `Elf*_Sym` (`sh_entsize` of a `.dynsym`).
+    /// The size of one `Elf*_Sym`: the stride a `.dynsym` is read at, whatever
+    /// its section header says.
     #[must_use]
     pub const fn symbol_entry_size(self) -> usize {
         match self {
@@ -159,7 +182,7 @@ impl Class {
 ///
 /// Every case is an object this build refuses to inspect, so every case is an
 /// `Err` at the caller's boundary; none of them is ever a panic and none of them
-/// is ever read as "no such section".
+/// is ever read as "no such segment" or "no such section".
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ElfError {
@@ -185,7 +208,57 @@ pub enum ElfError {
     #[error("the header is truncated")]
     HeaderTruncated,
 
-    /// `e_shnum` is zero, so there is no section header table.
+    /// `e_phentsize` is not the size of one program header of this class. glibc
+    /// refuses any other size, so the table is refused rather than read at a stride
+    /// the loader would not use.
+    #[error("a program header table whose entries are not program headers")]
+    ProgramEntriesWrongSize,
+
+    /// `e_phentsize * e_phnum` does not fit a `u64`.
+    #[error("the program header table is too large")]
+    ProgramTableTooLarge,
+
+    /// `e_phoff + e_phentsize * e_phnum` is past the end of the file.
+    #[error("the program header table is past the end of the file")]
+    ProgramTablePastEnd,
+
+    /// The bytes read at a program header do not hold every field.
+    #[error("a program header is truncated")]
+    ProgramHeaderTruncated,
+
+    /// The object has more than one `PT_DYNAMIC`: the loader reads one of them and
+    /// this build cannot tell which, so it reads neither.
+    #[error("it has more than one dynamic segment")]
+    MultipleDynamic,
+
+    /// No `PT_LOAD` maps an address the loader reads from.
+    #[error("an address the loader reads from is not mapped by any segment")]
+    UnmappedAddress,
+
+    /// More than one `PT_LOAD` maps an address the loader reads from.
+    #[error("an address the loader reads from is mapped by more than one segment")]
+    AmbiguousAddress,
+
+    /// Dynamic data the loader reads lies outside the file-backed part of its
+    /// `PT_LOAD`, in the zero-filled memory the file does not hold.
+    #[error("dynamic data lies outside the file-backed part of its segment")]
+    OutsideLoadSegment,
+
+    /// Two `PT_LOAD` segments share a page. The loader maps each on whole pages in
+    /// order, so the later one replaces the earlier one's bytes in that page.
+    #[error("two loadable segments share a page, so the loader maps one over the other")]
+    OverlappingLoad,
+
+    /// A `PT_LOAD`'s `p_vaddr` and `p_offset` disagree within a page, which the
+    /// loader refuses.
+    #[error("a loadable segment's address and file offset are not congruent within a page")]
+    UnalignedLoad,
+
+    /// The dynamic array has no `DT_NULL` inside its `PT_DYNAMIC`.
+    #[error("its dynamic array has no DT_NULL terminator")]
+    UnterminatedDynamic,
+
+    /// `e_shnum` is zero, so there is no section header table to read a section from.
     #[error("it has no section headers")]
     NoSections,
 
@@ -212,10 +285,11 @@ pub enum ElfError {
     #[error("the section header is truncated")]
     SectionHeaderTruncated,
 
-    /// A section's `sh_size` is larger than the caller's own limit.
+    /// A section's `sh_size` (or a dynamic array's `p_filesz`) is larger than the
+    /// caller's own limit.
     #[error("a {size}-byte section is larger than this build will inspect")]
     SectionTooLarge {
-        /// The size the section header states.
+        /// The size the header states.
         size: u64,
     },
 
@@ -227,21 +301,21 @@ pub enum ElfError {
     #[error("a section is larger than this build can address")]
     SectionTooLargeToAddress,
 
-    /// A `.dynsym` entry is smaller than this class's `Elf*_Sym`.
-    #[error("a .dynsym entry is too small to be a symbol")]
-    SymbolEntriesTooSmall,
-
     /// The object has no `.dynsym` section.
     #[error("it has no .dynsym section")]
     NoDynsym,
 
-    /// The object has no `SHT_DYNAMIC` section.
-    #[error("it has no dynamic section")]
+    /// The object has no `PT_DYNAMIC` segment: it is static, so it has no search path.
+    #[error("it has no dynamic segment")]
     NoDynamic,
 
-    /// `.dynsym` or `SHT_DYNAMIC` does not link a string table.
-    #[error("its dynamic section does not link a string table")]
+    /// The dynamic array names no `DT_STRTAB`, or the `.dynsym` names no string table.
+    #[error("it names no string table")]
     NoDynamicStringTable,
+
+    /// The dynamic array names two `DT_STRTAB` entries.
+    #[error("its dynamic array names more than one string table")]
+    DuplicateStringTable,
 
     /// A `dyn_tag` value does not name a string this build can read, or the
     /// names the walk has read so far have spent its
@@ -254,7 +328,7 @@ pub enum ElfError {
     Io(#[from] io::Error),
 }
 
-/// The fields of one section header (`sh_*`) both walks read.
+/// The fields of one section header (`sh_*`) a walk reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SectionHeader {
     /// `sh_name`: the offset in the section-name table (`e_shstrndx`).
@@ -275,23 +349,30 @@ pub struct SectionHeader {
     pub info: u32,
     /// `sh_addralign`: its alignment.
     pub addralign: u64,
-    /// `sh_entsize`: the size of one entry, for a table.
+    /// `sh_entsize`: what the header says one entry is. A `.dynsym` walk does
+    /// not use it: the symbol stride is the class's own.
     pub entsize: u64,
 }
 
-/// An ELF object that is open behind `reader`, with its header checked.
+/// An ELF object that is open behind `reader`, with its headers checked.
 ///
-/// [`Elf::parse`] is the only constructor, and it refuses everything a walk
-/// below it could not trust: a short identification, an unknown class, the
-/// wrong byte order, a truncated header, and a section header table that does
-/// not fit the file. Everything after that — a section header, a section's
-/// bytes, a section looked up by name — is one bounds-checked read, so the
-/// callers keep their own domain walks instead of re-deriving offsets.
+/// [`Elf::parse`] is the only constructor, and it refuses everything a walk below
+/// it could not trust: a short identification, an unknown class, the wrong byte
+/// order, a truncated header, and a program or section header table that is
+/// present but does not fit the file. An object with **no** section table is
+/// accepted (a stripped object is still loadable); the walks that need sections
+/// report [`ElfError::NoSections`]. Everything after that — a program header, a
+/// section header, a segment's bytes, a section looked up by name — is one
+/// bounds-checked read, so the callers keep their own domain walks instead of
+/// re-deriving offsets.
 #[derive(Debug)]
 pub struct Elf<F> {
     reader: F,
     class: Class,
     machine: u16,
+    phoff: u64,
+    phentsize: usize,
+    phnum: usize,
     shoff: u64,
     shentsize: usize,
     shnum: usize,
@@ -299,13 +380,20 @@ pub struct Elf<F> {
 }
 
 impl<F: Read + Seek> Elf<F> {
-    /// Checks the header of the object `reader` is open on.
+    /// Checks the header of the object `reader` is open on, and the tables it
+    /// names.
+    ///
+    /// The program header table is checked whenever `e_phnum > 0`, because the
+    /// dynamic loader reads it. The section header table is checked only when
+    /// `e_shnum > 0`: a stripped object has none, and a walk that needs one is told
+    /// so by [`Elf::section`].
     ///
     /// # Errors
     ///
-    /// [`ElfError`] for a file that is not a little-endian ELF with a section
-    /// header table inside it, and for any `seek`/`read` failure. Under four
-    /// bytes is [`ElfError::NoMagic`]; `\x7fELF` under sixteen is `IdentTooShort`.
+    /// [`ElfError`] for a file that is not a little-endian ELF, for a header or a
+    /// present table that does not fit the file, and for any `seek`/`read` failure.
+    /// Under four bytes is [`ElfError::NoMagic`]; `\x7fELF` under sixteen is
+    /// `IdentTooShort`.
     pub fn parse(mut reader: F) -> Result<Self, ElfError> {
         let file_len = reader.seek(SeekFrom::End(0)).map_err(ElfError::Io)?;
         reader.seek(SeekFrom::Start(0)).map_err(ElfError::Io)?;
@@ -338,38 +426,63 @@ impl<F: Read + Seek> Elf<F> {
         reader.seek(SeekFrom::Start(0)).map_err(ElfError::Io)?;
         reader.read_exact(&mut head).map_err(ElfError::Io)?;
         let machine = le_u16(&head, 0x12).ok_or(ElfError::HeaderTruncated)?;
-        // `e_shoff` is the only field that moves between the classes; the three
-        // `u16` fields that follow it keep their order.
-        let (shoff, shentsize_at, shnum_at, shstrndx_at) = match class {
-            Class::Elf64 => (le_u64(&head, 0x28), 0x3a, 0x3c, 0x3e),
-            Class::Elf32 => (le_u32(&head, 0x20).map(u64::from), 0x2e, 0x30, 0x32),
+        // `e_phoff` and `e_shoff` are the only fields that change width between the
+        // classes; the `u16` fields after them keep their order.
+        let (phoff, shoff, ph_at, sh_at) = match class {
+            Class::Elf64 => (le_u64(&head, 0x20), le_u64(&head, 0x28), 0x36, 0x3a),
+            Class::Elf32 => (
+                le_u32(&head, 0x1c).map(u64::from),
+                le_u32(&head, 0x20).map(u64::from),
+                0x2a,
+                0x2e,
+            ),
         };
+        let phoff = phoff.ok_or(ElfError::HeaderTruncated)?;
         let shoff = shoff.ok_or(ElfError::HeaderTruncated)?;
-        let shentsize = usize::from(le_u16(&head, shentsize_at).ok_or(ElfError::HeaderTruncated)?);
-        let shnum = usize::from(le_u16(&head, shnum_at).ok_or(ElfError::HeaderTruncated)?);
+        let phentsize = usize::from(le_u16(&head, ph_at).ok_or(ElfError::HeaderTruncated)?);
+        let phnum = usize::from(le_u16(&head, ph_at + 2).ok_or(ElfError::HeaderTruncated)?);
+        let shentsize = usize::from(le_u16(&head, sh_at).ok_or(ElfError::HeaderTruncated)?);
+        let shnum = usize::from(le_u16(&head, sh_at + 2).ok_or(ElfError::HeaderTruncated)?);
         // `e_shstrndx` has no reader left, but a header too short to hold it is
         // still refused here, as it always was.
-        le_u16(&head, shstrndx_at).ok_or(ElfError::HeaderTruncated)?;
-        if shnum == 0 {
-            return Err(ElfError::NoSections);
+        le_u16(&head, sh_at + 4).ok_or(ElfError::HeaderTruncated)?;
+        if phnum > 0 {
+            if phentsize != class.program_header_size() {
+                return Err(ElfError::ProgramEntriesWrongSize);
+            }
+            let table_len = u64::try_from(phentsize)
+                .ok()
+                .and_then(|entsize| entsize.checked_mul(u64::try_from(phnum).ok()?))
+                .ok_or(ElfError::ProgramTableTooLarge)?;
+            let table_end = phoff
+                .checked_add(table_len)
+                .ok_or(ElfError::ProgramTableTooLarge)?;
+            if table_end > file_len {
+                return Err(ElfError::ProgramTablePastEnd);
+            }
         }
-        if shentsize < class.section_header_size() {
-            return Err(ElfError::SectionEntriesTooSmall);
-        }
-        let table_len = u64::try_from(shentsize)
-            .ok()
-            .and_then(|entsize| entsize.checked_mul(u64::try_from(shnum).ok()?))
-            .ok_or(ElfError::SectionTableTooLarge)?;
-        let table_end = shoff
-            .checked_add(table_len)
-            .ok_or(ElfError::SectionTableTooLarge)?;
-        if table_end > file_len {
-            return Err(ElfError::SectionTablePastEnd);
+        if shnum > 0 {
+            if shentsize < class.section_header_size() {
+                return Err(ElfError::SectionEntriesTooSmall);
+            }
+            let table_len = u64::try_from(shentsize)
+                .ok()
+                .and_then(|entsize| entsize.checked_mul(u64::try_from(shnum).ok()?))
+                .ok_or(ElfError::SectionTableTooLarge)?;
+            let table_end = shoff
+                .checked_add(table_len)
+                .ok_or(ElfError::SectionTableTooLarge)?;
+            if table_end > file_len {
+                return Err(ElfError::SectionTablePastEnd);
+            }
         }
         Ok(Self {
             reader,
             class,
             machine,
+            phoff,
+            phentsize,
+            phnum,
             shoff,
             shentsize,
             shnum,
@@ -377,7 +490,7 @@ impl<F: Read + Seek> Elf<F> {
         })
     }
 
-    /// The width of this object's header and section headers.
+    /// The width of this object's header, program headers and section headers.
     #[must_use]
     pub fn class(&self) -> Class {
         self.class
@@ -395,7 +508,7 @@ impl<F: Read + Seek> Elf<F> {
         self.file_len
     }
 
-    /// How many section headers the table holds.
+    /// How many section headers the table holds: zero for a stripped object.
     #[must_use]
     pub fn section_count(&self) -> usize {
         self.shnum
@@ -405,10 +518,14 @@ impl<F: Read + Seek> Elf<F> {
     ///
     /// # Errors
     ///
-    /// [`ElfError::SectionIndexOutOfRange`] for an index at or past
-    /// [`Elf::section_count`], and [`ElfError::Io`] when the file cannot be
-    /// read at the table offset.
+    /// [`ElfError::NoSections`] when the object has no section header table at
+    /// all, [`ElfError::SectionIndexOutOfRange`] for an index at or past
+    /// [`Elf::section_count`], and [`ElfError::Io`] when the file cannot be read
+    /// at the table offset.
     pub fn section(&mut self, index: usize) -> Result<SectionHeader, ElfError> {
+        if self.shnum == 0 {
+            return Err(ElfError::NoSections);
+        }
         if index >= self.shnum {
             return Err(ElfError::SectionIndexOutOfRange { index });
         }
@@ -445,10 +562,9 @@ impl<F: Read + Seek> Elf<F> {
 
     /// A section's bytes, refused when it is larger than `limit`.
     ///
-    /// `limit` is the caller's own allocation bound: the two walks in blastit
-    /// inspect a few hundred bytes of dynamic string table and tens of
-    /// kilobytes of symbols, and this layer must not decide that a 4 GiB section
-    /// is fine.
+    /// `limit` is the caller's own allocation bound: the walks in blastit inspect
+    /// tens of kilobytes of symbols, and this layer must not decide that a 4 GiB
+    /// section is fine.
     ///
     /// # Errors
     ///
@@ -469,7 +585,14 @@ impl<F: Read + Seek> Elf<F> {
     }
 
     /// The first section of `kind`, or `None`.
+    ///
+    /// # Errors
+    ///
+    /// [`ElfError::NoSections`] when the object has no section header table.
     fn section_by_kind(&mut self, kind: u32) -> Result<Option<SectionHeader>, ElfError> {
+        if self.shnum == 0 {
+            return Err(ElfError::NoSections);
+        }
         for index in 0..self.shnum {
             let section = self.section(index)?;
             if section.kind == kind {
@@ -479,168 +602,36 @@ impl<F: Read + Seek> Elf<F> {
         Ok(None)
     }
 
-    /// Every dynamic entry whose `d_tag` is `tag`, rendered through `.dynstr`.
-    ///
-    /// This is the one owner of the `SHT_DYNAMIC` array: `DT_SONAME`,
-    /// `DT_RPATH` and `DT_RUNPATH` are the same walk with a different number.
-    /// `limit` bounds the `SHT_DYNAMIC` array; the string table is read one name
-    /// at a time (see [`Elf::dynamic_strings_any`]).
-    ///
-    /// # Errors
-    ///
-    /// The same failures [`Elf::dynamic_strings_any`] reports.
-    pub fn dynamic_strings(&mut self, tag: u64, limit: u64) -> Result<Vec<String>, ElfError> {
-        self.dynamic_strings_any(&[tag], limit)
-    }
-
-    /// Every dynamic entry whose `d_tag` is one of `tags`, in file order.
-    ///
-    /// The interleaved walk a provenance scan needs: `DT_RPATH` and
-    /// `DT_RUNPATH` are read in the order the linker wrote them, not grouped by
-    /// tag, so a refusal names the first entry the loader would read.
-    ///
-    /// Only the `SHT_DYNAMIC` array is read whole, under `limit`. The string
-    /// table it links is never read whole: each matching entry reads the one
-    /// NUL-terminated name at its offset (see `string_at`), and the matching
-    /// entries together may read at most [`MAX_DYNAMIC_STRING_TOTAL_BYTES`], so a
-    /// stock Node's 7.8 MB `.dynstr` costs what its search path costs.
-    ///
-    /// The array is strided by the loader's own `Elf*_Dyn` width (16 bytes for
-    /// ELF64, 8 for ELF32), never by the section's `sh_entsize`: a hostile
-    /// `sh_entsize` must not make this walk skip an entry the loader honours.
-    ///
-    /// # Errors
-    ///
-    /// [`ElfError::NoDynamic`] for an object with no dynamic section,
-    /// [`ElfError::NoDynamicStringTable`] when its `sh_link` is not a string
-    /// table, [`ElfError::DynamicString`] when an entry's value is outside
-    /// `.dynstr`, has no NUL within [`MAX_DYNAMIC_STRING_BYTES`], is not UTF-8,
-    /// or the walk would read past [`MAX_DYNAMIC_STRING_TOTAL_BYTES`], and the
-    /// section-read failures.
-    pub fn dynamic_strings_any(
-        &mut self,
-        tags: &[u64],
-        limit: u64,
-    ) -> Result<Vec<String>, ElfError> {
-        let Some(dynamic) = self.section_by_kind(SHT_DYNAMIC)? else {
-            return Err(ElfError::NoDynamic);
-        };
-        let strings = self.section(usize::try_from(dynamic.link).unwrap_or(usize::MAX))?;
-        if strings.kind != SHT_STRTAB {
-            return Err(ElfError::NoDynamicStringTable);
-        }
-        let entries = self.section_bytes(&dynamic, limit)?;
-        let wide = self.class.is_64();
-        let stride = if wide { 16 } else { 8 };
-        let mut budget = MAX_DYNAMIC_STRING_TOTAL_BYTES;
-        let mut found = Vec::new();
-        for chunk in entries.chunks_exact(stride) {
-            let entry_tag = if wide {
-                le_u64(chunk, 0)
-            } else {
-                le_u32(chunk, 0).map(u64::from)
-            };
-            let Some(entry_tag) = entry_tag else { break };
-            if entry_tag == 0 {
-                break;
-            }
-            if !tags.contains(&entry_tag) {
-                continue;
-            }
-            let value = if wide {
-                le_u64(chunk, 8)
-            } else {
-                le_u32(chunk, 4).map(u64::from)
-            };
-            let Some(value) = value else { break };
-            found.push(self.string_at(&strings, value, &mut budget)?);
-        }
-        Ok(found)
-    }
-
-    /// The NUL-terminated name at `offset` in the string table `table`, read on
-    /// its own: the window is the name's own bytes, never the whole table.
-    ///
-    /// `budget` is what the enclosing walk has left to read; the window is
-    /// charged against it before the read, so a refused name costs no I/O.
-    ///
-    /// # Errors
-    ///
-    /// [`ElfError::DynamicString`] when `offset` is at or past the table's end,
-    /// when no NUL ends the name inside [`MAX_DYNAMIC_STRING_BYTES`] (or inside
-    /// the table, if that is shorter), when it is not UTF-8, or when its window
-    /// is more than `budget` has left; [`ElfError::SectionPastEnd`] when the
-    /// table runs past the file's end, and [`ElfError::Io`] when the read fails.
-    fn string_at(
-        &mut self,
-        table: &SectionHeader,
-        offset: u64,
-        budget: &mut u64,
-    ) -> Result<String, ElfError> {
-        let table_end = table
-            .offset
-            .checked_add(table.size)
-            .ok_or(ElfError::SectionPastEnd)?;
-        if table_end > self.file_len {
-            return Err(ElfError::SectionPastEnd);
-        }
-        if offset >= table.size {
-            return Err(ElfError::DynamicString);
-        }
-        let window = table
-            .size
-            .saturating_sub(offset)
-            .min(MAX_DYNAMIC_STRING_BYTES);
-        let Some(left) = budget.checked_sub(window) else {
-            return Err(ElfError::DynamicString);
-        };
-        *budget = left;
-        let window = usize::try_from(window).map_err(|_| ElfError::DynamicString)?;
-        let at = table
-            .offset
-            .checked_add(offset)
-            .ok_or(ElfError::SectionPastEnd)?;
-        let bytes = self.read(at, window)?;
-        if !bytes.contains(&0) {
-            return Err(ElfError::DynamicString);
-        }
-        let Some(text) = c_str(&bytes, 0) else {
-            return Err(ElfError::DynamicString);
-        };
-        let text = std::str::from_utf8(text).map_err(|_| ElfError::DynamicString)?;
-        Ok(text.to_owned())
-    }
-
     /// Every symbol in `.dynsym`, with `st_shndx` honoured: `defined` is false
     /// for `SHN_UNDEF`, so an object that merely **imports** a name is never
     /// reported as exporting it.
     ///
-    /// `limit` is a byte budget applied to `.dynsym` and its linked `.dynstr`.
+    /// The table is strided by the class's `Elf*_Sym` width (24 bytes for ELF64,
+    /// 16 for ELF32) and never by the section's `sh_entsize`: a hostile
+    /// `sh_entsize` must not change which bytes are symbols. The table and its
+    /// linked string table are read whole under `limit`, so the symbol count is
+    /// bounded by `limit / width`.
     ///
     /// # Errors
     ///
-    /// [`ElfError::NoDynsym`], [`ElfError::SymbolEntriesTooSmall`] when
-    /// `sh_entsize` is below the class's `Elf*_Sym` minimum (24/16) — refused
-    /// rather than clamped, because a clamped stride reads garbage — and the
-    /// section-read failures.
+    /// [`ElfError::NoSections`] when the object has no section header table,
+    /// [`ElfError::NoDynsym`] when it has no `.dynsym`, [`ElfError::NoDynamicStringTable`]
+    /// when the `.dynsym` does not link a string table, and the section-read
+    /// failures.
     pub fn dynsym_symbols(&mut self, limit: u64) -> Result<Vec<ElfSymbol>, ElfError> {
         let Some(dynsym) = self.section_by_kind(SHT_DYNSYM)? else {
             return Err(ElfError::NoDynsym);
         };
-        let entry =
-            usize::try_from(dynsym.entsize).map_err(|_| ElfError::SectionTooLargeToAddress)?;
-        if entry < self.class.symbol_entry_size() {
-            return Err(ElfError::SymbolEntriesTooSmall);
-        }
         let strings = self.section(usize::try_from(dynsym.link).unwrap_or(usize::MAX))?;
         if strings.kind != SHT_STRTAB {
             return Err(ElfError::NoDynamicStringTable);
         }
         let names = self.section_bytes(&strings, limit)?;
         let table = self.section_bytes(&dynsym, limit)?;
+        let stride = self.class.symbol_entry_size();
         let shndx_at = self.class.symbol_shndx_offset();
         let mut symbols = Vec::new();
-        for symbol in table.chunks_exact(entry) {
+        for symbol in table.chunks_exact(stride) {
             let Some(offset) = le_u32(symbol, 0) else {
                 continue;
             };
@@ -800,6 +791,7 @@ mod tests {
 
     /// A little-endian ELF64 header for a file of `len` bytes whose section
     /// table starts at `shoff` and holds `shnum` entries of `shentsize` bytes.
+    /// There is no program header table (`e_phnum == 0`).
     fn elf64_file(shoff: u64, shentsize: u16, shnum: u16, len: usize) -> Vec<u8> {
         let mut file = vec![0_u8; 64.max(len)];
         file[..4].copy_from_slice(MAGIC);
@@ -883,10 +875,18 @@ mod tests {
     }
 
     #[test]
-    fn an_object_with_no_sections_or_tiny_entries_is_refused() {
-        let err = Elf::parse(Cursor::new(elf64_file(64, 64, 0, 128))).expect_err("no sections");
+    fn an_object_with_no_section_table_is_accepted_and_its_sections_are_refused() {
+        // A stripped object: `e_shnum == 0`. There is no table to check, so the
+        // object parses, and a walk that asks for a section is told there are none.
+        let mut elf = Elf::parse(Cursor::new(elf64_file(64, 64, 0, 128)))
+            .expect("a stripped object is not refused at parse");
+        assert_eq!(elf.section_count(), 0);
+        let err = elf.section(0).expect_err("there are no sections");
         assert!(matches!(err, ElfError::NoSections), "{err}");
+    }
 
+    #[test]
+    fn a_section_table_with_tiny_entries_is_refused() {
         let err = Elf::parse(Cursor::new(elf64_file(64, 32, 1, 128))).expect_err("32-byte entries");
         assert!(matches!(err, ElfError::SectionEntriesTooSmall), "{err}");
     }
