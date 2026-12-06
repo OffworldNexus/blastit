@@ -216,6 +216,7 @@ docker run --rm \
     -e RUSTUP_HOME=/host-rustup \
     -e CARGO_HOME=/tmp/build-cargo-home \
     -e CARGO_TARGET_DIR="/src/target/$target_subdir" \
+    -e NODE_SHIM_OUT="/src/target/$target_subdir/node-shim" \
     "${offline_env[@]}" \
     -v "$root:/src" \
     -v "$rustup_home:/host-rustup:ro" \
@@ -343,6 +344,14 @@ done
 make py-sapi PY_MINORS="$*" PY_SAPI_REQUIRE_ALL=1 \
     PY_SAPI_OUT=/src/target/py-sapi PY_SAPI_ARCH="$arch" PY_SAPI_LIBC="$shim_libc" \
     "${py_vars[@]}"
+# The Node addon (#517) is built here too, for the same reason the CPython shims
+# are: its glibc relation is the one of this image, and a host-built addon would
+# carry the glibc of the host. It goes to a per-floor directory under the target
+# directory, so no host object is ever reused, and the archive stage reads it from
+# there.
+make node-shim-release NODE_SHIM_OUT="$NODE_SHIM_OUT" NODE_SHIM_ARCH="$arch" \
+    NODE_SHIM_LIBC="$shim_libc"
+build+=(--node-shim-dir "$NODE_SHIM_OUT")
 bash scripts/build-standalone.sh "${build[@]}"
 BUILD_BODY
         # The heredoc is literal inside this single-quoted argument, so a stray

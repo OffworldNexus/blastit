@@ -365,9 +365,11 @@ ln -s ../share/blastit/lib/blastit "$stage/usr/bin/blastit"
 ln -s ../share/blastit/lib/blastit-lsp "$stage/usr/bin/blastit-lsp"
 
 # --- the payload is §6.1's, or this is not a Blastit package ------------------
+# BUNDLE_SKIP_NODE_SHIM: the .rpm does not stage the Node addon yet (#517, part 2).
 layout=$(BLASTIT_LANGUAGES_CHANNEL="$BLASTIT_LANGUAGES_CHANNEL" \
     BUNDLE_REQUIRE_PY_SHIMS="$(shim_count_of python)" \
     BUNDLE_REQUIRE_PHP_SHIMS="$(shim_count_of php)" BUNDLE_SKIP_VERSION=1 \
+    BUNDLE_SKIP_NODE_SHIM=1 \
     "$root/scripts/check-bundle-layout.sh" "$stage/usr")
 printf '%s\n' "$layout" | sed 's/^/build-rpm: layout: /'
 

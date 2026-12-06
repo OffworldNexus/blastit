@@ -8,8 +8,11 @@
 #
 # `<PREFIX>/bin/{blastit,blastit-lsp}` are symlinks to
 # `<PREFIX>/share/blastit/lib/{blastit,blastit-lsp}`; the lib directory holds the
-# per-minor shims; `share/blastit/LICENSE` and `share/blastit/python/blastit/*.py`
-# are the licence and the pure-Python package. Nothing else may appear under
+# per-minor shims and the Node view's addon for this host,
+# `libblastit_node-<arch>-<libc>.node` (`ADR-0018` §4, mode 0644: production refuses
+# a group- or other-writable addon); `share/blastit/LICENSE` and
+# `share/blastit/python/blastit/*.py` are the licence and the pure-Python package.
+# Nothing else may appear under
 # `share/blastit` — not a retired wheel layout (a `_bin/`), not a second binary,
 # not an eighth module — because a bundle is what the operator runs, and an extra
 # path is a claim nobody checked.
@@ -60,6 +63,11 @@ mode=prefix
 prefix=""
 setdir=""
 arch=""
+# The Node addon is part of a prefix tree (`make install`, the archives). The
+# package sets do not carry it until the deb/rpm builders stage it (#517, part 2),
+# so a set check does not demand it yet; a builder that has not caught up opts out
+# with BUNDLE_SKIP_NODE_SHIM=1.
+require_node_shim=1
 
 usage_text() {
     cat <<'USAGE'
@@ -126,6 +134,9 @@ done
 # (`MB.75`): the required names are the channel's, so the layout check never
 # calls `blastit-python-3.16` unowned, and a stable set is still exactly the
 # stable names.
+[ "${BUNDLE_SKIP_NODE_SHIM:-0}" = 1 ] && require_node_shim=0
+[ "$mode" = prefix ] || require_node_shim=0
+
 blastit_channel_is_valid "$BLASTIT_LANGUAGES_CHANNEL" ||
     usage_error "--channel '$BLASTIT_LANGUAGES_CHANNEL' is not one of: ${BLASTIT_LANGUAGES_CHANNELS// /, }"
 
@@ -153,9 +164,19 @@ plural() {
     if [ "$1" -eq 1 ]; then printf '%s %s' "$1" "$2"; else printf '%s %ss' "$1" "$2"; fi
 }
 
+# The Node addon this host ships: one per `{x86_64, aarch64} x {gnu, musl}`, named
+# as `make node-shim-release` names it (`ADR-0018` §4).
+node_shim_name() {
+    local arch libc
+    arch=$(uname -m)
+    if [ -e "/lib/ld-musl-$arch.so.1" ]; then libc=musl; else libc=gnu; fi
+    printf 'libblastit_node-%s-%s.node\n' "$arch" "$libc"
+}
+
 # --- the §6.1 tree, whichever way it was assembled --------------------------
 py_shims=0
 php_shims=0
+node_shims=0
 version=""
 check_tree() {
     share="$prefix/share/blastit"
@@ -211,6 +232,7 @@ check_tree() {
             lib/blastit | lib/blastit-lsp) ;;
             lib/libblastit_php*-*.so) ;;
             lib/libblastit_py3*-*.so) ;;
+            lib/libblastit_node-*-*.node) ;;
             python/blastit/*.py)
                 module="$(basename "$relative" .py)"
                 case " $modules " in
@@ -221,7 +243,7 @@ check_tree() {
                 esac
                 ;;
             *)
-                fail "$share/$relative is a stray file: §6.1's tree is LICENSE, lib/{blastit,blastit-lsp,libblastit_*}, python/blastit/{$modules}"
+                fail "$share/$relative is a stray file: §6.1's tree is LICENSE, lib/{blastit,blastit-lsp,libblastit_*} (the shims and the Node addon), python/blastit/{$modules}"
                 ;;
         esac
     done < <(find "$share" -mindepth 1 -print0)
@@ -240,13 +262,30 @@ check_tree() {
         fail "$(plural "$php_shims" 'PHP shim') shipped, and BUNDLE_REQUIRE_PHP_SHIMS=$BUNDLE_REQUIRE_PHP_SHIMS; run make php-sapi on a host with php<m.m>-dev and libphp<m.m>-embed"
     fi
 
+    # the Node view's addon for this host: exactly one, the right name, not writable
+    # by another group or uid (production refuses such an addon, `ADR-0018` §4)
+    node_shims="$(find "$lib" -maxdepth 1 -name 'libblastit_node-*.node' | wc -l)"
+    if [ "$require_node_shim" -eq 1 ]; then
+        node_name="$(node_shim_name)"
+        if [ ! -f "$lib/$node_name" ]; then
+            fail "$lib/$node_name is missing: a Node view cannot boot here; run make node-shim-release, then re-run make install"
+        elif [ "$node_shims" -ne 1 ]; then
+            fail "$(plural "$node_shims" 'Node addon') in $lib, and this host's is $node_name: a tree ships exactly one; re-run make install"
+        else
+            node_mode="$(stat -c %a "$lib/$node_name")"
+            if [ $((8#$node_mode & 022)) -ne 0 ]; then
+                fail "$lib/$node_name is mode $node_mode: production refuses a group- or other-writable addon; re-run make install (it stages 0644)"
+            fi
+        fi
+    fi
+
     # every installed ELF meets the §6.1 floor
     if [ "$problems" -eq 0 ]; then
         if ! command -v readelf >/dev/null 2>&1; then
             fail "readelf is required to assert the bundle's ELF floor (install binutils: apt install binutils, apk add binutils, dnf install binutils)"
         else
             artifacts=("$lib/blastit" "$lib/blastit-lsp")
-            for shim in "$lib"/libblastit_*.so; do
+            for shim in "$lib"/libblastit_*.so "$lib"/libblastit_node-*.node; do
                 [ -e "$shim" ] && artifacts+=("$shim")
             done
             detail="$("$(dirname "$0")/check-portable-elf.sh" "${artifacts[@]}" 2>&1)" || {
@@ -282,7 +321,7 @@ finish() {
         echo "error: $(plural "$problems" problem) in $where" >&2
         exit 1
     fi
-    echo "ok   $share: bin/{blastit,blastit-lsp} -> lib/, $(plural "$py_shims" 'Python shim'), $(plural "$php_shims" 'PHP shim'), python/blastit/*.py"
+    echo "ok   $share: bin/{blastit,blastit-lsp} -> lib/, $(plural "$py_shims" 'Python shim'), $(plural "$php_shims" 'PHP shim'), $(plural "$node_shims" 'Node addon'), python/blastit/*.py"
     [ -z "$version" ] || echo "ok   $prefix/bin/blastit --version: $version"
 }
 

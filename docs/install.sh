@@ -637,10 +637,10 @@ install_tree() { # <tree>
         cp -RP "$tree/share" "$prefix/"
     else
         install -d -m 0755 "$prefix/bin" "$prefix/share/blastit" "$libdir"
-        for entry in "$tree"/blastit "$tree"/blastit-lsp "$tree"/libblastit_*.so; do
+        for entry in "$tree"/blastit "$tree"/blastit-lsp "$tree"/libblastit_*.so "$tree"/libblastit_node-*.node; do
             [ -f "$entry" ] || continue
             [ -h "$entry" ] && continue
-            case "$entry" in *.so) install -m 0644 "$entry" "$libdir/" ;; *) install -m 0755 "$entry" "$libdir/" ;; esac
+            case "$entry" in *.so | *.node) install -m 0644 "$entry" "$libdir/" ;; *) install -m 0755 "$entry" "$libdir/" ;; esac
         done
         for entry in "$tree"/LICENSE "$tree"/README.md; do
             [ -f "$entry" ] || continue

@@ -290,8 +290,10 @@ scratch=$(mktemp -d "$scratch_base/blastit-deb.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 
 # --- the payload is §6.1's, or these are not Blastit packages ----------------
+# BUNDLE_SKIP_NODE_SHIM: the .deb does not stage the Node addon yet (#517, part 2).
 layout=$(BUNDLE_REQUIRE_PY_SHIMS="$(shim_count_of python)" \
     BUNDLE_REQUIRE_PHP_SHIMS="$(shim_count_of php)" BUNDLE_SKIP_VERSION=1 \
+    BUNDLE_SKIP_NODE_SHIM=1 \
     "$root/scripts/check-bundle-layout.sh" "$bundle")
 printf '%s\n' "$layout" | sed 's/^/build-deb: layout: /'
 

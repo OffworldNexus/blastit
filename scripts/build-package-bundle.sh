@@ -270,7 +270,10 @@ install -m 0644 python/blastit/*.py "$out/share/blastit/python/blastit/"
 ln -s ../share/blastit/lib/blastit "$out/bin/blastit"
 ln -s ../share/blastit/lib/blastit-lsp "$out/bin/blastit-lsp"
 
+# BUNDLE_SKIP_NODE_SHIM: this bundle does not stage the Node addon yet (#517, part 2);
+# drop it once the package builders ship libblastit_node-*.node.
 layout=$(BUNDLE_REQUIRE_PY_SHIMS="$require_py" BUNDLE_REQUIRE_PHP_SHIMS="$require_php" \
+    BUNDLE_SKIP_NODE_SHIM=1 \
     scripts/check-bundle-layout.sh "$out")
 printf '%s\n' "$layout" | sed 's/^/build-package-bundle: layout: /'
 
