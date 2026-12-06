@@ -3,7 +3,6 @@
 //! manifest declares (§4.6 step 6, `R20`, `R26`).
 
 use std::os::fd::RawFd;
-use std::os::unix::fs::PermissionsExt;
 
 use crate::dev_learn::{Dev, Learn};
 use crate::logs::Emitter;
@@ -25,17 +24,15 @@ pub(super) fn attach_learn(
     }
 }
 
-/// Creates the private directory of every view slot, `0700` (`R20`).
-#[expect(
-    clippy::disallowed_methods,
-    reason = "each view directory is chmodded to 0700 right after creation (R20); the umask only shapes an intermediate parent, a follow-up (ADR-0019)"
-)]
+/// Makes, or verifies, the private directory of every view slot, `0700` (`R20`).
+///
+/// Each slot is `mkdir(2)`ed at `0700` when it is missing and verified on its
+/// open descriptor either way, so the umask never widens it and a directory that
+/// is not the caller's private one refuses the reload instead of being used.
 pub(super) fn view_dirs(emitter: &Emitter, dev: &Dev, slots: usize) {
     for index in 0..slots {
-        let dir = dev.view_dir(index);
-        if let Err(err) = std::fs::create_dir_all(&dir) {
+        if let Err(err) = dev.ensure_view_dir(index) {
             fail(emitter, Some(dev), &format!("view directory: {err}"));
         }
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
     }
 }

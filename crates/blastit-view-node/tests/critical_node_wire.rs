@@ -420,6 +420,7 @@ fn a_response_header_with_crlf_is_refused_by_the_real_validation(
     let head = loop {
         match launched.wire.recv()? {
             (1, Frame::RespHead(head)) => break head,
+            (1, Frame::Cost { .. }) => {}
             (1, other) => {
                 common::kill_and_reap(launched.pid);
                 return Err(format!("expected RESP_HEAD, got {other:?}"));

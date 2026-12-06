@@ -1007,6 +1007,14 @@ fn sveltekit_blastfile_edits_reload_as_before_on_every_node_line() {
         let after = await_new_pid(boot, before, "Blastfile", line);
         assert_ne!(after, before, "{line}");
         assert_eq!(reloads_of(boot, "Blastfile").len(), 1, "{line}");
+        // §4.6 step 7: the replacement image repeats no `ready`. The new view is
+        // answering, so the replacement has already reached its serving loop.
+        assert_eq!(
+            events_named(boot, "ready").len(),
+            1,
+            "{line}: a reload repeated `ready`:\n{}",
+            boot.log()
+        );
         assert_eq!(
             boot.get("/hot").body,
             "hot-js-v1",

@@ -187,8 +187,8 @@ impl<'a> Supervisor<'a> {
         for effect in effects {
             match effect {
                 // The all-views transaction, or the cycle when the changed file
-                // is one every view's heap already holds (§4.5, §4.6).
-                #[cfg(feature = "python")]
+                // is one every view's heap already holds (§4.5, §4.6). The cycle
+                // runs in every build that can re-exec (`reload_source`).
                 Effect::Reload(fire) if fire.needs_cycle() && self.reload_source.is_some() => {
                     self.begin_cycle(&fire);
                 }

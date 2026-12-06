@@ -153,6 +153,31 @@ impl Dev {
         self.root.join("views").join(index.to_string())
     }
 
+    /// Makes the private directory of the route at `index` when it is missing,
+    /// and verifies it either way (`R20`).
+    ///
+    /// A directory that already exists is only verified, never recreated or
+    /// chmodded: [`verify_private_dir`] opens it `O_NOFOLLOW` and checks the owner
+    /// and mode of the open descriptor, so a symlink at the name, or a directory
+    /// another uid owns, is an error rather than a directory this boot chmods
+    /// through.
+    ///
+    /// # Errors
+    ///
+    /// [`std::io::Error`] when the directory cannot be made, or is not a `0700`
+    /// directory owned by the caller.
+    pub fn ensure_view_dir(&self, index: usize) -> io::Result<()> {
+        let dir = self.view_dir(index);
+        match rustix::fs::mkdir(&dir, rustix::fs::Mode::from_bits_truncate(0o700)) {
+            Ok(()) => {}
+            // `mkdir` never follows a symlink at the name, so an existing entry
+            // of any kind is `EEXIST`, and the verification below decides it.
+            Err(err) if err == rustix::io::Errno::EXIST => {}
+            Err(err) => return Err(err.into()),
+        }
+        verify_private_dir(&dir, euid())
+    }
+
     /// The address the http role binds.
     pub fn host(&self) -> std::net::IpAddr {
         self.host

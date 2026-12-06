@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** `blastit dev` live reload makes the private directory of a route a save just added with mode `0700` from the start, whatever the umask, and verifies it; a symlink, a wrong owner or a wrong mode at that name now refuses the reload instead of being `chmod`ed through (#448).
 - **Security:** the boot's `DT_RPATH`/`DT_RUNPATH` provenance check now reads the dynamic section the way the loader does (`PT_DYNAMIC`, `DT_STRTAB` through `PT_LOAD`) instead of trusting the section headers, so an object whose section table is stripped or lies can no longer read as having no search path; overlapping or misaligned `PT_LOAD` segments, a second `PT_DYNAMIC`, and a missing `DT_NULL` or `DT_STRTAB` are refused. The `.dynsym` walk strides by the symbol width, never by `sh_entsize` (#406).
 - **Security:** the `entrypoint php` discovery gate and the Python loader's `libpython` gate now judge an object by the symbols the dynamic loader resolves (`PT_DYNAMIC` → `DT_SYMTAB`, count from `DT_GNU_HASH` or `DT_HASH`), not by its section headers, so a stripped or spoofed section table can no longer hide `tsrm_startup` or fake the symbols `libpython` must export. An object with no `PT_DYNAMIC`, an overlapping or unmapped symbol table, a hostile hash chain or an over-long name is refused (#432).
 - Fair queuing: an HTTP flow whose CPU debt sits at the `BLASTIT_FQ_MAX_DEBT` floor is cut while another flow waits (a started stream gets `RESP_ABORT`, a pending head `503` with `Retry-After: 1`; the event's outcome is `debt_cap`), so a flow that floods a view with CPU stops being fed and the quiet flow is admitted. Nothing is cut without contention (#343).
@@ -54,6 +55,8 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 - An upgrade to a WSGI, PHP or static view is answered `501`, and an upgrade to a Node view with no `upgrade` export is answered `403`.
 - A view that holds CPU with no request open, past `BLASTIT_FQ_MAX_DEBT` after `BLASTIT_FQ_DEBT_TTL` idle, is reported as a `process.unowned` event; production recycles it with the `cpu_without_request` retire reason. A websocket closed `1013` for spending its debt cap while another request waited gets the `debt_cap` outcome.
 - Node views' `ws.ping()` heartbeats work. A ping reaches the client as a websocket ping and is no longer refused with `1003`; the client's pong comes back to the socket's `pong` event, and a pong that answers no ping is dropped. `ws.terminate()` closes the client with `1001` (going away), and a failure that tears the socket down still closes `1011`. An idle socket is closed `1001` after `BLASTIT_KEEPALIVE_TIMEOUT`, and pings and unsolicited pongs no longer keep it open; a `1001` close waits up to 5 seconds for the client's close frame before the connection is shut.
+
+- **Fixed:** a `blastit dev` build without Python now re-reads the `Blastfile` on save: a changed route, grant or entrypoint is applied by the same reload cycle a Python build runs, instead of only restarting the views.
 
 ## 0.2.1 (2026-11-22)
 

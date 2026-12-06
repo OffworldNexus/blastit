@@ -53,3 +53,23 @@ harness = false
 name = "critical_node_pin_links"
 path = "tests/critical_node_pin_links.rs"
 harness = false
+
+# The shim's per-flow CPU surface: `threadCpuNs()` and `encodeCost` through the real
+# addon and the canonical `blastit-frame` decoder (ADR-0018 point 7).
+[[test]]
+name = "critical_cost_shim"
+path = "tests/critical_cost_shim.rs"
+harness = false
+
+# The per-flow CPU attribution of a running Node view (ADR-0018 point 7, #220): a flow is
+# charged its own CPU, its continuations, and nothing a neighbour or a startup callback spent.
+[[test]]
+name = "critical_cost_attribution"
+path = "tests/critical_cost_attribution.rs"
+harness = false
+
+# The order of a view's frames around each COST: before every send, never after DONE.
+[[test]]
+name = "critical_cost_wire"
+path = "tests/critical_cost_wire.rs"
+harness = false
