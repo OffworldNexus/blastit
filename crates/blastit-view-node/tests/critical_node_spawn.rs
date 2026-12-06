@@ -409,7 +409,7 @@ fn refused_before_ready(
             ));
         }
     }
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let text = common::stderr_text(launched.stderr);
     if status.code() != Some(1) {
         return Err(format!("expected exit 1, got {status}: {text}"));
@@ -461,7 +461,7 @@ fn a_node_that_cannot_be_executed_ends_the_view_with_a_sentence(host: &Host) -> 
     )
     .map_err(|err| err.to_string())?;
     let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let text = common::stderr_text(launched.stderr);
     if status.code() != Some(1) {
         return Err(format!("expected exit 1, got {status}: {text}"));

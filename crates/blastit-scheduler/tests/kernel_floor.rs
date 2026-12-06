@@ -22,7 +22,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use blastit_frame::{DoneOutcome, Frame, RequestCost};
-use common::{Options, Script, ViewProcess, World, get, head_from, resp_head, spawn_process};
+use common::{
+    Options, Script, ViewProcess, World, get, head_from, resp_head, spawn_process,
+    wait_until_finished,
+};
 use tokio::sync::Semaphore;
 
 /// One route for every request, so one view serves them all.
@@ -50,29 +53,6 @@ fn options(script: Script, process: ViewProcess, eager: bool) -> Options {
 /// The pid of the view process the fake init started `index`-th.
 fn pid_of(world: &World, index: usize) -> u32 {
     world.log.lock().expect("log lock").pids[index].1
-}
-
-/// Whether `pid` has exited and is not yet reaped: a zombie keeps its counters
-/// in `/proc`, and nothing else changes them.
-fn is_zombie(pid: u32) -> bool {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return false;
-    };
-    let Some(end) = stat.rfind(')') else {
-        return false;
-    };
-    stat[end + 1..].trim_start().starts_with('Z')
-}
-
-/// Waits in real time for the view's process to finish spending CPU.
-fn wait_until_finished(pid: u32) {
-    for _ in 0..4_000 {
-        if is_zombie(pid) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    panic!("process {pid} never finished");
 }
 
 #[tokio::test(start_paused = true)]
