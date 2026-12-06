@@ -26,6 +26,9 @@ the process environment only; `set -a; . ./.env; set +a` before `blastit dev` lo
 |---|---|---|
 | `BLASTIT_LIBPHP` | the distro package's library | names the NTS `libphp` to embed for `entrypoint php` |
 | `BLASTIT_PYTHON` | the project `.venv`'s interpreter | the CPython minor that serves WSGI views (the [install table](../install.md#one-package-per-language-version) lists them): an **absolute** path to an executable file. `dev` and `check` also accept the activated `$VIRTUAL_ENV` and `PATH`; `serve` reads only absolute overrides |
+| `BLASTIT_NODE` | production: the first `node` in `/usr/local/bin` or `/usr/bin`; `dev` and `check`: the first on `PATH` | the Node binary a `node` view runs, Node 22 or later. Set, it is the only candidate: a binary that is not executable, or is older, is refused by name |
+| `BLASTIT_PHP_SHIM_DIR` | — | the directory searched first for the `libblastit_php*.so` shims; `dev` and `check` only, a production boot never reads it |
+| `BLASTIT_PY_SHIM_DIR` | — | the directory searched first for the `libblastit_py3<minor>-<arch>-<libc>.so` shim; `dev` only; `check` and a production boot never read it |
 
 ## Port and health
 
@@ -79,8 +82,13 @@ needs none of them and says so in its banner.
 ## Fair queuing
 
 `BLASTIT_FAIR_QUEUING=1` orders the admission queue by surplus round-robin (SRR)
-across two levels of flows instead of by arrival. `0` is plain FIFO; the
-quantum and debt settings below are unused while it is off.
+across two levels of flows instead of by arrival. `0` is plain FIFO: the quantum
+and the debt cap no longer order or cut the queue, but `BLASTIT_FQ_DEBT_TTL` and
+`BLASTIT_FQ_MAX_DEBT` still decide when a production view that holds CPU no request
+paid for is recycled. The cost a request charges its flow is the CPU its view
+reported, never its wall time. With it on, a Node websocket whose flow sits at its
+debt cap while another request waits closes `1013`
+([Node websockets](../frameworks/node/websockets.md)).
 [Fair queuing](../deploy/fair-queuing.md) turns it on safely.
 
 | Setting | Default | What it does |
@@ -97,7 +105,7 @@ quantum and debt settings below are unused while it is off.
 | `BLASTIT_MAX_HEADER_BYTES` | `64 KiB` | the largest request head blastit accepts |
 | `BLASTIT_MAX_BODY_BYTES` | `100 MiB` | the largest request body; a chunked body is held in memory up to it and refused with `413` beyond it |
 | `BLASTIT_HEADER_TIMEOUT` | `10s` | how long the head may take to arrive (slowloris) |
-| `BLASTIT_KEEPALIVE_TIMEOUT` | `75s` | idle time on a kept-alive connection, above a load balancer's |
+| `BLASTIT_KEEPALIVE_TIMEOUT` | `75s` | idle time on a kept-alive connection, above a load balancer's. A Node view's idle websocket is closed `1001` after it: only a message, or a pong that answers a ping the view sent, resets the clock |
 | `BLASTIT_MAX_CONNECTIONS` | `1024` | client connections served at once |
 | `BLASTIT_FRAME_MAX` | `1 MiB` | the largest internal frame; larger bodies travel in several |
 
@@ -110,7 +118,11 @@ How the body limit applies, by framing and by view:
 
 Size the limit so the largest body × concurrent uploads fits container memory.
 
-No TLS or HTTP/2: a load balancer terminates TLS. `Upgrade` gets `501`.
+No TLS or HTTP/2: a load balancer terminates TLS. An `Upgrade` that is not a websocket
+handshake gets `501`. A websocket handshake goes to its view: a Node view with an
+`upgrade` export takes it, a Node view without one answers `403`, a WSGI or PHP view
+answers `501`, and a path no view matches answers `404`, static files included
+([Node websockets](../frameworks/node/websockets.md)).
 
 ## View process lifecycle and memory
 
@@ -130,7 +142,7 @@ Sizing the cap: [memory and process caps](../deploy/anything-else.md#memory-and-
 
 | Setting | Default | What it does |
 |---|---|---|
-| `BLASTIT_GRACEFUL_TIMEOUT` | `25s` | `SIGTERM`: http finishes in-flight requests this long, then `SIGTERM` → `SIGKILL` |
+| `BLASTIT_GRACEFUL_TIMEOUT` | `25s` | `SIGTERM`: http finishes in-flight requests this long, then `SIGTERM` → `SIGKILL`; open websockets are closed `1001` first |
 
 ## Client address
 

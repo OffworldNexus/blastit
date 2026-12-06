@@ -168,6 +168,23 @@ copy for the `dbproxy` child, which cannot exec a file carrying the capabilities
 while `blastit-init` keeps them. `python3.13` is there for a WSGI view; a
 static-only app drops it and `libphp` from the `apt-get` line and the rest is unchanged.
 
+### Node views { #node }
+
+A Node view needs Node 22 or later in the image, and the Dockerfile lines and owner rule are in
+[Anywhere else](anything-else.md#node-view), placed after `COPY . .` here. The shim goes beside
+`blastit-init`, the real executable this image runs:
+
+```dockerfile title="Dockerfile: the shim"
+COPY libblastit_node-x86_64-gnu.node /usr/share/blastit/lib/
+```
+
+```text title="Blastfile"
+entrypoint node "dist/server/handler.mjs"
+```
+
+The owner rule for each pinned path is in [Release layout](release-layout.md#node-view), and each
+refusal is in [Node views and ownership rules](../frameworks/node/security.md).
+
 ### 5. Compose
 
 Start from the [Django guide](../frameworks/python/django.md#manifest)'s `Blastfile`, with every
