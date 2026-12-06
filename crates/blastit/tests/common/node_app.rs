@@ -123,18 +123,33 @@ pub fn prepared_served(served: Served, app: &str, test: &str, node: &NodeUnderTe
 #[cfg(feature = "node")]
 pub const VITE_DEV_BLASTFILE: &str = "view site \"/*\" {\n    body raw unvalidated\n}\n";
 
+/// The Blastfile of the official SvelteKit scaffold's dev leg: the two lines a developer
+/// writes, one view with no body clause and no entrypoint (`ADR-0018` point 6, #520).
+#[cfg(feature = "node")]
+pub const SCAFFOLD_DEV_BLASTFILE: &str = "view site \"/*\" {\n}\n";
+
+/// The official SvelteKit scaffold, `e2e/apps/node/sveltekit-scaffold` (see `vite-scaffolds.md`).
+#[cfg(feature = "node")]
+pub const SVELTEKIT_SCAFFOLD: &str = "sveltekit-scaffold";
+
 /// Whether `blastit dev` serves this app through Vite alone, so its dev Blastfile has no
 /// entrypoint. The Hono app is served as its entry and keeps its own.
 #[cfg(feature = "node")]
 pub fn vite_served(app: &str) -> bool {
-    matches!(app, "sveltekit" | "react-router")
+    matches!(app, "sveltekit" | SVELTEKIT_SCAFFOLD | "react-router")
 }
 
-/// Writes [`VITE_DEV_BLASTFILE`] into `project`, as the pins require (`0644`).
+/// Writes the dev Blastfile `app` is served with, as the pins require (`0644`): the
+/// scaffold's [`SCAFFOLD_DEV_BLASTFILE`], else [`VITE_DEV_BLASTFILE`].
 #[cfg(feature = "node")]
-pub fn write_vite_dev_blastfile(project: &Path) {
+pub fn write_vite_dev_blastfile(project: &Path, app: &str) {
+    let text = if app == SVELTEKIT_SCAFFOLD {
+        SCAFFOLD_DEV_BLASTFILE
+    } else {
+        VITE_DEV_BLASTFILE
+    };
     let blastfile = project.join("Blastfile");
-    fs::write(&blastfile, VITE_DEV_BLASTFILE).expect("the dev Blastfile");
+    fs::write(&blastfile, text).expect("the dev Blastfile");
     fs::set_permissions(&blastfile, fs::Permissions::from_mode(0o644)).expect("the Blastfile mode");
 }
 

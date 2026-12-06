@@ -4049,6 +4049,38 @@ fn a_php_only_manifest_is_refused_by_the_php_discovery_gate() {
     );
 }
 
+// ------------------------------------------- a Vite project in a build with no Node
+
+/// `#520` follow-up: a `blastit dev` project with Vite installed beside its `Blastfile` is
+/// Vite's to serve, so a build without the `node` feature (a `--features php`-style build)
+/// refuses it with what it lacks, and never with a Python, `BLASTIT_APP` or WSGI sentence.
+#[cfg(not(feature = "node"))]
+#[test]
+fn a_vite_project_is_refused_by_a_build_without_node_not_by_python() {
+    let refusal = "found Vite in node_modules beside the Blastfile, but this build has no Node \
+                   support (built without feature \"node\"), so it cannot serve a Vite project; \
+                   build with the node feature";
+    let dir = fixture("vite-no-node", "view site \"/*\" {\n}\n");
+    dir.write(
+        "node_modules/vite/package.json",
+        "{ \"version\": \"8.4.1\" }\n",
+    );
+    let (code, stdout, stderr) = run_dev(dir.path(), &[], BOOT);
+    assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
+    assert_eq!(stdout, "", "a startup error writes nothing on stdout");
+    assert!(
+        stderr.contains(refusal),
+        "the refusal names what was found and what is missing: {stderr}"
+    );
+    let all = format!("{stdout}{stderr}");
+    for word in ["Python", "BLASTIT_APP", "WSGI"] {
+        assert!(
+            !all.contains(word),
+            "{word} is named for a Vite project: {all}"
+        );
+    }
+}
+
 // ------------------------------------------------- a Python app that never loads
 
 /// The one-view deployment fixture whose app is `source`, and the command that boots it

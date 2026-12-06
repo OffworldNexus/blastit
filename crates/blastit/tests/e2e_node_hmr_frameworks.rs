@@ -10,6 +10,7 @@
 //!
 //! * `GET /` is the app's page, `200 text/html`, and its real text is in the
 //!   server-rendered html;
+//! * for an app that says so, a path it does not have is `404`;
 //! * the page's client module is `200` JavaScript through Vite;
 //! * Vite's HMR socket (`vite-hmr`) answers `connected`, and a real save of one source
 //!   file of the app is reported by Vite's own `update` or `full-reload` naming that
@@ -64,17 +65,21 @@ struct Framework {
     anchor: &'static str,
     /// What a save puts in its place; `{n}` is the save's number.
     replacement: &'static str,
+    /// Whether `GET` of a path the app does not have is `404`.
+    unknown_page_404: bool,
 }
 
-/// SvelteKit's root page in the fixture, `src/routes/+page.svelte`.
-const SVELTEKIT: Framework = Framework {
-    app: "sveltekit",
-    origin: "sveltekit",
+/// The official SvelteKit scaffold's root page, `src/routes/+page.svelte`
+/// (`e2e/apps/node/sveltekit-scaffold`, the `sv` minimal template).
+const SVELTEKIT_SCAFFOLD: Framework = Framework {
+    app: "sveltekit-scaffold",
+    origin: "sveltekit-scaffold",
     page_text: "Welcome to SvelteKit",
     page_module: "/src/routes/+page.svelte",
     source: "/src/routes/+page.svelte",
     anchor: "Welcome to SvelteKit",
     replacement: "E2E-EDIT-{n} Welcome to SvelteKit",
+    unknown_page_404: true,
 };
 
 /// React Router's official home route, which renders the `Welcome` component. The page's
@@ -87,11 +92,12 @@ const REACT_ROUTER: Framework = Framework {
     source: "/app/welcome/welcome.tsx",
     anchor: "What&apos;s next?",
     replacement: "E2E-EDIT-{n} What&apos;s next?",
+    unknown_page_404: false,
 };
 
 #[test]
-fn sveltekit_dev_serves_its_page_and_shows_a_hot_edit_on_every_node_line() {
-    serves_and_reports_an_edit(&SVELTEKIT);
+fn sveltekit_scaffold_dev_serves_its_page_and_shows_a_hot_edit_on_every_node_line() {
+    serves_and_reports_an_edit(&SVELTEKIT_SCAFFOLD);
 }
 
 #[test]
@@ -174,6 +180,16 @@ fn serves_the_page(boot: &Boot, framework: &Framework, line: &str) {
         "{line}: {} is served as {kind:?}",
         framework.page_module
     );
+
+    if framework.unknown_page_404 {
+        let missing = boot.get("/no/such/page");
+        assert_eq!(
+            missing.status,
+            404,
+            "{line}: GET /no/such/page: {}",
+            boot.log()
+        );
+    }
 }
 
 /// The hot edit. The source file is requested first, so it is in Vite's module graph;

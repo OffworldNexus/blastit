@@ -148,7 +148,7 @@ pub fn for_each_leg(leg: &Leg, restore: impl Fn(&Path), body: impl Fn(&Boot, &st
     let before = |dir: &Path| {
         restore(dir);
         if leg.served == Served::FromSource && vite_served(leg.app) {
-            write_vite_dev_blastfile(dir);
+            write_vite_dev_blastfile(dir, leg.app);
         }
     };
     Boot::on_each_node(&nodes, &project, &spec, before, |boot, node| {
