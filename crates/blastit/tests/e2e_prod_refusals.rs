@@ -59,7 +59,7 @@ mod burn;
 mod node_boot;
 
 /// The HTTP client `node_boot` reads its boot's counters with.
-#[cfg(all(feature = "python", feature = "node"))]
+#[cfg(feature = "python")]
 #[path = "common/views.rs"]
 #[allow(dead_code)]
 mod views;
@@ -2113,21 +2113,27 @@ const WS_PACKAGE: &str =
 const WS_LOCK: &str =
     include_str!("../../blastit-view-node/tests/fixtures/node-ws/package-lock.json");
 
-/// A production boot of the heartbeat app on the Node at `candidate`, as root, and the
-/// version line the legs name. The Node is staged (a root-owned copy) before anything
-/// runs it, and that copy is what reports the version: the caller's own binary never
-/// runs as uid 0.
+/// A production boot of a Node entry under `blastfile`, as root, on the Node at
+/// `candidate`, and the version line the legs name. `module` is the entry's name and
+/// source, written last so it is never older than the sources `check` reads. The `ws`
+/// install is the `node-ws` fixture's own lock. The Node is staged (a root-owned copy)
+/// before anything runs it, and that copy is what reports the version: the caller's own
+/// binary never runs as uid 0.
 #[cfg(all(feature = "python", feature = "node"))]
-fn heartbeat_deployment(tag: &str, candidate: &Path) -> (deployment::Deployment, String) {
+fn node_deployment(
+    tag: &str,
+    blastfile: &str,
+    module: (&str, &str),
+    candidate: &Path,
+) -> (deployment::Deployment, String) {
     let deployment = deployment::Deployment::start_node(
         tag,
         DEPLOY_UID_BASE,
-        heartbeat_app::BLASTFILE,
+        blastfile,
         &[
             ("package.json", WS_PACKAGE),
             ("package-lock.json", WS_LOCK),
-            // Written last, so the entry is never older than the sources `check` reads.
-            ("heartbeat.mjs", heartbeat_app::HEARTBEAT),
+            module,
         ],
         &[],
         candidate,
@@ -2139,9 +2145,21 @@ fn heartbeat_deployment(tag: &str, candidate: &Path) -> (deployment::Deployment,
     (deployment, version)
 }
 
-/// The upgrade of `/` on a heartbeat boot, which must be accepted.
+/// A production boot of the heartbeat app on the Node at `candidate` (see
+/// [`node_deployment`]).
 #[cfg(all(feature = "python", feature = "node"))]
-fn heartbeat_connect(deployment: &deployment::Deployment, line: &str) -> ws_wire::Socket {
+fn heartbeat_deployment(tag: &str, candidate: &Path) -> (deployment::Deployment, String) {
+    node_deployment(
+        tag,
+        heartbeat_app::BLASTFILE,
+        ("heartbeat.mjs", heartbeat_app::HEARTBEAT),
+        candidate,
+    )
+}
+
+/// The upgrade of `/` on a production Node boot, which must be accepted.
+#[cfg(all(feature = "python", feature = "node"))]
+fn production_upgrade(deployment: &deployment::Deployment, line: &str) -> ws_wire::Socket {
     ws_wire::open_accepted(deployment.port(), "/", &[])
         .unwrap_or_else(|err| panic!("{line}: upgrade /: {err}\n{}", boot_text(deployment)))
 }
@@ -2166,7 +2184,7 @@ fn a_production_ws_heartbeat_keeps_a_client_that_answers_its_pings() {
     for (candidate, _) in node_boot::node_candidates() {
         let (deployment, version) = heartbeat_deployment("heartbeat-answers", &candidate);
         let line = version.as_str();
-        let mut socket = heartbeat_connect(&deployment, line);
+        let mut socket = production_upgrade(&deployment, line);
         socket
             .answer_pings_for(Duration::from_millis(2500))
             .unwrap_or_else(|err| {
@@ -2199,7 +2217,7 @@ fn a_production_ws_heartbeat_closes_a_silent_client_with_1001() {
     for (candidate, _) in node_boot::node_candidates() {
         let (deployment, version) = heartbeat_deployment("heartbeat-silent", &candidate);
         let line = version.as_str();
-        let mut socket = heartbeat_connect(&deployment, line);
+        let mut socket = production_upgrade(&deployment, line);
         socket
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
@@ -2240,7 +2258,7 @@ fn a_production_ws_oversize_ping_closes_1011_and_the_view_is_recycled() {
     for (candidate, _) in node_boot::node_candidates() {
         let (deployment, version) = heartbeat_deployment("heartbeat-oversize", &candidate);
         let line = version.as_str();
-        let mut socket = heartbeat_connect(&deployment, line);
+        let mut socket = production_upgrade(&deployment, line);
         socket
             .set_read_timeout(Some(Duration::from_secs(15)))
             .unwrap();
@@ -2253,7 +2271,7 @@ fn a_production_ws_oversize_ping_closes_1011_and_the_view_is_recycled() {
             ),
         }
         // The view is recycled: a fresh connection is served.
-        let mut fresh = heartbeat_connect(&deployment, line);
+        let mut fresh = production_upgrade(&deployment, line);
         fresh
             .set_read_timeout(Some(Duration::from_secs(15)))
             .unwrap();
@@ -2262,6 +2280,219 @@ fn a_production_ws_oversize_ping_closes_1011_and_the_view_is_recycled() {
             fresh.next_answering().unwrap(),
             ws_wire::Msg::Text("again".into()),
             "{line}: the next connection is served\n{}",
+            boot_text(&deployment)
+        );
+    }
+}
+
+// ------------------------------------- websocket echo, refusals and SIGTERM, production
+// The dev suites' websocket legs (`e2e_node_ws/{echo,refusals,sigterm}.rs`) on the
+// production deployment: the real binary, as root, forks each Node view under its own
+// uid. Each Node leg runs on every candidate the heartbeat legs use.
+
+/// The `ws` echo the production legs serve: the `node-ws` fixture, read from disk so the
+/// dev suite and this leg run the same bytes.
+#[cfg(all(feature = "python", feature = "node"))]
+const WS_ECHO: &str = include_str!("../../blastit-view-node/tests/fixtures/node-ws/ws-echo.mjs");
+/// The `node-ws` Node route with no `upgrade` export.
+#[cfg(all(feature = "python", feature = "node"))]
+const WS_PLAIN: &str = include_str!("../../blastit-view-node/tests/fixtures/node-ws/plain.mjs");
+/// The echo's Blastfile: its one entry serves every path.
+#[cfg(all(feature = "python", feature = "node"))]
+const ECHO_BLASTFILE: &str =
+    "app \"echo\"\n\nentrypoint node \"ws-echo.mjs\"\n\nview site \"/*\" {}\n";
+/// The refusal's Blastfile: a Node entry with no `upgrade` export.
+#[cfg(all(feature = "python", feature = "node"))]
+const PLAIN_BLASTFILE: &str =
+    "app \"plain\"\n\nentrypoint node \"plain.mjs\"\n\nview site \"/*\" {}\n";
+/// A WSGI view for the upgrade refusal: the callable comes from `BLASTIT_APP`, as
+/// `TWO_VIEWS` does for a deployment.
+#[cfg(all(feature = "python", feature = "node"))]
+const WSGI_APP: &str = r#"def application(environ, start_response):
+    start_response("200 OK", [("Content-Type", "text/plain")])
+    return [b"wsgi"]
+"#;
+/// The WSGI leg's Blastfile.
+#[cfg(all(feature = "python", feature = "node"))]
+const WSGI_BLASTFILE: &str = "view site \"/*\" {}\n";
+
+/// The echo: text and binary both ways over a production upgrade, and the app received
+/// each kind (the `ws` echo, the dev suite's fixture, on the real binary as root).
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_ws_echo_answers_text_and_binary_and_the_app_sees_both() {
+    require_root("a_production_ws_echo_answers_text_and_binary_and_the_app_sees_both");
+    for (candidate, _) in node_boot::node_candidates() {
+        let (deployment, version) =
+            node_deployment("echo", ECHO_BLASTFILE, ("ws-echo.mjs", WS_ECHO), &candidate);
+        let line = version.as_str();
+        let mut socket = production_upgrade(&deployment, line);
+        socket
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        socket.send_text("hello").unwrap();
+        assert_eq!(
+            socket.next_answering().unwrap(),
+            ws_wire::Msg::Text("hello".into()),
+            "{line}: the text message echoes\n{}",
+            boot_text(&deployment)
+        );
+        let bytes: Vec<u8> = (0..=255).collect();
+        socket.send_binary(&bytes).unwrap();
+        assert_eq!(
+            socket.next_answering().unwrap(),
+            ws_wire::Msg::Binary(bytes),
+            "{line}: the binary message echoes\n{}",
+            boot_text(&deployment)
+        );
+        let received = deployment.get("/received");
+        assert_eq!(
+            received.status,
+            200,
+            "{line}: GET /received, raw body {:?}\n{}",
+            received.body,
+            boot_text(&deployment)
+        );
+        let counted: serde_json::Value =
+            serde_json::from_str(&received.body).unwrap_or_else(|err| {
+                panic!(
+                    "{line}: /received is not JSON ({err}); raw body {:?}\n{}",
+                    received.body,
+                    boot_text(&deployment)
+                )
+            });
+        assert_eq!(
+            counted,
+            serde_json::json!(["text", "binary"]),
+            "{line}: the app received text and binary; raw body {:?}\n{}",
+            received.body,
+            boot_text(&deployment)
+        );
+    }
+}
+
+/// A Node module with no `upgrade` export is refused the websocket `403`, and the view
+/// keeps serving: the refusal leaves nothing behind (ADR-0018 point 8).
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_node_without_an_upgrade_export_refuses_the_websocket_403_and_keeps_serving() {
+    require_root(
+        "a_production_node_without_an_upgrade_export_refuses_the_websocket_403_and_keeps_serving",
+    );
+    for (candidate, _) in node_boot::node_candidates() {
+        let (deployment, version) = node_deployment(
+            "refuse-node",
+            PLAIN_BLASTFILE,
+            ("plain.mjs", WS_PLAIN),
+            &candidate,
+        );
+        let line = version.as_str();
+        let (answer, socket) = ws_wire::upgrade(deployment.port(), "/", &[])
+            .unwrap_or_else(|err| panic!("{line}: upgrade /: {err}\n{}", boot_text(&deployment)));
+        assert!(
+            socket.is_none(),
+            "{line}: a refused upgrade opens no socket"
+        );
+        assert_eq!(
+            answer.status,
+            403,
+            "{line}: no upgrade export is 403:\n{}\n{}",
+            answer.head,
+            boot_text(&deployment)
+        );
+        // The view's refusal line. A production view's stderr reaches stdout as an
+        // `app.output` event (seen in a production boot's stdout), so the wait is on stdout
+        // and on the line itself, as the dev leg's `await_log` is.
+        assert!(
+            deployment.wait_for_event("so this websocket is refused with 403"),
+            "{line}: the boot never logged the 403 refusal:\n{}",
+            boot_text(&deployment)
+        );
+        assert_eq!(
+            deployment.get("/").body,
+            "plain",
+            "{line}: the view keeps serving\n{}",
+            boot_text(&deployment)
+        );
+    }
+}
+
+/// A WSGI view answers an upgrade `501`, and keeps serving: no runtime but Node takes a
+/// websocket. Runs as root on the production discovery's own interpreter, never a SKIP.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_wsgi_view_answers_an_upgrade_501_and_keeps_serving() {
+    require_root("a_production_wsgi_view_answers_an_upgrade_501_and_keeps_serving");
+    // The interpreter is the production discovery's own pick, as every root WSGI leg
+    // (`deployed`) takes it: no `BLASTIT_PYTHON`, so the leg never depends on a lookup.
+    let deployment = deployment::Deployment::start(
+        "wsgi-upgrade",
+        DEPLOY_UID_BASE,
+        WSGI_BLASTFILE,
+        &[("app.py", WSGI_APP)],
+        &[],
+        &[],
+    );
+    let (answer, socket) = ws_wire::upgrade(deployment.port(), "/", &[])
+        .unwrap_or_else(|err| panic!("upgrade /: {err}\n{}", boot_text(&deployment)));
+    assert!(socket.is_none(), "a refused upgrade opens no socket");
+    assert_eq!(
+        answer.status,
+        501,
+        "a WSGI view has no websockets:\n{}\n{}",
+        answer.head,
+        boot_text(&deployment)
+    );
+    assert_eq!(
+        deployment.get("/").body,
+        "wsgi",
+        "the view keeps serving\n{}",
+        boot_text(&deployment)
+    );
+}
+
+/// `SIGTERM` to a production boot with a websocket open: the client is closed `1001`,
+/// it answers the close, and the boot exits `0` (ADR-0018 point 8, as the dev leg does).
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_ws_open_socket_closes_1001_on_sigterm_and_the_boot_exits_0() {
+    require_root("a_production_ws_open_socket_closes_1001_on_sigterm_and_the_boot_exits_0");
+    for (candidate, _) in node_boot::node_candidates() {
+        let (mut deployment, version) = node_deployment(
+            "sigterm",
+            ECHO_BLASTFILE,
+            ("ws-echo.mjs", WS_ECHO),
+            &candidate,
+        );
+        let line = version.as_str();
+        let mut socket = production_upgrade(&deployment, line);
+        socket
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        deployment.terminate();
+        match socket.next_answering() {
+            Ok(ws_wire::Msg::Close(1001, _)) => {}
+            other => panic!(
+                "{line}: after SIGTERM the open socket must close 1001 (going away), got {other:?}\n{}",
+                boot_text(&deployment)
+            ),
+        }
+        socket
+            .send(ws_wire::OP_CLOSE, &1001_u16.to_be_bytes())
+            .unwrap_or_else(|err| {
+                panic!(
+                    "{line}: answer the close: {err}\n{}",
+                    boot_text(&deployment)
+                )
+            });
+        let status = deployment.await_exit(Duration::from_secs(30));
+        assert!(
+            status.success(),
+            "{line}: the production boot exits 0 after a drain, got {status}\n{}",
             boot_text(&deployment)
         );
     }

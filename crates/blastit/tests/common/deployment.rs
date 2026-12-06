@@ -502,6 +502,42 @@ impl Deployment {
         false
     }
 
+    /// `SIGTERM` to the boot: the operator's stop. A production boot drains its open
+    /// websockets (close `1001`) before it exits.
+    #[cfg(feature = "node")]
+    pub fn terminate(&self) {
+        let pid = self.child.id();
+        // SAFETY: `kill` takes a pid and a signal and touches no memory. The pid is this
+        // leg's own child, which is reaped only by `await_exit` or `drop`.
+        let sent = unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+        assert_eq!(
+            sent,
+            0,
+            "SIGTERM to pid {pid}: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+
+    /// Waits, bounded by `within`, for the boot to exit, and gives back its status. The
+    /// boot's streams are part of a failure's message.
+    #[cfg(feature = "node")]
+    pub fn await_exit(&mut self, within: Duration) -> std::process::ExitStatus {
+        let deadline = Instant::now() + within;
+        loop {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                self.drain_readers();
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the boot did not exit within {within:?}\n--- stdout\n{}\n--- stderr\n{}",
+                self.stdout_text(),
+                self.stderr_text()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// `GET target`, answered in full.
     pub fn get(&self, target: &str) -> Response {
         self.request_with(target, &[])
@@ -530,7 +566,7 @@ impl Deployment {
             .expect("write the request");
         let mut raw = Vec::new();
         stream.read_to_end(&mut raw).expect("the answer");
-        Response::parse(&raw)
+        parse_response(&raw)
     }
 
     /// The pids of the processes init forked, oldest first.
@@ -566,27 +602,19 @@ impl Drop for Deployment {
     }
 }
 
-/// A parsed HTTP response.
-pub struct Response {
-    pub status: u16,
-    pub body: String,
-}
+/// One parsed response: the views' own type, so both clients read a response the same way.
+pub use crate::views::Response;
 
-impl Response {
-    fn parse(raw: &[u8]) -> Self {
-        let text = String::from_utf8_lossy(raw);
-        let (head, body) = match text.split_once("\r\n\r\n") {
-            Some((head, body)) => (head, body.to_owned()),
-            None => (text.as_ref(), String::new()),
-        };
-        let status = head
-            .lines()
-            .next()
-            .and_then(|line| line.split(' ').nth(1))
-            .and_then(|code| code.parse::<u16>().ok())
-            .unwrap_or_else(|| panic!("no status line in {text:?}"));
-        Self { status, body }
-    }
+/// Parses one raw response with the views' parser (`views::parse`), which owns the
+/// framing and the chunk decoding. A response that does not parse panics with the whole
+/// raw text, so its status line stays in the failure even when the body framing is bad.
+fn parse_response(raw: &[u8]) -> Response {
+    let text = String::from_utf8_lossy(raw);
+    crate::views::parse(&text).unwrap_or_else(|| {
+        panic!(
+            "a response that does not parse (no status line, or malformed chunk framing): {text:?}"
+        )
+    })
 }
 
 /// Reads a child's pipe into a shared list, one line at a time, on its own thread.

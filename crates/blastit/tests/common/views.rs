@@ -146,7 +146,7 @@ pub fn round_trip(port: u16, wire: &[u8], read: Duration) -> Option<Response> {
 
 /// The status and body of one raw response. A chunked body is decoded, so the body a
 /// leg reads is the application's bytes whatever framing the view chose.
-fn parse(raw: &str) -> Option<Response> {
+pub fn parse(raw: &str) -> Option<Response> {
     let (head, body) = raw.split_once("\r\n\r\n")?;
     let status = head
         .lines()
@@ -168,7 +168,7 @@ fn parse(raw: &str) -> Option<Response> {
 
 /// The body of a chunked response with its chunk framing removed, or `None` when the
 /// framing is malformed.
-fn dechunk(mut rest: &str) -> Option<String> {
+pub fn dechunk(mut rest: &str) -> Option<String> {
     let mut out = String::new();
     loop {
         let (size_line, after) = rest.split_once("\r\n")?;
