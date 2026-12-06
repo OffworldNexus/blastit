@@ -27,7 +27,15 @@
 
 UV ?= uv
 UVX ?= uvx --offline
-CARGO ?= cargo
+# Every `$(CARGO)` command of this worktree, tests included, runs through
+# scripts/cargo-job.sh: one at a time (flock), and a TRIPWIRE when target/debug or
+# target/debug/blastit vanishes during the job (#489). Scope, stated plainly: it does NOT
+# cover the gap between a build line and a later recipe line that reads
+# target/debug/blastit (rs-no-python, universal-smoke, test-critical), nor the
+# scripts/build-*.sh and coverage runs, which run their own cargo on release or cov dirs.
+# A bare `cargo` bypasses it. `=` (not `?=`) so an exported CARGO cannot bypass it;
+# `make CARGO=cargo` on the command line still overrides.
+CARGO = $(CURDIR)/scripts/cargo-job.sh cargo
 
 # `make install`: one self-contained bundle under PREFIX (`MB.40.8`).
 # `$PREFIX/bin/{blastit,blastit-lsp}` are symlinks into `$PREFIX/share/blastit`,
@@ -110,7 +118,7 @@ CRITICAL_SKIP_PATTERN := \#\[[[:space:]]*ignore|\bneeds_root[[:space:]]*\(|pytes
         docs-serve docs-serve-stage docs-serve-check install uninstall php-sapi php-sapi-e2e py-sapi node-shim \
         rs-test-php rs-test-php-image php-suites python-runtime standalone standalone-glibc \
         zed-check \
-        packages packages-test load-rig
+        packages packages-test load-rig cargo-job-test
 
 help: ## Show available Make targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -1139,3 +1147,12 @@ fast-check: umask-test
 
 umask-test: ## Build the shims under umask 0002 and 0022 and require identical modes (#218)
 	$(UV) run --no-project e2e/umask_modes.py
+
+# The cargo lock and the target/debug tripwire of `scripts/cargo-job.sh` (#489): real
+# subprocesses against the real script in a scratch worktree root, no cargo inside.
+.PHONY: cargo-job-test
+
+fast-check: cargo-job-test
+
+cargo-job-test: ## Prove scripts/cargo-job.sh serialises jobs and reports a vanished target/debug (#489)
+	$(UV) run --no-project e2e/cargo_job_lock.py
