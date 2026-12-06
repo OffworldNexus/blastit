@@ -9,7 +9,7 @@
 //! parses.
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 #[cfg(any(feature = "python", feature = "php"))]
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
@@ -71,8 +71,6 @@ pub fn request_with(
     headers: &[(&str, &str)],
     body: Option<&str>,
 ) -> Option<Response> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(REQUEST_TIMEOUT)).ok()?;
     let mut head = format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n");
     for (name, value) in headers {
         head.push_str(name);
@@ -84,10 +82,22 @@ pub fn request_with(
         head.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     head.push_str("Connection: close\r\n\r\n");
-    let _ = stream.write_all(head.as_bytes());
+    let mut wire = head.into_bytes();
     if let Some(body) = body {
-        let _ = stream.write_all(body.as_bytes());
+        wire.extend_from_slice(body.as_bytes());
     }
+    round_trip(port, &wire, REQUEST_TIMEOUT)
+}
+
+/// Sends `wire`, one request its caller has framed, on a fresh connection, and reads
+/// the answer to end of stream. A write that fails is the server answering before the
+/// request is all sent (see [`request_with`]), so the answer is read either way.
+/// `None` while the boot does not answer, or when no answer parses.
+pub fn round_trip(port: u16, wire: &[u8], read: Duration) -> Option<Response> {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+    stream.set_read_timeout(Some(read)).ok()?;
+    let _ = stream.write_all(wire);
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw).ok()?;
     parse(&String::from_utf8_lossy(&raw))

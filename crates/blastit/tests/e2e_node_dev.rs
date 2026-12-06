@@ -28,28 +28,34 @@
 //! checkout is never written to. Dev needs no build: that is what the legs prove.
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+/// The Node boots and project copies (shared with `e2e_node_prod.rs`).
+#[path = "common/node_boot.rs"]
+mod node_boot;
 /// The loopback ports every boot here takes.
 #[path = "common/ports.rs"]
 mod ports;
+/// The HTTP reader every leg answers through.
+#[path = "common/views.rs"]
+#[allow(dead_code)]
+mod views;
 
-use ports::{boot_on_free_port, lost_the_port, output_lost_the_port};
+use node_boot::{
+    APPS, BINARY, Boot, Leg, NodeUnderTest, READ, Served, copy_tree, for_each_leg,
+    nodes_under_test, prepared_served,
+};
+use ports::{boot_on_free_port, output_lost_the_port};
+use views::Response;
 
-const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
-const APPS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../e2e/apps/node");
 const BOOTSTRAP: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../blastit-view-node/bootstrap/view.mjs"
 );
-/// The Node majors the legs are tested on (`ADR-0018` §4).
-const TESTED_MAJORS: [u32; 3] = [22, 24, 26];
 /// The value the legs set on `blastit dev` under a `BLASTIT_` name (stage 0 strips
 /// it before any view starts), and write into a `.env` and a file outside the
 /// allow-list. No response body may contain it.
@@ -65,83 +71,6 @@ export async function createServer() {
   return { middlewares: (req, res, next) => next(), ssrLoadModule: async () => ({}), environments: { client: { pluginContainer } } };
 }
 "#;
-
-/// One Node the legs run on: its path and the version `node --version` names.
-struct NodeUnderTest {
-    version: String,
-    path: PathBuf,
-}
-
-/// The Nodes the legs run on, in order: `BLASTIT_NODE` when set, otherwise the
-/// newest `~/.nvm` install of each tested major, otherwise `node` on `PATH`. A
-/// host with none of these fails closed, naming both ways out.
-fn nodes_under_test() -> Vec<NodeUnderTest> {
-    if let Some(explicit) = std::env::var_os("BLASTIT_NODE") {
-        return vec![probe_node(Path::new(&explicit), "BLASTIT_NODE")];
-    }
-    let mut nvm = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
-        for major in TESTED_MAJORS {
-            if let Some(path) =
-                newest_nvm_install(&Path::new(&home).join(".nvm/versions/node"), major)
-            {
-                nvm.push(path);
-            }
-        }
-    }
-    if nvm.len() == TESTED_MAJORS.len() {
-        return nvm.iter().map(|path| probe_node(path, "~/.nvm")).collect();
-    }
-    if let Some(path) = node_on_path() {
-        return vec![probe_node(&path, "PATH")];
-    }
-    panic!(
-        "no Node 22 or newer for the legs: set BLASTIT_NODE to a Node 22+ binary, or install \
-         Node 22, 24 and 26 with nvm (`nvm install 22 && nvm install 24 && nvm install 26`)"
-    );
-}
-
-fn newest_nvm_install(root: &Path, major: u32) -> Option<PathBuf> {
-    let prefix = format!("v{major}.");
-    let mut found: Vec<PathBuf> = fs::read_dir(root)
-        .ok()?
-        .flatten()
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
-        .map(|entry| entry.path().join("bin/node"))
-        .filter(|path| path.is_file())
-        .collect();
-    found.sort();
-    found.pop()
-}
-
-fn node_on_path() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join("node"))
-        .find(|candidate| candidate.is_file())
-}
-
-/// Runs `node --version` on `path` and refuses anything under Node 22.
-fn probe_node(path: &Path, origin: &str) -> NodeUnderTest {
-    let output = Command::new(path)
-        .arg("--version")
-        .output()
-        .unwrap_or_else(|err| panic!("run {} --version ({origin}): {err}", path.display()));
-    let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    let major = version
-        .strip_prefix('v')
-        .and_then(|rest| rest.split('.').next())
-        .and_then(|major| major.parse::<u32>().ok());
-    assert!(
-        major.is_some_and(|major| major >= 22),
-        "{origin}: {} reports {version:?}; the legs need Node 22 or newer",
-        path.display()
-    );
-    NodeUnderTest {
-        version,
-        path: path.to_path_buf(),
-    }
-}
 
 /// The `libblastit_node` addon `make node-shim` built, which the bootstrap loads.
 fn shim_path() -> PathBuf {
@@ -162,112 +91,6 @@ fn shim_path() -> PathBuf {
     file
 }
 
-/// One app's project for one test: its sources copied in, with its dependencies
-/// installed for this run. A plain app's directory is removed and rebuilt from the
-/// fixture every time: a leftover from an earlier run (CI's cache restores `target/`)
-/// is never reused, and a failing install panics with npm's own output. React
-/// Router's scaffold is kept only while its marker file and `node_modules` are both
-/// present. Nothing is built: dev serves from source.
-fn prepared_project(app: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
-    let dest = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("node-dev-apps")
-        .join(format!("{app}-{test}"));
-    let bin = node.path.parent().expect("node has a bin directory");
-    let path = format!(
-        "{}:{}",
-        bin.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
-    let source = Path::new(APPS).join(app);
-    if app == "react-router" {
-        scaffold_react_router(&dest, &source, &path);
-    } else {
-        if let Err(err) = fs::remove_dir_all(&dest) {
-            assert!(
-                err.kind() == std::io::ErrorKind::NotFound,
-                "remove {}: {err}",
-                dest.display()
-            );
-        }
-        copy_tree(&source, &dest);
-        npm(&dest, &path, &["ci", "--no-audit", "--no-fund"]);
-    }
-    // The dotenv file a Vite project's `.env*` deny list must keep off every page.
-    fs::write(dest.join(".env"), format!("SECRET={CREDENTIAL}\n")).expect("write .env");
-    dest
-}
-
-/// The official scaffold, its own dependencies, and this fixture's routes and
-/// handler copied over it. No build: `blastit dev` does not need one.
-fn scaffold_react_router(dest: &Path, source: &Path, path: &str) {
-    let ready = dest.join("app/routes/home.tsx").is_file() && dest.join("node_modules").is_dir();
-    if !ready {
-        let _ = fs::remove_dir_all(dest);
-        let parent = dest.parent().expect("a parent directory");
-        fs::create_dir_all(parent).expect("create the app directory");
-        let name = dest
-            .file_name()
-            .and_then(|name| name.to_str())
-            .expect("a UTF-8 directory name");
-        let status = Command::new("npx")
-            .env("PATH", path)
-            .current_dir(parent)
-            .args([
-                "--yes",
-                "create-react-router@8.5.3",
-                name,
-                "--yes",
-                "--no-install",
-                "--no-git-init",
-                "--no-agent-skills",
-                "--package-manager",
-                "npm",
-            ])
-            .status()
-            .expect("run npx create-react-router");
-        assert!(status.success(), "create-react-router failed");
-        npm(dest, path, &["install", "--no-audit", "--no-fund"]);
-    }
-    copy_tree(&source.join("app"), &dest.join("app"));
-    fs::copy(source.join("Blastfile"), dest.join("Blastfile")).expect("copy Blastfile");
-    fs::create_dir_all(dest.join("server")).expect("server directory");
-    fs::copy(source.join("handler.mjs"), dest.join("server/handler.mjs")).expect("copy handler");
-    fs::set_permissions(
-        dest.join("server/handler.mjs"),
-        fs::Permissions::from_mode(0o644),
-    )
-    .expect("entry mode");
-}
-
-fn npm(dir: &Path, path: &str, args: &[&str]) {
-    let status = Command::new("npm")
-        .env("PATH", path)
-        .current_dir(dir)
-        .args(args)
-        .status()
-        .expect("run npm");
-    assert!(status.success(), "npm {args:?} failed in {}", dir.display());
-}
-
-/// Copies an app's sources, leaving out what an install produces.
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).expect("create the copy");
-    for entry in fs::read_dir(from).expect("read the app source") {
-        let entry = entry.expect("read an entry");
-        let name = entry.file_name();
-        if name == "node_modules" || name == "build" {
-            continue;
-        }
-        let target = to.join(&name);
-        if entry.file_type().expect("entry type").is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), &target).expect("copy a source file");
-            fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).expect("source mode");
-        }
-    }
-}
-
 /// A file beside the project, where Vite's allow-list does not reach: it holds
 /// the credential, so a leak is visible in any body that carries it.
 fn outside_secret(test: &str) -> PathBuf {
@@ -280,272 +103,48 @@ fn outside_secret(test: &str) -> PathBuf {
     file
 }
 
-/// A running `blastit dev` on one project, stopped on drop.
-struct Boot {
-    child: Child,
-    port: u16,
-    /// The boot's own log directory (stdout and stderr, for a failure's message).
-    dir: PathBuf,
-    /// The project directory the boot runs in: the root a view starts in.
-    project: PathBuf,
+/// `blastit dev` on `project` with `node`, carrying the test credential (every dev
+/// boot does) and `settings`. `first` is the path whose answer is returned too.
+fn boot_dev(
+    project: &Path,
+    node: &Path,
+    tag: &str,
+    first: &str,
+    settings: &[(&str, &str)],
+) -> (Boot, Response) {
+    let mut env = vec![
+        ("BLASTIT_NODE", node.display().to_string()),
+        ("BLASTIT_TEST_CREDENTIAL", CREDENTIAL.to_owned()),
+    ];
+    env.extend(
+        settings
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned())),
+    );
+    Boot::start_first(project, tag, &env, &[], first)
 }
 
-impl Boot {
-    fn start(project: &Path, node: &Path, tag: &str) -> Self {
-        Self::start_with(project, node, tag, "/", &[]).0
-    }
-
-    /// [`Boot::start`] with more `BLASTIT_*` settings on `blastit dev`, whose first
-    /// poll is `first_path`. Also returns that first answer.
-    fn start_with(
-        project: &Path,
-        node: &Path,
-        tag: &str,
-        first_path: &str,
-        settings: &[(&str, &str)],
-    ) -> (Self, Reply) {
-        boot_on_free_port(
-            |port| Self::try_start_with(project, node, tag, first_path, settings, port),
-            |booted: &Result<(Self, Reply), String>| {
-                booted.as_ref().is_err_and(|text| lost_the_port(text))
-            },
-        )
-        .unwrap_or_else(|text| panic!("{text}"))
-    }
-
-    /// One boot on `port`, as [`Boot::start_with`]. `Err` is the boot's exit, with
-    /// its log, when it ended before it answered `first_path`.
-    fn try_start_with(
-        project: &Path,
-        node: &Path,
-        tag: &str,
-        first_path: &str,
-        settings: &[(&str, &str)],
-        port: u16,
-    ) -> Result<(Self, Reply), String> {
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join("node-dev-boots")
-            .join(format!("{tag}-{port}"));
-        fs::create_dir_all(&dir).expect("boot log directory");
-        let stdout = File::create(dir.join("stdout.txt")).expect("stdout log");
-        let stderr = File::create(dir.join("stderr.txt")).expect("stderr log");
-        let child = Command::new(BINARY)
-            .arg("dev")
-            .arg("--port")
-            .arg(port.to_string())
-            .current_dir(project)
-            .env_clear()
-            .env("PATH", "/usr/local/bin:/usr/bin:/bin")
-            .env("HOME", std::env::var_os("HOME").unwrap_or_default())
-            .env("BLASTIT_NODE", node)
-            .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-            .env("BLASTIT_TEST_CREDENTIAL", CREDENTIAL)
-            .env("BLASTIT_LOG_FORMAT", "json")
-            .envs(settings.iter().copied())
-            .stdin(Stdio::null())
-            .stdout(stdout)
-            .stderr(stderr)
-            .spawn()
-            .expect("spawn blastit dev");
-        let mut boot = Self {
-            child,
-            port,
-            dir,
-            project: project.to_path_buf(),
-        };
-        let first = boot.wait_until_answering(first_path)?;
-        Ok((boot, first))
-    }
-
-    /// Polls `GET path` until any answer arrives, and returns that answer. `Err`
-    /// names the boot's exit and its log when the process ends first.
-    fn wait_until_answering(&mut self, path: &str) -> Result<Reply, String> {
-        let deadline = Instant::now() + Duration::from_secs(120);
-        loop {
-            if let Ok(Some(status)) = self.child.try_wait() {
-                return Err(format!(
-                    "blastit dev exited ({status}) before serving:\n{}",
-                    self.log()
-                ));
-            }
-            if let Some(reply) = send(self.port, "GET", path, &[], None) {
-                return Ok(reply);
-            }
-            assert!(
-                Instant::now() < deadline,
-                "blastit dev never answered:\n{}",
-                self.log()
-            );
-            sleep(Duration::from_millis(200));
-        }
-    }
-
-    fn log(&self) -> String {
-        let read = |name: &str| fs::read_to_string(self.dir.join(name)).unwrap_or_default();
-        format!(
-            "--- stdout\n{}--- stderr\n{}",
-            read("stdout.txt"),
-            read("stderr.txt")
-        )
-    }
-
-    fn get(&self, path: &str) -> Reply {
-        self.request("GET", path, &[], None)
-    }
-
-    fn request(
-        &self,
-        method: &str,
-        path: &str,
-        headers: &[(&str, &str)],
-        body: Option<&[u8]>,
-    ) -> Reply {
-        send(self.port, method, path, headers, body)
-            .unwrap_or_else(|| panic!("no answer for {method} {path}:\n{}", self.log()))
-    }
-}
-
-impl Drop for Boot {
-    fn drop(&mut self) {
-        // SIGTERM first: `blastit dev` stops its views and removes its runtime root.
-        let _ = Command::new("kill")
-            .arg("-TERM")
-            .arg(self.child.id().to_string())
-            .status();
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while Instant::now() < deadline {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            sleep(Duration::from_millis(100));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// A parsed HTTP/1.1 response. A chunked body is decoded.
-struct Reply {
-    status: u16,
-    body: Vec<u8>,
-}
-
-impl Reply {
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.body).into_owned()
-    }
-}
-
-/// One request on a fresh connection: `Connection: close`, read to end of stream.
-/// `None` is a connection that could not be made, which is how a boot that is
-/// still starting looks.
-fn send(
-    port: u16,
-    method: &str,
-    path: &str,
-    headers: &[(&str, &str)],
-    body: Option<&[u8]>,
-) -> Option<Reply> {
-    send_within(port, method, path, headers, body, Duration::from_secs(60))
-}
-
-/// [`send`] with a read timeout of `read`: a poll that may land on a request the
-/// reload lost (#318) gives up after `read` and is retried by the caller.
-fn send_within(
-    port: u16,
-    method: &str,
-    path: &str,
-    headers: &[(&str, &str)],
-    body: Option<&[u8]>,
-    read: Duration,
-) -> Option<Reply> {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
-    stream.set_read_timeout(Some(read)).ok()?;
-    let mut head =
-        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
-    let mut wire = Vec::new();
-    match body {
-        None => head.push_str("\r\n"),
-        Some(data)
-            if headers
-                .iter()
-                .any(|(n, _)| n.eq_ignore_ascii_case("transfer-encoding")) =>
-        {
-            head.push_str("\r\n");
-            wire.extend_from_slice(format!("{:x}\r\n", data.len()).as_bytes());
-            wire.extend_from_slice(data);
-            wire.extend_from_slice(b"\r\n0\r\n\r\n");
-        }
-        Some(data) => {
-            head.push_str(&format!("Content-Length: {}\r\n\r\n", data.len()));
-            wire.extend_from_slice(data);
-        }
-    }
-    let mut request = head.into_bytes();
-    request.extend_from_slice(&wire);
-    stream.write_all(&request).ok()?;
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).ok()?;
-    parse(&raw)
-}
-
-fn parse(raw: &[u8]) -> Option<Reply> {
-    let split = raw.windows(4).position(|window| window == b"\r\n\r\n")?;
-    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
-    let status = head
-        .lines()
-        .next()?
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()?;
-    let rest = &raw[split + 4..];
-    let chunked = head
-        .to_ascii_lowercase()
-        .contains("transfer-encoding: chunked");
-    let body = if chunked {
-        dechunk(rest)?
-    } else {
-        rest.to_vec()
-    };
-    Some(Reply { status, body })
-}
-
-fn dechunk(mut rest: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    loop {
-        let line_end = rest.windows(2).position(|window| window == b"\r\n")?;
-        let size =
-            usize::from_str_radix(std::str::from_utf8(&rest[..line_end]).ok()?.trim(), 16).ok()?;
-        rest = &rest[line_end + 2..];
-        if size == 0 {
-            return Some(out);
-        }
-        out.extend_from_slice(rest.get(..size)?);
-        rest = rest.get(size + 2..)?;
-    }
+/// [`boot_dev`] polling `/`, the boot most legs want.
+fn start_dev(project: &Path, node: &Path, tag: &str) -> Boot {
+    boot_dev(project, node, tag, "/", &[]).0
 }
 
 /// Runs `body` against a `blastit dev` boot of `app` on each Node under test, one
-/// boot at a time. The project is prepared once and shared by the boots.
+/// boot at a time (see [`for_each_leg`]). The fixture is put back before each boot.
 fn for_each_node(app: &str, test: &str, body: impl Fn(&Boot, &str)) {
-    let nodes = nodes_under_test();
-    let project = prepared_project(app, test, &nodes[0]);
-    for node in &nodes {
-        let tag = format!("{app}-{test}-{}", node.version);
-        restore_fixture(app, &project);
-        let boot = Boot::start(&project, &node.path, &tag);
-        body(&boot, &node.version);
-    }
+    let leg = Leg {
+        app,
+        test,
+        served: Served::FromSource,
+        env: &[("BLASTIT_TEST_CREDENTIAL", CREDENTIAL)],
+        serve: None,
+    };
+    for_each_leg(&leg, |project| restore_fixture(app, project), body);
 }
 
-fn assert_no_credential(reply: &Reply, line: &str, what: &str) {
+fn assert_no_credential(reply: &Response, line: &str, what: &str) {
     assert!(
-        !reply.text().contains(CREDENTIAL),
+        !reply.body.contains(CREDENTIAL),
         "{line}: {what} carries the credential"
     );
 }
@@ -556,7 +155,7 @@ fn sveltekit_dev_serves_get_post_and_a_stream_through_vite_on_every_node_line() 
     for_each_node("sveltekit", "sveltekit-dev", |boot, line| {
         let hello = boot.get("/hello");
         assert_eq!(hello.status, 200, "{line}: {}", boot.log());
-        assert_eq!(hello.text(), "hello from sveltekit", "{line}");
+        assert_eq!(hello.body, "hello from sveltekit", "{line}");
 
         let echo = boot.request(
             "POST",
@@ -565,8 +164,7 @@ fn sveltekit_dev_serves_get_post_and_a_stream_through_vite_on_every_node_line() 
             Some(b"ping"),
         );
         assert_eq!(
-            echo.text(),
-            "echo:ping",
+            echo.body, "echo:ping",
             "{line}: the POST body arrived whole"
         );
 
@@ -580,8 +178,7 @@ fn sveltekit_dev_serves_get_post_and_a_stream_through_vite_on_every_node_line() 
             Some(b"ping"),
         );
         assert_eq!(
-            chunked.text(),
-            "echo:ping",
+            chunked.body, "echo:ping",
             "{line}: a chunked POST body arrived whole"
         );
 
@@ -589,17 +186,14 @@ fn sveltekit_dev_serves_get_post_and_a_stream_through_vite_on_every_node_line() 
         assert_eq!(big.status, 200, "{line}");
         assert_eq!(big.body.len(), BIG, "{line}: the stream completed");
         assert!(
-            big.body.iter().all(|byte| *byte == b'a'),
+            big.body.bytes().all(|byte| byte == b'a'),
             "{line}: every byte arrived"
         );
 
         // A page Vite's SSR plugin renders from source.
         let form = boot.get("/form");
         assert_eq!(form.status, 200, "{line}: {}", boot.log());
-        assert!(
-            form.text().contains("<form"),
-            "{line}: the page is rendered"
-        );
+        assert!(form.body.contains("<form"), "{line}: the page is rendered");
 
         // F5: a same-origin form post runs the action under Vite too. SvelteKit's
         // dev server does not enforce its form-origin check (as `npm run dev`), so
@@ -616,13 +210,13 @@ fn sveltekit_dev_serves_get_post_and_a_stream_through_vite_on_every_node_line() 
             Some(b"name=grace"),
         );
         assert_eq!(posted.status, 200, "{line}: {}", boot.log());
-        assert!(posted.text().contains("grace"), "{line}: the action ran");
+        assert!(posted.body.contains("grace"), "{line}: the action ran");
 
         // F1: the view's working directory is the project root.
         let cwd = boot.get("/cwd");
         assert_eq!(cwd.status, 200, "{line}");
         assert_eq!(
-            fs::canonicalize(cwd.text().trim()).expect("the reported cwd"),
+            fs::canonicalize(cwd.body.trim()).expect("the reported cwd"),
             fs::canonicalize(&boot.project).expect("the project"),
             "{line}: F1: a view starts in the project root"
         );
@@ -631,7 +225,7 @@ fn sveltekit_dev_serves_get_post_and_a_stream_through_vite_on_every_node_line() 
         let env = boot.get("/env");
         assert_eq!(env.status, 200, "{line}: {}", boot.log());
         assert!(
-            !env.text().contains("BLASTIT_"),
+            !env.body.contains("BLASTIT_"),
             "{line}: no BLASTIT_ name reaches a page"
         );
         assert_no_credential(&env, line, "the environment page");
@@ -653,7 +247,7 @@ fn hono_dev_serves_its_entry_where_no_vite_is_installed_on_every_node_line() {
     for_each_node("hono", "hono-dev", |boot, line| {
         let hello = boot.get("/hello");
         assert_eq!(hello.status, 200, "{line}: {}", boot.log());
-        assert_eq!(hello.text(), "hello from hono", "{line}");
+        assert_eq!(hello.body, "hello from hono", "{line}");
 
         let echo = boot.request(
             "POST",
@@ -662,8 +256,7 @@ fn hono_dev_serves_its_entry_where_no_vite_is_installed_on_every_node_line() {
             Some(b"ping"),
         );
         assert_eq!(
-            echo.text(),
-            "echo:ping",
+            echo.body, "echo:ping",
             "{line}: the POST body arrived whole"
         );
 
@@ -676,26 +269,21 @@ fn hono_dev_serves_its_entry_where_no_vite_is_installed_on_every_node_line() {
             ],
             Some(b"ping"),
         );
-        assert_eq!(
-            chunked.text(),
-            "echo:ping",
-            "{line}: a chunked POST arrived"
-        );
+        assert_eq!(chunked.body, "echo:ping", "{line}: a chunked POST arrived");
 
         let big = boot.get("/big");
         assert_eq!(big.body.len(), BIG, "{line}: the stream completed");
 
         let cwd = boot.get("/cwd");
         assert_eq!(
-            fs::canonicalize(cwd.text().trim()).expect("the reported cwd"),
+            fs::canonicalize(cwd.body.trim()).expect("the reported cwd"),
             fs::canonicalize(&boot.project).expect("the project"),
             "{line}: F1: a view starts in the project root"
         );
 
         let env = boot.get("/env");
         assert_eq!(
-            env.text(),
-            "[]",
+            env.body, "[]",
             "{line}: no BLASTIT_* or NODE_* name reaches the app"
         );
 
@@ -715,7 +303,7 @@ fn react_router_dev_serves_get_post_and_a_stream_through_vite_on_every_node_line
     for_each_node("react-router", "react-router-dev", |boot, line| {
         let root = boot.get("/");
         assert_eq!(root.status, 200, "{line}: {}", boot.log());
-        assert!(root.text().contains("<html"), "{line}: a page is rendered");
+        assert!(root.body.contains("<html"), "{line}: a page is rendered");
 
         let echo = boot.request(
             "POST",
@@ -723,7 +311,7 @@ fn react_router_dev_serves_get_post_and_a_stream_through_vite_on_every_node_line
             &[("Content-Type", "text/plain")],
             Some(b"ping"),
         );
-        assert_eq!(echo.text(), "echo:ping", "{line}: the action read the body");
+        assert_eq!(echo.body, "echo:ping", "{line}: the action read the body");
 
         let chunked = boot.request(
             "POST",
@@ -735,8 +323,7 @@ fn react_router_dev_serves_get_post_and_a_stream_through_vite_on_every_node_line
             Some(b"ping"),
         );
         assert_eq!(
-            chunked.text(),
-            "echo:ping",
+            chunked.body, "echo:ping",
             "{line}: a chunked POST body arrived whole"
         );
 
@@ -877,7 +464,7 @@ fn events_named(boot: &Boot, name: &str) -> Vec<serde_json::Value> {
 fn view_pid(boot: &Boot) -> u32 {
     let reply = boot.get("/pid");
     assert_eq!(reply.status, 200, "{}", boot.log());
-    reply.text().trim().parse().expect("the view's pid")
+    reply.body.trim().parse().expect("the view's pid")
 }
 
 /// Puts the fixture's own sources back into a leg's project copy. It runs between
@@ -946,7 +533,7 @@ fn write_many_modules(project: &Path) {
 fn sveltekit_env_edits_restart_the_view_on_the_same_url_on_every_node_line() {
     for_each_node("sveltekit", "sveltekit-env", |boot, line| {
         let before = view_pid(boot);
-        assert_eq!(boot.get("/hot").text(), "hot-js-v1", "{line}");
+        assert_eq!(boot.get("/hot").body, "hot-js-v1", "{line}");
         settle();
         fs::write(
             boot.project.join(".env"),
@@ -955,7 +542,7 @@ fn sveltekit_env_edits_restart_the_view_on_the_same_url_on_every_node_line() {
         .expect("edit .env");
         let after = await_new_pid(boot, before, ".env", line);
         assert_eq!(
-            boot.get("/hot").text(),
+            boot.get("/hot").body,
             "hot-js-v1",
             "{line}: the new view serves"
         );
@@ -972,7 +559,7 @@ fn sveltekit_many_long_modules_are_all_reported_and_each_save_reloads_on_every_n
     for_each_node("sveltekit", "sveltekit-many", |boot, line| {
         let mut want: Vec<String> = (0..MANY).map(|i| i.to_string()).collect();
         assert_eq!(
-            boot.get("/many").text(),
+            boot.get("/many").body,
             want.join(","),
             "{line}: every module evaluates"
         );
@@ -1012,10 +599,10 @@ fn the_quick_start_blastfile_and_handler_serve_from_a_fresh_project() {
     )
     .expect("the handler");
     for node in nodes_under_test() {
-        let boot = Boot::start(&dir, &node.path, &format!("quick-start-{}", node.version));
+        let boot = start_dev(&dir, &node.path, &format!("quick-start-{}", node.version));
         let reply = boot.get("/");
         assert_eq!(reply.status, 200, "{}: {}", node.version, boot.log());
-        assert_eq!(reply.text(), "hello from your handler", "{}", node.version);
+        assert_eq!(reply.body, "hello from your handler", "{}", node.version);
     }
 }
 
@@ -1056,7 +643,7 @@ fn dev_serves_a_group_writable_node_and_warns_once_across_a_reload() {
     let control = control_dir.join("node");
     fs::copy(&node.path, &control).expect("copy node for the control");
     fs::set_permissions(&control, fs::Permissions::from_mode(0o755)).expect("chmod the control");
-    let quiet = Boot::start(&dir, &control, "group-control");
+    let quiet = start_dev(&dir, &control, "group-control");
     let control_shown = control.display().to_string();
     let named = quiet
         .log()
@@ -1069,10 +656,10 @@ fn dev_serves_a_group_writable_node_and_warns_once_across_a_reload() {
     );
     drop(quiet);
 
-    let boot = Boot::start(&dir, &copy, "group-writable");
+    let boot = start_dev(&dir, &copy, "group-writable");
     let reply = boot.get("/");
     assert_eq!(reply.status, 200, "{}", boot.log());
-    assert_eq!(reply.text(), "hello from your handler");
+    assert_eq!(reply.body, "hello from your handler");
 
     let advisories = |boot: &Boot| -> Vec<String> {
         boot.log()
@@ -1113,7 +700,7 @@ const SLOW_START: &str = "await new Promise((r) => setTimeout(r, 3000));";
 
 /// The Hono fixture in a fresh project, with `prefix` put before its entry.
 fn slowed_hono_project(test: &str, node: &NodeUnderTest, prefix: &str) -> PathBuf {
-    let project = prepared_project("hono", test, node);
+    let project = prepared_served(Served::FromSource, "hono", test, node);
     let entry =
         fs::read_to_string(Path::new(APPS).join("hono/handler.mjs")).expect("the Hono entry");
     fs::write(project.join("handler.mjs"), format!("{prefix}\n{entry}")).expect("the slowed entry");
@@ -1127,7 +714,7 @@ fn slowed_hono_project(test: &str, node: &NodeUnderTest, prefix: &str) -> PathBu
 fn a_slow_starting_view_answers_its_first_request_from_the_app() {
     let node = nodes_under_test().remove(0);
     let project = slowed_hono_project("hono-slow-start", &node, SLOW_START);
-    let (boot, first) = Boot::start_with(
+    let (boot, first) = boot_dev(
         &project,
         &node.path,
         "hono-slow-start",
@@ -1135,7 +722,7 @@ fn a_slow_starting_view_answers_its_first_request_from_the_app() {
         &[("BLASTIT_QUEUE_TIMEOUT", "1s")],
     );
     assert_eq!(first.status, 200, "{}: {}", node.version, boot.log());
-    assert_eq!(first.text(), "hello from hono", "{}", node.version);
+    assert_eq!(first.body, "hello from hono", "{}", node.version);
 }
 
 /// `blastit dev` has no first-request bound. With both timeouts at `1s` the
@@ -1146,7 +733,7 @@ fn a_slow_starting_view_answers_its_first_request_from_the_app() {
 fn dev_waits_for_a_first_view_that_starts_past_the_production_bound() {
     let node = nodes_under_test().remove(0);
     let project = slowed_hono_project("hono-slow-start-unbounded", &node, SLOW_START);
-    let (boot, first) = Boot::start_with(
+    let (boot, first) = boot_dev(
         &project,
         &node.path,
         "hono-slow-start-unbounded",
@@ -1157,7 +744,7 @@ fn dev_waits_for_a_first_view_that_starts_past_the_production_bound() {
         ],
     );
     assert_eq!(first.status, 200, "{}: {}", node.version, boot.log());
-    assert_eq!(first.text(), "hello from hono", "{}", node.version);
+    assert_eq!(first.body, "hello from hono", "{}", node.version);
 }
 
 /// The supervisor absorbs a view's loaded-file report and marks its directory a
@@ -1170,9 +757,9 @@ fn settle() {
 fn await_body(boot: &Boot, path: &str, want: &str, line: &str) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        if let Some(reply) = send(boot.port, "GET", path, &[], None)
+        if let Some(reply) = boot.try_get(path, READ)
             && reply.status == 200
-            && reply.text() == want
+            && reply.body == want
         {
             return;
         }
@@ -1203,9 +790,8 @@ fn await_new_pid(boot: &Boot, old: u32, file: &str, line: &str) -> u32 {
     }
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        if let Some(reply) =
-            send_within(boot.port, "GET", "/pid", &[], None, Duration::from_secs(10))
-            && let Ok(pid) = reply.text().trim().parse::<u32>()
+        if let Some(reply) = boot.try_get("/pid", Duration::from_secs(10))
+            && let Ok(pid) = reply.body.trim().parse::<u32>()
             && reply.status == 200
             && pid != old
         {
@@ -1281,9 +867,9 @@ fn reloads_of(boot: &Boot, file: &str) -> Vec<serde_json::Value> {
 fn sveltekit_hot_edits_show_on_the_next_get_in_the_same_view_on_every_node_line() {
     for_each_node("sveltekit", "sveltekit-hot", |boot, line| {
         let pid = view_pid(boot);
-        assert_eq!(boot.get("/hot").text(), "hot-js-v1", "{line}");
+        assert_eq!(boot.get("/hot").body, "hot-js-v1", "{line}");
         assert!(
-            boot.get("/hot-page").text().contains("hot component v1"),
+            boot.get("/hot-page").body.contains("hot component v1"),
             "{line}"
         );
         settle();
@@ -1303,7 +889,7 @@ fn sveltekit_hot_edits_show_on_the_next_get_in_the_same_view_on_every_node_line(
         )
         .expect("edit Hot.svelte");
         let deadline = Instant::now() + Duration::from_secs(30);
-        while !boot.get("/hot-page").text().contains("hot component v2") {
+        while !boot.get("/hot-page").body.contains("hot component v2") {
             assert!(
                 Instant::now() < deadline,
                 "{line}: the component never refreshed:\n{}",
@@ -1349,7 +935,7 @@ fn sveltekit_hot_edits_show_on_the_next_get_in_the_same_view_on_every_node_line(
         // F1: the view still starts in the project root.
         let cwd = boot.get("/cwd");
         assert_eq!(
-            fs::canonicalize(cwd.text().trim()).expect("the reported cwd"),
+            fs::canonicalize(cwd.body.trim()).expect("the reported cwd"),
             fs::canonicalize(&boot.project).expect("the project"),
             "{line}: F1"
         );
@@ -1360,7 +946,7 @@ fn sveltekit_hot_edits_show_on_the_next_get_in_the_same_view_on_every_node_line(
 fn sveltekit_config_and_package_edits_restart_the_view_on_the_same_url_on_every_node_line() {
     for_each_node("sveltekit", "sveltekit-cold", |boot, line| {
         let before = view_pid(boot);
-        assert_eq!(boot.get("/hot").text(), "hot-js-v1", "{line}");
+        assert_eq!(boot.get("/hot").body, "hot-js-v1", "{line}");
         settle();
 
         // A cold file: the view restarts, on the same URL.
@@ -1370,7 +956,7 @@ fn sveltekit_config_and_package_edits_restart_the_view_on_the_same_url_on_every_
         fs::write(&config, edited).expect("edit vite.config.js");
         let restarted = await_new_pid(boot, before, "vite.config.js", line);
         assert_eq!(
-            boot.get("/hot").text(),
+            boot.get("/hot").body,
             "hot-js-v1",
             "{line}: the new view serves"
         );
@@ -1408,7 +994,7 @@ fn sveltekit_blastfile_edits_reload_as_before_on_every_node_line() {
         assert_ne!(after, before, "{line}");
         assert_eq!(reloads_of(boot, "Blastfile").len(), 1, "{line}");
         assert_eq!(
-            boot.get("/hot").text(),
+            boot.get("/hot").body,
             "hot-js-v1",
             "{line}: the new view serves"
         );
@@ -1463,7 +1049,7 @@ fn seccomp_mode(pid: u32) -> String {
 fn sveltekit_edit_cycle_under_the_view_filter_is_sigsys_free_and_reports_each_save() {
     for_each_node("sveltekit", "sveltekit-census", |boot, line| {
         let pid = view_pid(boot);
-        assert_eq!(boot.get("/hot").text(), "hot-js-v1", "{line}");
+        assert_eq!(boot.get("/hot").body, "hot-js-v1", "{line}");
         assert_eq!(seccomp_mode(pid), "2", "{line}: the View filter is on");
         settle();
         // Census: how many inotify watches the view holds, read before the cycle.
