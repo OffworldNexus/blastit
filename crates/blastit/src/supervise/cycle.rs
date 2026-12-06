@@ -51,9 +51,11 @@ pub(super) struct Cycle {
 enum CycleStage {
     /// `Ctl::Reload` is out; wait for every view to be reaped.
     Draining,
-    /// No view is left and a probe checks the app before the scheduler is stopped
-    /// (#537). The old image still serves from its preloaded heap, and the probe's
-    /// answer moves the cycle on.
+    /// No view is left, and a probe checks the app the disk holds before the scheduler
+    /// is stopped (#537). The scheduler is still up but refuses every `SPAWN` while
+    /// `reloading` is set (`spawn.rs`), so a request for a route waits in its queue
+    /// until the probe's answer: a passing check stops the scheduler, a failing one
+    /// abandons the cycle and the previous version serves again.
     Checking,
     /// The scheduler was asked to stop; wait for it to be reaped.
     Stopping,
@@ -159,7 +161,7 @@ impl<'a> Supervisor<'a> {
         };
         // The app must load before anything is drained: a probe asks first, and
         // the cycle drains only on an answer that allows it (#513).
-        self.probe_or_drain(pending);
+        self.ask_probe(Then::Drain(Box::new(pending)));
     }
 
     /// Hands the validated Blastfile to the replacement and drains the views
@@ -275,10 +277,10 @@ impl<'a> Supervisor<'a> {
                 if self.children.is_empty() {
                     // A save this drain deferred is in the disk the replacement will
                     // import, and a broken app there ends the replacement (#537). It is
-                    // checked first, while the old app still serves; without such a save
-                    // the scheduler stops at once, as it always did.
+                    // checked first, while the scheduler still answers; without such a
+                    // save the scheduler stops at once, as it always did.
                     if self.cycle_saves() > 0 {
-                        self.probe_or_stop();
+                        self.ask_probe(Then::Stop);
                     } else {
                         self.finish_drain();
                     }
@@ -311,21 +313,29 @@ impl<'a> Supervisor<'a> {
         }
     }
 
-    /// Checks the app the disk holds before the scheduler is told to stop (#537). The
-    /// replacement imports that disk and a broken app ends it, so the probe asks first,
-    /// while the old image's preloaded app still serves. Without a probe (no interpreter
-    /// in this boot) the scheduler stops as it always did.
-    pub(super) fn probe_or_stop(&mut self) {
+    /// Asks a probe whether the app loads, and decides with `then` once it has answered:
+    /// a drain goes on, or a stop goes ahead, only on an answer that allows it. A draining
+    /// cycle is in its `Checking` stage while the probe runs (#537). Without a probe (no
+    /// interpreter in this boot, or the spawn failed) the decision is taken at once, as it
+    /// was before the probe existed. A probe asked again replaces the one that ran.
+    pub(super) fn ask_probe(&mut self, then: Then) {
         self.drop_probe();
         let checked = self.cycle_saves();
-        match self.spawn_probe() {
-            Some(spawned) => {
-                self.probe = Some(LoadProbe::started(spawned, Then::Stop, checked));
-                if let Some(cycle) = self.cycle.as_mut() {
-                    cycle.stage = CycleStage::Checking;
-                }
-            }
-            None => self.finish_drain(),
+        let seen = self.snapshot_app();
+        let Some(spawned) = self.spawn_probe() else {
+            return self.decide_unprobed(then);
+        };
+        self.probe = Some(LoadProbe::started(spawned, then, checked, seen));
+        if let Some(cycle) = self.cycle.as_mut() {
+            cycle.stage = CycleStage::Checking;
+        }
+    }
+
+    /// The decision a probe would have taken, for a save that cannot be probed.
+    fn decide_unprobed(&mut self, then: Then) {
+        match then {
+            Then::Drain(pending) => self.drain_cycle(*pending),
+            Then::Stop => self.finish_drain(),
         }
     }
 

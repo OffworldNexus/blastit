@@ -63,8 +63,12 @@ The limit is in milliseconds, `120000` by default, the same one `entrypoint php`
 !!! note "Under `blastit dev`"
 
     A save that makes the app raise or never finish loading does not stop the session:
-    `blastit dev` keeps serving the last version that loaded, prints the same sentence as a
-    warning, and applies the next save that loads.
+    `blastit dev` keeps serving the last version that loaded, prints the sentence as a warning
+    that ends "; the last working version still serves, and the next save that loads is
+    applied", and applies the next save that loads. While the check of a save made during a
+    reload runs, a request for the app waits in the queue; one that waits longer than
+    `BLASTIT_QUEUE_TIMEOUT` is answered `503`. After a failed check the last working version
+    serves again.
 
 ## Static assets
 

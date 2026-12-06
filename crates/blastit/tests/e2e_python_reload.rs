@@ -274,6 +274,153 @@ fn a_save_that_never_finishes_loading_during_a_drain_is_refused_at_the_limit() {
     );
 }
 
+/// Boots the holding app as `old`, and holds one request inside its view. Returns the
+/// boot, the file that releases the held request, and the held request's thread.
+fn boot_with_a_held_request(
+    project: &Project,
+) -> (
+    Running,
+    PathBuf,
+    std::thread::JoinHandle<Option<views::Response>>,
+) {
+    let entered = project.path("entered");
+    let release = project.path("release");
+    project.write("Blastfile", MANIFEST);
+    project.write("app.py", holding_app("old", &entered, &release));
+    let mut running = boot_on_free_port(
+        |port| dev_boot(&project.dir, port, limit("30000")).spawn(port),
+        |running| lost_the_port(&text(running)),
+    );
+    answers(&mut running, "old");
+    let port = running.port;
+    let holder = std::thread::spawn(move || views::request(port, "GET", "/block"));
+    wait_for_file(&entered);
+    (running, release, holder)
+}
+
+/// How many `dev.reload` events the boot has printed (the pretty form).
+fn reload_events(running: &Running) -> usize {
+    text(running)
+        .lines()
+        .filter(|line| line.contains("INFO  dev.reload"))
+        .count()
+}
+
+/// The lines a save appends to an app: while `arm` exists, the app's own import rewrites
+/// its source to a broken one. The import is the probe's, so the break lands while that
+/// probe still holds the file (#537).
+fn arming_tail(arm: &Path, app: &Path) -> String {
+    format!(
+        "\nif os.path.exists(\"{arm}\"):\n    with open(\"{app}\", \"w\") as handle:\n        handle.write('raise RuntimeError(\"boom\")\\n')\n",
+        arm = arm.display(),
+        app = app.display(),
+    )
+}
+
+/// A good save made during a drain is applied once the drain's probe passes (#537): the
+/// replacement serves it, and no warning is printed. It prints no `dev.reload` of its own.
+#[test]
+fn a_good_save_during_the_drain_is_applied_after_the_probe_passes() {
+    let project = Project::new("reload-drain-good");
+    let (mut running, release, holder) = boot_with_a_held_request(&project);
+    let entered = project.path("entered");
+
+    // The first save starts the cycle, and its drain waits on the held request.
+    project.write("app.py", holding_app("one", &entered, &release));
+    running
+        .wait_event("dev.reload", wait::PATIENCE)
+        .unwrap_or_else(|err| panic!("the first save started no cycle: {err}"));
+
+    // The second save lands during the drain, and it loads.
+    project.write("app.py", holding_app("two", &entered, &release));
+    std::thread::sleep(SETTLE);
+
+    std::fs::write(&release, b"released\n").expect("the release");
+    let held = holder
+        .join()
+        .expect("the held request's thread")
+        .expect("the held request is answered");
+    assert_eq!(
+        held.body, "old",
+        "the held request is answered by the old app"
+    );
+
+    answers(&mut running, "two");
+    assert_eq!(
+        reload_events(&running),
+        1,
+        "the drained save is the one reload cycle; the deferred save adds none:\n{}",
+        text(&running)
+    );
+    assert!(
+        !text(&running).contains(LAST_WORKING),
+        "a good save during a drain is refused:\n{}",
+        text(&running)
+    );
+    running.terminate();
+}
+
+/// A save whose import breaks the file while the probe still runs is refused, not
+/// applied: the probe's answer is checked against the disk, so the broken file is caught
+/// without waiting for the watcher's debounce. The boot keeps serving the old app (#537).
+#[test]
+fn a_save_that_breaks_the_app_while_the_probe_loads_it_is_refused() {
+    let project = Project::new("reload-probe-race");
+    let (mut running, release, holder) = boot_with_a_held_request(&project);
+    let entered = project.path("entered");
+    let app = project.path("app.py");
+    let arm = project.path("arm");
+
+    project.write("app.py", holding_app("one", &entered, &release));
+    running
+        .wait_event("dev.reload", wait::PATIENCE)
+        .unwrap_or_else(|err| panic!("the first save started no cycle: {err}"));
+
+    // The second save loads, and its import breaks its own file once the drain's probe
+    // is running that import.
+    project.write(
+        "app.py",
+        format!(
+            "{}{}",
+            holding_app("two", &entered, &release),
+            arming_tail(&arm, &app)
+        ),
+    );
+    std::thread::sleep(SETTLE);
+
+    std::fs::write(&arm, b"armed\n").expect("the arm");
+    std::fs::write(&release, b"released\n").expect("the release");
+    let held = holder
+        .join()
+        .expect("the held request's thread")
+        .expect("the held request is answered");
+    assert_eq!(
+        held.body, "old",
+        "the held request is answered by the old app"
+    );
+
+    output_names(&mut running, LAST_WORKING);
+    assert!(
+        text(&running).contains("boom"),
+        "the refusal does not name the broken import:\n{}",
+        text(&running)
+    );
+    answers(&mut running, "old");
+    assert!(
+        running
+            .child
+            .try_wait()
+            .expect("the boot's state")
+            .is_none(),
+        "a save broken during its own probe ends the boot:\n{}",
+        text(&running)
+    );
+
+    project.write("app.py", holding_app("later", &entered, &release));
+    answers(&mut running, "later");
+    running.terminate();
+}
+
 /// A save that makes the app raise is refused with its sentence: the boot is still
 /// running, the old app still answers, and the next good save is served.
 #[test]
