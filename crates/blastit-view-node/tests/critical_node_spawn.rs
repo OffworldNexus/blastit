@@ -383,7 +383,7 @@ fn a_missing_export_is_refused_after_the_barrier(host: &Host) -> Result<(), Stri
     let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
     // READY first: the barrier is crossed, and the refusal comes after it.
     launched.wire.ready()?;
-    let status = common::wait_exit(launched.pid, Duration::from_secs(20))?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let text = common::stderr_text(launched.stderr);
     if status.code() != Some(1) {
         return Err(format!("expected exit 1, got {status}: {text}"));

@@ -24,8 +24,22 @@ pub const OP_CLOSE: u8 = 0x8;
 const OP_PING: u8 = 0x9;
 const OP_PONG: u8 = 0xa;
 
-/// How long one read waits before it is a timeout.
-const READ_LIMIT: Duration = Duration::from_secs(15);
+/// How long one read waits before it is a timeout. A loaded host can hold a
+/// view's answer for many seconds, so this bound is generous.
+const READ_LIMIT: Duration = Duration::from_secs(60);
+
+/// One `read` that retries `EINTR`. std's `read` hands an interrupted call back
+/// as an error with no data, and a signal (a child's exit, the runner's
+/// `SIGCHLD`) interrupts a blocked read under load. A timeout is not retried: it
+/// is the caller's answer, and it returns as the error it is.
+fn read_retrying(reader: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        match reader.read(buf) {
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            other => return other,
+        }
+    }
+}
 
 /// One message the server sent.
 #[derive(Debug, Clone, PartialEq)]
@@ -136,8 +150,7 @@ pub fn upgrade(
             break at;
         }
         let mut chunk = [0u8; 1024];
-        let got = stream
-            .read(&mut chunk)
+        let got = read_retrying(&mut stream, &mut chunk)
             .map_err(|err| format!("read the handshake answer: {err}"))?;
         if got == 0 {
             return Err(format!(
@@ -287,7 +300,7 @@ impl Socket {
             .map_err(|err| format!("read timeout: {err}"))?;
         let mut chunk = [0u8; 4096];
         loop {
-            match self.stream.read(&mut chunk) {
+            match read_retrying(&mut self.stream, &mut chunk) {
                 Ok(0) => return Ok(()),
                 Ok(_) => {}
                 Err(err) if err.kind() == ErrorKind::ConnectionReset => return Ok(()),
@@ -347,7 +360,7 @@ impl Socket {
     fn fill(&mut self, count: usize) -> Result<(), WireError> {
         while self.pending.len() < count {
             let mut chunk = [0u8; 4096];
-            let got = self.stream.read(&mut chunk).map_err(|err| {
+            let got = read_retrying(&mut self.stream, &mut chunk).map_err(|err| {
                 let text = err.to_string();
                 if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) {
                     WireError::Timeout(text)
