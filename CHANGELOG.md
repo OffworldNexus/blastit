@@ -64,6 +64,8 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 - Websocket messages reach a Node view at most four at a time per socket: the view acknowledges each one once `ws` has taken it, and the rest queue in Blastit. A flooding socket therefore no longer makes a quiet request wait behind its whole backlog, and this holds with `BLASTIT_FAIR_QUEUING` off too (#470, #462, #455).
 
 - **Fixed:** a `blastit dev` build without Python now re-reads the `Blastfile` on save: a changed route, grant or entrypoint is applied by the same reload cycle a Python build runs, instead of only restarting the views.
+- **Security:** a production boot admits a pinned Node or PHP file (the `node` binary, shim, bootstrap, entry, and a symbolic link to any of them) only when root or init's uid owns it, on every view route alike. A file owned by any other uid is refused, and the refusal names its path, owner and the `chown root` fix; the `node` binary keeps its root-group-writable exception. Refusing a non-UTF-8 data directory is now an error for the Node view (#289, #383).
+- **Security:** the Node view pins its `bootstrap` directory, so a rename of it between `blastit check` and start cannot load swapped code. The view also refuses to drop privileges when its scratch folder, or an ancestor of it (a sticky `/tmp`-style ancestor included), is writable by the view's uid; the refusal says to point the data directory under a root-owned folder (#354).
 
 ## 0.2.1 (2026-11-22)
 

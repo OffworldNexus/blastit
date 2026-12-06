@@ -86,6 +86,12 @@ impl Identity {
         FileType::from_raw_mode(self.mode).is_file()
     }
 
+    /// Whether the record's file type is a directory.
+    #[must_use]
+    pub fn is_dir(&self) -> bool {
+        FileType::from_raw_mode(self.mode).is_dir()
+    }
+
     /// The same change time, to the nanosecond.
     fn same_ctime(&self, now: &Self) -> bool {
         self.ctime_s == now.ctime_s && self.ctime_ns == now.ctime_ns
