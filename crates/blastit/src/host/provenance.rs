@@ -139,6 +139,9 @@ impl Provenance {
     }
 
     /// `B2`: one path another uid could replace, and the fix.
+    ///
+    /// A symbolic link on the path is judged like the file it names: its owner
+    /// by the same rule, and every directory it is reached through (#404).
     fn cannot_be_replaced(&self, claim: &Claim) -> Result<(), String> {
         let facts = facts_of(&claim.path).map_err(|err| {
             format!(
@@ -152,7 +155,8 @@ impl Provenance {
             format!(
                 "{} ({}) could be replaced by another uid: {wrong}. chown it to root (or to \
                  init's uid, {}), remove the group and other write bits (chmod 0644 for a file, \
-                 0755 for a directory), and do the same to every directory above it",
+                 0755 for a directory), do the same to every directory above it and to every \
+                 symbolic link on its path (`chown -h` for a link, which has no mode)",
                 claim.what,
                 claim.path.display(),
                 self.init_uid
@@ -227,5 +231,86 @@ impl Provenance {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::{MetadataExt, symlink};
+    use std::path::{Path, PathBuf};
+
+    use super::Provenance;
+
+    /// A directory under the workspace's `target/`, removed on drop.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/tmp")
+                .join(format!("provenance-nearest-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("create the scratch directory");
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The nearest-existing judgement needs no fixture of its own: the decision
+    /// reads only the directory it is given.
+    fn provenance() -> Provenance {
+        Provenance {
+            init_uid: 0,
+            objects: Vec::new(),
+            trees: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_missing_directory_through_a_link_is_judged_at_the_real_directory_and_the_link() {
+        let scratch = Scratch::new("through-link");
+        let real = scratch.0.join("real");
+        fs::create_dir_all(&real).expect("the real directory");
+        let link = scratch.0.join("link");
+        symlink(&real, &link).expect("the link");
+        let facts = provenance()
+            .facts_of_nearest(&link.join("lib"))
+            .expect("the nearest existing directory is judged, not refused");
+        assert_eq!(facts.owner, fs::metadata(&real).expect("real").uid());
+        assert_eq!(facts.links.len(), 1, "{facts:?}");
+        // The walk resolves `..` in the manifest path, so compare canonically.
+        let canonical = fs::canonicalize(&scratch.0).expect("the scratch directory");
+        assert_eq!(facts.links[0].path, canonical.join("link"));
+    }
+
+    #[test]
+    fn a_dangling_link_on_the_way_is_an_error_not_an_admission() {
+        let scratch = Scratch::new("dangling");
+        let link = scratch.0.join("dangling");
+        symlink(scratch.0.join("nowhere"), &link).expect("the link");
+        let err = provenance()
+            .facts_of_nearest(&link.join("lib"))
+            .expect_err("a link that names nothing cannot be judged");
+        assert!(err.contains("cannot be inspected"), "{err}");
+    }
+
+    #[test]
+    fn a_missing_plain_directory_is_judged_at_its_nearest_existing_ancestor() {
+        let scratch = Scratch::new("plain");
+        let facts = provenance()
+            .facts_of_nearest(&scratch.0.join("a/b"))
+            .expect("the nearest existing ancestor is judged");
+        assert!(facts.links.is_empty(), "{facts:?}");
+        assert_eq!(
+            facts.owner,
+            fs::metadata(&scratch.0).expect("scratch").uid()
+        );
     }
 }
