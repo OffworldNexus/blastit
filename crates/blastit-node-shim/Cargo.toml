@@ -35,6 +35,10 @@ node = ["dep:napi", "dep:napi-derive"]
 [dependencies]
 blastit-frame = { version = "0.2.1", path = "../blastit-frame" }
 blastit-ws = { version = "0.2.1", path = "../blastit-ws" }
+# The thread CPU clock (`CLOCK_THREAD_CPUTIME_ID`) behind per-flow accounting
+# (ADR-0018 point 7). The same safe `clock_gettime` the workspace's view crates use,
+# so the shim spells no `unsafe` for it.
+rustix = { version = "1.1.5", features = ["time"] }
 napi = { version = "3", default-features = false, features = ["napi9"], optional = true }
 napi-derive = { version = "3", optional = true }
 

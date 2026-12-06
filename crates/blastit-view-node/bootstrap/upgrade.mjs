@@ -383,10 +383,11 @@ export class UpgradeSocket extends Duplex {
 /**
  * The websocket streams of one view: the scheduler's WS_* frames, the app's
  * `upgrade` export (or Vite's HMR socket), and each stream's answer.
- * `deps`: shim, frameMax, send(bytes), fault(message), log(message), busy(id) (a
- * stream id a plain request holds), makeRequest(frame), entryName, hmr (the
- * emitter Vite's HMR socket runs on, or null outside `dev`), loadModule()
- * (the entry's module, for its `upgrade` export).
+ * `deps`: shim, frameMax, emit(id, bytes) (one frame of stream `id` to the scheduler,
+ * preceded by its COST), finish(id, outcome) (its DONE, preceded by its COST),
+ * fault(message), log(message), busy(id) (a stream id a plain request holds),
+ * makeRequest(frame), entryName, hmr (the emitter Vite's HMR socket runs on, or null
+ * outside `dev`), loadModule() (the entry's module, for its `upgrade` export).
  */
 export class Upgrades {
   #deps;
@@ -503,15 +504,15 @@ export class Upgrades {
   }
 
   #linkFor(id) {
-    const { send, fault, log, entryName, shim } = this.#deps;
+    const { emit, finish, fault, log, entryName } = this.#deps;
     return {
-      send,
+      send: (bytes) => emit(id, bytes),
       fault,
       log,
       entryName,
       finished: (outcome) => {
         this.#sockets.delete(id);
-        send(shim.encodeDone(id, outcome));
+        finish(id, outcome);
       },
     };
   }

@@ -169,6 +169,29 @@ pub fn ws_close(code: u32, reason: &str) -> Result<Frame, String> {
     }))
 }
 
+/// The largest integer a JavaScript `Number` holds exactly: `2^53 - 1`.
+pub const MAX_EXACT: u64 = (1 << 53) - 1;
+
+/// The whole number a JavaScript `Number` names, when it names one exactly.
+///
+/// # Errors
+///
+/// A value that is not finite, not whole, negative, or above [`MAX_EXACT`]. Such a
+/// value cannot be a stream id or a CPU count, so it is refused, never rounded.
+pub fn exact_integer(value: f64) -> Result<u64, String> {
+    if !value.is_finite() || value.trunc() != value || value < 0.0 || value > MAX_EXACT as f64 {
+        return Err("a count must be a whole number from 0 to 2^53 - 1".to_owned());
+    }
+    Ok(value as u64)
+}
+
+/// `COST` (`0x0D`): the thread CPU time, in nanoseconds, since the previous send on
+/// the view's channel. The canonical frame, encoded by [`encode`].
+#[must_use]
+pub const fn cost(cpu_ns: u64) -> Frame {
+    Frame::Cost { cpu_ns }
+}
+
 /// The flat `name, value, …` list as byte pairs, in arrival order.
 ///
 /// # Errors

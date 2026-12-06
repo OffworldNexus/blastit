@@ -11,6 +11,8 @@
 
 #![allow(dead_code)]
 
+pub mod cost;
+
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::OwnedFd;
@@ -341,6 +343,10 @@ pub struct Reply {
     pub aborted: bool,
     /// The `DONE` outcome that closed the stream.
     pub done: Option<DoneOutcome>,
+    /// The CPU of every `COST` the stream carried, summed (ADR-0018 point 7).
+    pub cost: u64,
+    /// Every frame of the stream in the order the view sent it, `COST` frames included.
+    pub steps: Vec<cost::Step>,
 }
 
 /// The parent's end of `view.chan`: real frames over a real socket.
@@ -458,28 +464,8 @@ impl Wire {
             if frame_id != id {
                 continue;
             }
-            match frame {
-                Frame::RespHead(head) => {
-                    reply.status = head.status;
-                    reply.headers = head
-                        .headers
-                        .iter()
-                        .map(|(name, value)| {
-                            (
-                                String::from_utf8_lossy(name).into_owned(),
-                                String::from_utf8_lossy(value).into_owned(),
-                            )
-                        })
-                        .collect();
-                }
-                Frame::RespBody(bytes) => reply.body.extend_from_slice(&bytes),
-                Frame::RespAbort { .. } => reply.aborted = true,
-                Frame::Done { outcome } => {
-                    reply.done = Some(outcome);
-                    return Ok(reply);
-                }
-                Frame::RespEnd | Frame::Window { .. } => {}
-                other => return Err(format!("stream {id}: unexpected {other:?}")),
+            if cost::apply(&mut reply, id, frame)? {
+                return Ok(reply);
             }
         }
     }
