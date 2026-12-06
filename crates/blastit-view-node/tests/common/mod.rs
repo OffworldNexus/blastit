@@ -39,7 +39,8 @@ pub struct Host {
     pub node: PathBuf,
     /// The napi-rs addon the bootstrap loads.
     pub shim: PathBuf,
-    /// The scratch directory holding [`Host::node`], removed when the run ends.
+    /// The scratch directory holding [`Host::node`]: removed when the run passes,
+    /// kept for evidence when a case fails.
     sealed_dir: PathBuf,
 }
 
@@ -84,8 +85,9 @@ pub fn sealed_node(host_node: &Path) -> Result<(PathBuf, PathBuf), String> {
     Ok((node, dir))
 }
 
-/// Runs `cases` in order on this thread, removes the run's `node` copy, and exits
-/// non-zero if any case fails.
+/// Runs `cases` in order on this thread, ends the run's `node` copy (removed when
+/// every case passes, kept for evidence otherwise), and exits non-zero if any case
+/// fails.
 pub fn run(cases: &[(&str, Case)], host: &Host) {
     let mut failed = 0_usize;
     for (name, case) in cases {
@@ -97,7 +99,9 @@ pub fn run(cases: &[(&str, Case)], host: &Host) {
             }
         }
     }
-    let _ = fs::remove_dir_all(&host.sealed_dir);
+    // The cases return their verdict instead of panicking, and this runs on the
+    // main thread, so the verdict is passed rather than read from `panicking()`.
+    blastit_testkit::scratch::finish(&host.sealed_dir, "node-view", failed == 0);
     if failed > 0 {
         std::process::exit(1);
     }

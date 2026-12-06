@@ -20,17 +20,14 @@ use std::path::{Path, PathBuf};
 use blastit_py_sapi::discovery::{DiscoveryEnv, ProductionEnv, discover};
 use blastit_testkit::scratch::Scratch;
 
-/// A shared scratch directory named for `tag`, under `/tmp/opencode` or, when that
-/// cannot be made, the system temporary directory. Shared (`0755`) because discovery
-/// walks the ancestors of the paths it is given.
+/// A shared scratch directory named for `tag`, under the cargo target directory.
+/// Shared (`0755`) because discovery walks the ancestors of the paths it is given.
 fn fixture_scratch(tag: &str) -> Scratch {
-    let base = Path::new("/tmp/opencode");
-    let base = if blastit_testkit::fs::create_dirs(base).is_ok() {
-        base.to_path_buf()
-    } else {
-        std::env::temp_dir()
-    };
-    Scratch::shared(&base, "blastit-py-sentences", tag)
+    Scratch::shared(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "blastit-py-sentences",
+        tag,
+    )
 }
 
 /// §2: a deployment reads only absolute paths, and says so with the fix.

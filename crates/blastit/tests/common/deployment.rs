@@ -21,17 +21,14 @@ use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use blastit_testkit::scratch::Scratch;
+
 use crate::ports::{boot_on_free_port, lost_the_port};
 use crate::{ROOT_RUNNER, require_root};
-
-/// The keep-or-remove guard both fixtures end with (see `scratch.rs`).
-#[path = "scratch.rs"]
-mod scratch;
 
 /// How long a boot may take to announce `ready`.
 const READY: Duration = Duration::from_secs(30);
@@ -39,29 +36,23 @@ const READY: Duration = Duration::from_secs(30);
 /// How long a wait for one event, or for the exit, may take.
 const PATIENCE: Duration = Duration::from_secs(30);
 
-/// A counter for unique fixture directories.
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-/// A `0755` fixture tree in a directory other uids cannot write.
+/// A `0755` fixture tree in a directory other uids cannot write. The scratch ends
+/// the case: removed on a pass, kept on a panic.
 struct Fixture {
     path: PathBuf,
+    _scratch: Scratch,
 }
 
 impl Fixture {
     fn new(tag: &str) -> Self {
-        let mut path = fixture_root();
-        path.push(format!(
-            "blastit-deploy-{}-{tag}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&path);
-        blastit_testkit::fs::create_dirs(&path).expect("create the deployment fixture directory");
-        // Owned before the mode change: `Drop` releases it (removed on pass, kept on panic).
-        let fixture = Self { path };
-        fs::set_permissions(&fixture.path, fs::Permissions::from_mode(0o755))
+        let scratch = Scratch::shared(&fixture_root(), "blastit-deploy", tag);
+        let path = scratch.path().to_path_buf();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
             .expect("make the fixture directory 0755");
-        fixture
+        Self {
+            path,
+            _scratch: scratch,
+        }
     }
 
     /// Writes a file every view uid may read (`0644`).
@@ -72,18 +63,6 @@ impl Fixture {
             .expect("a world-readable fixture");
         path
     }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        scratch::release(&self.path, &run_family("blastit-deploy"));
-    }
-}
-
-/// The name prefix of this run's fixture directories under a shared parent
-/// (`/opt` and the like), so the keep cap counts this run's kept trees only.
-fn run_family(kind: &str) -> String {
-    format!("{kind}-{}-", std::process::id())
 }
 
 /// The directory a deployment fixture lives in: `/opt`, `/usr/local` or `/srv`,
@@ -114,22 +93,20 @@ pub fn fixture_root() -> PathBuf {
 /// a deployment leg runs this copy the way an install lays it out.
 pub struct StagedBinary {
     dir: PathBuf,
+    _scratch: Scratch,
 }
 
 impl StagedBinary {
     /// Copies `blastit` and every `libblastit_*.so` from `target/{py,php}-sapi`.
     pub fn new(tag: &str) -> Self {
         require_root("a staged deployment binary");
-        let mut dir = fixture_root();
-        dir.push(format!(
-            "blastit-bin-{}-{tag}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        blastit_testkit::fs::create_dirs(&dir).expect("create the staged binary directory");
-        // Owned before anything else can panic: `Drop` releases the copy (removed on pass, kept on panic).
-        let staged = Self { dir };
+        let scratch = Scratch::shared(&fixture_root(), "blastit-bin", tag);
+        let dir = scratch.path().to_path_buf();
+        // Owned before anything else can panic: the scratch ends the copy (removed on pass, kept on panic).
+        let staged = Self {
+            dir,
+            _scratch: scratch,
+        };
         fs::set_permissions(&staged.dir, fs::Permissions::from_mode(0o755))
             .expect("make the staged directory 0755");
         let binary = staged.dir.join("blastit");
@@ -171,12 +148,6 @@ impl StagedBinary {
     }
 }
 
-impl Drop for StagedBinary {
-    fn drop(&mut self) {
-        scratch::release(&self.dir, &run_family("blastit-bin"));
-    }
-}
-
 /// A root-owned copy of the test's Node 22+ and its npm, beside one boot.
 ///
 /// A deployment refuses a `node` another uid owns (`ADR-0018` §4, `R7`), and the
@@ -186,6 +157,7 @@ impl Drop for StagedBinary {
 /// the copy's own `PATH` and a private `HOME` for npm's cache.
 pub struct StagedNode {
     dir: PathBuf,
+    _scratch: Scratch,
 }
 
 impl StagedNode {
@@ -204,16 +176,13 @@ impl StagedNode {
                     node.display()
                 )
             });
-        let mut dir = fixture_root();
-        dir.push(format!(
-            "blastit-node-{}-{tag}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        blastit_testkit::fs::create_dirs(&dir).expect("create the staged Node directory");
-        // Owned before anything else can panic: `Drop` releases the copy.
-        let staged = Self { dir };
+        let scratch = Scratch::shared(&fixture_root(), "blastit-node", tag);
+        let dir = scratch.path().to_path_buf();
+        // Owned before anything else can panic: the scratch ends the copy.
+        let staged = Self {
+            dir,
+            _scratch: scratch,
+        };
         fs::set_permissions(&staged.dir, fs::Permissions::from_mode(0o755))
             .expect("make the staged Node directory 0755");
         copy_file(node, &staged.path());
@@ -246,12 +215,6 @@ impl StagedNode {
             "npm ci failed in {}: the heartbeat app installs `ws` from its lock",
             project.display()
         );
-    }
-}
-
-impl Drop for StagedNode {
-    fn drop(&mut self) {
-        scratch::release(&self.dir, &run_family("blastit-node"));
     }
 }
 

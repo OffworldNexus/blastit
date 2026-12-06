@@ -217,6 +217,12 @@ pub fn ws_libs() -> Result<PathBuf, String> {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("node-ws-install");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/node-ws");
     if !dir.join(MARKER).is_file() {
+        // A cache of `npm ci`, not a case's evidence: a half-installed tree from an
+        // interrupted run is replaced so the install starts clean.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a reinstalled npm cache is not a case's evidence"
+        )]
         let _ = fs::remove_dir_all(&dir);
         blastit_testkit::fs::create_dirs(&dir)
             .map_err(|err| format!("create {}: {err}", dir.display()))?;

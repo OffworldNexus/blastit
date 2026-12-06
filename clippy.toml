@@ -1,8 +1,10 @@
-# ADR-0019 point 6: the umask-dependent directory calls are banned workspace-wide.
+# ADR-0019 point 6: the umask-dependent directory calls and the scratch-tree removal are banned workspace-wide.
 # A production call that keeps one carries `#[expect(clippy::disallowed_methods, reason = "...")]`
-# on its statement or item. A test uses `blastit_testkit::fs::{create_dirs, create_private_dirs}`.
+# on its statement or item. A test uses `blastit_testkit::fs::{create_dirs, create_private_dirs}`
+# for a directory, and `blastit_testkit::scratch::{Scratch, release}` for a tree it removes.
 disallowed-methods = [
     { path = "std::fs::create_dir_all", reason = "takes its mode from the umask: use blastit_testkit::fs::create_dirs in a test, or justify the production call with #[expect]" },
     { path = "std::fs::create_dir", reason = "takes its mode from the umask: use blastit_testkit::fs::create_dirs in a test, or justify the production call with #[expect]" },
     { path = "std::fs::DirBuilder::create", reason = "takes its mode from the umask: use blastit_testkit::fs in a test, or justify the production call with #[expect]" },
+    { path = "std::fs::remove_dir_all", reason = "removes a tree a test may be keeping as evidence: use blastit_testkit::scratch::Scratch in a test (release for a fixture that is not a Scratch), or justify the production call with #[expect]" },
 ]

@@ -128,6 +128,10 @@ fn scaffold_react_router(dest: &Path, source: &Path, path: &str, served: Served)
     };
     let ready = dest.join(marker).is_file() && dest.join("node_modules").is_dir();
     if !ready {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a fixed-path app copy under CARGO_TARGET_TMPDIR, replaced whole before its test: a cache keyed by name, not a per-run scratch tree"
+        )]
         let _ = fs::remove_dir_all(dest);
         let parent = dest.parent().expect("a parent directory");
         blastit_testkit::fs::create_dirs(parent).expect("create the app directory");
@@ -176,6 +180,10 @@ pub fn plain_project(test: &str, blastfile: &str, files: &[(&str, &str)]) -> Pat
 }
 
 /// Removes `dir` and everything under it; a directory that is not there is fine.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "removes a fixed-path fixture copy before it is rebuilt: under CARGO_TARGET_TMPDIR and keyed by name, so a cache, not a per-run scratch tree"
+)]
 pub fn remove_tree(dir: &Path) {
     if let Err(err) = fs::remove_dir_all(dir) {
         assert!(

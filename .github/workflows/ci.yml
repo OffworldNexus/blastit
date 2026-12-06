@@ -140,12 +140,13 @@ jobs:
           node-version: 22
       - name: Build the Node view's shim
         run: make node-shim
-      # The fixtures keep their scratch when a case panics and remove it when the case
-      # passes (`tests/common/scratch.rs`). A red run's evidence is the log plus the tree
-      # the failing case left under `/dev/shm/e2e-<pid>` (or `/tmp/blastit-e2e-<pid>`).
-      # The `test` job's upload below collects those trees; the `root-only` job uploads
-      # its own (the uid-0 fixtures under /opt, /usr/local and /srv). In every kept tree,
-      # sockets and files over 16 MiB are removed first. Do not set `TMPDIR` here:
+      # The fixtures keep their scratch when a case fails and remove it when the case
+      # passes (`blastit_testkit::scratch`). A red run's evidence is the log plus the trees
+      # the failing cases left: under `target/tmp/<family>-<pid>-<tag>` (the cargo tests'
+      # `CARGO_TARGET_TMPDIR`), and under `/dev/shm/e2e-<pid>-<tag>` or
+      # `/tmp/e2e-<pid>-<tag>`. The `test` job's upload below collects all of them; the
+      # `root-only` job uploads its own (the uid-0 fixtures under /opt, /usr/local and
+      # /srv). In every kept tree, sockets and files over 16 MiB are removed first. Do not set `TMPDIR` here:
       # the dev-root tests look for the root in the test's own temp dir, while the child
       # they spawn runs with `env_clear` (temp dir `/tmp`), so the two must not diverge.
       - name: Run the workspace tests (log kept for flake evidence)
@@ -159,14 +160,16 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          # The archive keeps absolute paths: the trees land as `dev/shm/...` and
-          # `tmp/...`. The `[0-9]*` pins each root to its pid, so `ports.rs`'s
-          # `/tmp/blastit-e2e-ports-<uid>` (not evidence) is never collected.
+          # The archive keeps paths: the trees land as `target/tmp/...` (relative to the
+          # workspace), `dev/shm/...` and `tmp/...`. The `[0-9]*` pins each leaf to its
+          # pid (`<family>-<pid>-<tag>`), so `ports.rs`'s `/tmp/blastit-e2e-ports-<uid>`
+          # (not evidence) is never collected.
           name: test-evidence
           path: |
             ${{ runner.temp }}/test.log
             /dev/shm/e2e-[0-9]*
-            /tmp/blastit-e2e-[0-9]*
+            /tmp/e2e-[0-9]*
+            target/tmp/*-[0-9]*
           if-no-files-found: ignore
           retention-days: 14
 
@@ -417,13 +420,16 @@ jobs:
             ${{ runner.temp }}/e2e-root.log
             /tmp/ev/blastit-*
             /dev/shm/e2e-[0-9]*
-            /tmp/blastit-e2e-[0-9]*
+            /tmp/e2e-[0-9]*
             /opt/blastit-deploy-[0-9]*
             /opt/blastit-bin-[0-9]*
+            /opt/blastit-node-[0-9]*
             /usr/local/blastit-deploy-[0-9]*
             /usr/local/blastit-bin-[0-9]*
+            /usr/local/blastit-node-[0-9]*
             /srv/blastit-deploy-[0-9]*
             /srv/blastit-bin-[0-9]*
+            /srv/blastit-node-[0-9]*
           if-no-files-found: ignore
           retention-days: 14
 

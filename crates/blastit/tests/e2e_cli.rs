@@ -36,6 +36,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use blastit_testkit::scratch::Scratch;
+
 /// Running and writing the fixture files (`ETXTBSY`-safe exec).
 #[path = "common/exec.rs"]
 #[allow(dead_code)]
@@ -57,15 +59,18 @@ const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 /// A throwaway working directory with an explicit environment for one run.
 struct Cli {
     dir: PathBuf,
+    /// Ends the case: removed on a pass, kept on a panic.
+    _scratch: Scratch,
 }
 
 impl Cli {
     fn new(tag: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("blastit-e2e-cli-{}-{tag}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        blastit_testkit::fs::create_private_dirs(&dir).expect("a fresh CLI directory");
-        Self { dir }
+        let scratch = Scratch::private(&std::env::temp_dir(), "e2e", tag);
+        let dir = scratch.path().to_path_buf();
+        Self {
+            dir,
+            _scratch: scratch,
+        }
     }
 
     fn path(&self, relative: &str) -> PathBuf {
@@ -91,12 +96,6 @@ impl Cli {
             command.env(name, value);
         }
         exec::output(&mut command).expect("run the blastit binary")
-    }
-}
-
-impl Drop for Cli {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -517,6 +516,8 @@ fn roots() -> Vec<PathBuf> {
 /// One fixture tree whose ancestors the handoff's tree rule accepts.
 struct Project {
     dir: PathBuf,
+    /// Ends the case: removed on a pass, kept on a panic.
+    _scratch: Scratch,
 }
 
 /// The handoff fixture for this test: [`Project::new`], which panics when no
@@ -536,20 +537,26 @@ impl Project {
     fn new(tag: &str) -> Self {
         let mut tried = Vec::new();
         for root in roots() {
-            let dir = root.join(format!("blastit-e2e-cli-{}-{tag}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            if let Err(err) = blastit_testkit::fs::create_private_dirs(&dir) {
+            if let Err(err) = blastit_testkit::fs::create_private_dirs(&root) {
                 tried.push(format!("{}: {err}", root.display()));
                 continue;
             }
+            let scratch = Scratch::private(&root, "e2e", tag);
+            let dir = scratch.path().to_path_buf();
             let probe = dir.join("probe-ran.txt");
             write_script(&dir.join(".venv/bin/blastit"), &probe);
             let output = run_in(&dir, &["fmt"], &[]);
             let handed_off = probe.exists();
-            let _ = fs::remove_dir_all(dir.join(".venv"));
+            // The probe's own shim goes, so the case starts with no project binary.
+            let _ = fs::remove_file(dir.join(".venv/bin/blastit"));
+            let _ = fs::remove_dir(dir.join(".venv/bin"));
+            let _ = fs::remove_dir(dir.join(".venv"));
             let _ = fs::remove_file(&probe);
             if handed_off {
-                return Self { dir };
+                return Self {
+                    dir,
+                    _scratch: scratch,
+                };
             }
             tried.push(format!(
                 "{}: no handoff ({})",
@@ -579,12 +586,6 @@ impl Project {
 
     fn run(&self, arguments: &[&str], environment: &[(&str, &str)]) -> Output {
         run_in(&self.dir, arguments, environment)
-    }
-}
-
-impl Drop for Project {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 

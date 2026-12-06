@@ -124,6 +124,10 @@ fn make_socket_dir(uid: u32) -> Result<PathBuf, String> {
 
 /// Removes `path` when it is still a directory owned by this uid, so a path
 /// swapped for a symlink or for someone else's directory is never followed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "removes the check's own socket directory on exit, once its type and owner are verified: a production cleanup, not a test scratch"
+)]
 fn remove_owned_dir(path: &Path) {
     let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return;
