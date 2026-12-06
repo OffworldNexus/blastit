@@ -14,7 +14,7 @@ flowchart LR
 | Symptom (the sentence) | Cause | Fix |
 |---|---|---|
 | ``blastit dev: manifest ./Blastfile: 3:12: expected `python` or `php`, found `node` `` | This `blastit` is 0.2.1 or earlier: `entrypoint node` is listed under Unreleased in the CHANGELOG, after 0.2.1. | Use a build from after that release; `blastit --version` says which build you have. |
-| `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable: run make node-shim, or install the release archive that ships it` | The shim is missing from beside `blastit`. | A source build runs `make node-shim`, which writes it under `target/node-shim/`. Copy the file beside `blastit`, owned by root and not group- or other-writable. |
+| `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable: run make node-shim, or install the release archive that ships it` | The shim is missing from beside `blastit`. | No archive ships it today. Build it with `make node-shim`, which writes it under `target/node-shim/`, then copy the file beside `blastit`, owned by root and not group- or other-writable. |
 | `node at /usr/bin/node is v20.11.0; Node 22 or later is required: install Node 22 or later, or set BLASTIT_NODE to a Node 22+ binary` | The `node` found is older than 22. | Install Node 22, 24 or 26, or point `BLASTIT_NODE` at one. |
 | ``node at /usr/bin/node did not print a Node version for `--version`: install Node 22 or later, or set BLASTIT_NODE to its path`` | The file found is not a Node binary. | Point `BLASTIT_NODE` at a real Node binary. |
 | `BLASTIT_NODE: /opt/node does not exist or is not an executable file; point it at Node 22 or later` | The path is wrong, or the file lacks an execute bit. | Correct the path, or `chmod +x` it. |
@@ -38,7 +38,7 @@ flowchart LR
 | ``Node entry "<path>": exports "named"; add export function handler(req, res) or export default { fetch }`` | The entry exports no `handler` or `default` that blastit serves. | Export `handler` or `default`, as in [Vite and Node](index.md). |
 | ``Node entry "<path>": "handler" is not a (req, res) function or an object with fetch`` | `handler` or `default` exists but has the wrong shape. | Make it a `(req, res)` function or an object with `fetch`. |
 | ``Node entry "<path>": exports nothing; add export function handler(req, res) or export default { fetch }`` | The entry has no exports. | Add an export. |
-| ``Node entry "<path>": the view did not report READY within <n> s, so it was stopped; raise BLASTIT_PROBE_TIMEOUT_MS if the entry needs longer to load`` | The entry takes too long to load in the probe view. | Shorten the top-level work, or raise `BLASTIT_PROBE_TIMEOUT_MS`. |
+| ``Node entry "<path>": the Node app did not finish loading within 120000 ms (BLASTIT_PROBE_TIMEOUT_MS, a clock-time limit in milliseconds, default 120000), so it was stopped; raise BLASTIT_PROBE_TIMEOUT_MS if this app needs longer to start`` | The entry's top-level code takes longer than the limit to load in the probe view. | Raise `BLASTIT_PROBE_TIMEOUT_MS`, or make the top-level code load faster; it runs once at boot. |
 | ``Node entry "<path>": the view stopped (<status>) before it reported READY while loading the entry; its own error is not copied here, so run `node <entry file>` from the project to see what it prints`` | The probe view exited while loading. | Run `node <entry file>` from the project to see its error. |
 | `entry /srv/app/dist/server/handler.mjs was replaced after boot (its contents or metadata changed (ctime)); restart blastit so the pins are taken again` | The file changed after blastit pinned it. | Restart `blastit`. |
 | `the node binary (/usr/bin/node) has an access ACL that can grant write; run setfacl -b` | Production found an access ACL on the `node` binary. | Run `setfacl -b` on it. |
@@ -67,9 +67,10 @@ flowchart LR
 | Symptom | Cause | Fix |
 |---|---|---|
 | `no upgrade export in <entry>, so this websocket is refused with 403` (`<entry>` is the entry's file name) | The Node view has no `upgrade` export, so the upgrade is refused with `403`. | Add the `upgrade` export, as in [Websockets](websockets.md). |
-| An upgrade answers `501` (no sentence is printed) | The route is static, Python or PHP, and none of them takes a websocket. | Send the socket to a Node view. |
+| An upgrade answers `501` (no sentence is printed) | The route is a Python or PHP view, and neither takes a websocket. | Send the socket to a Node view. |
+| An upgrade answers `404` (no sentence is printed) | The path is a static file, or no view matches it. | Route the path to a Node view with an `upgrade` export. |
 | A request answers `502` (no sentence is printed) | The view that served it died mid-request. | Read the boot log for the view's own error. |
-| The app's port does not answer (no sentence is printed) | A view has no network listener, so `listen()` opens no port. | Serve the app through its handler, as [Production](production.md) describes. |
+| The app's port does not answer (no sentence is printed) | Blastit serves only the entry's `handler` or `default`, and a port the app opens itself is not a Blastit route. Without `egress any` the view cannot create a socket, so `listen()` fails. | Export `handler` or `default`, and serve the app through its route, as [Production](production.md) describes. |
 
 !!! note "Exit codes"
 

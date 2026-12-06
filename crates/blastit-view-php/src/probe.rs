@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use blastit_php_sapi::SharedObject;
 use blastit_sys::child::{ChildIo, ChildPlan, child_exit, wait_readable};
-use blastit_sys::{ExitStatus, Fork, Pid, Rlimits, Signal};
+use blastit_sys::{ExitStatus, Fork, Pid, Rlimits, Signal, not_loaded_refusal};
 use blastit_view::spawn::{ForkProtocol, Forker};
 
 use crate::discovery::{PhpRuntime, php_probe_refusal};
@@ -45,17 +45,12 @@ pub struct PhpProbeBoot<'a> {
     pub limits: Rlimits,
     /// Stage 0's record, for the `(PHP X.Y, <arch>-<libc>)` half of a refusal.
     pub libphp: Option<&'a PhpRuntime>,
-    /// What the probe child may spend: `BLASTIT_PROBE_TIMEOUT_MS`, parsed by
-    /// stage 0, as a CPU budget plus the wall backstop that goes with it.
-    pub budget: ProbeBudget,
+    /// How long the probe child may take to load: `BLASTIT_PROBE_TIMEOUT_MS`, a
+    /// clock-time limit that stage 0 parses.
+    pub limit: Duration,
     /// The fork protocol this image needs; the forker refuses a disagreement.
     pub protocol: ForkProtocol,
 }
-
-mod budget;
-
-pub use budget::ProbeBudget;
-use budget::wall_refusal;
 
 /// What the one probe child proved: the `php_version()` it loaded and the
 /// `php.ini` PHP opened (`None` when it opened none).
@@ -172,7 +167,7 @@ fn probe_route(
     // closes the window in which the timeout's `kill(-pid)` would name a group
     // that does not exist yet.
     join_group(pid);
-    await_probe(pid, &message, probe.budget).map_or_else(
+    await_probe(pid, &message, probe.limit).map_or_else(
         |problem| {
             // The manifest's `entry`, as written: the absolute path is what the
             // worker uses, and the operator edits the manifest.
@@ -318,24 +313,14 @@ fn rustix_pid(pid: Pid) -> Option<rustix::process::Pid> {
     rustix::process::Pid::from_raw(pid.as_raw())
 }
 
-/// The CPU time `pid` has used, from `/proc/<pid>/stat`; `None` when the kernel
-/// cannot say (the caller then waits on the wall backstop alone, never guesses).
-fn cpu_used(pid: Pid) -> Option<Duration> {
-    let pid = u32::try_from(pid.as_raw()).ok()?;
-    let used = blastit_sys::process_cpu(pid).ok()?;
-    Some(Duration::from_nanos(used.cpu_ns))
-}
-
-/// Waits for `pid` to finish, or kills its group when it spends more CPU than
-/// `budget.cpu()` or outlives `budget.wall()`.
+/// Waits for `pid` to finish, or kills its group when it outlives `limit`.
 ///
 /// The verdict is the child's own exit plus what it printed: a clean `0` is the
 /// only success. Every other outcome — a non-zero exit, a signal, a child that
-/// spins or never returns — is a boot refusal, and a limit kills `-pgid` (then
-/// the pid, if the group never came to exist) and reaps before answering. The
-/// refusal says which limit tripped.
-fn await_probe(pid: Pid, message: &OwnedFd, budget: ProbeBudget) -> Result<(), String> {
-    let deadline = Instant::now() + budget.wall();
+/// spins or never returns — is a boot refusal, and the limit kills `-pgid` (then
+/// the pid, if the group never came to exist) and reaps before answering.
+fn await_probe(pid: Pid, message: &OwnedFd, limit: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + limit;
     let mut text = Vec::new();
     loop {
         if let Some(status) = try_wait(pid) {
@@ -350,21 +335,10 @@ fn await_probe(pid: Pid, message: &OwnedFd, budget: ProbeBudget) -> Result<(), S
                 )),
             };
         }
-        let used = cpu_used(pid);
-        if let Some(used) = used.filter(|used| *used >= budget.cpu()) {
-            kill_probe(pid);
-            return Err(format!(
-                "the probe child (pid {pid}) used {} ms of CPU without loading `libphp` and its \
-                 shim, which reached its {} ms CPU budget, so it was killed; raise \
-                 BLASTIT_PROBE_TIMEOUT_MS (CPU milliseconds) if this PHP needs more CPU to start",
-                used.as_millis(),
-                budget.cpu().as_millis()
-            ));
-        }
         let now = Instant::now();
         if now >= deadline {
             kill_probe(pid);
-            return Err(wall_refusal(pid, budget, used));
+            return Err(not_loaded_refusal("PHP app", limit));
         }
         let wait = (deadline - now).min(Duration::from_millis(20));
         if wait_readable(message.as_fd(), wait)
