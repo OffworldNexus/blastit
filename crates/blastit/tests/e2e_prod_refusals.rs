@@ -2002,7 +2002,26 @@ fn node_deployment(
     module: (&str, &str),
     candidate: &Path,
 ) -> (deployment::Deployment, String) {
-    let deployment = deployment::Deployment::start_node(
+    node_deployment_named(
+        tag,
+        blastfile,
+        module,
+        candidate,
+        deployment::NodeNamed::Copy,
+    )
+}
+
+/// [`node_deployment`] with `BLASTIT_NODE` naming the copy as `named` says: the copy
+/// itself, or a link to it (`#420`). The version is the staged copy's, as above.
+#[cfg(all(feature = "python", feature = "node"))]
+fn node_deployment_named(
+    tag: &str,
+    blastfile: &str,
+    module: (&str, &str),
+    candidate: &Path,
+    named: deployment::NodeNamed,
+) -> (deployment::Deployment, String) {
+    let deployment = deployment::Deployment::start_node_named(
         tag,
         DEPLOY_UID_BASE,
         blastfile,
@@ -2012,7 +2031,7 @@ fn node_deployment(
             module,
         ],
         &[],
-        candidate,
+        (candidate, named),
     );
     let staged = deployment
         .staged_node()
@@ -2160,6 +2179,95 @@ fn a_production_node_another_uid_can_write_is_refused_by_name_and_a_root_group_i
     assert!(
         refusal.contains("is missing"),
         "the gate went past the binary to the build check: {refusal}"
+    );
+}
+
+/// `#420`: a production boot that names `node` through a link to a root-owned copy
+/// admits it, and the view serves. The link is root's, and so is the file it names.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_node_reached_through_a_root_owned_link_is_admitted_and_serves() {
+    require_root("a_production_node_reached_through_a_root_owned_link_is_admitted_and_serves");
+    for (candidate, _) in node_boot::node_candidates() {
+        let (deployment, version) = node_deployment_named(
+            "link-admitted",
+            PLAIN_BLASTFILE,
+            ("plain.mjs", WS_PLAIN),
+            &candidate,
+            deployment::NodeNamed::Link(None),
+        );
+        let line = version.as_str();
+        let answer = deployment.get("/");
+        assert_eq!(
+            answer.status,
+            200,
+            "{line}: GET / through a root-owned link\n{}",
+            boot_text(&deployment)
+        );
+        assert_eq!(
+            answer.body,
+            "plain",
+            "{line}: the view serves through the link\n{}",
+            boot_text(&deployment)
+        );
+    }
+}
+
+/// `#420`: a link to a root-owned copy that another uid owns (`chown -h`) is refused
+/// before anything runs. The refusal names the link and its owner, and nothing is
+/// announced ready.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_node_link_another_uid_owns_is_refused_naming_the_link_and_its_owner() {
+    require_root(
+        "a_production_node_link_another_uid_owns_is_refused_naming_the_link_and_its_owner",
+    );
+    const FOREIGN_UID: u32 = 65_534;
+    let candidates = node_boot::node_candidates();
+    let (candidate, _) = candidates
+        .first()
+        .expect("a Node 22+ to copy: set BLASTIT_NODE to one");
+    let staged_node = deployment::StagedNode::new("node-link-owner", candidate);
+    let link = staged_node.link(Some(FOREIGN_UID));
+    let blastit = deployment::StagedBinary::new("node-link-owner");
+    let (code, stdout, stderr) = production_node_boot(&blastit.path(), &link, "node-link-owner");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert_eq!(code, Some(1), "{refusal}");
+    assert!(
+        refusal.contains("the node binary")
+            && refusal.contains(&link.display().to_string())
+            && refusal.contains(&format!("owned by uid {FOREIGN_UID}")),
+        "the refusal names the link and its owner: {refusal}"
+    );
+    assert!(!announced_ready(&stdout), "{stdout}");
+}
+
+/// `#420`: a root-owned link to a copy another uid can write is refused, and the
+/// refusal says the file was reached through that link, so the operator knows which
+/// path to fix.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_node_reached_through_a_link_names_the_link_in_its_refusal() {
+    require_root("a_production_node_reached_through_a_link_names_the_link_in_its_refusal");
+    let candidates = node_boot::node_candidates();
+    let (candidate, _) = candidates
+        .first()
+        .expect("a Node 22+ to copy: set BLASTIT_NODE to one");
+    let staged_node = deployment::StagedNode::new("node-link-via", candidate);
+    fs::set_permissions(staged_node.path(), fs::Permissions::from_mode(0o757))
+        .expect("the copy's mode");
+    let link = staged_node.link(None);
+    let blastit = deployment::StagedBinary::new("node-link-via");
+    let (code, stdout, stderr) = production_node_boot(&blastit.path(), &link, "node-link-via");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert_eq!(code, Some(1), "{refusal}");
+    assert!(
+        refusal.contains(&format!("reached via {}", link.display()))
+            && refusal.contains("is other-writable (mode 757); run chmod go-w"),
+        "the refusal names the file, the link it was reached through, and the fix: {refusal}"
     );
 }
 
