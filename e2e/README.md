@@ -140,9 +140,9 @@ $ uv run --no-project e2e/run_prod.py --keep   # keep the work directory
 
 ### The uid-0 legs
 
-Seventeen legs of `e2e_prod_refusals` and three of `e2e_prod_provenance` need uid 0
+Twenty legs of `e2e_prod_refusals` and six of `e2e_prod_provenance` need uid 0
 (per-view uids, the writable-tree refusal, the socket table, the owners of a release
-link). They are `#[ignore]`d, so `cargo test` and
+link, a `DT_RUNPATH` through a link). They are `#[ignore]`d, so `cargo test` and
 `make fast-check` neither run nor skip them; **`make e2e-root`** builds them as
 you and runs only those test binaries under `sudo` (run `sudo -v` first: the runner is
 non-interactive). Run as another user with

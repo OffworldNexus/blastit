@@ -14,6 +14,13 @@
 //! loop) are real too, and assert only that the path cannot be inspected. The
 //! real-owner legs, a link another uid owns on disk, are `e2e_prod_provenance.rs`
 //! (`make e2e-root`).
+//!
+//! The `DT_RUNPATH` cases (a real executable's search path reached through a
+//! link) are not here. `check_objects` refuses the binary's own ancestors before it
+//! reads the search path, so on a host whose checkout is group-writable (`umask
+//! 002`) the search-path verdict is unreachable from a fixture under `target/`.
+//! They are real-root legs in `e2e_prod_provenance.rs`, under a root-owned fixture
+//! folder, run by `make e2e-root`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

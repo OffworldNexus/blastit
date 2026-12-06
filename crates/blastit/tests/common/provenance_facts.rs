@@ -142,9 +142,15 @@ pub struct Tree {
 }
 
 impl Tree {
-    /// A tree in a scratch named `<family>-<pid>-<tag>`.
+    /// A tree in a scratch under `CARGO_TARGET_TMPDIR`, named `<family>-<pid>-<tag>`.
     pub fn new(family: &str, tag: &str) -> Self {
-        let scratch = Scratch::private(Path::new(env!("CARGO_TARGET_TMPDIR")), family, tag);
+        Self::under(Path::new(env!("CARGO_TARGET_TMPDIR")), family, tag)
+    }
+
+    /// A tree in a scratch under `base`, for a suite whose fixture must sit under
+    /// a folder no other uid can write (a root-owned deployment folder).
+    pub fn under(base: &Path, family: &str, tag: &str) -> Self {
+        let scratch = Scratch::private(base, family, tag);
         let root = fs::canonicalize(scratch.path()).expect("the scratch tree");
         Self {
             root,

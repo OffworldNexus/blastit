@@ -47,19 +47,23 @@ pub(crate) fn node_refusal(
     let Some(node) = manifest.node() else {
         return Ok(NodeGate::default());
     };
-    let binary = resolve(config.node.as_deref(), scope)?;
+    let found = resolve(config.node.as_deref(), scope)?;
     let shim = locate_shim(scope)?;
     if scope == NodeScope::Deployment {
-        provenance(config, &binary, &node.entry)?;
+        provenance(config, &found, &node.entry)?;
         object_is_protected(current_uid(), "the node shim", &shim)?;
     }
-    require_version(&binary)?;
+    require_version(&found)?;
     if scope != NodeScope::Development {
         build::check(&config.manifest_dir, &node.entry)?;
     }
     let advisory = advisory(scope, &config.manifest_dir.join(&node.entry), &shim);
     Ok(NodeGate {
-        handoff: Some(NodeHandoff { binary, shim }),
+        handoff: Some(NodeHandoff {
+            binary: found.binary,
+            shim,
+            link: found.named,
+        }),
         advisory,
     })
 }
@@ -157,9 +161,9 @@ fn locate_shim(scope: NodeScope) -> Result<PathBuf, String> {
 ///
 /// An entry that does not exist yet is left to the freshness check, which names
 /// the build to run; inspecting it here would print a less useful refusal.
-fn provenance(config: &Config, binary: &Path, entry: &str) -> Result<(), String> {
+fn provenance(config: &Config, found: &Located, entry: &str) -> Result<(), String> {
     let init_uid = current_uid();
-    binary_is_protected(init_uid, binary)?;
+    binary_is_protected(init_uid, found)?;
     tree_is_protected(init_uid, &config.manifest_dir)?;
     let entry_path = config.manifest_dir.join(entry);
     if entry_path.exists() {
@@ -172,34 +176,73 @@ fn provenance(config: &Config, binary: &Path, entry: &str) -> Result<(), String>
 /// the one the view pin asks too, so both refuse the same file with the same reason.
 /// Owner, directories, file capabilities and search paths are the shared object
 /// decision, with the root-group admission the rule gives.
-fn binary_is_protected(init_uid: u32, binary: &Path) -> Result<(), String> {
+///
+/// A path named differently from the file it resolves to is judged as a claim of its
+/// own (`#420`): `facts_of` walks every symbolic link on the way to it, a link above
+/// the file included, and each is held to the owner rule. The file is judged as the
+/// claim `reached via` that path, so a refusal says how it was reached.
+fn binary_is_protected(init_uid: u32, found: &Located) -> Result<(), String> {
+    let binary = found.binary.as_path();
     match binary_refusal(binary) {
         Ok(None) => {}
-        Ok(Some(reason)) => return Err(format!("the node binary ({}) {reason}", binary.display())),
+        Ok(Some(reason)) => return Err(format!("the node binary ({}) {reason}", found.at())),
         Err(err) => {
             return Err(format!(
                 "the node binary ({}) cannot be inspected ({err}), so the boot cannot tell whether \
                  another uid could replace it",
-                binary.display()
+                found.at()
             ));
         }
     }
+    let mut objects = Vec::new();
+    let what = match &found.named {
+        Some(named) => {
+            objects.push(Claim::new("the node binary", named).root_group_may_write());
+            format!("the node binary, reached via {}", named.display())
+        }
+        None => "the node binary".to_owned(),
+    };
+    objects.push(Claim::new(what, binary).root_group_may_write());
     Provenance {
         init_uid,
-        objects: vec![Claim::new("the node binary", binary).root_group_may_write()],
+        objects,
         trees: Vec::new(),
     }
     .check_objects()
 }
 
+/// Where the boot found `node`: the file it resolves to, and the path as it was named
+/// (absolute) when that differs from the file, so a refusal can say how the file was
+/// reached (`#420`). A named path that differs is one with a symbolic link on the
+/// way to the file, a link to a directory included.
+///
+/// The boot judges, pins and runs `binary` (`#394`): the view's pin opens it with
+/// `O_NOFOLLOW`, which refuses a link, so the link is never what runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Located {
+    /// The file `node` resolves to, every link followed.
+    binary: PathBuf,
+    /// The path as named, absolute, when it differs from `binary`.
+    named: Option<PathBuf>,
+}
+
+impl Located {
+    /// The file, and the path it was reached through: `/usr/bin/node, reached via
+    /// /opt/node`, or just the file when the path named it directly.
+    fn at(&self) -> String {
+        match &self.named {
+            Some(named) => format!("{}, reached via {}", self.binary.display(), named.display()),
+            None => self.binary.display().to_string(),
+        }
+    }
+}
+
 /// The Node binary to probe: `BLASTIT_NODE` when set (the only candidate then),
-/// otherwise the first `node` the scope searches. The file it names is resolved
-/// here, once, with every link followed: the boot judges, pins and runs that file,
-/// and the view's pin opens it with `O_NOFOLLOW`, which refuses a link (`#394`).
-fn resolve(override_path: Option<&Path>, scope: NodeScope) -> Result<PathBuf, String> {
+/// otherwise the first `node` the scope searches.
+fn resolve(override_path: Option<&Path>, scope: NodeScope) -> Result<Located, String> {
     if let Some(path) = override_path {
         return if is_executable(path) {
-            real_file(path)
+            located(path)
         } else {
             Err(format!(
                 "BLASTIT_NODE: {} does not exist or is not an executable file; point it at Node \
@@ -210,7 +253,7 @@ fn resolve(override_path: Option<&Path>, scope: NodeScope) -> Result<PathBuf, St
     }
     let paths = candidates(scope);
     if let Some(path) = paths.iter().find(|path| is_executable(path)) {
-        return real_file(path);
+        return located(path);
     }
     let where_to_look = match scope {
         NodeScope::Deployment => "in /usr/local/bin or /usr/bin",
@@ -231,11 +274,16 @@ fn resolve(override_path: Option<&Path>, scope: NodeScope) -> Result<PathBuf, St
     ))
 }
 
-/// The file `path` names with every link followed. An error names the path and
-/// the cause, never a panic on a link that vanished between the two looks.
-fn real_file(path: &Path) -> Result<PathBuf, String> {
-    std::fs::canonicalize(path)
-        .map_err(|err| format!("node at {} cannot be resolved: {err}", path.display()))
+/// The file `path` names with every link followed, and the path as named (absolute)
+/// when it differs from that file. An error names the path and the cause, never a
+/// panic on a link that vanished between the two looks.
+fn located(path: &Path) -> Result<Located, String> {
+    let unresolved =
+        |err: std::io::Error| format!("node at {} cannot be resolved: {err}", path.display());
+    let binary = std::fs::canonicalize(path).map_err(unresolved)?;
+    let absolute = std::path::absolute(path).map_err(unresolved)?;
+    let named = (absolute != binary).then_some(absolute);
+    Ok(Located { binary, named })
 }
 
 /// The first candidate that is a symbolic link to nothing, with the path it
@@ -278,8 +326,8 @@ fn is_executable(path: &Path) -> bool {
 
 /// Runs `binary --version` with an empty environment and refuses anything below
 /// [`MIN_MAJOR`], naming the version it saw and `BLASTIT_NODE` as the way out.
-fn require_version(binary: &Path) -> Result<(), String> {
-    let answer = Command::new(binary)
+fn require_version(found: &Located) -> Result<(), String> {
+    let answer = Command::new(&found.binary)
         .arg("--version")
         .env_clear()
         .stdin(Stdio::null())
@@ -292,13 +340,13 @@ fn require_version(binary: &Path) -> Result<(), String> {
         Some(_) => Err(format!(
             "node at {} is {}; Node {MIN_MAJOR} or later is required: install Node \
              {MIN_MAJOR} or later, or set BLASTIT_NODE to a Node {MIN_MAJOR}+ binary",
-            binary.display(),
+            found.at(),
             answer.unwrap_or_default()
         )),
         None => Err(format!(
             "node at {} did not print a Node version for `--version`: install Node \
              {MIN_MAJOR} or later, or set BLASTIT_NODE to its path",
-            binary.display()
+            found.at()
         )),
     }
 }
@@ -327,7 +375,7 @@ mod tests {
 
     use blastit_testkit::scratch::Scratch;
 
-    use super::{NodeScope, object_is_protected, resolve};
+    use super::{NodeScope, binary_is_protected, object_is_protected, resolve};
     use crate::host::{Facts, protected};
 
     /// A scratch directory under the workspace's `target/`: removed when the case
@@ -374,7 +422,98 @@ mod tests {
         let real = stub(&scratch.path().join("real/node"), 0o755);
         let link = link_to(scratch.path(), &real);
         let resolved = resolve(Some(&link), NodeScope::Deployment).expect("a good node resolves");
-        assert_eq!(resolved, fs::canonicalize(&real).expect("the real node"));
+        assert_eq!(
+            resolved.binary,
+            fs::canonicalize(&real).expect("the real node")
+        );
+        assert_eq!(resolved.named.as_deref(), Some(link.as_path()));
+    }
+
+    /// `#420`: a refusal of a file reached through a link names the link as well as
+    /// the file, so an operator can tell the path they set from the file it leads to.
+    #[test]
+    fn a_refusal_of_a_file_reached_through_a_link_names_the_link() {
+        let scratch = new_scratch("via");
+        let real = stub(&scratch.path().join("real/node"), 0o777);
+        let link = link_to(scratch.path(), &real);
+        let found = resolve(Some(&link), NodeScope::Deployment).expect("resolves");
+        let err = binary_is_protected(0, &found).expect_err("refused");
+        assert!(
+            err.contains(&format!("reached via {}", link.display())),
+            "{err}"
+        );
+        assert!(err.contains("is other-writable (mode 777)"), "{err}");
+    }
+
+    /// The euid these tests run as, which owns the links they create. Init is taken
+    /// to be uid 0, so that owner is foreign. As root the links would be root's and
+    /// admitted, so the refusal the tests assert could not happen: they refuse to run
+    /// as root, rather than pass without testing anything.
+    fn foreign_euid() -> u32 {
+        let euid = rustix::process::geteuid().as_raw();
+        assert!(
+            euid != 0,
+            "this test needs a non-root euid: the links it creates would be root's, which \
+             production admits, so the foreign-owner refusal it checks is unreachable; run \
+             `cargo test` as a normal user"
+        );
+        euid
+    }
+
+    /// `#420`: a `node` reached through a symbolic link to a directory another uid owns
+    /// is refused, naming that link and its owner. The walk judges every link on the
+    /// way, so a link above the file counts as well as one on the file itself.
+    #[test]
+    fn a_directory_link_another_uid_owns_is_refused_naming_it_and_its_owner() {
+        let euid = foreign_euid();
+        let scratch = new_scratch("dir-link");
+        stub(&scratch.path().join("real/node"), 0o755);
+        // The walk reports each link in the normalised form of its real directory, so
+        // the expected name is taken from the canonical scratch root.
+        let base = fs::canonicalize(scratch.path()).expect("the scratch directory");
+        let dir_link = scratch.path().join("dir-link");
+        symlink(scratch.path().join("real"), &dir_link).expect("link the directory");
+        let found = resolve(Some(&dir_link.join("node")), NodeScope::Deployment).expect("resolves");
+        assert!(
+            found.named.is_some(),
+            "a path through a link is named: {found:?}"
+        );
+        let err = binary_is_protected(0, &found).expect_err("refused");
+        let link = base.join("dir-link").display().to_string();
+        assert!(
+            err.contains(&format!(
+                "{link} is a symbolic link owned by uid {euid}; only root or init's uid (0) may \
+                 own it. Fix: chown -h root {link}."
+            )),
+            "{err}"
+        );
+    }
+
+    /// `#420`: a link another uid owns is judged before the file it names, and is
+    /// refused by name. The refusal is the link's, not the file's ("reached via" is
+    /// the file's claim, which comes second).
+    #[test]
+    fn a_link_another_uid_owns_is_refused_by_name_before_its_target() {
+        let euid = foreign_euid();
+        let scratch = new_scratch("link-owner");
+        let real = stub(&scratch.path().join("real/node"), 0o755);
+        let link = link_to(scratch.path(), &real);
+        // The walk names the link in the normalised form of its real directory.
+        let base = fs::canonicalize(scratch.path()).expect("the scratch directory");
+        let found = resolve(Some(&link), NodeScope::Deployment).expect("resolves");
+        let err = binary_is_protected(0, &found).expect_err("refused");
+        let link = base.join("link/node").display().to_string();
+        assert!(
+            err.contains(&format!(
+                "{link} is a symbolic link owned by uid {euid}; only root or init's uid (0) may \
+                 own it. Fix: chown -h root {link}."
+            )),
+            "{err}"
+        );
+        assert!(
+            !err.contains("reached via"),
+            "the link is judged first, not the file it names: {err}"
+        );
     }
 
     #[test]
@@ -382,10 +521,19 @@ mod tests {
         let scratch = new_scratch("owner");
         let real = stub(&scratch.path().join("real/node"), 0o755);
         let link = link_to(scratch.path(), &real);
-        let resolved = resolve(Some(&link), NodeScope::Deployment).expect("resolves");
+        let resolved = resolve(Some(&link), NodeScope::Deployment)
+            .expect("resolves")
+            .binary;
         let err = object_is_protected(0, "the node binary", &resolved).expect_err("refused");
-        assert!(err.contains(&resolved.display().to_string()), "{err}");
-        assert!(err.contains(&format!("owned by uid {}", owner())), "{err}");
+        let shown = resolved.display();
+        assert!(
+            err.contains(&format!(
+                "{shown} is a file owned by uid {}; only root or init's uid (0) may own it. Fix: \
+                 chown root {shown}.",
+                owner()
+            )),
+            "{err}"
+        );
     }
 
     #[test]
@@ -393,7 +541,9 @@ mod tests {
         let scratch = new_scratch("group");
         let real = stub(&scratch.path().join("real/node"), 0o775);
         let link = link_to(scratch.path(), &real);
-        let resolved = resolve(Some(&link), NodeScope::Deployment).expect("resolves");
+        let resolved = resolve(Some(&link), NodeScope::Deployment)
+            .expect("resolves")
+            .binary;
         let err = object_is_protected(owner(), "the node binary", &resolved).expect_err("refused");
         assert!(err.contains("group- or other-writable"), "{err}");
         assert!(err.contains(&resolved.display().to_string()), "{err}");
@@ -404,7 +554,9 @@ mod tests {
         let scratch = new_scratch("admitted");
         let system = fs::canonicalize("/bin/sh").expect("the system shell");
         let link = link_to(scratch.path(), &system);
-        let resolved = resolve(Some(&link), NodeScope::Deployment).expect("resolves");
+        let resolved = resolve(Some(&link), NodeScope::Deployment)
+            .expect("resolves")
+            .binary;
         assert_eq!(resolved, system);
         // The host decides whether its shell is protected: a root-owned file in a
         // tree no other uid can write. If not, there is nothing to admit here.
