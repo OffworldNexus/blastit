@@ -49,9 +49,7 @@ mod sockets;
 
 pub use dev::run_dev;
 
-pub(crate) use document::{
-    PROBE_TIMEOUT_DEFAULT, PROBE_TIMEOUT_MEMBER, PROBE_WALL_MEMBER, RESTART_MEMBER,
-};
+pub(crate) use document::{PROBE_TIMEOUT_DEFAULT, PROBE_TIMEOUT_MEMBER, RESTART_MEMBER};
 #[cfg(feature = "php")]
 pub use gates::deployment_boot_check;
 #[cfg(not(feature = "php"))]

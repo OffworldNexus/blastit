@@ -610,7 +610,7 @@ is no path variant to fall back to: a host without a usable NTS `libphp` is a
 boot refusal naming the package (`libphp-embed`, `php85-embed`, `php-embedded`)
 or `BLASTIT_LIBPHP`, never a degraded mode. Before the listener binds, stage 1
 forks one contained probe child per `entrypoint php` view (`EmbeddedView`, the
-route's uid, `PR_SET_PDEATHSIG`, a `BLASTIT_PROBE_TIMEOUT_MS` CPU budget with a wall backstop) that runs
+route's uid, `PR_SET_PDEATHSIG`, a `BLASTIT_PROBE_TIMEOUT_MS` clock limit) that runs
 `blastit_php_worker_init` + `shutdown`; a shim that cannot start is that boot's
 `exit 1`, not a first request's fault.
 
