@@ -22,3 +22,10 @@ thiserror = "2.0.21"
 name = "critical_child_sequence"
 path = "tests/critical_child_sequence.rs"
 harness = false
+
+# `critical_exec_fd` forks, and `fork` refuses a multi-threaded process; libtest runs
+# every test on a thread, so the suite is its own runner.
+[[test]]
+name = "critical_exec_fd"
+path = "tests/critical_exec_fd.rs"
+harness = false

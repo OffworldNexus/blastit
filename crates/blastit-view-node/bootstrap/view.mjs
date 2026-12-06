@@ -38,7 +38,24 @@ const SCHEME_HEADER = 'x-blastit-scheme';
 const DROPPED = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'host', 'content-length', 'te', 'trailer', 'proxy-connection']);
 
 function fatal(message) {
-  process.stderr.write(`blastit view: ${message}\n`);
+  // The line goes straight to fd 2, not through `process.stderr`: a stream write the
+  // pipe cannot take at once is queued in libuv, and `process.exit` drops that queue,
+  // so the refusal would be lost behind an entry's own large top-level output. fd 2 may
+  // be non-blocking (the probe drains it), so EAGAIN is retried for about 2 s, then the
+  // view exits anyway. The leading newline starts the line: the trailing newline of an
+  // app write that was still queued is dropped with the queue, and the probe quotes
+  // only lines that begin with the prefix.
+  const bytes = Buffer.from(`\nblastit view: ${message}\n`);
+  const deadline = Date.now() + 2000;
+  let at = 0;
+  while (at < bytes.length && Date.now() < deadline) {
+    try {
+      at += writeSync(2, bytes, at, bytes.length - at);
+    } catch (err) {
+      if (err?.code !== 'EAGAIN') break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
   process.exit(1);
 }
 
@@ -138,16 +155,28 @@ function pick(module) {
   return null;
 }
 
-// READY is the barrier: the entry is loaded and the channel is up. The export
-// check comes after it, so a bad entry is a refusal the supervisor reads.
+// Why `pick` found nothing to serve: the key it stopped on with the wrong shape, else
+// the exports the module has. The sentence names the key, so the author knows what to fix.
+function unusable(module) {
+  const wrong = ['handler', 'default'].find((name) => module[name] !== undefined);
+  if (wrong !== undefined) return `"${wrong}" is not a (req, res) function or an object with fetch`;
+  const found = Object.keys(module);
+  if (found.length === 0) return 'exports nothing; add export function handler(req, res) or export default { fetch }';
+  return `exports ${found.map((name) => `"${name}"`).join(', ')}; add export function handler(req, res) or export default { fetch }`;
+}
+
+// The entry is loaded and its export chosen **before** READY (ADR-0018 point 5): an
+// entry with no usable export never crosses the barrier, so the boot probe sees this
+// view exit and refuses the boot, naming the file and what is wrong, instead of the
+// first request answering `502`.
+if (vite === null) {
+  chosen = pick(entry);
+  if (chosen === null) fatal(unusable(entry));
+}
+// READY is the barrier: the entry is loaded, its export is chosen and the channel is up.
 sock = new net.Socket({ fd: Number(flags['view-fd']), readable: true, writable: true });
 sock.write(encodeReady());
 if (vite === null) {
-  chosen = pick(entry);
-  if (chosen === null) {
-    const found = Object.keys(entry);
-    fatal(`the entry exports ${found.length === 0 ? 'nothing' : found.join(', ')}; need handler(req, res), default, or an object with fetch`);
-  }
   process.stderr.write(`blastit view: serving the ${chosen.name} export\n`);
 } else {
   process.stderr.write('blastit view: vite dev server in the view; the entry loads on the first request Vite passes on\n');
@@ -284,9 +313,7 @@ function loadViteApp() {
   appLoad ??= loadViteModule()
     .then((module) => {
       const app = pick(module);
-      if (app === null) {
-        throw new Error(`the entry exports ${Object.keys(module).join(', ') || 'nothing'}; need handler(req, res), default, or an object with fetch`);
-      }
+      if (app === null) throw new Error(unusable(module));
       return app;
     })
     .catch((err) => {

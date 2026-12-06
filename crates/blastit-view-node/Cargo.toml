@@ -21,7 +21,7 @@ blastit-sys = { version = "0.2.1", path = "../blastit-sys" }
 # false`: a Node view links no interpreter, and an edge with defaults on would pull
 # `python` into the standalone binary this crate is part of.
 blastit-view = { version = "0.2.1", path = "../blastit-view", default-features = false }
-rustix = { version = "1.1.5", features = ["fs", "process"] }
+rustix = { version = "1.1.5", features = ["event", "fs", "process"] }
 thiserror = "2.0.21"
 
 [dev-dependencies]
