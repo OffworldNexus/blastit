@@ -6,15 +6,21 @@
 //! a debit only while the kernel can say what the view spent: a thread that
 //! waits on I/O spends no CPU, so it costs nothing either way.
 //!
-//! The view's report is not the whole story. Every close also reads the view's
-//! **kernel floor**: the CPU total of its process, `utime + stime + cutime +
-//! cstime` from `/proc/<pid>/stat` (ADR-0018 point 7). The close pays whatever
-//! that floor exceeds what the view's flows have already paid, and never less
-//! than its own report. So a view that sends no `COST` and no end report, or
-//! under-reports, still pays for the CPU its process spent. When the floor cannot
-//! be trusted (the process is gone, `/proc` is unreadable, or its start time
-//! changed since the view became ready, so the pid now names another process),
-//! the close fails closed to the wall time its request was in flight (`R19`).
+//! The view's report is not the whole story either. Every close also reads the
+//! view's **kernel total**: the CPU of its process, `utime + stime + cutime +
+//! cstime` from `/proc/<pid>/stat` (ADR-0018 point 7). The close does not pay it.
+//! What the total exceeds what the view's flows have already paid is the view's
+//! **unowned** budget `U` (`unowned.rs`): CPU no client asked for, which only
+//! recycles the view when it stays past the cap while the view is idle. So a first
+//! request on a cold view is not billed the start-up CPU its process spent before
+//! it, and a view that under-reports costs only itself.
+//!
+//! Two closes pay the remainder instead, because `U` cannot hold it: a request a
+//! view bailed out of (the view is retired right after it), and a close whose
+//! total cannot be trusted. The second is when the process is gone, `/proc` is
+//! unreadable, or its start time changed since the view became ready (the pid now
+//! names another process). That close fails closed to the wall time its request
+//! was in flight (`R19`).
 
 use super::*;
 
@@ -24,9 +30,9 @@ pub(super) struct ViewCpu {
     /// Every nanosecond of CPU debited to the view's flows so far, `COST`
     /// frames and closes alike.
     pub(super) paid: u64,
-    /// The process's `starttime` when the view became ready. The floor is only
+    /// The process's `starttime` when the view became ready. The kernel total is only
     /// trusted while the pid still names that process; `None` means it could
-    /// not be read then, and the floor is never trusted.
+    /// not be read then, and the kernel total is never trusted.
     pub(super) started: Option<u64>,
     /// The idle period (the view's `idle_since`) whose unowned CPU was read at its
     /// debt TTL, so each idle period is read once ([`Scheduler::expire_unowned`]).
@@ -42,7 +48,7 @@ impl Scheduler {
         self.view_cpu.entry(key).or_default().started = started;
     }
 
-    /// The view's kernel floor: its process's CPU total, read now.
+    /// The view's kernel total: its process's CPU total, read now.
     ///
     /// `None` when the total cannot be trusted to be this view's process: the
     /// process is gone or unreadable, or its start time differs from the one
@@ -86,30 +92,30 @@ pub(super) fn closing_cpu_ns(closing: &Closing) -> u64 {
     })
 }
 
-/// What a request's close debits once the view's kernel total is known
-/// (ADR-0018 point 7, `R19`), in nanoseconds.
+/// What a request's close debits from its flow, once the view's kernel total is
+/// known (ADR-0018 point 7, `R19`), in nanoseconds.
 ///
-/// `report` is [`closing_cpu_ns`]: what the request's own end report adds, or
-/// nothing when it sent none or bailed out. `paid` is every nanosecond already
-/// debited to the view's flows, and `kernel` is the view process's CPU total as
-/// read now, or `None` when `/proc` could not give it.
+/// `paid` is every nanosecond already debited to the view's flows, and `kernel`
+/// is the view process's CPU total as read now, or `None` when `/proc` could not
+/// give it. A normal close debits `report` only: what the request's own end
+/// report adds ([`closing_cpu_ns`]), or nothing. The kernel total is not the
+/// flow's to pay. What it exceeds `paid` by stays in the view's unowned budget
+/// `U` (`unowned.rs`), which only recycles the view. So a first request on a cold
+/// view is not billed its start-up CPU, and a view that under-reports costs only
+/// itself.
 ///
-/// The kernel total is authoritative, so the close pays what the view spent that
-/// no flow has paid yet, `kernel − paid`, and never less than its own report.
-/// Only the unpaid part is charged, so nothing is charged twice: a total already
-/// paid adds nothing, and an under-reporting view pays the total on its own
-/// flows. When the total is unknown the close fails closed to the ceiling, the
-/// wall time the request was in flight less what its `COST` frames debited.
-pub(super) fn kernel_closing_ns(
-    report: u64,
-    observed: u64,
-    streamed: u64,
-    paid: u64,
-    kernel: Option<u64>,
-) -> u64 {
+/// Two closes keep the remainder, because `U` cannot hold it:
+///
+/// * a bailed-out request (`failed`, whose report is `0`): the view is retired
+///   right after it, so the flow pays `kernel − paid` now;
+/// * a close whose total is unknown: it fails closed to the wall time the request
+///   was in flight, less what its `COST` frames debited (`R19`).
+pub(super) fn kernel_closing_ns(closing: &Closing, paid: u64, kernel: Option<u64>) -> u64 {
     match kernel {
-        Some(total) => report.max(total.saturating_sub(paid)),
-        None => report.max(observed.saturating_sub(streamed)),
+        Some(total) if closing.failed => total.saturating_sub(paid),
+        Some(_) => closing_cpu_ns(closing),
+        // The wall-time ceiling (`R19`): the report is never above it.
+        None => closing.observed.saturating_sub(closing.streamed),
     }
 }
 

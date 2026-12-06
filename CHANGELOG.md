@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Changed:** fair queuing charges a request's close only the CPU its view reported for it. The rest of the view's kernel total is that view's own unowned budget, which recycles the view when it stays past `BLASTIT_FQ_MAX_DEBT` while idle. So the first request on a cold view is no longer charged its start-up CPU (its flow is not pushed to the debt floor, and a websocket on it is not closed `1013`), and a view that under-reports is recycled once it has been idle past `BLASTIT_FQ_DEBT_TTL`, instead of billing the clients it serves CPU it did not report. A bailed-out request still pays the kernel total its flows have not paid, and an unreadable process still falls back to wall time.
 - **Fixed:** `blastit dev` live reload makes the private directory of a route a save just added with mode `0700` from the start, whatever the umask, and verifies it; a symlink, a wrong owner or a wrong mode at that name now refuses the reload instead of being `chmod`ed through (#448).
 - **Security:** the boot's `DT_RPATH`/`DT_RUNPATH` provenance check now reads the dynamic section the way the loader does (`PT_DYNAMIC`, `DT_STRTAB` through `PT_LOAD`) instead of trusting the section headers, so an object whose section table is stripped or lies can no longer read as having no search path; overlapping or misaligned `PT_LOAD` segments, a second `PT_DYNAMIC`, and a missing `DT_NULL` or `DT_STRTAB` are refused. The `.dynsym` walk strides by the symbol width, never by `sh_entsize` (#406).
 - **Security:** the `entrypoint php` discovery gate and the Python loader's `libpython` gate now judge an object by the symbols the dynamic loader resolves (`PT_DYNAMIC` → `DT_SYMTAB`, count from `DT_GNU_HASH` or `DT_HASH`), not by its section headers, so a stripped or spoofed section table can no longer hide `tsrm_startup` or fake the symbols `libpython` must export. An object with no `PT_DYNAMIC`, an overlapping or unmapped symbol table, a hostile hash chain or an over-long name is refused (#432).
@@ -34,7 +35,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 - `blastit check` waits out a `BLASTIT_PYTHON` interpreter that is briefly busy (`Text file busy`, up to about 250 ms per start) instead of failing with exit `2`. An interpreter still busy after that keeps today's message.
 - **Security:** the safe handoff to a project's own `#!` script re-checks, before every start and every busy retry, that the path still names the file it verified, and refuses a path swapped in meanwhile.
 - Fair queuing charges each flow the CPU its view spent, not wall time. A view streams that CPU as `COST` frames (`0x0D`) before each send, the scheduler debits it on arrival, and a request that waits on I/O costs its flow nothing (ADR-0018).
-- A contained bailout now pays only the CPU its `COST` frames streamed, not its wall time.
+- A contained bailout pays the CPU its view spent for it (its `COST` frames, then the rest of the view's kernel total), not its wall time.
 - **`blastit dev` refuses to start when `/dev/urandom` cannot be read.** Its
   runtime root is no longer named from the clock and the pid when the random
   source is unavailable: the boot exits `1` with

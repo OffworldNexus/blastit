@@ -110,6 +110,10 @@ pub enum Script {
         /// Frames sent when the gate opens.
         on_gate: Vec<Frame>,
     },
+    /// A view that holds each request until `gate` grants a permit, then answers
+    /// `500` and bails out of it (`DONE { Bailed }`), the shape a contained
+    /// `exit()` leaves (ADR-0018, `R19`).
+    BailOut { gate: Arc<Semaphore> },
     /// A websocket view that also answers plain requests (ADR-0018 points 6 and
     /// 8): it accepts each upgrade, sends `on_recv` for each `WS_RECV`, answers
     /// `DONE` to `WS_DISCONNECT`, and answers every request with `200` and `body`.
@@ -182,7 +186,7 @@ pub enum ViewProcess {
     /// Sleeps: a quiet view that spends no CPU.
     Idle,
     /// Spends CPU and exits, like a view that burned its request's time before
-    /// it bailed out. Its CPU total is what the kernel floor charges.
+    /// it bailed out. Its CPU total is what the view's unowned budget holds.
     Burn,
     /// Sleeps until a line arrives on its stdin, then spends CPU and exits: a
     /// view that burns while idle, after its last request closed (ADR-0018
@@ -896,6 +900,11 @@ async fn view_task(
                         permit.forget();
                         open_stream(&mut write, id, *cost_ns).await;
                     }
+                } else if let Script::BailOut { .. } = &script {
+                    if let Some((id, _)) = pending.pop_front() {
+                        permit.forget();
+                        bail_out(&mut write, id).await;
+                    }
                 } else if let Some((id, since)) = pending.pop_front() {
                     permit.forget();
                     let body = script.hold_body();
@@ -1128,6 +1137,11 @@ impl Script {
                     send_frame(write, id, &done).await;
                 }
             }
+            Script::BailOut { .. } => {
+                if head {
+                    return Step::Hold(id);
+                }
+            }
             Script::Raw { frames } => {
                 if head {
                     for frame in frames.clone() {
@@ -1175,7 +1189,8 @@ impl Script {
             | Script::Spin { gate, .. }
             | Script::CostThenEnd { gate, .. }
             | Script::Stream { gate, .. }
-            | Script::StreamsKernelTotal { gate } => gate.clone().acquire_owned().await.ok(),
+            | Script::StreamsKernelTotal { gate }
+            | Script::BailOut { gate } => gate.clone().acquire_owned().await.ok(),
             Script::Ws {
                 gate: Some((gate, _)),
                 ..
@@ -1219,6 +1234,16 @@ impl Script {
             _ => None,
         }
     }
+}
+
+/// Answers `500` and bails out of it: a head, then `DONE { Bailed }`, the shape a
+/// contained `exit()` leaves (ADR-0018, `R19`).
+async fn bail_out(write: &mut tokio::net::unix::OwnedWriteHalf, id: u32) {
+    send_frame(write, id, &resp_head(500, 0)).await;
+    let done = Frame::Done {
+        outcome: DoneOutcome::Bailed,
+    };
+    send_frame(write, id, &done).await;
 }
 
 /// Opens a streamed response for `id`: its CPU as a `COST`, a head with no length

@@ -1,15 +1,19 @@
 //! The websocket budget over real `http.chan` and `view.chan` frames (ADR-0018
 //! points 7 and 8): what a socket is charged and when, the close `1013` at the
 //! debt cap while a quiet route on the same view answers, a cancelled socket's
-//! later CPU, and the view's CPU with no request open.
+//! later CPU, the view's CPU with no request open, and the first request on a
+//! cold view, which is charged only what it reports. A close pays its own report,
+//! and the view's kernel total stays its unowned budget (ADR-0018 point 7), so a
+//! client is never billed for CPU its view spent for nobody.
 //!
-//! TESTING_PLAN story: a socket that burns CPU cannot starve a quiet route on its
-//! view, and a view that keeps spending CPU nobody asked for is recycled.
+//! TESTING_PLAN story (`TESTING_PLAN.md` line 98): a socket that burns CPU cannot
+//! starve a quiet route on its view.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use blastit_events::{EventKind, UnownedAction};
@@ -17,6 +21,7 @@ use blastit_frame::{Frame, RespHead, WsMessage, WsOutput};
 use common::{
     Options, Script, ViewProcess, World, get, head, head_from, settle, wait_until_finished,
 };
+use tokio::sync::Semaphore;
 
 /// A Node view's Blastfile: `entrypoint node` is what makes its views take
 /// upgrades, and nothing else is declared.
@@ -128,10 +133,25 @@ fn unowned_actions(world: &World) -> Vec<UnownedAction> {
         .collect()
 }
 
+/// The unowned CPU each `process.unowned` event reports, in order.
+fn unowned_ns(world: &World) -> Vec<u64> {
+    world
+        .events
+        .lock()
+        .expect("events lock")
+        .iter()
+        .filter_map(|event| match event.kind() {
+            EventKind::ProcessUnowned(info) => Some(info.unowned_ns()),
+            _ => None,
+        })
+        .collect()
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_socket_is_charged_the_cpu_before_each_send_and_before_its_done() {
-    // 10 ms before its message, 5 ms before its `DONE`: the close owes the process's
-    // kernel CPU beyond those 15 ms, if any, and nothing else.
+    // 10 ms before its message, 5 ms before its `DONE`: the socket is charged exactly
+    // those 15 ms. Its process's kernel total is the view's unowned budget, not the
+    // socket's bill, whatever the process has spent.
     let script = socket(
         vec![
             Frame::Cost { cpu_ns: 10_000_000 },
@@ -151,22 +171,19 @@ async fn a_socket_is_charged_the_cpu_before_each_send_and_before_its_done() {
         .await;
     world.until(|w| w.event_by_path("/chat").is_some()).await;
 
-    // The process is alive (it sleeps), so its kernel total is read after the close.
-    let pid = world.log.lock().expect("log lock").pids[0].1;
-    let kernel = blastit_sys::process_cpu(pid)
-        .expect("a live process")
-        .cpu_ns;
     assert_eq!(
         world.cost_of("/chat"),
-        15_000_000_u64.max(kernel),
-        "the streamed CPU was not charged, or the close paid the wrong remainder"
+        15_000_000,
+        "the streamed CPU was not charged, or the close paid more than it"
     );
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_socket_that_never_sends_is_charged_its_kernel_floor_when_it_closes() {
-    // The view's process burned its CPU and exited, and the socket never sent a
-    // byte: its whole kernel total is charged at its close.
+async fn a_socket_that_never_sends_is_charged_nothing_when_it_closes() {
+    // The view's process burned its CPU and exited before any request, and the
+    // socket never sent a byte. Its whole kernel total is the view's unowned budget
+    // (ADR-0018 point 7), so the socket's close, which is also the first request on
+    // a cold view, is charged nothing: it is not billed the start-up CPU.
     let mut options = socket_options(socket(Vec::new(), Vec::new()));
     options.view_process = ViewProcess::Burn;
     options.cfg.eager_spawn = true;
@@ -190,19 +207,19 @@ async fn a_socket_that_never_sends_is_charged_its_kernel_floor_when_it_closes() 
     world.until(|w| w.event_by_path("/chat").is_some()).await;
     assert_eq!(
         world.cost_of("/chat"),
-        kernel,
-        "a socket that never sent was not charged its kernel floor at its close"
+        0,
+        "a socket that never sent was charged the view's kernel total at its close"
     );
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_cost_after_the_cancel_is_ignored_and_the_next_request_pays_the_rest() {
-    // The view's process idles until it is told to burn, so its CPU is known at
-    // each step. The cancelled socket's view sends 7 ms of CPU before its `DONE`:
-    // that is cleanup of a request the client abandoned, so it is ignored. The
-    // oracle is the next request on the same view: it pays exactly the kernel CPU
-    // spent after the cancel. Had the 7 ms been debited, the next request would
-    // pay 7 ms less.
+async fn a_cost_after_the_cancel_is_ignored_and_the_cpu_burned_after_it_is_billed_to_no_flow() {
+    // The view's process idles until it is told to burn. The cancelled socket's
+    // view sends 7 ms of CPU before its `DONE`: that is cleanup of a request the
+    // client abandoned, so it is ignored. The CPU the view then burns is its unowned
+    // budget, never a flow's: the next request on the same view closes with nothing
+    // to pay, although the burn is far past zero. (Before the rule, the next request
+    // paid the whole burn less what the cancel had paid.)
     let script = Script::WsAndHttp {
         on_recv: Vec::new(),
         on_disconnect: vec![Frame::Cost { cpu_ns: 7_000_000 }],
@@ -242,12 +259,76 @@ async fn a_cost_after_the_cancel_is_ignored_and_the_next_request_pays_the_rest()
     let after = blastit_sys::process_cpu(pid)
         .expect("the finished process's CPU")
         .cpu_ns;
+    assert!(
+        after > 0,
+        "the view burned no CPU for the next request to ignore"
+    );
     get(&mut world, 2, THIRD_CLIENT, "/second").await;
     world.until(|w| w.event_by_path("/second").is_some()).await;
     assert_eq!(
+        cancelled, 0,
+        "the cancelled socket was charged for CPU spent after its cancel"
+    );
+    assert_eq!(
         world.cost_of("/second"),
-        after - cancelled,
-        "the ignored CPU of the cancelled socket was debited a second time"
+        0,
+        "the next request was charged the view's post-cancel CPU ({after} ns), which is the view's unowned budget"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_request_on_a_cold_view_is_charged_its_cost_and_its_flow_is_not_cut() {
+    // The view's process spent its start-up CPU before any request, well past the
+    // 20 ms debt cap set below. That CPU is the view's unowned budget, so the first
+    // socket is charged only the 4 ms it reports, its flow stays above the debt floor,
+    // and a socket on that flow is served rather than closed `1013`. (Before the
+    // rule, the first close paid the whole kernel total and put the flow at the
+    // floor.)
+    let script = socket(vec![reply("pong")], vec![Frame::Cost { cpu_ns: 4_000_000 }]);
+    let mut options = socket_options(script);
+    options.view_process = ViewProcess::Burn;
+    options.cfg.eager_spawn = true;
+    options.cfg.fair.max_debt = Duration::from_millis(20);
+    let mut world = World::start(options);
+    world
+        .until(|w| !w.log.lock().expect("log lock").pids.is_empty())
+        .await;
+    let pid = world.log.lock().expect("log lock").pids[0].1;
+    wait_until_finished(pid);
+    let kernel = blastit_sys::process_cpu(pid)
+        .expect("the finished process's CPU")
+        .cpu_ns;
+    assert!(
+        kernel > 20_000_000,
+        "the cold view burned {kernel} ns, not well past the 20 ms debt cap"
+    );
+
+    // The first request: a socket that streams 4 ms, and closes 30 ms in.
+    connect(&mut world, 1).await;
+    assert_eq!(world.http.next_frame(1).await, accept());
+    world.advance(Duration::from_millis(30)).await;
+    world
+        .http
+        .send(1, &Frame::WsDisconnect { code: 1000 })
+        .await;
+    world.until(|w| w.event_by_path("/chat").is_some()).await;
+    assert_eq!(
+        world.cost_of("/chat"),
+        4_000_000,
+        "the first request was charged more than the CPU it reported"
+    );
+
+    // A second socket on the same flow, while another client waits for the view's
+    // one slot: its message is served, and the socket is not closed `1013`.
+    connect(&mut world, 2).await;
+    assert_eq!(world.http.next_frame(2).await, accept());
+    get(&mut world, 3, OTHER_CLIENT, "/quiet").await;
+    settle().await;
+    world.http.send(2, &message("ping")).await;
+    assert_eq!(
+        world.http.next_frame(2).await,
+        reply("pong"),
+        "a flow that was never at its debt floor was cut 1013 while another request waited"
     );
 }
 
@@ -457,5 +538,95 @@ async fn a_debt_ttl_too_long_to_reach_never_comes_due() {
             Some(Frame::RespHead(RespHead { status: 200, .. }))
         ),
         "the view stopped answering: {frames:?}"
+    );
+}
+
+/// Two plain routes, one view each: `/burn/*` is the view that reports little and
+/// burns a lot, and `/quiet/*` answers and never spends CPU.
+const BURN_AND_QUIET: &str = "view burner \"/burn/*\" {}\nview quiet \"/quiet/*\" {}\n";
+
+#[tokio::test(start_paused = true)]
+async fn a_burning_under_reporter_is_recycled_while_a_quiet_route_answers() {
+    // The burner's request is held while its view burns a whole burn, and the
+    // request reports only 2 ms, held for 30 ms. The close pays those 2 ms and no
+    // more: the burn is the view's unowned budget `U`, not the client's. Once the
+    // view is idle past the debt TTL, `U` is past the 20 ms cap, so the production
+    // view is recycled, and the quiet route on its own view keeps answering.
+    let gate = Arc::new(Semaphore::new(0));
+    let mut options = Options::new()
+        .blastfile(BURN_AND_QUIET)
+        .script(
+            0,
+            Script::CostThenEnd {
+                streamed: 0,
+                end_cpu: 2_000_000,
+                gate: gate.clone(),
+            },
+        )
+        .script(
+            1,
+            Script::Answer {
+                body: b"quiet".to_vec(),
+            },
+        )
+        .one_worker()
+        .fair_queued();
+    options.view_process = ViewProcess::BurnWhenTold;
+    options.cfg.max_workers = 2;
+    options.cfg.fair.max_debt = Duration::from_millis(20);
+    options.cfg.fair.debt_ttl = Duration::from_secs(1);
+    options.cfg.production = true;
+    let mut world = World::start(options);
+
+    get(&mut world, 1, CLIENT, "/burn/1").await;
+    world.until(|w| !w.dispatched_targets().is_empty()).await;
+    let pid = world.log.lock().expect("log lock").pids[0].1;
+    world.tell_to_burn(pid);
+    wait_until_finished(pid);
+    let kernel = blastit_sys::process_cpu(pid)
+        .expect("the finished process's CPU")
+        .cpu_ns;
+    assert!(
+        kernel > 20_000_000,
+        "the burner burned {kernel} ns, not well past the 20 ms cap"
+    );
+
+    world.advance(Duration::from_millis(30)).await;
+    gate.add_permits(1);
+    world.until(|w| w.event_by_path("/burn/1").is_some()).await;
+    assert_eq!(
+        world.cost_of("/burn/1"),
+        2_000_000,
+        "the close paid the burn its view did not report"
+    );
+
+    // Idle now, with the burn unpaid: that CPU is the view's unowned budget.
+    world.advance(Duration::from_secs(2)).await;
+    world.until(|w| !unowned_actions(w).is_empty()).await;
+    assert_eq!(unowned_actions(&world), vec![UnownedAction::Recycled]);
+    assert_eq!(
+        unowned_ns(&world),
+        vec![kernel - 2_000_000],
+        "the unowned budget is not the kernel total less what the view reported"
+    );
+    world
+        .until(|w| {
+            w.log
+                .lock()
+                .expect("log lock")
+                .retires
+                .iter()
+                .any(|(route, reason)| *route == 0 && reason == "cpu_without_request")
+        })
+        .await;
+
+    get(&mut world, 2, OTHER_CLIENT, "/quiet/1").await;
+    let frames = world.http.response(2).await;
+    assert!(
+        matches!(
+            frames.first(),
+            Some(Frame::RespHead(RespHead { status: 200, .. }))
+        ),
+        "the quiet route stopped answering: {frames:?}"
     );
 }
