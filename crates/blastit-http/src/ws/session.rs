@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use blastit_frame::{Frame, INITIAL_WINDOW, WS_INBOUND_MESSAGES, WsMessage, WsOutput};
 use blastit_ws::{
-    CLOSE_GOING_AWAY, Decoder, Event, Limits, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT, Role,
-    encode_frame,
+    CLOSE_GOING_AWAY, CLOSE_INTERNAL_ERROR, Decoder, Event, Limits, OP_BINARY, OP_CLOSE, OP_PING,
+    OP_PONG, OP_TEXT, Role, encode_frame,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::{Instant, sleep_until, timeout};
@@ -64,7 +64,17 @@ where
             let _ = stream.send_frame(Frame::WsDisconnect { code }).await;
             linger(io).await;
         }
-        Done::Gone => linger(io).await,
+        // The scheduler ended the stream without a word, so it may be waiting on
+        // this socket's `WS_DISCONNECT` (a drain does). It drops the report when
+        // the request is already gone.
+        Done::Gone => {
+            let _ = stream
+                .send_frame(Frame::WsDisconnect {
+                    code: CLOSE_INTERNAL_ERROR,
+                })
+                .await;
+            linger(io).await;
+        }
     }
 }
 
