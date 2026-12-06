@@ -816,42 +816,38 @@ fn await_new_pid(boot: &Boot, old: u32, file: &str, line: &str) -> u32 {
 /// cycle and exits on its own (`status`, `0`); a `SIGTERM` (`signal`, `15`) is the
 /// fallback. Until then a request can still reach it.
 fn await_scheduler_exit(boot: &Boot, line: &str) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let all = events(boot);
-        let exited = all
-            .iter()
-            .rposition(|event| event["event"] == "dev.reload")
-            .is_some_and(|reload| {
-                all[reload..].iter().any(|event| {
-                    event["event"] == "process.exited"
-                        && event.get("route").is_none()
-                        && (event["signal"] == 15 || event["status"] == 0)
-                })
-            });
-        if exited {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{line}: the reload's scheduler never exited:\n{}",
-            boot.log()
-        );
-        sleep(Duration::from_millis(100));
-    }
+    boot.await_log_with(
+        Duration::from_secs(60),
+        line,
+        "the reload's scheduler never exited",
+        |_| scheduler_exited(&events(boot)),
+        || sleep(Duration::from_millis(100)),
+    );
+}
+
+/// Whether the latest `dev.reload` is followed by the exit of a scheduler that named no
+/// route, from `status` `0` or a `SIGTERM` fallback.
+fn scheduler_exited(all: &[serde_json::Value]) -> bool {
+    all.iter()
+        .rposition(|event| event["event"] == "dev.reload")
+        .is_some_and(|reload| {
+            all[reload..].iter().any(|event| {
+                event["event"] == "process.exited"
+                    && event.get("route").is_none()
+                    && (event["signal"] == 15 || event["status"] == 0)
+            })
+        })
 }
 
 /// Polls (bounded) until a `dev.reload` names `file`.
 fn await_reload(boot: &Boot, file: &str, line: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while reloads_of(boot, file).is_empty() {
-        assert!(
-            Instant::now() < deadline,
-            "{line}: no dev.reload names {file}:\n{}",
-            boot.log()
-        );
-        sleep(Duration::from_millis(100));
-    }
+    boot.await_log_with(
+        Duration::from_secs(10),
+        line,
+        &format!("no dev.reload names {file}"),
+        |_| !reloads_of(boot, file).is_empty(),
+        || sleep(Duration::from_millis(100)),
+    );
 }
 
 /// The reloads whose `files` name `file`, in order.
@@ -1076,15 +1072,13 @@ fn sveltekit_edit_cycle_under_the_view_filter_is_sigsys_free_and_reports_each_sa
             )
             .expect("save hot.js");
             await_body(boot, "/hot", &format!("hot-js-round-{round}"), line);
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while reloads_of(boot, "src/lib/hot.js").len() < round {
-                assert!(
-                    Instant::now() < deadline,
-                    "{line}: save {round} never reloaded:\n{}",
-                    boot.log()
-                );
-                sleep(Duration::from_millis(100));
-            }
+            boot.await_log_with(
+                Duration::from_secs(10),
+                line,
+                &format!("save {round} never reloaded"),
+                |_| reloads_of(boot, "src/lib/hot.js").len() >= round,
+                || sleep(Duration::from_millis(100)),
+            );
             assert_eq!(view_pid(boot), pid, "{line}: round {round} kept the view");
             assert_eq!(seccomp_mode(pid), "2", "{line}: round {round} filter on");
         }
