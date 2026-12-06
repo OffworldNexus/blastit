@@ -25,6 +25,10 @@ use serde_json::{Value, json};
 mod check_learn;
 #[path = "common/check_suite.rs"]
 mod check_suite;
+/// Directory creation with an explicit mode (see `mkdir.rs`).
+#[path = "common/mkdir.rs"]
+#[allow(clippy::duplicate_mod, dead_code)]
+mod mkdir;
 #[path = "common/pg_upstream.rs"]
 #[allow(dead_code)]
 mod pg_upstream;
@@ -637,7 +641,7 @@ fn a_dry_run_learn_prints_the_proposal_and_writes_nothing() {
     // fixture-named directory would push the Unix socket path past `SUN_LEN`.
     let scratch = std::env::temp_dir().join(format!("mb5633-dry-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
-    std::fs::create_dir_all(&scratch).expect("the dry-run TMPDIR");
+    mkdir::create_private_dirs(&scratch).expect("the dry-run TMPDIR");
     let env = [
         ("BLASTIT_PYTHON", shim.to_str().expect("a UTF-8 shim path")),
         ("DATABASE_URL", url.as_str()),
@@ -839,11 +843,11 @@ fn the_installed_bundle_carries_the_gate_and_the_venv_wins() {
         }),
     );
     let caller = project.path("caller");
-    std::fs::create_dir_all(&caller).expect("the caller PYTHONPATH entry");
+    mkdir::create_dirs(&caller).expect("the caller PYTHONPATH entry");
     let venv = project.path(".venv/bin");
-    std::fs::create_dir_all(&venv).expect(".venv/bin");
+    mkdir::create_dirs(&venv).expect(".venv/bin");
     let path_dir = project.path("bin");
-    std::fs::create_dir_all(&path_dir).expect("a PATH directory");
+    mkdir::create_dirs(&path_dir).expect("a PATH directory");
     let python = check_suite::host_python();
     check_suite::write_shim(
         &venv.join("python3"),
@@ -927,11 +931,11 @@ fn the_installed_bundle_carries_the_gate_and_the_venv_wins() {
 /// and returns the copy a user would type.
 fn installed_binary(project: &Project) -> PathBuf {
     let lib = project.path("install/share/blastit/lib");
-    std::fs::create_dir_all(&lib).expect("the installed lib directory");
+    mkdir::create_dirs(&lib).expect("the installed lib directory");
     let exe = lib.join("blastit");
     exec::copy_executable(Path::new(BINARY), &exe);
     let package = project.path("install/share/blastit/python/blastit");
-    std::fs::create_dir_all(&package).expect("the staged package");
+    mkdir::create_dirs(&package).expect("the staged package");
     std::fs::write(package.join("_check_pytest.py"), "").expect("the gate marker");
     std::fs::write(package.join("__main__.py"), "").expect("the package marker");
     exe
@@ -1116,7 +1120,7 @@ fn a_readable_root_under_an_owned_0700_ancestor_is_accepted() {
     let project = project("static-owned");
     let home = project.path("home");
     let app = home.join("app");
-    std::fs::create_dir_all(&app).expect("the project");
+    mkdir::create_dirs(&app).expect("the project");
     std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700))
         .expect("chmod the owned ancestor");
     std::fs::write(
@@ -1701,7 +1705,7 @@ fn manifest_discovery_is_one_file_and_never_walks_up() {
 
     // A parent's file is never read.
     let child = project.path("app");
-    std::fs::create_dir_all(&child).expect("the child directory");
+    mkdir::create_dirs(&child).expect("the child directory");
     project.write("Blastfile", "static \"/\" {\n    root \"public\"\n}\n");
     for arguments in [&["check"][..], &["check", "--json"][..]] {
         let output = run(&child, arguments, &[]);
