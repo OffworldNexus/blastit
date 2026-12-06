@@ -86,6 +86,16 @@ pub const MAX_SECTION_BYTES: u64 = 64 * 1024 * 1024;
 /// with no NUL inside that window is refused, never read on.
 pub const MAX_DYNAMIC_STRING_BYTES: u64 = 4096;
 
+/// The most bytes one dynamic walk may read from `.dynstr`, summed over every
+/// entry it matches.
+///
+/// Each matching entry costs a seek and a read of up to
+/// [`MAX_DYNAMIC_STRING_BYTES`], and a 1 MiB `SHT_DYNAMIC` array holds about
+/// 65 000 `DT_RUNPATH` entries: without a total the walk would pay for all of
+/// them. A real object carries a handful of search paths, so the budget admits
+/// sixteen full windows and refuses the seventeenth.
+pub const MAX_DYNAMIC_STRING_TOTAL_BYTES: u64 = 64 * 1024;
+
 /// `SHF_WRITE`: the section is writable — never where a compile-time string is.
 pub const SHF_WRITE: u64 = 0x1;
 
@@ -233,7 +243,9 @@ pub enum ElfError {
     #[error("its dynamic section does not link a string table")]
     NoDynamicStringTable,
 
-    /// A `dyn_tag` value does not name a string this build can read.
+    /// A `dyn_tag` value does not name a string this build can read, or the
+    /// names the walk has read so far have spent its
+    /// [`MAX_DYNAMIC_STRING_TOTAL_BYTES`].
     #[error("a dynamic string entry is not a string this build can read")]
     DynamicString,
 
@@ -489,16 +501,22 @@ impl<F: Read + Seek> Elf<F> {
     ///
     /// Only the `SHT_DYNAMIC` array is read whole, under `limit`. The string
     /// table it links is never read whole: each matching entry reads the one
-    /// NUL-terminated name at its offset (see `string_at`), so a stock Node's
-    /// 7.8 MB `.dynstr` costs what its search path costs.
+    /// NUL-terminated name at its offset (see `string_at`), and the matching
+    /// entries together may read at most [`MAX_DYNAMIC_STRING_TOTAL_BYTES`], so a
+    /// stock Node's 7.8 MB `.dynstr` costs what its search path costs.
+    ///
+    /// The array is strided by the loader's own `Elf*_Dyn` width (16 bytes for
+    /// ELF64, 8 for ELF32), never by the section's `sh_entsize`: a hostile
+    /// `sh_entsize` must not make this walk skip an entry the loader honours.
     ///
     /// # Errors
     ///
     /// [`ElfError::NoDynamic`] for an object with no dynamic section,
     /// [`ElfError::NoDynamicStringTable`] when its `sh_link` is not a string
     /// table, [`ElfError::DynamicString`] when an entry's value is outside
-    /// `.dynstr`, has no NUL within [`MAX_DYNAMIC_STRING_BYTES`], or is not
-    /// UTF-8, and the section-read failures.
+    /// `.dynstr`, has no NUL within [`MAX_DYNAMIC_STRING_BYTES`], is not UTF-8,
+    /// or the walk would read past [`MAX_DYNAMIC_STRING_TOTAL_BYTES`], and the
+    /// section-read failures.
     pub fn dynamic_strings_any(
         &mut self,
         tags: &[u64],
@@ -513,10 +531,10 @@ impl<F: Read + Seek> Elf<F> {
         }
         let entries = self.section_bytes(&dynamic, limit)?;
         let wide = self.class.is_64();
-        let minimum = if wide { 16 } else { 8 };
-        let entry = usize::try_from(dynamic.entsize).unwrap_or(0).max(minimum);
+        let stride = if wide { 16 } else { 8 };
+        let mut budget = MAX_DYNAMIC_STRING_TOTAL_BYTES;
         let mut found = Vec::new();
-        for chunk in entries.chunks_exact(entry) {
+        for chunk in entries.chunks_exact(stride) {
             let entry_tag = if wide {
                 le_u64(chunk, 0)
             } else {
@@ -535,7 +553,7 @@ impl<F: Read + Seek> Elf<F> {
                 le_u32(chunk, 4).map(u64::from)
             };
             let Some(value) = value else { break };
-            found.push(self.string_at(&strings, value)?);
+            found.push(self.string_at(&strings, value, &mut budget)?);
         }
         Ok(found)
     }
@@ -543,14 +561,22 @@ impl<F: Read + Seek> Elf<F> {
     /// The NUL-terminated name at `offset` in the string table `table`, read on
     /// its own: the window is the name's own bytes, never the whole table.
     ///
+    /// `budget` is what the enclosing walk has left to read; the window is
+    /// charged against it before the read, so a refused name costs no I/O.
+    ///
     /// # Errors
     ///
     /// [`ElfError::DynamicString`] when `offset` is at or past the table's end,
     /// when no NUL ends the name inside [`MAX_DYNAMIC_STRING_BYTES`] (or inside
-    /// the table, if that is shorter), or when it is not UTF-8;
-    /// [`ElfError::SectionPastEnd`] when the table runs past the file's end, and
-    /// [`ElfError::Io`] when the read fails.
-    fn string_at(&mut self, table: &SectionHeader, offset: u64) -> Result<String, ElfError> {
+    /// the table, if that is shorter), when it is not UTF-8, or when its window
+    /// is more than `budget` has left; [`ElfError::SectionPastEnd`] when the
+    /// table runs past the file's end, and [`ElfError::Io`] when the read fails.
+    fn string_at(
+        &mut self,
+        table: &SectionHeader,
+        offset: u64,
+        budget: &mut u64,
+    ) -> Result<String, ElfError> {
         let table_end = table
             .offset
             .checked_add(table.size)
@@ -565,6 +591,10 @@ impl<F: Read + Seek> Elf<F> {
             .size
             .saturating_sub(offset)
             .min(MAX_DYNAMIC_STRING_BYTES);
+        let Some(left) = budget.checked_sub(window) else {
+            return Err(ElfError::DynamicString);
+        };
+        *budget = left;
         let window = usize::try_from(window).map_err(|_| ElfError::DynamicString)?;
         let at = table
             .offset

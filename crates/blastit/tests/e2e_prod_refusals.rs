@@ -2114,10 +2114,13 @@ const WS_PACKAGE: &str =
 const WS_LOCK: &str =
     include_str!("../../blastit-view-node/tests/fixtures/node-ws/package-lock.json");
 
-/// A production boot of the heartbeat app on `node`, as root.
+/// A production boot of the heartbeat app on the Node at `candidate`, as root, and the
+/// version line the legs name. The Node is staged (a root-owned copy) before anything
+/// runs it, and that copy is what reports the version: the caller's own binary never
+/// runs as uid 0.
 #[cfg(all(feature = "python", feature = "node"))]
-fn heartbeat_deployment(tag: &str, node: &node_boot::NodeUnderTest) -> deployment::Deployment {
-    deployment::Deployment::start_node(
+fn heartbeat_deployment(tag: &str, candidate: &Path) -> (deployment::Deployment, String) {
+    let deployment = deployment::Deployment::start_node(
         tag,
         DEPLOY_UID_BASE,
         heartbeat_app::BLASTFILE,
@@ -2128,8 +2131,13 @@ fn heartbeat_deployment(tag: &str, node: &node_boot::NodeUnderTest) -> deploymen
             ("heartbeat.mjs", heartbeat_app::HEARTBEAT),
         ],
         &[],
-        &node.path,
-    )
+        candidate,
+    );
+    let staged = deployment
+        .staged_node()
+        .expect("a Node boot stages its node");
+    let version = node_boot::probe_node(&staged, "the staged copy").version;
+    (deployment, version)
 }
 
 /// The upgrade of `/` on a heartbeat boot, which must be accepted.
@@ -2156,9 +2164,9 @@ fn boot_text(deployment: &deployment::Deployment) -> String {
 #[ignore = "needs uid 0: run `make e2e-root`"]
 fn a_production_ws_heartbeat_keeps_a_client_that_answers_its_pings() {
     require_root("a_production_ws_heartbeat_keeps_a_client_that_answers_its_pings");
-    for node in node_boot::nodes_under_test() {
-        let line = node.version.as_str();
-        let deployment = heartbeat_deployment("heartbeat-answers", &node);
+    for (candidate, _) in node_boot::node_candidates() {
+        let (deployment, version) = heartbeat_deployment("heartbeat-answers", &candidate);
+        let line = version.as_str();
         let mut socket = heartbeat_connect(&deployment, line);
         socket
             .answer_pings_for(Duration::from_millis(2500))
@@ -2189,9 +2197,9 @@ fn a_production_ws_heartbeat_keeps_a_client_that_answers_its_pings() {
 #[ignore = "needs uid 0: run `make e2e-root`"]
 fn a_production_ws_heartbeat_closes_a_silent_client_with_1001() {
     require_root("a_production_ws_heartbeat_closes_a_silent_client_with_1001");
-    for node in node_boot::nodes_under_test() {
-        let line = node.version.as_str();
-        let deployment = heartbeat_deployment("heartbeat-silent", &node);
+    for (candidate, _) in node_boot::node_candidates() {
+        let (deployment, version) = heartbeat_deployment("heartbeat-silent", &candidate);
+        let line = version.as_str();
         let mut socket = heartbeat_connect(&deployment, line);
         socket
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -2230,9 +2238,9 @@ fn a_production_ws_heartbeat_closes_a_silent_client_with_1001() {
 #[ignore = "needs uid 0: run `make e2e-root`"]
 fn a_production_ws_oversize_ping_closes_1011_and_the_view_is_recycled() {
     require_root("a_production_ws_oversize_ping_closes_1011_and_the_view_is_recycled");
-    for node in node_boot::nodes_under_test() {
-        let line = node.version.as_str();
-        let deployment = heartbeat_deployment("heartbeat-oversize", &node);
+    for (candidate, _) in node_boot::node_candidates() {
+        let (deployment, version) = heartbeat_deployment("heartbeat-oversize", &candidate);
+        let line = version.as_str();
         let mut socket = heartbeat_connect(&deployment, line);
         socket
             .set_read_timeout(Some(Duration::from_secs(15)))

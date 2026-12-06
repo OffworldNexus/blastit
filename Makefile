@@ -573,11 +573,28 @@ E2E_ROOT_RUNNER_VAR := CARGO_TARGET_$(shell echo '$(E2E_ROOT_TRIPLE)' | tr 'a-z-
 E2E_ROOT_TMPDIR ?= /tmp/ev
 # The websocket heartbeat legs pick their Node from `BLASTIT_NODE`, else `~/.nvm`, else
 # `PATH`. The runner has no `HOME` and no caller `PATH`, so the Node is named here:
-# the caller's `BLASTIT_NODE`, else the `node` on the caller's `PATH`. Empty (and so
-# absent from the runner's environment) when neither exists, and the legs then fail
-# naming `BLASTIT_NODE`.
-E2E_ROOT_NODE ?= $(or $(BLASTIT_NODE),$(shell command -v node 2>/dev/null))
+# the caller's `BLASTIT_NODE`, else the `node` on the caller's `PATH` (only when that
+# is an absolute path). Empty (and so absent from the runner's environment) when
+# neither exists, and the legs then fail naming `BLASTIT_NODE`.
+E2E_ROOT_NODE ?= $(or $(BLASTIT_NODE),$(filter /%,$(shell command -v node 2>/dev/null)))
 E2E_ROOT_NODE_ENV = $(if $(E2E_ROOT_NODE),BLASTIT_NODE=$(E2E_ROOT_NODE))
+# The runner string is split on whitespace and shell quoting, so a value carrying either
+# would inject a second assignment (`/x PATH=/tmp/evil`). Refuse it before the recipe runs.
+ifneq ($(filter e2e-root,$(MAKECMDGOALS)),)
+lparen := (
+rparen := )
+ifneq ($(E2E_ROOT_NODE),)
+ifneq ($(words $(E2E_ROOT_NODE)),1)
+$(error E2E_ROOT_NODE must be one word, with no whitespace: got '$(E2E_ROOT_NODE)')
+endif
+ifeq ($(filter /%,$(E2E_ROOT_NODE)),)
+$(error E2E_ROOT_NODE must be an absolute path (BLASTIT_NODE=/path/to/node): got '$(E2E_ROOT_NODE)')
+endif
+ifneq ($(strip $(foreach c,$$ " ' \ ; & | < > $(lparen) $(rparen),$(findstring $(c),$(E2E_ROOT_NODE)))),)
+$(error E2E_ROOT_NODE must hold no shell metacharacter: got '$(E2E_ROOT_NODE)')
+endif
+endif
+endif
 
 # The test's exit status is kept (`|| status=$$?`), and the readability fix runs
 # either way; a failed fix turns a green run red, because the upload would be empty.

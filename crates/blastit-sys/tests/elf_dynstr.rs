@@ -10,10 +10,17 @@
 
 use std::io::Cursor;
 
-use blastit_sys::elf::{Elf, ElfError, MAX_DYNAMIC_STRING_BYTES, SHT_DYNAMIC, SHT_STRTAB};
+use blastit_sys::elf::{
+    Elf, ElfError, MAX_DYNAMIC_STRING_BYTES, MAX_DYNAMIC_STRING_TOTAL_BYTES, SHT_DYNAMIC,
+    SHT_STRTAB,
+};
 
+const DT_NEEDED: u64 = 1;
 const DT_RPATH: u64 = 15;
 const DT_RUNPATH: u64 = 29;
+
+/// How many full `.dynstr` windows one walk may spend (16 with the shipped budget).
+const WINDOWS: u64 = MAX_DYNAMIC_STRING_TOTAL_BYTES / MAX_DYNAMIC_STRING_BYTES;
 
 /// Well past the old 4 MiB cap, so a whole-table read cannot be what passes.
 const STRTAB_LEN: usize = 5 * 1024 * 1024;
@@ -30,6 +37,11 @@ const DYNAMIC_AT: usize = SHOFF + 3 * 64;
 /// An ELF64 object of three sections (null, `.dynstr` holding `strtab`, and a
 /// `SHT_DYNAMIC` linking `.dynstr`) whose dynamic array is `entries` then `DT_NULL`.
 fn object(entries: &[(u64, u64)], strtab: &[u8]) -> Vec<u8> {
+    object_with_entsize(entries, strtab, 16)
+}
+
+/// [`object`] with the `SHT_DYNAMIC` section header's `sh_entsize` set to `entsize`.
+fn object_with_entsize(entries: &[(u64, u64)], strtab: &[u8], entsize: u64) -> Vec<u8> {
     let strtab_at = DYNAMIC_AT + (entries.len() + 1) * 16;
     let mut file = vec![0_u8; strtab_at + strtab.len()];
     file[..4].copy_from_slice(b"\x7fELF");
@@ -47,7 +59,7 @@ fn object(entries: &[(u64, u64)], strtab: &[u8]) -> Vec<u8> {
         DYNAMIC_AT,
         (entries.len() + 1) * 16,
         1,
-        16,
+        entsize,
     );
     for (i, (tag, value)) in entries.iter().enumerate() {
         let at = DYNAMIC_AT + i * 16;
@@ -170,4 +182,31 @@ fn a_dynamic_array_over_the_callers_limit_is_still_refused() {
         matches!(err, ElfError::SectionTooLarge { size: 32 }),
         "{err}"
     );
+}
+
+#[test]
+fn the_loader_strides_by_its_own_entry_size_not_by_sh_entsize() {
+    // A hostile `sh_entsize` of 32 would read entry 0 as one 32-byte record and
+    // never see the RUNPATH at index 1, which the loader (16-byte `Elf64_Dyn`)
+    // honours. The walk must still find it.
+    let file = object_with_entsize(&[(DT_NEEDED, 0), (DT_RUNPATH, 1)], b"\0/opt/lib\0", 32);
+    let found = read(file, &[DT_RUNPATH]).expect("a RUNPATH the loader honours");
+    assert_eq!(found, ["/opt/lib"]);
+}
+
+#[test]
+fn the_name_budget_admits_its_windows_and_refuses_the_next() {
+    // Every entry points at a name inside a 5 MiB table, so each one reads a full
+    // window: the budget covers exactly `WINDOWS` of them.
+    let table = strtab_with(STRTAB_LEN, &[(1, b"/opt/lib\0")]);
+    let fits = vec![(DT_RUNPATH, 1_u64); usize::try_from(WINDOWS).unwrap()];
+    let found = read(object(&fits, &table), &[DT_RUNPATH]).expect("the budget's own windows");
+    assert_eq!(found, ["/opt/lib"; 16]);
+
+    // A 1 MiB array would hold about 65 000 of these; the seventeenth is refused
+    // before its read, so the walk never pays for the rest.
+    let too_many = vec![(DT_RUNPATH, 1_u64); usize::try_from(WINDOWS).unwrap() + 1];
+    let err = read(object(&too_many, &table), &[DT_RUNPATH])
+        .expect_err("one window past the total budget");
+    assert!(matches!(err, ElfError::DynamicString), "{err}");
 }
