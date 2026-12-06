@@ -169,11 +169,13 @@ fn provenance(config: &Config, binary: &Path, entry: &str) -> Result<(), String>
 }
 
 /// The Node binary to probe: `BLASTIT_NODE` when set (the only candidate then),
-/// otherwise the first `node` the scope searches.
+/// otherwise the first `node` the scope searches. The file it names is resolved
+/// here, once, with every link followed: the boot judges, pins and runs that file,
+/// and the view's pin opens it with `O_NOFOLLOW`, which refuses a link (`#394`).
 fn resolve(override_path: Option<&Path>, scope: NodeScope) -> Result<PathBuf, String> {
     if let Some(path) = override_path {
         return if is_executable(path) {
-            Ok(path.to_path_buf())
+            real_file(path)
         } else {
             Err(format!(
                 "BLASTIT_NODE: {} does not exist or is not an executable file; point it at Node \
@@ -182,19 +184,44 @@ fn resolve(override_path: Option<&Path>, scope: NodeScope) -> Result<PathBuf, St
             ))
         };
     }
-    candidates(scope)
-        .into_iter()
-        .find(|path| is_executable(path))
-        .ok_or_else(|| {
-            let where_to_look = match scope {
-                NodeScope::Deployment => "in /usr/local/bin or /usr/bin",
-                NodeScope::Development | NodeScope::Check => "on PATH",
-            };
+    let paths = candidates(scope);
+    if let Some(path) = paths.iter().find(|path| is_executable(path)) {
+        return real_file(path);
+    }
+    let where_to_look = match scope {
+        NodeScope::Deployment => "in /usr/local/bin or /usr/bin",
+        NodeScope::Development | NodeScope::Check => "on PATH",
+    };
+    let dangling = dangling_link(&paths)
+        .map(|(link, target)| {
             format!(
-                "no node found {where_to_look}: install Node {MIN_MAJOR} or later, or set \
-                 BLASTIT_NODE to its path"
+                "{} is a dangling symbolic link to {}; ",
+                link.display(),
+                target.display()
             )
         })
+        .unwrap_or_default();
+    Err(format!(
+        "no node found {where_to_look}: {dangling}install Node {MIN_MAJOR} or later, or set \
+         BLASTIT_NODE to its path"
+    ))
+}
+
+/// The file `path` names with every link followed. An error names the path and
+/// the cause, never a panic on a link that vanished between the two looks.
+fn real_file(path: &Path) -> Result<PathBuf, String> {
+    std::fs::canonicalize(path)
+        .map_err(|err| format!("node at {} cannot be resolved: {err}", path.display()))
+}
+
+/// The first candidate that is a symbolic link to nothing, with the path it
+/// names. Reported only when no candidate is a runnable `node`.
+fn dangling_link(paths: &[PathBuf]) -> Option<(&Path, PathBuf)> {
+    paths.iter().find_map(|path| {
+        let target = std::fs::read_link(path).ok()?;
+        matches!(std::fs::metadata(path), Err(err) if err.kind() == std::io::ErrorKind::NotFound)
+            .then_some((path.as_path(), target))
+    })
 }
 
 /// The `node` paths the scope looks at, in the order they are tried.
@@ -261,4 +288,116 @@ fn major_of(version: &str) -> Option<u32> {
         .next()?
         .parse::<u32>()
         .ok()
+}
+
+/// The production provenance decision, reached through a link. Production refuses
+/// an unprivileged boot before any gate runs, so the deployment leg is driven here
+/// with the uid production would use: init is root, and a file another uid owns
+/// is refused whatever link names it.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::{Path, PathBuf};
+
+    use super::{NodeScope, object_is_protected, resolve};
+
+    /// A directory under the workspace's `target/`, removed on drop.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/tmp")
+                .join(format!("node-gate-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("create the scratch directory");
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The uid the stubs belong to: this process's own, or `nobody` when the
+    /// suite runs as root, so the owner is never root.
+    fn owner() -> u32 {
+        match rustix::process::geteuid().as_raw() {
+            0 => 65534,
+            me => me,
+        }
+    }
+
+    /// A `node` stub with `mode`, owned by [`owner`].
+    fn stub(path: &Path, mode: u32) -> PathBuf {
+        fs::create_dir_all(path.parent().expect("a parent directory")).expect("create directory");
+        fs::write(path, "#!/bin/sh\necho v22.1.0\n").expect("write the stub");
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod the stub");
+        std::os::unix::fs::chown(path, Some(owner()), None).expect("chown the stub");
+        path.to_path_buf()
+    }
+
+    /// A link at `<root>/link/node` naming `real`.
+    fn link_to(root: &Path, real: &Path) -> PathBuf {
+        let link = root.join("link/node");
+        fs::create_dir_all(link.parent().expect("a parent directory")).expect("create directory");
+        symlink(real, &link).expect("link the node");
+        link
+    }
+
+    #[test]
+    fn a_link_resolves_to_the_file_it_names() {
+        let scratch = Scratch::new("resolve");
+        let real = stub(&scratch.0.join("real/node"), 0o755);
+        let link = link_to(&scratch.0, &real);
+        let resolved = resolve(Some(&link), NodeScope::Deployment).expect("a good node resolves");
+        assert_eq!(resolved, fs::canonicalize(&real).expect("the real node"));
+    }
+
+    #[test]
+    fn production_refuses_a_link_whose_target_another_uid_owns_and_names_the_target() {
+        let scratch = Scratch::new("owner");
+        let real = stub(&scratch.0.join("real/node"), 0o755);
+        let link = link_to(&scratch.0, &real);
+        let resolved = resolve(Some(&link), NodeScope::Deployment).expect("resolves");
+        let err = object_is_protected(0, "the node binary", &resolved).expect_err("refused");
+        assert!(err.contains(&resolved.display().to_string()), "{err}");
+        assert!(err.contains(&format!("owned by uid {}", owner())), "{err}");
+    }
+
+    #[test]
+    fn production_refuses_a_link_whose_target_is_group_writable() {
+        let scratch = Scratch::new("group");
+        let real = stub(&scratch.0.join("real/node"), 0o775);
+        let link = link_to(&scratch.0, &real);
+        let resolved = resolve(Some(&link), NodeScope::Deployment).expect("resolves");
+        let err = object_is_protected(owner(), "the node binary", &resolved).expect_err("refused");
+        assert!(err.contains("group- or other-writable"), "{err}");
+        assert!(err.contains(&resolved.display().to_string()), "{err}");
+    }
+
+    #[test]
+    fn production_admits_a_link_to_a_root_owned_system_executable() {
+        let scratch = Scratch::new("admitted");
+        let system = fs::canonicalize("/bin/sh").expect("the system shell");
+        let link = link_to(&scratch.0, &system);
+        let resolved = resolve(Some(&link), NodeScope::Deployment).expect("resolves");
+        assert_eq!(resolved, system);
+        // The host decides whether its shell is protected: a root-owned file in a
+        // tree no other uid can write. If not, there is nothing to admit here.
+        let facts = crate::host::facts_of(&resolved).expect("the system shell's facts");
+        if facts.owner != 0 || facts.writable_by_others || facts.directory_writable_by_others {
+            eprintln!(
+                "skipped: {} is not a root-owned, protected file on this host ({facts:?})",
+                resolved.display()
+            );
+            return;
+        }
+        object_is_protected(0, "the node binary", &resolved)
+            .expect("a root-owned, protected target is admitted in production");
+    }
 }

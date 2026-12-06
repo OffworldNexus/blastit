@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** a `node` that is a symbolic link (Debian alternatives, NodeSource) boots again in `blastit dev` and `blastit check`, and in production. The boot follows the link once and judges, pins and runs the file it names, so `dev` no longer refuses it as "a symbolic link"; a production boot still refuses that file when its owner or mode fails the owner rule, and a dangling `node` on `PATH` is named in the refusal.
 - **Security:** Node views: a symlinked pinned file's link is held to the owner rule and re-checked by identity (#394).
 - **Fixed:** a production boot now recycles a view whose CPU, spent with no request open, passes `BLASTIT_FQ_MAX_DEBT` for `BLASTIT_FQ_DEBT_TTL` (`process.unowned` with `action: "recycled"`, then `process.retired` with `cpu_without_request`). The production mode never reached the scheduler, so a production view was only warned about, as `blastit dev` does.
 - `blastit dev` live reload no longer misses a save of a file that only one of a route's several workers loaded: a second worker forked under load used to close the first worker's loaded-file report, so that worker's files were never watched and their saves never reloaded. Every worker now reports on its own, and queued reports are absorbed before a save is judged.

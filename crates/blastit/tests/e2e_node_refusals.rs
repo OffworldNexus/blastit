@@ -73,6 +73,14 @@ impl Fixture {
         path
     }
 
+    /// A symbolic link at `rel` that names `target` exactly as given.
+    fn link(&self, rel: &str, target: &Path) -> PathBuf {
+        let path = self.dir.join(rel);
+        fs::create_dir_all(path.parent().expect("a parent directory")).expect("create directory");
+        symlink(target, &path).expect("link the node");
+        path
+    }
+
     /// A stub `node` of Node 22.1.0 as a `BLASTIT_NODE` value.
     fn node22(&self) -> String {
         self.stub("ok", "v22.1.0").to_string_lossy().into_owned()
@@ -572,6 +580,134 @@ fn dev_never_checks_the_prebuilt_entry_because_vite_builds_it() {
         !text.contains("is missing; run"),
         "dev does not run the build check: {text}"
     );
+}
+
+/// Asserts that a `blastit dev` run reached its `ready` event, so the gate and the
+/// pins passed for the `node` it was given (`ADR-0018` §4).
+fn assert_ready(dev: &Output, label: &str) {
+    let out = String::from_utf8_lossy(&dev.stdout);
+    let ready = out.lines().any(|line| {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        words.get(1) == Some(&"INFO") && words.get(2) == Some(&"ready")
+    });
+    assert!(ready, "{label}: no `ready` event:\n{out}{}", stderr(dev));
+}
+
+#[test]
+fn a_symlinked_node_on_path_boots_in_check_and_dev() {
+    // Debian alternatives and NodeSource put `node` on `PATH` as a link. The boot
+    // follows it to the real file, judges and pins that file, and runs it: the
+    // link itself is never what a view opens (`ADR-0018` §4, `#394`).
+    let fixture = Fixture::new("symlink-path");
+    fixture.built_project(Some("pnpm-lock.yaml"));
+    let real = fixture.stub("real", "v22.1.0");
+    let forms = [
+        ("absolute", fixture.link("absolute/node", &real)),
+        (
+            "relative",
+            fixture.link("relative/node", Path::new("../real/node")),
+        ),
+        (
+            "chain",
+            fixture.link("chain/a/node", &fixture.link("chain/b/node", &real)),
+        ),
+    ];
+    for (label, link) in &forms {
+        let dir = link
+            .parent()
+            .expect("a directory")
+            .to_string_lossy()
+            .into_owned();
+        let check = blastit(&fixture, "check", &[("PATH", &dir)]);
+        assert_gate_passed(&check);
+        let dev = run_dev_for(&fixture, &[("PATH", &dir)], Duration::from_secs(10));
+        assert_gate_passed(&dev);
+        assert_ready(&dev, label);
+    }
+}
+
+#[test]
+fn a_symlinked_blastit_node_boots_in_check_and_dev() {
+    let fixture = Fixture::new("symlink-env");
+    fixture.built_project(Some("pnpm-lock.yaml"));
+    let real = fixture.stub("real", "v22.1.0");
+    let absolute = fixture.link("absolute/node", &real);
+    let chain = fixture.link("chain/a/node", &fixture.link("chain/b/node", &real));
+    for link in [absolute, chain] {
+        let shown = link.to_string_lossy().into_owned();
+        let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &shown)]);
+        assert_gate_passed(&check);
+        let dev = run_dev_for(
+            &fixture,
+            &[("BLASTIT_NODE", &shown)],
+            Duration::from_secs(10),
+        );
+        assert_gate_passed(&dev);
+        assert_ready(&dev, &shown);
+    }
+}
+
+#[test]
+fn a_symlinked_node_is_judged_by_the_file_it_names() {
+    // `R7`: the advisory for a group-writable file names the file the boot judges,
+    // which is the target of the link, not the link.
+    let fixture = Fixture::new("symlink-mode");
+    fixture.built_project(Some("pnpm-lock.yaml"));
+    let real = fixture.stub("real", "v22.1.0");
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o775)).expect("chmod the stub");
+    let link = fixture.link("link/node", &real);
+    let shown = link.to_string_lossy().into_owned();
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &shown)]);
+    assert_gate_passed(&check);
+    let target = fs::canonicalize(&real).expect("the real node");
+    let text = stderr(&check);
+    let line = text
+        .lines()
+        .find(|line| line.contains("group- or other-writable"))
+        .unwrap_or_else(|| panic!("no advisory: {text}"));
+    assert!(
+        line.contains(&format!("the binary {} (mode 775)", target.display())),
+        "names the target: {line}"
+    );
+}
+
+#[test]
+fn a_dangling_node_link_is_refused_by_name_and_never_panics() {
+    let fixture = Fixture::new("dangling");
+    let gone = fixture.dir.join("gone/node");
+    let link = fixture.link("dangling/node", &gone);
+    let shown = link.to_string_lossy().into_owned();
+
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &shown)]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!(
+            "{CHECK}BLASTIT_NODE: {shown} does not exist or is not an executable file; point it at Node 22 or later"
+        ),
+    );
+    assert!(!stderr(&check).contains("panicked"), "{}", stderr(&check));
+
+    let dev = run_dev(&fixture, &[("BLASTIT_NODE", &shown)]);
+    assert_eq!(exit(&dev), Some(1), "{}", stderr(&dev));
+    assert!(!stderr(&dev).contains("panicked"), "{}", stderr(&dev));
+
+    // On `PATH` the refusal says the link is dangling and what it names.
+    let dir = link
+        .parent()
+        .expect("a directory")
+        .to_string_lossy()
+        .into_owned();
+    let check = blastit(&fixture, "check", &[("PATH", &dir)]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!(
+            "{CHECK}no node found on PATH: {shown} is a dangling symbolic link to {}; install Node 22 or later, or set BLASTIT_NODE to its path",
+            gone.display()
+        ),
+    );
+    assert!(!stderr(&check).contains("panicked"), "{}", stderr(&check));
 }
 
 #[test]
