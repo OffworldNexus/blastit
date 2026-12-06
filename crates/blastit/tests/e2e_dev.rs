@@ -173,8 +173,11 @@ fn wait_for_denial(dev: &Dev, needle: &str, route: &str) -> String {
 /// variables the embedded CPython needs, exactly as `make check` sets them.
 ///
 /// `env_clear` is what a developer's shell is not, so nothing ambient can make a
-/// probe and the boot disagree. `BLASTIT_MEM_HIGH_WATERMARK=100` keeps a loaded
-/// host from turning a story about WSGI into the documented memory refusal.
+/// probe and the boot disagree; the two values a dev boot does take from outside are
+/// the lab budgets (`common/lab.rs`): a shell's exported `BLASTIT_PROBE_TIMEOUT_MS`
+/// wins over the lab default, and `extra` wins over both.
+/// `BLASTIT_MEM_HIGH_WATERMARK=100` keeps a loaded host from turning a story about
+/// WSGI into the documented memory refusal.
 fn dev_boot(dir: &Path, port: u16, extra: &[(&str, &str)], flags: &[&str]) -> BootCommand {
     let mut boot = BootCommand::new(BINARY)
         .dir(dir)
@@ -182,6 +185,7 @@ fn dev_boot(dir: &Path, port: u16, extra: &[(&str, &str)], flags: &[&str]) -> Bo
         .args(flags)
         .args(&["--port", &port.to_string()])
         .inherit(&["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"])
+        .budgets(boot::lab::Forwarded::from_process_or_lab_default())
         .env("BLASTIT_MEM_HIGH_WATERMARK", "100");
     if let Some(shim) = python_shim_dir() {
         boot = boot.env("BLASTIT_PY_SHIM_DIR", shim);
