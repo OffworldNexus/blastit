@@ -36,7 +36,8 @@ fn refusal_version(refusal: &PhpRefusal) -> Option<PhpVersion> {
         | PhpRefusal::NoVersion { .. } => None,
         PhpRefusal::NotElf { version, .. }
         | PhpRefusal::ThreadSafe { version, .. }
-        | PhpRefusal::NotLibphp { version, .. } => *version,
+        | PhpRefusal::NotLibphp { version, .. }
+        | PhpRefusal::UnresolvedGlobals { version, .. } => *version,
         PhpRefusal::NoPhpVersion { named, .. } => *named,
         PhpRefusal::UnsupportedVersion { version } => Some(*version),
         PhpRefusal::VersionConflict {
@@ -107,6 +108,15 @@ pub enum PhpRefusal {
     },
     /// The object exports neither Zend global, so it is not a `libphp`.
     NotLibphp {
+        /// The candidate.
+        path: PathBuf,
+        /// The version its name states, when it states one.
+        version: Option<PhpVersion>,
+    },
+    /// The object names `executor_globals` but the loader does not resolve it to a
+    /// definition here: an import, or a definition at an address the loader does not map.
+    /// Such an object is not an NTS `libphp`.
+    UnresolvedGlobals {
         /// The candidate.
         path: PathBuf,
         /// The version its name states, when it states one.
@@ -226,6 +236,16 @@ pub fn php_refusal_message(route: &str, entry: &str, refusal: &PhpRefusal) -> St
             &format!(
                 "{} exports neither executor_globals nor tsrm_startup, so it is not a PHP \
                  embed library",
+                path.display()
+            ),
+            *version,
+        ),
+        PhpRefusal::UnresolvedGlobals { path, version } => present_refusal(
+            &prefix,
+            &format!(
+                "{} names `executor_globals` but does not define it where the loader resolves \
+                 it (it is an import, or its address is not mapped), so it is not an NTS embed \
+                 library",
                 path.display()
             ),
             *version,

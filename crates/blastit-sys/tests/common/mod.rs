@@ -394,9 +394,10 @@ pub fn dynamic_symbols_with(
 ) -> Object {
     let (table, strtab) = symbol_table(class, names);
     let count = names.len() + 1;
+    let plain: Vec<&str> = names.iter().map(|(name, _)| *name).collect();
     let (tag, hash_bytes) = match hash {
         Hash::Sysv => (DT_HASH, sysv_hash(count)),
-        Hash::Gnu => (DT_GNU_HASH, gnu_hash(class, count)),
+        Hash::Gnu => (DT_GNU_HASH, gnu_hash_table(class, &plain)),
     };
     let strtab_at = SYMTAB_AT + table.len();
     let mut entries = vec![
@@ -478,23 +479,139 @@ pub fn sysv_hash(count: usize) -> Vec<u8> {
     words.iter().flat_map(|word| word.to_le_bytes()).collect()
 }
 
-/// A `.gnu.hash` with one bucket, `symoffset` 1 and one all-ones bloom word: the
-/// chain for symbols `1..count` ends at the last one, whose end bit is set.
-fn gnu_hash(class: Class, count: usize) -> Vec<u8> {
+/// One dynamic symbol a test lays out: its name, `st_shndx`, `st_value` and `st_info`.
+/// `st_size` is always `0x10`.
+#[derive(Clone, Copy, Debug)]
+pub struct Sym {
+    /// The name the string table holds.
+    pub name: &'static str,
+    /// `st_shndx`: [`SHN_UNDEF`] imports the name.
+    pub shndx: u16,
+    /// `st_value`.
+    pub value: u64,
+    /// `st_info`: binding in the high nibble, type in the low.
+    pub info: u8,
+}
+
+/// `SHN_UNDEF`: the symbol is an import.
+pub const SHN_UNDEF: u16 = 0;
+
+/// A `.gnu.hash` the way a linker writes one for `names`: one bucket, `symoffset` 1, a
+/// one-word all-ones bloom (every name passes it), and each chain word carrying its
+/// name's GNU hash with the end bit on the last symbol. The loader resolves each name.
+#[must_use]
+pub fn gnu_hash_table(class: Class, names: &[&str]) -> Vec<u8> {
+    let count = names.len() + 1;
+    let chains: Vec<u32> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (gnu_name_hash(name) & !1) | u32::from(index + 2 == count))
+        .collect();
+    gnu_table(class, 1, u64::MAX, &[u32::from(count > 1)], &chains)
+}
+
+/// A `.gnu.hash` with `bloom_size` words of `bloom`, the given `buckets` and `chains`, and
+/// `symoffset` 1: a test writes the exact table it wants the loader to refuse.
+#[must_use]
+pub fn gnu_table(
+    class: Class,
+    bloom_size: u32,
+    bloom: u64,
+    buckets: &[u32],
+    chains: &[u32],
+) -> Vec<u8> {
     let mut bytes = Vec::new();
-    for word in [1_u32, 1, 1, 6] {
+    for word in [as_u32(buckets.len() as u64), 1, bloom_size, 6] {
         bytes.extend(word.to_le_bytes());
     }
-    if class.is_64() {
-        bytes.extend(u64::MAX.to_le_bytes());
-    } else {
-        bytes.extend(u32::MAX.to_le_bytes());
+    for _ in 0..bloom_size {
+        if class.is_64() {
+            bytes.extend(bloom.to_le_bytes());
+        } else {
+            bytes.extend(as_u32(bloom.min(u64::from(u32::MAX))).to_le_bytes());
+        }
     }
-    bytes.extend(u32::from(count > 1).to_le_bytes());
-    for index in 1..count {
-        bytes.extend(u32::from(index + 1 == count).to_le_bytes());
+    for word in buckets.iter().chain(chains) {
+        bytes.extend(word.to_le_bytes());
     }
     bytes
+}
+
+/// A SysV `.hash` with the given `buckets` and `chains` (`nbucket`, `nchain` = the
+/// chain array's length, then both arrays).
+#[must_use]
+pub fn sysv_table(buckets: &[u32], chains: &[u32]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for word in [as_u32(buckets.len() as u64), as_u32(chains.len() as u64)] {
+        bytes.extend(word.to_le_bytes());
+    }
+    for word in buckets.iter().chain(chains) {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes
+}
+
+/// The DJB hash `DT_GNU_HASH` chain words carry (`h * 33 + c`, from 5381).
+#[must_use]
+pub fn gnu_name_hash(name: &str) -> u32 {
+    name.bytes().fold(5381_u32, |hash, byte| {
+        hash.wrapping_mul(33).wrapping_add(u32::from(byte))
+    })
+}
+
+/// The ELF hash `DT_HASH` buckets are indexed by.
+#[must_use]
+pub fn sysv_name_hash(name: &str) -> u32 {
+    let mut hash: u32 = 0;
+    for byte in name.bytes() {
+        hash = (hash << 4).wrapping_add(u32::from(byte));
+        let high = hash & 0xf000_0000;
+        if high != 0 {
+            hash ^= high >> 24;
+        }
+        hash &= !high;
+    }
+    hash
+}
+
+/// A loadable image whose `PT_DYNAMIC` names `syms` through `hash_tag`, whose table is
+/// `hash` (placed at [`HASH_AT`]), with **no** section table: exactly the symbols and
+/// the hash table the test lays out.
+#[must_use]
+pub fn table_image(class: Class, syms: &[Sym], hash_tag: u64, hash: &[u8]) -> Object {
+    let mut strtab = vec![0_u8];
+    let mut table = symbol(class, 0, 0, 0, 0, 0);
+    for sym in syms {
+        let at = as_u32(strtab.len() as u64);
+        strtab.extend_from_slice(sym.name.as_bytes());
+        strtab.push(0);
+        table.extend(symbol(class, at, sym.shndx, sym.value, 0x10, sym.info));
+    }
+    let strtab_at = SYMTAB_AT + table.len();
+    let array = dynamic_array(
+        class,
+        &[
+            (DT_SYMTAB, SYMTAB_AT as u64),
+            (DT_STRTAB, strtab_at as u64),
+            (DT_STRSZ, strtab.len() as u64),
+            (hash_tag, HASH_AT as u64),
+        ],
+    );
+    let mut object = Object::new(class);
+    object
+        .put(BODY, &array)
+        .put(HASH_AT, hash)
+        .put(SYMTAB_AT, &table)
+        .put(strtab_at, &strtab);
+    let len = object.body_len();
+    object
+        .segment(Segment::load(0, 0, len, len))
+        .segment(Segment::dynamic(
+            BODY as u64,
+            BODY as u64,
+            array.len() as u64,
+        ));
+    object
 }
 
 fn as_u64(value: usize) -> u64 {

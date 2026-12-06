@@ -285,7 +285,7 @@ fn overlaps(a: u64, a_len: u64, b: u64, b_len: u64) -> bool {
 }
 
 /// `len` as this build's `usize`.
-fn to_usize(len: u64) -> Result<usize, ElfError> {
+pub(super) fn to_usize(len: u64) -> Result<usize, ElfError> {
     usize::try_from(len).map_err(|_| ElfError::SectionTooLargeToAddress)
 }
 
@@ -311,18 +311,12 @@ fn decode(
     for symbol in table.chunks_exact(class.symbol_entry_size()) {
         let offset = le_u32(symbol, 0).ok_or(ElfError::SymbolNameOutOfRange)?;
         let name = name_at(strings, offset, &mut budget)?;
-        symbols.push(ElfSymbol {
-            name: String::from_utf8_lossy(name).into_owned(),
-            defined: le_u16(symbol, shndx_offset(class)).unwrap_or(SHN_UNDEF) != SHN_UNDEF,
-            kind: symbol.get(info_offset(class)).copied().unwrap_or(0) & 0x0f,
-            value: symbol_value(class, symbol),
-            size: symbol_size(class, symbol),
-        });
+        symbols.push(symbol_of(class, symbol, name));
     }
     Ok(symbols)
 }
 
-/// The NUL-terminated name at `offset` in `strings`.
+/// The name at `offset` in `strings`.
 ///
 /// The name is searched for inside the at most [`MAX_DYNAMIC_STRING_BYTES`] bytes that
 /// follow `offset`, so a name with no NUL in that window, or one that is not inside the
@@ -334,7 +328,11 @@ fn decode(
 /// # Errors
 ///
 /// [`ElfError::SymbolNameOutOfRange`] and [`ElfError::SymbolNamesTooLarge`] as above.
-fn name_at<'a>(strings: &'a [u8], offset: u32, budget: &mut u64) -> Result<&'a [u8], ElfError> {
+pub(super) fn name_at<'a>(
+    strings: &'a [u8],
+    offset: u32,
+    budget: &mut u64,
+) -> Result<&'a [u8], ElfError> {
     let start = usize::try_from(offset).map_err(|_| ElfError::SymbolNameOutOfRange)?;
     let rest = strings.get(start..).ok_or(ElfError::SymbolNameOutOfRange)?;
     let cap = usize::try_from(MAX_DYNAMIC_STRING_BYTES).unwrap_or(usize::MAX);
@@ -365,6 +363,25 @@ fn shndx_offset(class: Class) -> usize {
     match class {
         Class::Elf64 => 6,
         Class::Elf32 => 14,
+    }
+}
+
+/// `st_shndx` of one `Elf*_Sym`: [`SHN_UNDEF`] when the bytes do not hold it.
+pub(super) fn shndx_of(class: Class, symbol: &[u8]) -> u16 {
+    le_u16(symbol, shndx_offset(class)).unwrap_or(SHN_UNDEF)
+}
+
+/// The symbol one `Elf*_Sym` (`symbol`) names `name`, with the fields a gate reads.
+///
+/// `defined` is `st_shndx != SHN_UNDEF`, so an import is never a definition here; `kind`
+/// is the `st_info` type nibble.
+pub(super) fn symbol_of(class: Class, symbol: &[u8], name: &[u8]) -> ElfSymbol {
+    ElfSymbol {
+        name: String::from_utf8_lossy(name).into_owned(),
+        defined: shndx_of(class, symbol) != SHN_UNDEF,
+        kind: symbol.get(info_offset(class)).copied().unwrap_or(0) & 0x0f,
+        value: symbol_value(class, symbol),
+        size: symbol_size(class, symbol),
     }
 }
 

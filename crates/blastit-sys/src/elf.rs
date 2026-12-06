@@ -13,7 +13,8 @@
 //! resolves**. A `PT_DYNAMIC` names the tables (`DT_SYMTAB`, `DT_STRTAB`, `DT_STRSZ`
 //! and the hash table), each address is mapped through the `PT_LOAD` that holds it
 //! (the `placement` module), and the symbols come from those tables (the `dynsym`
-//! module). The section header table is never read for a symbol or a search path:
+//! module). [`Elf::resolve`] answers the loader's own question, which definition a
+//! name gives (the `lookup` module): it walks the hash chain of that name's bucket. The section header table is never read for a symbol or a search path:
 //! `strip` removes it and a linker writes it for debuggers, so a spoofed table can
 //! advertise a clean `.dynsym` while the loader resolves the one the dynamic segment
 //! names. A stripped object is read in full. Its section table, when present, is
@@ -54,6 +55,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 
 mod dynamic;
 mod dynsym;
+mod lookup;
 mod placement;
 
 /// The four bytes every ELF object starts with.
@@ -71,11 +73,35 @@ const ELFCLASS64: u8 = 2;
 /// `EI_DATA`: little-endian. The only byte order this build reads.
 const ELFDATA2LSB: u8 = 1;
 
+/// `STT_NOTYPE`: a symbol whose type the object does not state.
+pub const STT_NOTYPE: u8 = 0;
+
+/// `STT_OBJECT`: a symbol whose value is data.
+pub const STT_OBJECT: u8 = 1;
+
 /// `STT_FUNC`: a symbol whose value is code.
 pub const STT_FUNC: u8 = 2;
 
+/// `STT_SECTION`: a section's own symbol; a lookup never returns it.
+pub const STT_SECTION: u8 = 3;
+
+/// `STT_FILE`: the source file's name; a lookup never returns it.
+pub const STT_FILE: u8 = 4;
+
+/// `STT_COMMON`: an uninitialised common symbol.
+pub const STT_COMMON: u8 = 5;
+
+/// `STT_TLS`: a thread-local symbol, whose value is an offset into the TLS block.
+pub const STT_TLS: u8 = 6;
+
+/// `STT_GNU_IFUNC`: a symbol whose value is a resolver that returns the function.
+pub const STT_GNU_IFUNC: u8 = 10;
+
 /// `SHN_UNDEF`: the symbol is imported, not defined by this object.
 pub const SHN_UNDEF: u16 = 0;
+
+/// `SHN_ABS`: the symbol's value is absolute, not an address in a section.
+pub const SHN_ABS: u16 = 0xfff1;
 
 /// The largest table any walk in blastit reads into memory: a dynamic array, a
 /// symbol table or its string table, or a hash table.
@@ -314,6 +340,11 @@ pub enum ElfError {
     /// for that bucket never reaches `STN_UNDEF`.
     #[error("its symbol hash chain is cyclic")]
     CyclicHashChain,
+
+    /// The `DT_GNU_HASH` bloom filter has a word count that is zero or not a power of
+    /// two, so the loader's mask over it is not one this walk can reproduce.
+    #[error("its symbol hash bloom filter is not a power-of-two length")]
+    BloomFilterNotPowerOfTwo,
 
     /// The symbol table and the string table overlap, so one set of bytes would be
     /// read as both.

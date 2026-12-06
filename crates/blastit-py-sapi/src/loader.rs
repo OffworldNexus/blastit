@@ -321,18 +321,17 @@ pub fn gate_pinned(
             soname,
         });
     }
-    let exported = elf
-        .dynsym_names(MAX_TABLE_BYTES)
-        .map_err(|err| not_an_elf(&source, &err))?;
-    let missing: Vec<String> = REQUIRED_SYMBOLS
-        .into_iter()
-        .filter(|name| {
-            !exported
-                .iter()
-                .any(|symbol| symbol.defined && symbol.name == *name)
-        })
-        .map(str::to_owned)
-        .collect();
+    // What the loader resolves, not what the table lists: a name the hash chains never
+    // reach, or one defined at an address the loader does not map, is missing here too.
+    let mut missing = Vec::new();
+    for name in REQUIRED_SYMBOLS {
+        let resolved = elf
+            .resolve(name, MAX_TABLE_BYTES)
+            .map_err(|err| not_an_elf(&source, &err))?;
+        if resolved.is_none() {
+            missing.push(name.to_owned());
+        }
+    }
     if missing.is_empty() {
         Ok(())
     } else {
@@ -760,6 +759,123 @@ mod tests {
         words.iter().flat_map(|word| word.to_le_bytes()).collect()
     }
 
+    /// `DT_GNU_HASH`, the tag the loader searches a GNU table under.
+    const DT_GNU_HASH: u64 = 0x6fff_fef5;
+
+    /// One dynamic symbol a test lays out: its name, `st_shndx`, `st_value` and `st_info`.
+    type Spec = (&'static str, u16, u64, u8);
+
+    /// `names` as defined `FUNC` symbols at `0x1000 + 0x10 * index`, the layout [`elf64`] writes.
+    fn defined_specs(names: &[&'static str]) -> Vec<Spec> {
+        names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (*name, 1, 0x1000 + 0x10 * index as u64, 0x12))
+            .collect()
+    }
+
+    /// `specs` as an ELF64 `.dynsym` and its `.dynstr`, after the null symbol.
+    fn symbol_tables(specs: &[Spec]) -> (Vec<u8>, Vec<u8>) {
+        let mut strtab = vec![0_u8];
+        let mut table = vec![0_u8; 24];
+        for (name, shndx, value, info) in specs {
+            let at = strtab.len() as u32;
+            strtab.extend_from_slice(name.as_bytes());
+            strtab.push(0);
+            let mut symbol = vec![0_u8; 24];
+            symbol[0..4].copy_from_slice(&at.to_le_bytes());
+            symbol[4] = *info;
+            symbol[6..8].copy_from_slice(&shndx.to_le_bytes());
+            symbol[8..16].copy_from_slice(&value.to_le_bytes());
+            symbol[16..24].copy_from_slice(&0x10_u64.to_le_bytes());
+            table.extend(symbol);
+        }
+        (table, strtab)
+    }
+
+    /// An ELF64 image whose `PT_DYNAMIC` names `specs` through `hash` (stored at 0x280,
+    /// its tag `tag`), with no section table: the symbols and hash the test states.
+    fn hashed(specs: &[Spec], tag: u64, hash: &[u8]) -> Vec<u8> {
+        let (table, strtab) = symbol_tables(specs);
+        let strtab_at = 0x300 + table.len();
+        let mut array = Vec::new();
+        for (entry, value) in [
+            (6_u64, 0x300_u64),
+            (5, strtab_at as u64),
+            (10, strtab.len() as u64),
+            (tag, 0x280),
+            (0, 0),
+        ] {
+            array.extend(entry.to_le_bytes());
+            array.extend(value.to_le_bytes());
+        }
+        let mut file = vec![0_u8; FILE];
+        file[0x200..0x200 + array.len()].copy_from_slice(&array);
+        file[0x280..0x280 + hash.len()].copy_from_slice(hash);
+        file[0x300..0x300 + table.len()].copy_from_slice(&table);
+        file[strtab_at..strtab_at + strtab.len()].copy_from_slice(&strtab);
+        let mut head = vec![0_u8; 64];
+        head[..4].copy_from_slice(b"\x7fELF");
+        head[4] = 2;
+        head[5] = 1;
+        head[6] = 1;
+        head[0x10..0x12].copy_from_slice(&3_u16.to_le_bytes());
+        head[0x12..0x14].copy_from_slice(&62_u16.to_le_bytes());
+        head[0x14..0x18].copy_from_slice(&1_u32.to_le_bytes());
+        head[0x20..0x28].copy_from_slice(&64_u64.to_le_bytes());
+        head[0x34..0x36].copy_from_slice(&64_u16.to_le_bytes());
+        head[0x36..0x38].copy_from_slice(&56_u16.to_le_bytes());
+        head[0x38..0x3a].copy_from_slice(&2_u16.to_le_bytes());
+        head[0x3a..0x3c].copy_from_slice(&64_u16.to_le_bytes());
+        file[..64].copy_from_slice(&head);
+        file[64..120].copy_from_slice(&phdr(1, 0, FILE as u64));
+        file[120..176].copy_from_slice(&phdr(2, 0x200, array.len() as u64));
+        file
+    }
+
+    /// A SysV `.hash` with the given `buckets` and `chains`.
+    fn sysv_table(buckets: &[u32], chains: &[u32]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for word in [buckets.len() as u32, chains.len() as u32] {
+            bytes.extend(word.to_le_bytes());
+        }
+        for word in buckets.iter().chain(chains) {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// A one-bucket `.gnu.hash` with `symoffset` 1, one bloom word `bloom` and the given
+    /// bucket and chain words.
+    fn gnu_table(bloom: u64, bucket: u32, chains: &[u32]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for word in [1_u32, 1, 1, 6] {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes.extend(bloom.to_le_bytes());
+        bytes.extend(bucket.to_le_bytes());
+        for word in chains {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// The chain words a linker writes for `names` in one bucket: each name's DJB hash
+    /// with the end bit on the last symbol.
+    fn honest_chains(names: &[&str]) -> Vec<u32> {
+        let count = names.len() + 1;
+        names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let hash = name.bytes().fold(5381_u32, |h, b| {
+                    h.wrapping_mul(33).wrapping_add(u32::from(b))
+                });
+                (hash & !1) | u32::from(index + 2 == count)
+            })
+            .collect()
+    }
+
     /// A `PT_*` program header covering `filesz` bytes of the file at `offset`.
     fn phdr(kind: u32, offset: u64, filesz: u64) -> Vec<u8> {
         let mut bytes = vec![0_u8; 56];
@@ -826,5 +942,73 @@ mod tests {
         let err = gate("sections", &elf64(None, Some(&REQUIRED[..])))
             .expect_err("no PT_DYNAMIC: the loader resolves nothing");
         assert!(matches!(err, LoadError::NotAnElf { .. }), "{err}");
+    }
+
+    /// The gate's refusal of a crafted `libpython` that lists `specs` in its table but
+    /// that the loader cannot resolve every required name in.
+    fn refused_as_missing(tag: &str, bytes: &[u8]) {
+        let err = gate(tag, bytes).expect_err("the loader does not resolve every name");
+        assert!(matches!(err, LoadError::MissingSymbols { .. }), "{err}");
+    }
+
+    #[test]
+    fn a_sysv_table_whose_buckets_reach_no_required_symbol_is_refused() {
+        // The table lists all three names; bucket 0 is empty, so the loader finds none.
+        let bytes = hashed(
+            &defined_specs(&REQUIRED),
+            4,
+            &sysv_table(&[0], &[0, 0, 0, 0]),
+        );
+        refused_as_missing("sysv-unreached", &bytes);
+    }
+
+    #[test]
+    fn a_gnu_table_whose_chain_never_reaches_a_required_name_is_refused() {
+        // The bucket reaches symbol 1, but no chain word carries a required name's hash.
+        let specs = defined_specs(&REQUIRED);
+        let bytes = hashed(&specs, DT_GNU_HASH, &gnu_table(u64::MAX, 1, &[0, 0, 1]));
+        refused_as_missing("gnu-unreached", &bytes);
+    }
+
+    #[test]
+    fn a_gnu_bloom_filter_that_excludes_a_required_name_is_refused() {
+        // Every chain is honest; the bloom word is zero, so the loader's filter rejects
+        // each name before it reads a chain.
+        let specs = defined_specs(&REQUIRED);
+        let chains = honest_chains(&REQUIRED);
+        let bytes = hashed(&specs, DT_GNU_HASH, &gnu_table(0, 1, &chains));
+        refused_as_missing("gnu-bloom", &bytes);
+    }
+
+    #[test]
+    fn a_required_defined_symbol_at_value_zero_is_refused_unless_it_is_abs() {
+        // `Py_InitializeEx` is defined in section 1 at address 0: the loader does not map it.
+        let specs = [
+            ("Py_InitializeEx", 1, 0, 0x12),
+            ("PyGILState_Ensure", 1, 0x1010, 0x12),
+            ("PyOS_BeforeFork", 1, 0x1020, 0x12),
+        ];
+        refused_as_missing("value-zero", &hashed(&specs, 4, &sysv(4)));
+
+        // The same name as an absolute symbol with value 0 is one the loader resolves.
+        let absolute = [
+            ("Py_InitializeEx", 0xfff1, 0, 0x12),
+            ("PyGILState_Ensure", 1, 0x1010, 0x12),
+            ("PyOS_BeforeFork", 1, 0x1020, 0x12),
+        ];
+        gate("absolute-zero", &hashed(&absolute, 4, &sysv(4)))
+            .expect("an SHN_ABS symbol at value 0 resolves");
+    }
+
+    #[test]
+    fn a_required_section_or_file_symbol_is_not_an_entry_point() {
+        for (tag, info) in [("section-type", 0x13_u8), ("file-type", 0x14_u8)] {
+            let specs = [
+                ("Py_InitializeEx", 1, 0x1000, 0x12),
+                ("PyGILState_Ensure", 1, 0x1010, 0x12),
+                ("PyOS_BeforeFork", 1, 0x1020, info),
+            ];
+            refused_as_missing(tag, &hashed(&specs, 4, &sysv(4)));
+        }
     }
 }
