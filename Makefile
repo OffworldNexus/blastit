@@ -147,6 +147,10 @@ rs-lint: ## Clippy workspace with warnings denied (python feature enabled)
 	$(RUST_ENV) $(CARGO) clippy --workspace --all-targets --locked --features python -- -D warnings
 	@# Mirrors .github/workflows/py-sapi.yml's "lint: the shim crates" job: the shim's extension-module shape.
 	$(RUST_ENV) $(CARGO) clippy -p blastit-py-shim --features extension-module --all-targets --locked -- -D warnings
+	@# ADR-0019 point 6: the testkit is a dev-only leaf. Cargo always prints the queried root, so the
+	@# dependents query counts one line (the root itself) and the graph query one path package (itself).
+	@test "$$($(CARGO) tree --workspace --locked --target all --all-features -e normal,build -i blastit-testkit --prefix none | wc -l)" -eq 1 || { echo "error: blastit-testkit has a production or build dependent" >&2; exit 1; }
+	@test "$$($(CARGO) tree --locked -p blastit-testkit -e normal,build --prefix none | grep -c '(/')" -eq 1 || { echo "error: blastit-testkit depends on a workspace crate" >&2; exit 1; }
 
 rs-doc: ## Check rustdoc across workspace with warnings denied
 	$(RUST_ENV) RUSTDOCFLAGS="-D warnings" $(CARGO) doc --workspace --no-deps --locked --features python

@@ -34,10 +34,6 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-/// Directory creation with an explicit mode (see `mkdir.rs`).
-#[path = "common/mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
 /// The Node boots and project copies (shared with `e2e_node_prod.rs`).
 #[path = "common/node_boot.rs"]
 mod node_boot;
@@ -101,7 +97,7 @@ fn outside_secret(test: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("node-dev-secrets")
         .join(test);
-    mkdir::create_dirs(&dir).expect("secret directory");
+    blastit_testkit::fs::create_dirs(&dir).expect("secret directory");
     let file = dir.join("secret.txt");
     fs::write(&file, CREDENTIAL).expect("write the secret");
     file
@@ -342,7 +338,7 @@ fn react_router_dev_serves_get_post_and_a_stream_through_vite_on_every_node_line
 #[test]
 fn dev_names_blastit_node_when_the_node_binary_is_missing() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("node-dev-missing-node");
-    mkdir::create_dirs(&dir).expect("the fixture directory");
+    blastit_testkit::fs::create_dirs(&dir).expect("the fixture directory");
     fs::write(
         dir.join("Blastfile"),
         "app \"missing\"\n\nentrypoint node \"server.mjs\"\n\nview site \"/*\" {\n}\n",
@@ -396,7 +392,7 @@ fn serve_mode_never_imports_vite_and_vite_mode_does() {
     let node = nodes_under_test().remove(0);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("node-dev-vite-probe");
     let _ = fs::remove_dir_all(&dir);
-    mkdir::create_dirs(&dir.join("node_modules/vite")).expect("a fake vite");
+    blastit_testkit::fs::create_dirs(&dir.join("node_modules/vite")).expect("a fake vite");
     fs::write(
         dir.join("node_modules/vite/package.json"),
         r#"{"name":"vite","version":"7.0.0","type":"module","exports":{".":"./index.js"}}"#,
@@ -500,7 +496,7 @@ fn many_dir(project: &Path) -> PathBuf {
 /// The SvelteKit route, its index and the `MANY` modules, written before each boot.
 fn write_many_modules(project: &Path) {
     let dir = many_dir(project);
-    mkdir::create_dirs(&dir).expect("the long-named directory");
+    blastit_testkit::fs::create_dirs(&dir).expect("the long-named directory");
     let relative = many_segments().join("/");
     let mut index = String::new();
     for i in 0..MANY {
@@ -517,7 +513,7 @@ fn write_many_modules(project: &Path) {
     index.push_str(&format!("export const ids = [{}];\n", names.join(", ")));
     fs::write(project.join("src/lib/many/index.js"), index).expect("the index");
     let route = project.join("src/routes/many");
-    mkdir::create_dirs(&route).expect("the route directory");
+    blastit_testkit::fs::create_dirs(&route).expect("the route directory");
     fs::write(
         route.join("+server.js"),
         "import { ids } from '$lib/many/index.js';\n\nexport function GET() {\n\treturn new Response(ids.join(','), { headers: { 'content-type': 'text/plain' } });\n}\n",
@@ -585,7 +581,7 @@ fn sveltekit_many_long_modules_are_all_reported_and_each_save_reloads_on_every_n
 #[test]
 fn the_quick_start_blastfile_and_handler_serve_from_a_fresh_project() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("node-dev-quick-start");
-    mkdir::create_dirs(&dir).expect("the quick-start project");
+    blastit_testkit::fs::create_dirs(&dir).expect("the quick-start project");
     fs::write(
         dir.join("Blastfile"),
         "app \"site\"\n\nentrypoint node \"handler.mjs\"\n\nview site \"/*\" {}\n",
@@ -624,7 +620,7 @@ fn dev_serves_a_group_writable_node_and_warns_once_across_a_reload() {
     let node = nodes_under_test().remove(0);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("node-dev-group-writable");
     let _ = fs::remove_dir_all(&dir);
-    mkdir::create_dirs(&dir).expect("the project directory");
+    blastit_testkit::fs::create_dirs(&dir).expect("the project directory");
     let copy = dir.join("node");
     fs::copy(&node.path, &copy).expect("copy node");
     fs::set_permissions(&copy, fs::Permissions::from_mode(0o775)).expect("chmod the copy");
@@ -648,7 +644,7 @@ fn dev_serves_a_group_writable_node_and_warns_once_across_a_reload() {
     // and the entry are also pinned, and either may be group-writable on a `002`
     // checkout (the advisory then names them on the same line, which is fine).
     let control_dir = dir.join("control");
-    mkdir::create_dirs(&control_dir).expect("the control directory");
+    blastit_testkit::fs::create_dirs(&control_dir).expect("the control directory");
     let control = control_dir.join("node");
     fs::copy(&node.path, &control).expect("copy node for the control");
     fs::set_permissions(&control, fs::Permissions::from_mode(0o755)).expect("chmod the control");

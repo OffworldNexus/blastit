@@ -52,11 +52,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
 
-/// Directory creation with an explicit mode (see `mkdir.rs`).
-#[path = "mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
-
 /// The first port a fixture may take: `28080+`.
 const FIRST_PORT: u16 = 28_080;
 
@@ -82,7 +77,7 @@ fn named(path: &Path, err: io::Error) -> io::Error {
 fn reservation_dir() -> io::Result<PathBuf> {
     let uid = rustix::process::getuid().as_raw();
     let dir = PathBuf::from(format!("/tmp/blastit-e2e-ports-{uid}"));
-    mkdir::create_private_dirs(&dir).map_err(|err| named(&dir, err))?;
+    blastit_testkit::fs::create_private_dirs(&dir).map_err(|err| named(&dir, err))?;
     let meta = std::fs::symlink_metadata(&dir).map_err(|err| named(&dir, err))?;
     if !meta.is_dir() {
         let err = io::Error::other("not a real directory (a symlink is refused)");

@@ -129,6 +129,7 @@ dependencies = [
  "blastit-scheduler",
  "blastit-sqlpolicy",
  "blastit-sys",
+ "blastit-testkit",
  "blastit-view",
  "blastit-view-node",
  "blastit-view-php",
@@ -240,6 +241,7 @@ name = "blastit-py-sapi"
 version = "0.2.1"
 dependencies = [
  "blastit-sys",
+ "blastit-testkit",
 ]
 
 [[package]]
@@ -286,10 +288,15 @@ dependencies = [
 name = "blastit-sys"
 version = "0.2.1"
 dependencies = [
+ "blastit-testkit",
  "libc",
  "rustix 1.1.5",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "blastit-testkit"
+version = "0.2.1"
 
 [[package]]
 name = "blastit-view"
@@ -307,6 +314,7 @@ dependencies = [
  "blastit-frame",
  "blastit-http",
  "blastit-sys",
+ "blastit-testkit",
  "blastit-view",
  "rustix 1.1.5",
  "thiserror 2.0.21",
@@ -342,6 +350,7 @@ name = "blastit-view-static"
 version = "0.2.1"
 dependencies = [
  "blastit-manifest",
+ "blastit-testkit",
  "blastit-view",
  "rustix 1.1.5",
  "thiserror 2.0.21",

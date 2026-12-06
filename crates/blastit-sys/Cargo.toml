@@ -15,6 +15,10 @@ libc = "0.2.191"
 rustix = { version = "1.1.5", features = ["process", "thread", "fs", "net", "pipe", "stdio", "system", "event"] }
 thiserror = "2.0.21"
 
+[dev-dependencies]
+# The fixture directory helpers and the `Scratch` guard (ADR-0019); dev-only.
+blastit-testkit = { path = "../blastit-testkit" }
+
 # `critical_child_sequence` runs its own `main`: `install` refuses a process with
 # more than one thread, and libtest runs each test on a thread, so the probe
 # that the suite re-execs has to be single-threaded (see the file's module docs).

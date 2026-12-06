@@ -26,6 +26,10 @@ pub(super) fn attach_learn(
 }
 
 /// Creates the private directory of every view slot, `0700` (`R20`).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "each view directory is chmodded to 0700 right after creation (R20); the umask only shapes an intermediate parent, a follow-up (ADR-0019)"
+)]
 pub(super) fn view_dirs(emitter: &Emitter, dev: &Dev, slots: usize) {
     for index in 0..slots {
         let dir = dev.view_dir(index);
