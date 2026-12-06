@@ -415,6 +415,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
                     program,
                     dev_root,
                     dev_host: dev.host().to_string(),
+                    load_limit: probe_timeout,
                 }),
                 Err(message) => fail(&emitter, Some(dev), &message),
             }

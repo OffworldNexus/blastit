@@ -177,8 +177,9 @@ pub(super) fn serve(emitter: &Emitter, serving: Serving) -> ! {
             emitter,
             dev: serving.dev.as_ref(),
             signals: &serving.signals,
-            app: serving.config.app.as_deref().unwrap_or("the app"),
             limit: serving.load_limit,
+            // Only the first image owns the components it forked. A replacement's are
+            // the first image's still, so this watchdog never signals them.
             owned: match serving.announce {
                 true => serving
                     .components
@@ -196,7 +197,7 @@ pub(super) fn serve(emitter: &Emitter, serving: Serving) -> ! {
             report_fd,
             memory: serving.memory,
             announce: serving.announce,
-            watch: &watch,
+            watch: Some(&watch),
         };
         // The universal binary is the only installation: when stage 0 pinned a
         // runtime, this image `dlopen`s it (`Embed`); otherwise the manifest

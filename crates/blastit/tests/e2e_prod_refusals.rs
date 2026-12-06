@@ -4090,7 +4090,7 @@ fn loading_boot(
 }
 
 /// A production boot whose app never finishes importing is refused when the probe limit
-/// passes: one sentence, exit `1`, no listener left, the components it forked gone.
+/// passes: one sentence, exit `1`, no listener left behind.
 #[cfg(feature = "python")]
 #[test]
 #[ignore = "needs uid 0: run `make e2e-root`"]
@@ -4109,10 +4109,8 @@ fn a_production_app_that_never_finishes_loading_is_refused_at_the_limit() {
         "the boot must refuse with exit 1: {refusal}"
     );
     assert!(
-        refusal.contains(
-            "app:application did not finish loading within 2 s; raise BLASTIT_PROBE_TIMEOUT_MS \
-             if it is slow on purpose"
-        ),
+        refusal.contains("the Python app did not finish loading within 2000 ms")
+            && refusal.contains("BLASTIT_PROBE_TIMEOUT_MS"),
         "the refusal names the app, the limit and the variable: {refusal}"
     );
     assert_port_closed(port, "a refused load");

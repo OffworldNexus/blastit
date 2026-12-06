@@ -43,11 +43,15 @@ mod boot;
 #[cfg(feature = "python")]
 mod load;
 #[cfg(feature = "python")]
+mod load_probe;
+#[cfg(feature = "python")]
 mod load_watch;
 mod serve;
 mod spawn;
 
 pub use boot::run;
+#[cfg(feature = "python")]
+pub use load_probe::run as run_load_probe;
 
 pub(crate) use adopt::Adoption;
 

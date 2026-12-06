@@ -57,8 +57,9 @@ pub(super) struct Inputs<'a> {
     /// Whether this image is the first half of a run (§4.6 step 7).
     pub(super) announce: bool,
     /// The clock limit and the stop signals, held beside the app's import only: the
-    /// visibility gate before it forks, and a fork needs a single-threaded init.
-    pub(super) watch: &'a LoadWatch<'a>,
+    /// visibility gate before it forks, and a fork needs a single-threaded init. `None`
+    /// for the load probe, whose parent holds the clock and kills it at the limit.
+    pub(super) watch: Option<&'a LoadWatch<'a>>,
 }
 
 /// The `init_paths` request (design §1.2), as the shim reads it.
@@ -145,7 +146,10 @@ pub(super) fn embed(
     if !inputs.dev {
         check_visibility(&paths, inputs.config, inputs.routes, Some(loaded.hooks()))?;
     }
-    let preloaded = inputs.watch.guard(|| preload_with(&loaded, inputs))??;
+    let preloaded = match inputs.watch {
+        Some(watch) => watch.guard(|| preload_with(&loaded, inputs))??,
+        None => preload_with(&loaded, inputs)?,
+    };
     announce(inputs, &preloaded.outcome);
     Ok(Loaded {
         python: loaded,

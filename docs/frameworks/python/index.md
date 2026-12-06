@@ -42,11 +42,29 @@ view products GET "/products" {
 `entrypoint python` names `module:attribute`, and `preload` imports each module once before the
 workers fork — name the URLconf or the app module, never `settings`.
 
-If the app's import raises, the boot is refused before the port opens: `blastit` prints one line, `BLASTIT_APP (shop.wsgi:application): <the interpreter's own error>`, and exits `1`, so nothing serves and the first request never sees the error. An app still loading when `BLASTIT_PROBE_TIMEOUT_MS` passes (`5000` ms by default, the same limit `entrypoint php` and `entrypoint node` read) is stopped and the boot refused the same way, exit `1`, with `shop.wsgi:application did not finish loading within 5 s; raise BLASTIT_PROBE_TIMEOUT_MS if it is slow on purpose`; a slow load that finishes in time is served.
+Grants nest inside the `view` that may run them, and views are tried in the order written, so
+a specific pattern goes above a catch-all.
 
-Grants nest inside the `view`
-that may run them, and views are tried in the order written, so a specific pattern goes above a
-catch-all.
+If the app's import raises, the boot is refused before the port opens: `blastit` prints
+one line, `BLASTIT_APP (shop.wsgi:application): <the interpreter's own error>`, and exits `1`,
+so nothing serves and the first request never sees the error. An app still loading when
+`BLASTIT_PROBE_TIMEOUT_MS` passes is stopped and the boot refused the same way, exit `1`, with
+this message:
+
+```text
+the Python app did not finish loading within 120000 ms (BLASTIT_PROBE_TIMEOUT_MS, a
+clock-time limit in milliseconds, default 120000), so it was stopped; raise
+BLASTIT_PROBE_TIMEOUT_MS if this app needs longer to start
+```
+
+The limit is in milliseconds, `120000` by default, the same one `entrypoint php` and
+`entrypoint node` use. A slow load that finishes in time is served.
+
+!!! note "Under `blastit dev`"
+
+    A save that makes the app raise or never finish loading does not stop the session:
+    `blastit dev` keeps serving the last version that loaded, prints the same sentence as a
+    warning, and applies the next save that loads.
 
 ## Static assets
 

@@ -151,10 +151,8 @@ fn an_app_that_never_finishes_loading_is_refused_at_the_limit() {
         "the boot must refuse with exit 1:\n{transcript}"
     );
     assert!(
-        transcript.contains(
-            "app:application did not finish loading within 2 s; raise \
-             BLASTIT_PROBE_TIMEOUT_MS if it is slow on purpose"
-        ),
+        transcript.contains("the Python app did not finish loading within 2000 ms")
+            && transcript.contains("BLASTIT_PROBE_TIMEOUT_MS"),
         "the refusal names the app, the limit and the variable:\n{transcript}"
     );
     assert!(
@@ -180,6 +178,89 @@ fn a_slow_load_inside_the_limit_is_served() {
         .expect("a slow but in-time load is served");
     assert_eq!(reply.status, 200);
     running.terminate();
+}
+
+/// The pids whose parent is `parent`, read from `/proc`.
+fn children_of(parent: u32) -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
+            // The command name sits in parentheses and may hold spaces: the fields after
+            // its last `)` read `state ppid …`.
+            let ppid: u32 = stat
+                .rsplit_once(')')?
+                .1
+                .split_whitespace()
+                .nth(1)?
+                .parse()
+                .ok()?;
+            (ppid == parent).then_some(pid)
+        })
+        .collect()
+}
+
+/// A component the boot forked (`http` or the scheduler) dies while the app is still
+/// loading. The watchdog consumes its `SIGCHLD` meanwhile; once the import ends the boot
+/// must raise it again and report the death, not serve in silence.
+#[test]
+fn a_component_that_dies_during_the_load_is_reported_when_the_load_ends() {
+    let project = Project::new("load-component-died");
+    project.write("Blastfile", MANIFEST);
+    let marker = project.path("importing");
+    project.write(
+        "app.py",
+        format!(
+            "open({:?}, 'w').close()\nimport time\ntime.sleep(2)\n{ANSWERS}",
+            marker.to_string_lossy()
+        ),
+    );
+    let mut running = boot_on_free_port(
+        |port| dev_boot(&project.dir, port, limit("120000")).spawn(port),
+        |running| lost_the_port(&text(running)),
+    );
+    wait_for_file(&marker, &mut running);
+    let components = children_of(running.child.id());
+    assert!(
+        !components.is_empty(),
+        "the boot forked no component:\n{}",
+        text(&running)
+    );
+    for pid in components {
+        // SAFETY: `pid` is a child of the boot that this test is watching.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    }
+    let deadline = Instant::now() + LEAVES_WITHIN;
+    let status = loop {
+        if let Some(status) = running.child.try_wait().expect("the boot's state") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = running.kill();
+            panic!(
+                "a dead component did not end the boot once the load finished:\n{}",
+                text(&running)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    running.drain_readers();
+    let all = text(&running);
+    assert_eq!(
+        status.code(),
+        Some(1),
+        "a dead component ends the boot:\n{all}"
+    );
+    // Whichever of the two reports wins the race: the scheduler's closed `ctl.chan`
+    // (read before its exit is reaped) or the `*-died` shutdown of the exited component.
+    assert!(
+        all.contains("-died") || all.contains("closed the channel"),
+        "the death is reported:\n{all}"
+    );
 }
 
 /// `SIGTERM` stops a boot that is still loading the app: it exits `0`, as any stop does,

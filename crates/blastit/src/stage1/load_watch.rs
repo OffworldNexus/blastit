@@ -24,8 +24,8 @@ use std::os::fd::OwnedFd;
 use std::time::{Duration, Instant};
 
 use blastit_events::{Component, Event, EventKind, Lifecycle};
-use blastit_sys::{kill, pipe, reap, Pid, Signal, SignalFd};
-use rustix::event::{poll, PollFd, PollFlags, Timespec};
+use blastit_sys::{Pid, Signal, SignalFd, kill, pipe, reap};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use crate::dev_learn::Dev;
 use crate::logs::Emitter;
@@ -41,12 +41,11 @@ pub(super) struct LoadWatch<'a> {
     pub(super) dev: Option<&'a Dev>,
     /// The `signalfd` init supervises on; the supervisor reads it after the load.
     pub(super) signals: &'a SignalFd,
-    /// The `module:attribute` being imported, for the refusal sentence.
-    pub(super) app: &'a str,
     /// How long the load may take: `BLASTIT_PROBE_TIMEOUT_MS`.
     pub(super) limit: Duration,
-    /// The components this image forked and so owns. Empty for a reload's
-    /// replacement image, whose components belong to the topology it replaces.
+    /// The components this image forked and so owns, which a stop or a refusal
+    /// signals. Empty for a reload's replacement image: it forked none of them, and
+    /// the first image's supervisor still owns them.
     pub(super) owned: Vec<Pid>,
 }
 
@@ -55,11 +54,12 @@ impl LoadWatch<'_> {
     ///
     /// # Errors
     ///
-    /// A sentence when the watchdog itself could not start; the load never ran.
+    /// A sentence when the watchdog could not start, or panicked while the load ran;
+    /// the load's own value is then never used.
     pub(super) fn guard<T>(&self, load: impl FnOnce() -> T) -> Result<T, String> {
         let (stop, release) =
             pipe().map_err(|err| format!("the load watchdog could not start: pipe: {err}"))?;
-        let (value, consumed) = std::thread::scope(|scope| {
+        let (value, watched) = std::thread::scope(|scope| {
             let watcher = std::thread::Builder::new()
                 .name("load-watch".to_string())
                 .spawn_scoped(scope, || self.watch(&stop))
@@ -67,7 +67,10 @@ impl LoadWatch<'_> {
             let value = load();
             // The write end closing is the watchdog's "the load is over".
             drop(release);
-            Ok::<_, String>((value, watcher.join().unwrap_or_default()))
+            Ok::<_, String>((value, watcher.join()))
+        })?;
+        let consumed = watched.map_err(|_| {
+            "the load watchdog panicked while the app loaded; restart blastit".to_string()
         })?;
         for signal in consumed {
             let _ = kill(Pid::current(), signal);
@@ -93,16 +96,21 @@ impl LoadWatch<'_> {
             match poll(&mut fds, Some(&timeout)) {
                 Ok(_) => {}
                 Err(rustix::io::Errno::INTR) => continue,
-                Err(_) => return consumed,
+                // A watchdog that cannot wait is not a watchdog: the limit it was
+                // guarding is no longer enforced, so the boot is refused now.
+                Err(_) => self.refuse_slow(),
             }
             // The load finished: a limit that struck in the same instant is moot.
             if !fds[1].revents().is_empty() {
                 return consumed;
             }
+            // The clock is checked before the signals, so a readable `signalfd` that
+            // yields nothing cannot starve the limit.
+            if Instant::now() >= deadline {
+                self.refuse_slow();
+            }
             if !fds[0].revents().is_empty() {
                 self.drain(&mut consumed);
-            } else if Instant::now() >= deadline {
-                self.refuse_slow();
             }
         }
     }
@@ -120,18 +128,20 @@ impl LoadWatch<'_> {
     /// The limit passed: one sentence, exit `1`.
     fn refuse_slow(&self) -> ! {
         self.stop_components();
-        super::fail(self.emitter, self.dev, &refusal(self.app, self.limit))
+        super::fail(
+            self.emitter,
+            self.dev,
+            &blastit_sys::not_loaded_refusal("Python app", self.limit),
+        )
     }
 
-    /// `SIGTERM`/`SIGINT` during the load: the same two events and exit `0` as a
-    /// stop while serving, with nothing yet to drain.
+    /// `SIGTERM`/`SIGINT` during the load: the `stopped` event and exit `0`, as a stop
+    /// while serving ends. Nothing was drained, because nothing was serving yet.
     fn stop(&self) -> ! {
-        for stage in ["drain", "stopped"] {
-            self.emitter.emit(&Event::now(
-                Component::Init,
-                EventKind::Shutdown(Lifecycle::default().with_stage(stage)),
-            ));
-        }
+        self.emitter.emit(&Event::now(
+            Component::Init,
+            EventKind::Shutdown(Lifecycle::default().with_stage("stopped")),
+        ));
         self.stop_components();
         if let Some(dev) = self.dev {
             dev.cleanup();
@@ -157,23 +167,5 @@ impl LoadWatch<'_> {
                 _ => break,
             }
         }
-    }
-}
-
-/// The refusal sentence for an app still loading when `limit` passed.
-fn refusal(app: &str, limit: Duration) -> String {
-    format!(
-        "{app} did not finish loading within {}; raise BLASTIT_PROBE_TIMEOUT_MS if it is slow \
-         on purpose",
-        phrase(limit)
-    )
-}
-
-/// `120 s` for a whole number of seconds, `1500 ms` otherwise.
-fn phrase(limit: Duration) -> String {
-    if limit.subsec_nanos() == 0 {
-        format!("{} s", limit.as_secs())
-    } else {
-        format!("{} ms", limit.as_millis())
     }
 }
