@@ -50,9 +50,20 @@ use boot::BootCommand;
 #[cfg(any(feature = "python", feature = "php"))]
 use boot::Running;
 
+/// The helpers every uid-0 leg shares (`common/root_legs.rs`): the runner, the root
+/// guard, the boot's runtime environment, the refusal reader and the `ready` check.
+#[path = "common/root_legs.rs"]
+#[allow(dead_code)]
+mod root_legs;
+#[cfg(any(feature = "python", feature = "php"))]
+use root_legs::require_root;
+use root_legs::{BOOT, ROOT_RUNNER, RUNTIME_ENV, announced_ready, fixture_in, refusal_of};
+
 #[cfg(feature = "python")]
 #[path = "common/deployment.rs"]
 mod deployment;
+#[cfg(feature = "python")]
+use deployment::WSGI_MANIFEST;
 
 /// The view that burns CPU with no request open, shared with `e2e_dev.rs`.
 #[cfg(feature = "python")]
@@ -81,11 +92,6 @@ mod ws_wire;
 #[cfg(all(feature = "python", feature = "node"))]
 #[path = "common/heartbeat_app.rs"]
 mod heartbeat_app;
-
-/// The command that runs every uid-0 leg (the `#[ignore]`d ones) as root. It lives
-/// here, not in `deployment`, because a leg that runs on every build (the refusal
-/// that needs an unprivileged caller) names it too, and `deployment` is python-only.
-pub(crate) const ROOT_RUNNER: &str = "make e2e-root";
 
 /// The loopback ports every fixture boots on.
 #[path = "common/ports.rs"]
@@ -116,6 +122,7 @@ use std::net::TcpStream;
 use std::ops::{Deref, DerefMut};
 #[cfg(feature = "php")]
 use std::os::unix::fs::MetadataExt;
+#[cfg(any(feature = "python", feature = "php"))]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 #[cfg(any(feature = "python", feature = "php"))]
@@ -128,8 +135,6 @@ use std::time::{Duration, Instant};
 use blastit_testkit::child;
 use blastit_testkit::scratch::Scratch;
 
-/// How long a boot may take to bind, refuse, or answer.
-const BOOT: Duration = Duration::from_secs(20);
 /// The bound a manifest that is a FIFO must be refused inside: a read that
 /// blocks would otherwise hang the suite instead of failing it.
 const NO_HANG: Duration = Duration::from_secs(15);
@@ -162,17 +167,6 @@ fn fixture(tag: &str, manifest: &str) -> Scratch {
     fixture_in(&std::env::temp_dir(), tag, manifest)
 }
 
-/// [`fixture`] under `base` (a deployment leg needs one no other uid can write).
-fn fixture_in(base: &Path, tag: &str, manifest: &str) -> Scratch {
-    let scratch = Scratch::shared(base, "blastit-prod", tag);
-    fs::set_permissions(scratch.path(), fs::Permissions::from_mode(0o755))
-        .expect("a readable fixture");
-    let blastfile = scratch.write("Blastfile", manifest);
-    fs::set_permissions(blastfile, fs::Permissions::from_mode(0o644))
-        .expect("a readable Blastfile");
-    scratch
-}
-
 /// Writes a `0755` stand-in executable at `rel` under `dir`, as a WSGI host probe expects.
 #[cfg(feature = "python")]
 fn stand_in(dir: &Scratch, rel: &str) -> PathBuf {
@@ -181,44 +175,9 @@ fn stand_in(dir: &Scratch, rel: &str) -> PathBuf {
     path
 }
 
-/// A `Blastfile` whose one view is a WSGI route, for the Python discovery legs.
-#[cfg(feature = "python")]
-const WSGI_MANIFEST: &str = "\
-app \"app\"
-entrypoint python \"app:application\"
-
-view app regex '.*' {}
-";
-
-/// The loader and interpreter variables the embedded CPython needs, exactly as
-/// `make check` sets them; the children get `env_clear` so no ambient
-/// `BLASTIT_*` can reach a case that is about the environment.
-const RUNTIME_ENV: &[&str] = &["LD_LIBRARY_PATH", "PYTHONHOME"];
-
 /// This process's effective uid.
 fn effective_uid() -> u32 {
     rustix::process::geteuid().as_raw()
-}
-
-/// Whether this process can bind and drop to another uid — the one precondition
-/// a deployment boot has.
-#[cfg(any(feature = "python", feature = "php"))]
-fn is_root() -> bool {
-    // SAFETY: `getuid` takes no arguments and cannot fail.
-    unsafe { libc::getuid() == 0 }
-}
-
-/// A uid-0 leg's first line: it fails, instead of passing without proving
-/// anything, when it is run as another user. `leg` names the test.
-#[cfg(any(feature = "python", feature = "php"))]
-fn require_root(leg: &str) {
-    assert!(
-        is_root(),
-        "{leg} proves a promise only uid 0 can reach, and this process is uid {}: \
-         run it with `{ROOT_RUNNER}` (it runs the `#[ignore]`d uid-0 legs under sudo)",
-        // SAFETY: `getuid` takes no arguments and cannot fail.
-        unsafe { libc::getuid() }
-    );
 }
 
 /// The binary under test.
@@ -279,36 +238,6 @@ fn run_dev(dir: &Path, env: &[(&str, &str)], bound: Duration) -> (Option<i32>, S
             lost_the_port(stdout) || lost_the_port(stderr)
         },
     )
-}
-
-/// The refusal a process printed, whichever stream its stage uses, with the
-/// JSON escaping of an `app.output` sentence undone (and a pretty boot's plain
-/// sentence kept as it was written).
-fn refusal_of(stdout: &str, stderr: &str) -> String {
-    let mut parts = vec![stderr.to_owned()];
-    for line in stdout.lines() {
-        match serde_json::from_str::<serde_json::Value>(line) {
-            Ok(event) if event["event"] == "app.output" => {
-                if let Some(text) = event["line"].as_str() {
-                    parts.push(text.to_owned());
-                }
-            }
-            Ok(_) => {}
-            Err(_) => parts.push(line.to_owned()),
-        }
-    }
-    parts.join("\n")
-}
-
-/// Whether a process announced `ready` — the ordered signal, not a port probe.
-fn announced_ready(stdout: &str) -> bool {
-    stdout
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .any(|event| event["event"] == "ready")
-        || stdout
-            .lines()
-            .any(|line| line.split_whitespace().any(|word| word == "ready"))
 }
 
 // ------------------------------------------------------------- dev harness
@@ -949,115 +878,6 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     assert!(
         !refusal.contains("is not readable"),
         "the view's own group reaches it: {refusal}"
-    );
-    assert!(
-        refusal.contains("BLASTIT_PRELOAD"),
-        "and the boot stopped at the step after the check: {refusal}"
-    );
-}
-
-// ------------------------------------------------ owners on a link (#478)
-
-/// The release layout the two owner legs boot, as a deployment lays one out:
-/// `current` is a link to `open/releases/1`, and the boot reads its manifest and
-/// application through that link. `releases_owner` owns `open/releases`, the
-/// folder the link's target sits in; everything else is root's.
-#[cfg(feature = "python")]
-fn release_layout(tag: &str, releases_owner: u32) -> Scratch {
-    let dir = fixture_in(&deployment::fixture_root(), tag, WSGI_MANIFEST);
-    let release = dir.path().join("open/releases/1");
-    blastit_testkit::fs::create_dirs(&release).expect("a release directory");
-    for folder in ["open", "open/releases", "open/releases/1"] {
-        fs::set_permissions(dir.path().join(folder), fs::Permissions::from_mode(0o755))
-            .expect("a release folder's mode");
-    }
-    fs::write(release.join("Blastfile"), WSGI_MANIFEST).expect("the release's manifest");
-    fs::write(
-        release.join("app.py"),
-        "def application(environ, start_response):\n    pass\n",
-    )
-    .expect("the release's application");
-    for file in ["Blastfile", "app.py"] {
-        fs::set_permissions(release.join(file), fs::Permissions::from_mode(0o644))
-            .expect("a readable release file");
-    }
-    std::os::unix::fs::chown(dir.path().join("open/releases"), Some(releases_owner), None)
-        .expect("the owner of the folder the link's target sits in");
-    std::os::unix::fs::symlink("open/releases/1", dir.path().join("current"))
-        .expect("the release link");
-    dir
-}
-
-/// Boots the release `current` names as root, with `BLASTIT_PRELOAD` as the
-/// step that follows the provenance check: a boot that passes the check reaches
-/// it, and a boot that refuses never does.
-#[cfg(feature = "python")]
-fn boot_release(
-    dir: &Scratch,
-    staged: &deployment::StagedBinary,
-    base: &str,
-) -> (Option<i32>, String, String) {
-    let manifest = dir.path().join("current/Blastfile");
-    let python_path = dir.path().join("current");
-    run_bounded(
-        &staged.path(),
-        dir.path(),
-        &[],
-        &[
-            ("BLASTIT_APP", "app:application"),
-            ("BLASTIT_MANIFEST", &manifest.to_string_lossy()),
-            ("PYTHONPATH", &python_path.to_string_lossy()),
-            ("BLASTIT_UID_BASE", base),
-            ("BLASTIT_PRELOAD", "no.such.module"),
-            ("BLASTIT_LOG_FORMAT", "json"),
-        ],
-        BOOT,
-    )
-}
-
-/// §6 / #478: a link whose target sits in a folder another uid owns is refused
-/// before it serves, and the refusal names that folder and the `chown` that fixes
-/// it. The link and the release are root's, so the folder alone decides.
-#[cfg(feature = "python")]
-#[test]
-#[ignore = "needs uid 0: run `make e2e-root`"]
-fn a_link_whose_target_folder_another_uid_owns_is_refused_naming_the_folder() {
-    require_root("a_link_whose_target_folder_another_uid_owns_is_refused_naming_the_folder");
-    let dir = release_layout("link-owner", 1001);
-    let staged = deployment::StagedBinary::new("link-owner");
-    let (code, stdout, stderr) = boot_release(&dir, &staged, "48910");
-    let refusal = refusal_of(&stdout, &stderr);
-    assert_eq!(code, Some(1), "{refusal}");
-    let folder = fs::canonicalize(dir.path().join("open/releases"))
-        .expect("the folder the link's target sits in")
-        .display()
-        .to_string();
-    assert!(
-        refusal.contains(&format!("{folder} is a folder owned by uid 1001"))
-            && refusal.contains(&format!("chown root {folder}")),
-        "the folder another uid owns is named with its fix: {refusal}"
-    );
-    assert!(
-        !announced_ready(&stdout),
-        "a refused boot serves nothing: {stdout}"
-    );
-}
-
-/// #478's accepted twin: the same link, with every folder and link root's, gets
-/// past the provenance check and stops at the step after it.
-#[cfg(feature = "python")]
-#[test]
-#[ignore = "needs uid 0: run `make e2e-root`"]
-fn a_link_through_folders_root_owns_is_admitted_by_provenance() {
-    require_root("a_link_through_folders_root_owns_is_admitted_by_provenance");
-    let dir = release_layout("link-root", 0);
-    let staged = deployment::StagedBinary::new("link-root");
-    let (code, stdout, stderr) = boot_release(&dir, &staged, "48920");
-    let refusal = refusal_of(&stdout, &stderr);
-    assert_eq!(code, Some(1), "{refusal}");
-    assert!(
-        !refusal.contains("could be replaced by another uid"),
-        "root's folders and links are admitted: {refusal}"
     );
     assert!(
         refusal.contains("BLASTIT_PRELOAD"),
@@ -2111,7 +1931,26 @@ fn node_deployment(
     module: (&str, &str),
     candidate: &Path,
 ) -> (deployment::Deployment, String) {
-    let deployment = deployment::Deployment::start_node(
+    node_deployment_named(
+        tag,
+        blastfile,
+        module,
+        candidate,
+        deployment::NodeNamed::Copy,
+    )
+}
+
+/// [`node_deployment`] with `BLASTIT_NODE` naming the copy as `named` says: the copy
+/// itself, or a link to it (`#420`). The version is the staged copy's, as above.
+#[cfg(all(feature = "python", feature = "node"))]
+fn node_deployment_named(
+    tag: &str,
+    blastfile: &str,
+    module: (&str, &str),
+    candidate: &Path,
+    named: deployment::NodeNamed,
+) -> (deployment::Deployment, String) {
+    let deployment = deployment::Deployment::start_node_named(
         tag,
         DEPLOY_UID_BASE,
         blastfile,
@@ -2121,7 +1960,7 @@ fn node_deployment(
             module,
         ],
         &[],
-        candidate,
+        (candidate, named),
     );
     let staged = deployment
         .staged_node()
@@ -2269,6 +2108,103 @@ fn a_production_node_another_uid_can_write_is_refused_by_name_and_a_root_group_i
     assert!(
         refusal.contains("is missing"),
         "the gate went past the binary to the build check: {refusal}"
+    );
+}
+
+/// `#420`: a production boot that names `node` through a link to a root-owned copy
+/// admits it, and the view serves. The link is root's, and so is the file it names.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_node_reached_through_a_root_owned_link_is_admitted_and_serves() {
+    require_root("a_production_node_reached_through_a_root_owned_link_is_admitted_and_serves");
+    for (candidate, _) in node_boot::node_candidates() {
+        let (deployment, version) = node_deployment_named(
+            "link-admitted",
+            PLAIN_BLASTFILE,
+            ("plain.mjs", WS_PLAIN),
+            &candidate,
+            deployment::NodeNamed::Link(None),
+        );
+        let line = version.as_str();
+        let answer = deployment.get("/");
+        assert_eq!(
+            answer.status,
+            200,
+            "{line}: GET / through a root-owned link\n{}",
+            boot_text(&deployment)
+        );
+        assert_eq!(
+            answer.body,
+            "plain",
+            "{line}: the view serves through the link\n{}",
+            boot_text(&deployment)
+        );
+    }
+}
+
+/// `#420`: a link to a root-owned copy that another uid owns (`chown -h`) is refused
+/// before anything runs. The refusal names the link and its owner, and nothing is
+/// announced ready.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_node_link_another_uid_owns_is_refused_naming_the_link_and_its_owner() {
+    require_root(
+        "a_production_node_link_another_uid_owns_is_refused_naming_the_link_and_its_owner",
+    );
+    const FOREIGN_UID: u32 = 65_534;
+    let candidates = node_boot::node_candidates();
+    let (candidate, _) = candidates
+        .first()
+        .expect("a Node 22+ to copy: set BLASTIT_NODE to one");
+    let staged_node = deployment::StagedNode::new("node-link-owner", candidate);
+    let link = staged_node.link(Some(FOREIGN_UID));
+    let blastit = deployment::StagedBinary::new("node-link-owner");
+    let (code, stdout, stderr) = production_node_boot(&blastit.path(), &link, "node-link-owner");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert_eq!(code, Some(1), "{refusal}");
+    let link_text = link.display();
+    assert!(
+        refusal.contains("the node binary")
+            && refusal.contains(&format!(
+                "{link_text} is a symbolic link owned by uid {FOREIGN_UID}; only root or \
+                 init's uid (0) may own it. Fix: chown -h root {link_text}."
+            )),
+        "the refusal names the link, its owner and the fix: {refusal}"
+    );
+    assert!(!announced_ready(&stdout), "{stdout}");
+}
+
+/// `#420`: a root-owned link to a copy another uid can write is refused, and the
+/// refusal says the file was reached through that link, so the operator knows which
+/// path to fix.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_node_reached_through_a_link_names_the_link_in_its_refusal() {
+    require_root("a_production_node_reached_through_a_link_names_the_link_in_its_refusal");
+    let candidates = node_boot::node_candidates();
+    let (candidate, _) = candidates
+        .first()
+        .expect("a Node 22+ to copy: set BLASTIT_NODE to one");
+    let staged_node = deployment::StagedNode::new("node-link-via", candidate);
+    fs::set_permissions(staged_node.path(), fs::Permissions::from_mode(0o757))
+        .expect("the copy's mode");
+    let link = staged_node.link(None);
+    let blastit = deployment::StagedBinary::new("node-link-via");
+    let (code, stdout, stderr) = production_node_boot(&blastit.path(), &link, "node-link-via");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert_eq!(code, Some(1), "{refusal}");
+    // The refusal names the real file it judged (canonical), owned by root: this leg is root.
+    let real = fs::canonicalize(staged_node.path()).expect("the staged node's real path");
+    assert!(
+        refusal.contains(&format!("reached via {}", link.display()))
+            && refusal.contains(&format!(
+                "is other-writable (mode 757, owned by uid 0). Fix: chmod go-w {}.",
+                real.display()
+            )),
+        "the refusal names the file, the link it was reached through, and the fix: {refusal}"
     );
 }
 
@@ -3260,6 +3196,61 @@ fn a_probe_that_spins_is_refused_by_its_cpu_budget() {
     );
     assert!(
         !announced_ready(&run.stdout),
+        "a refused boot is never ready: {all}"
+    );
+}
+
+/// `ADR-0010` §3 (#313) and the lab budgets (`common/lab.rs`): a budget the case
+/// forwards through the facade (`Forwarded::from_pairs`) reaches stage 0 and then the
+/// real entrypoint probe of a boot that starts from an empty environment. Process
+/// forwarding is the same `from_lookup` path with `std::env::var_os` as its source;
+/// this case does not read the process environment. The budget is far below the 5000
+/// ms default, so the spinning shim is refused by its CPU budget, and the refusal
+/// quotes the forwarded number.
+#[cfg(feature = "php")]
+#[test]
+fn a_lab_probe_budget_from_the_caller_reaches_the_entry_probe() {
+    const LAB_CPU_MS: &str = "400";
+    let dir = fixture("php-lab-budget", PHP_MANIFEST);
+    dir.write("public/index.php", NORMAL_PHP);
+    let libphp = php_pair(dir.path(), SPIN_SHIM_STUB_C);
+    let libphp_text = libphp.to_string_lossy();
+    let shim_dir = dir.path().to_string_lossy();
+    let (code, stdout, stderr) = boot_on_free_port(
+        |port| {
+            let collected = Boot::command(
+                dir.path(),
+                &[
+                    ("BLASTIT_LIBPHP", &libphp_text),
+                    ("BLASTIT_PHP_SHIM_DIR", &shim_dir),
+                ],
+                port,
+            )
+            .budgets(boot::lab::Forwarded::from_pairs(&[(
+                "BLASTIT_PROBE_TIMEOUT_MS",
+                LAB_CPU_MS,
+            )]))
+            .run(BOOT);
+            (
+                collected.status.and_then(|status| status.code()),
+                String::from_utf8_lossy(&collected.stdout).into_owned(),
+                String::from_utf8_lossy(&collected.stderr).into_owned(),
+            )
+        },
+        |(_, stdout, stderr): &(Option<i32>, String, String)| {
+            lost_the_port(stdout) || lost_the_port(stderr)
+        },
+    );
+    let all = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert_eq!(code, Some(1), "{all}");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert_php_refusal(&refusal, "lab probe budget");
+    assert!(
+        refusal.contains(&format!("{LAB_CPU_MS} ms CPU budget")),
+        "the probe ran under the caller's lab budget, not the 5000 ms default: {refusal}"
+    );
+    assert!(
+        !announced_ready(&stdout),
         "a refused boot is never ready: {all}"
     );
 }

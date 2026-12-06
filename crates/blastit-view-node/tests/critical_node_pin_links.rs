@@ -308,9 +308,12 @@ fn refused_link_owned_by_another_uid(
     common::write_file(&entry, OK_ENTRY)?;
     // The owner is this process's own uid, which the boot does not share: the boot
     // runs one uid away. Root cannot be refused as an owner, so a root run gives the
-    // link to route uid 1001 and boots as 1000.
+    // link to a route uid (`common::route_uids`) and boots as another.
     let (owner, init) = match euid() {
-        0 => (1001, 1000),
+        0 => {
+            let [owner, init] = common::route_uids::<2>(0);
+            (owner, init)
+        }
         me => (me, me.wrapping_add(1)),
     };
     if euid() == 0 {
@@ -341,7 +344,10 @@ fn refused_link_owned_by_another_uid(
 /// link the route uid owns is a refusal, while the file it names is admitted.
 fn a_link_the_view_uid_owns_is_refused_whatever_it_names(host: &Host) -> Result<(), String> {
     let (owner, _) = match euid() {
-        0 => (1001, 1000),
+        0 => {
+            let [owner, init] = common::route_uids::<2>(0);
+            (owner, init)
+        }
         me => (me, me.wrapping_add(1)),
     };
     refused_link_owned_by_another_uid(host, "view-owned-link", Privileges::DropTo(owner))

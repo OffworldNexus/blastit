@@ -93,4 +93,5 @@ guess which header your edge writes. After the first deploy, forge one and read
 - [DigitalOcean App Platform](digitalocean-paas.md): root, a managed cluster and pool, `do-connecting-ip`.
 - [Docker Compose behind Traefik](compose-traefik.md): capabilities, PgBouncer, `X-Forwarded-For`.
 - [Anywhere else](anything-else.md): every lever, plus Docker, systemd and Kubernetes.
+- [Release layout](release-layout.md): a `current` symlink, and the owner and mode production needs.
 - [Fair queuing](fair-queuing.md): what happens to a burst under load.

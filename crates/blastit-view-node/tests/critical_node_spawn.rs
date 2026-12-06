@@ -129,11 +129,18 @@ fn main() {
     }
 }
 
-/// A fresh scratch root with `entry` written.
+/// A fresh scratch root with `entry` written. Every
+/// mode is set here, not inherited: under a group-writable umask the folders and the
+/// entry would otherwise be refused for a mode this fixture never chose.
 fn fresh(name: &str, entry_source: &str) -> Result<(PathBuf, PathBuf), String> {
     let root = common::scratch(name)?;
-    let entry = root.join("app/entry.mjs");
+    let app = root.join("app");
+    let entry = app.join("entry.mjs");
     common::write_file(&entry, entry_source)?;
+    for (path, mode) in [(&root, 0o755), (&app, 0o755), (&entry, 0o644)] {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+            .map_err(|err| format!("the mode of {}: {err}", path.display()))?;
+    }
     Ok((root, entry))
 }
 
@@ -292,7 +299,9 @@ fn shared_still_refuses_a_directory(host: &Host) -> Result<(), String> {
 /// rule is the only one the boot is judged by here.
 fn a_pinned_file_the_boot_owns_is_admitted_for_a_view_uid(host: &Host) -> Result<(), String> {
     let (_root, entry) = fresh("owner", OK_ENTRY)?;
-    let view_uid = 1001_u32;
+    // Not the caller's uid: the scratch this test made is owned by the caller, and a view
+    // uid the caller owns is refused by the owner rule (see `common::route_uids`).
+    let view_uid = common::route_uids::<1>(euid())[0];
     let runtime = prepare(
         &host.node,
         &host.shim,

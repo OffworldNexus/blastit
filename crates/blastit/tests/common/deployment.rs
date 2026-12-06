@@ -28,12 +28,21 @@ use std::time::Duration;
 use blastit_testkit::scratch::Scratch;
 
 use crate::ports::{boot_on_free_port, lost_the_port};
-use crate::{ROOT_RUNNER, require_root};
+use crate::root_legs::{ROOT_RUNNER, require_root};
 
 use crate::boot::{BootCommand, Running};
 
 /// How long a boot may take to announce `ready`.
 const READY: Duration = Duration::from_secs(30);
+
+/// A `Blastfile` whose one view is a WSGI route, for the Python deployment and
+/// release legs.
+pub const WSGI_MANIFEST: &str = "\
+app \"app\"
+entrypoint python \"app:application\"
+
+view app regex '.*' {}
+";
 
 /// A `0755` fixture tree in a directory other uids cannot write. The scratch ends
 /// the case: removed on a pass, kept on a panic.
@@ -194,6 +203,18 @@ impl StagedNode {
         self.dir.join("node")
     }
 
+    /// A symbolic link to the staged `node`, beside it, for a boot that names `node`
+    /// through a link (`#420`). Root owns the link as it owns the copy; `owner` gives
+    /// it to another uid with `chown -h`, which changes the link and not the copy.
+    pub fn link(&self, owner: Option<u32>) -> PathBuf {
+        let link = self.dir.join("node-link");
+        std::os::unix::fs::symlink(self.path(), &link).expect("link the staged node");
+        if let Some(uid) = owner {
+            std::os::unix::fs::lchown(&link, Some(uid), None).expect("chown the link (-h)");
+        }
+        link
+    }
+
     /// `npm ci` in `project` (the boot's fixture), run by the staged `node` and npm.
     pub fn install(&self, project: &Path) {
         let home = self.dir.join("home");
@@ -240,6 +261,16 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+/// What `BLASTIT_NODE` names in a Node deployment boot (`ADR-0018` §4, `#420`).
+#[cfg_attr(not(feature = "node"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeNamed {
+    /// The root-owned copy itself.
+    Copy,
+    /// A symbolic link to the copy, owned by root (`None`) or by the given uid.
+    Link(Option<u32>),
+}
+
 /// A running deployment boot, with the fixtures it runs from kept alive for as long
 /// as it runs. Every method of the boot ([`Running`]) is reachable through `Deref`.
 pub struct Deployment {
@@ -281,23 +312,24 @@ impl Deployment {
     }
 
     /// [`Deployment::start`] for a Node entry. `files` carry the entry and the
-    /// `package.json` and lock its `ws` install is made from; `npm ci` runs in the
-    /// fixture as the staged `node` (see [`StagedNode`]), and the boot's `BLASTIT_NODE`
-    /// is that copy.
+    /// `package.json` and lock its `ws` install is made from. The copy of `node` is
+    /// staged root-owned and `npm ci` runs with it (see [`StagedNode`]). `BLASTIT_NODE`
+    /// names the copy or a link to it, as `named` says (see [`NodeNamed`]).
     #[cfg(feature = "node")]
-    pub fn start_node(
+    pub fn start_node_named(
         tag: &str,
         uid_base: u32,
         manifest: &str,
         files: &[(&str, &str)],
         env: &[(&str, &str)],
-        node: &Path,
+        node: (&Path, NodeNamed),
     ) -> Self {
         Self::boot(tag, uid_base, manifest, files, env, &[], Some(node))
     }
 
     /// The boot both entry points share: the fixture, the staged binary, and (for a
-    /// Node entry) the staged `node` that installs the fixture's dependencies.
+    /// Node entry) the staged `node` that installs the fixture's dependencies, named
+    /// to the boot as `named` says.
     fn boot(
         tag: &str,
         uid_base: u32,
@@ -305,7 +337,7 @@ impl Deployment {
         files: &[(&str, &str)],
         env: &[(&str, &str)],
         args: &[&str],
-        node: Option<&Path>,
+        node: Option<(&Path, NodeNamed)>,
     ) -> Self {
         require_root("a deployment boot");
         boot_on_free_port(
@@ -318,18 +350,27 @@ impl Deployment {
                 for (name, contents) in files {
                     fixture.write(name, contents);
                 }
-                let node_stage = node.map(|node| StagedNode::new(tag, node));
+                let node_stage = node.map(|(node, _)| StagedNode::new(tag, node));
                 if let Some(stage) = &node_stage {
                     stage.install(&fixture.path);
                 }
+                // What `BLASTIT_NODE` names: the copy, or a link to it.
+                let node_named =
+                    node_stage
+                        .as_ref()
+                        .zip(node)
+                        .map(|(stage, (_, named))| match named {
+                            NodeNamed::Copy => stage.path(),
+                            NodeNamed::Link(owner) => stage.link(owner),
+                        });
                 let mut command = BootCommand::new(staged.path())
                     .host("blastit.test")
                     .args(args)
                     .env("PORT", port.to_string())
                     .env("BLASTIT_MANIFEST", &manifest_path)
                     .env("BLASTIT_UID_BASE", uid_base.to_string());
-                command = match &node_stage {
-                    Some(stage) => command.env("BLASTIT_NODE", stage.path()),
+                command = match &node_named {
+                    Some(named) => command.env("BLASTIT_NODE", named),
                     None => command
                         .env("BLASTIT_APP", "app:application")
                         .env("PYTHONPATH", fixture.path.as_os_str()),

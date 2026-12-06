@@ -84,6 +84,9 @@ export class UpgradeSocket extends Duplex {
   #blockedWrite = null;
   #queue = [];
   #refusalCredit = INITIAL_WINDOW;
+  // The refusal body's download credit granted in total: the initial window and every
+  // WINDOW that arrived while the refusal was being written. The cut line names it.
+  #refusalGranted = INITIAL_WINDOW;
   #wanted = false;
   // Scheduler frames waiting for `ws` to read: `{ frame, credit }` for a message or a
   // pong (acknowledged when handed over), `{ end: true }` after the close.
@@ -114,8 +117,12 @@ export class UpgradeSocket extends Duplex {
   /** WINDOW: the scheduler granted `bytes` more of download credit. */
   grant(bytes) {
     // http grants a refusal's body its window the same way, so the grant pays for it.
-    if (this.#state === 'refusing') this.#refusalCredit += bytes;
-    else this.#credit += bytes;
+    if (this.#state === 'refusing') {
+      this.#refusalCredit += bytes;
+      this.#refusalGranted += bytes;
+    } else {
+      this.#credit += bytes;
+    }
     this.#flush();
   }
 
@@ -356,8 +363,8 @@ export class UpgradeSocket extends Duplex {
   }
 
   #cutRefusal() {
-    this.#link.log(`the refusal body of this websocket is over the ${INITIAL_WINDOW}-byte window, so it is cut off`);
-    this.#link.send(this.#shim.encodeRespAbort(this.#id, 'the refusal body is over the initial window'));
+    this.#link.log(`the refusal body of this websocket is over the ${this.#refusalGranted} bytes granted to it so far, so it is cut off`);
+    this.#link.send(this.#shim.encodeRespAbort(this.#id, 'the refusal body is over the credit granted to it'));
     this.#finish(DONE_ERRORED);
     this.destroy();
   }

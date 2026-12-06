@@ -15,11 +15,12 @@ use blastit_sys::pin::{EntryRefusal, record_entry};
 use blastit_testkit::scratch::Scratch;
 
 /// The uid the fixture is owned by, and the boot uid that is neither root nor it.
-/// As root the fixture is given to a route uid (1001) and the boot is 1000; an
-/// ordinary run owns the fixture and names the next uid as its boot.
+/// As root the fixture is given to a non-root uid and the boot is another one (root is
+/// the caller, so neither can be it, and no runner's uid is assumed); an ordinary run
+/// owns the fixture and names the next uid as its boot.
 fn owner_and_other_boot() -> (u32, u32) {
     if rustix::process::geteuid().as_raw() == 0 {
-        (1001, 1000)
+        (1, 2)
     } else {
         let me = rustix::process::geteuid().as_raw();
         (me, me.wrapping_add(1))

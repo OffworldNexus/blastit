@@ -30,6 +30,7 @@ nav = [
     { "DigitalOcean App Platform" = "deploy/digitalocean-paas.md" },
     { "Docker Compose + Traefik" = "deploy/compose-traefik.md" },
     { "Anywhere else" = "deploy/anything-else.md" },
+    { "Release layout" = "deploy/release-layout.md" },
     { "Fair queuing" = "deploy/fair-queuing.md" },
   ] },
   { "Frameworks" = [

@@ -127,6 +127,11 @@ A new view process closes every fd it does not own, sets its rlimits and `umask`
 moves into its private directory, clears every capability set, drops to its own
 uid, and installs its seccomp filter.
 
+Production also judges the files a worker loads, and every symbolic link and folder on the paths it
+hands a worker, before a listener binds. A link or folder owned by a uid other than root or init's own
+stops the boot, so a `current -> releases/N` layout needs root's ownership on the link, the release and
+the folders above it: [release layout](deploy/release-layout.md).
+
 ## The heap
 
 The app — and CPython, for a WSGI view — is imported once, before any fork; every process shares

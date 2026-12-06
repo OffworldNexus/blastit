@@ -98,6 +98,12 @@ impl Config {
                         "shim".into(),
                         Value::from(node.shim.to_string_lossy().into_owned()),
                     );
+                    if let Some(link) = &node.link {
+                        handoff.insert(
+                            "link".into(),
+                            Value::from(link.to_string_lossy().into_owned()),
+                        );
+                    }
                     Value::Object(handoff)
                 }
             },

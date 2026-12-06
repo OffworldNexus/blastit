@@ -13,7 +13,7 @@
 #   make coverage         # instrumented line/region % + uncovered lines (TESTS="…" FILES="…")
 #   make e2e              # application suite (§2): PHP, Django/Flask, static in Docker
 #   make e2e-prod         # both deployment presets in real containers: uids, caps, /proc, fair queue, drain
-#   make e2e-root         # the uid-0 legs of e2e_prod_refusals under sudo (never run by fast-check)
+#   make e2e-root         # the uid-0 legs of e2e_prod_refusals and e2e_prod_provenance under sudo (never run by fast-check)
 #   make e2e-packaging    # install stories (§3): deb/rpm, install.sh --user + Alpine musl, wheel, composer
 #   make e2e-universal    # one staged bundle proves every declared CPython minor, PHP, static and handoff (slow)
 #   make install          # stage a self-contained release bundle under PREFIX (default ~/.local)
@@ -589,7 +589,7 @@ e2e-prod: ## Both production presets in containers (uids, caps, /proc, fair queu
 	$(CARGO) build -p blastit --release --locked
 	$(UV) run --no-project e2e/run_prod.py
 
-# The uid-0 legs (`#[ignore = "needs uid 0 ..."]` in `e2e_prod_refusals`): the tests are
+# The uid-0 legs (`#[ignore = "needs uid 0 ..."]` in `e2e_prod_refusals` and `e2e_prod_provenance`): the tests are
 # built as you and cargo runs only the test binary under `sudo`, so root never
 # touches `target/`. Run `sudo -v` first: sudo is non-interactive, so a missing
 # credential fails the target instead of prompting. The runner gets a cleared
@@ -643,7 +643,7 @@ e2e-root: python-runtime php-sapi node-shim ## The uid-0 legs (per-view uids, wr
 	install -d -m 0755 "$(E2E_ROOT_TMPDIR)"; \
 	status=0; \
 	$(RUST_ENV) $(E2E_ROOT_RUNNER_VAR)="sudo --non-interactive env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin TMPDIR=$(E2E_ROOT_TMPDIR) PYO3_PYTHON=$(PYO3_BIN) PYTHONHOME=$(PYO3_PREFIX) LD_LIBRARY_PATH=$(PYO3_LIBDIR) $(E2E_ROOT_NODE_ENV)" \
-		$(CARGO) test -p blastit --locked --features python --test e2e_prod_refusals -- --ignored --test-threads=1 --nocapture || status=$$?; \
+		$(CARGO) test -p blastit --locked --features python --test e2e_prod_refusals --test e2e_prod_provenance -- --ignored --test-threads=1 --nocapture || status=$$?; \
 	sudo --non-interactive find "$(E2E_ROOT_TMPDIR)" -xdev ! -type l -exec chmod a+rX {} + || { echo "e2e-root: cannot make $(E2E_ROOT_TMPDIR) readable by the runner" >&2; [ "$$status" -ne 0 ] || status=1; }; \
 	exit "$$status"
 
