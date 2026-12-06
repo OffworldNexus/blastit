@@ -33,7 +33,8 @@ app "site"
 
 entrypoint node "handler.mjs"
 
-view site GET "/*" { }
+view site GET "/*" {
+}
 EOF
 ```
 
