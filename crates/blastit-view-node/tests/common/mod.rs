@@ -28,7 +28,7 @@ use blastit_sys::{ExitStatus, Pid, Rlimits, SeccompRole, current_signal_mask, fo
 use blastit_testkit::wait;
 use blastit_view::spawn::{ForkProtocol, SpawnContext};
 use blastit_view_node::{
-    MIN_NODE_MAJOR, NodeMode, NodeRuntime, NodeViewSpawn, fork_node_view, node_major,
+    BootIdentity, MIN_NODE_MAJOR, NodeMode, NodeRuntime, NodeViewSpawn, fork_node_view, node_major,
 };
 
 /// The `node` every suite runs (a `0755` scratch copy, see [`sealed_node`]) and the
@@ -184,6 +184,29 @@ pub fn scratch(name: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// `N` uids a view could run as, none of them `caller` (this process's `geteuid()`), its
+/// group, or root: the first ones above `caller` that are not those.
+///
+/// A test that creates a file or folder owned by `caller` and then boots a view as a uid
+/// the scratch chain judges is refused when that uid is `caller`'s own: the chain refuses
+/// any folder its view uid owns (`admit_scratch_chain`). So a route uid cannot be a fixed
+/// number. On a runner whose uid is 1001, a route uid of 1001 refused every fixture the
+/// test made, while the same test passed on a developer's uid 1000.
+#[must_use]
+pub fn route_uids<const N: usize>(caller: u32) -> [u32; N] {
+    let group = rustix::process::getgid().as_raw();
+    let mut out = [0_u32; N];
+    let mut next = caller.wrapping_add(1);
+    for slot in &mut out {
+        while next == 0 || next == caller || next == group {
+            next = next.wrapping_add(1);
+        }
+        *slot = next;
+        next = next.wrapping_add(1);
+    }
+    out
+}
+
 /// Writes `source` to `path`, creating its parent directories.
 pub fn write_file(path: &Path, source: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
@@ -209,15 +232,14 @@ pub fn prepare_in(
 ) -> Result<NodeRuntime, String> {
     blastit_testkit::fs::create_dirs(root)
         .map_err(|err| format!("create {}: {err}", root.display()))?;
-    NodeRuntime::prepare_in_mode(
-        root,
-        &host.node,
-        &host.shim,
-        entry,
-        Privileges::Shared,
-        mode,
-    )
-    .map_err(|err| err.to_string())
+    // The boot is this process: `Shared` keeps its uid, and the owner rule judges the
+    // files against it.
+    let identity = BootIdentity {
+        privileges: Privileges::Shared,
+        init_uid: rustix::process::geteuid().as_raw(),
+    };
+    NodeRuntime::prepare_in_mode(root, &host.node, &host.shim, entry, identity, mode)
+        .map_err(|err| err.to_string())
 }
 
 /// The environment a view is started with: a `DATABASE_URL` that names the proxy
@@ -251,6 +273,18 @@ pub fn launch(
     work: &Path,
     env: Vec<(String, String)>,
 ) -> Result<Launched, String> {
+    launch_hooked(runtime, work, env, &|| {})
+}
+
+/// [`launch`] with `before_fork` run after the parent has checked the pins and before
+/// the fork. A hook that swaps a pinned object here is the window between the parent's
+/// verification and the child's exec, which the child's own check must close.
+pub fn launch_hooked(
+    runtime: &NodeRuntime,
+    work: &Path,
+    env: Vec<(String, String)>,
+    before_fork: &dyn Fn(),
+) -> Result<Launched, String> {
     blastit_testkit::fs::create_dirs(work)
         .map_err(|err| format!("create {}: {err}", work.display()))?;
     let ctx = SpawnContext {
@@ -266,6 +300,10 @@ pub fn launch(
         egress: false,
         mask: current_signal_mask().map_err(|err| err.to_string())?,
     };
+    let forker = |_: ForkProtocol| {
+        before_fork();
+        fork()
+    };
     let forked = fork_node_view(
         NodeViewSpawn {
             ctx,
@@ -276,7 +314,7 @@ pub fn launch(
             mode: runtime.mode(),
             report: None,
         },
-        &|_: ForkProtocol| fork(),
+        &forker,
     )
     .map_err(|err| format!("fork the view: {err}"))?;
     Ok(Launched {

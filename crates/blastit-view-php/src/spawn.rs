@@ -261,12 +261,10 @@ fn serve(
 /// value is a C string, and this crate spells that safely), when it holds a NUL
 /// byte, or when `setenv(3)` fails.
 pub(crate) fn set_view_environment(dir: &Path) -> std::io::Result<()> {
-    let value = dir.to_str().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("{} is not a UTF-8 path", dir.display()),
-        )
-    })?;
-    set_env("HOME", value)?;
-    set_env("TMPDIR", value)
+    // The names and the value come from the one helper every view crate uses
+    // (`blastit_sys::view_env`), so the Node view and this worker cannot disagree.
+    for (name, value) in blastit_sys::view_env::scratch_vars(dir)? {
+        set_env(name, &value)?;
+    }
+    Ok(())
 }

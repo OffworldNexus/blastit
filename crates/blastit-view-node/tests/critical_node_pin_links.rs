@@ -1,6 +1,6 @@
 //! Critical: a pinned file that is a symbolic link is judged by the link as well
-//! as by its target, and a link swapped after boot is a replacement (ADR-0018
-//! point 4, R7; #394).
+//! as by its target, and a link swapped after boot is a replacement (ADR-0018 point
+//! 4, R7; #394).
 //!
 //! Real files and real links in a scratch directory, the real
 //! `NodeRuntime::prepare` and `verify_pins`, and a real fork for the case where a
@@ -18,7 +18,7 @@ use std::thread;
 use std::time::Duration;
 
 use blastit_sys::child::Privileges;
-use blastit_view_node::{NodeError, NodeRuntime};
+use blastit_view_node::{BootIdentity, NodeError, NodeRuntime};
 use common::{Case, Host};
 
 const CASES: &[(&str, Case)] = &[
@@ -74,6 +74,32 @@ fn main() {
             std::process::exit(1);
         }
     }
+}
+
+/// This process's effective uid: the boot's own uid, passed to every pin as `init_uid`.
+fn euid() -> u32 {
+    rustix::process::geteuid().as_raw()
+}
+
+/// The runtime for `entry` under `privileges`, booted as this process: the owner rule
+/// judges every pinned file against this process's own uid.
+fn prepare(
+    scratch: &Path,
+    node: &Path,
+    shim: &Path,
+    entry: &Path,
+    privileges: Privileges,
+) -> Result<NodeRuntime, NodeError> {
+    NodeRuntime::prepare(
+        scratch,
+        node,
+        shim,
+        entry,
+        BootIdentity {
+            privileges,
+            init_uid: euid(),
+        },
+    )
 }
 
 /// A fresh boot directory under `root`. Each boot writes its own `bootstrap`.
@@ -243,7 +269,7 @@ fn a_dangling_link_is_an_io_error_that_names_the_path(host: &Host) -> Result<(),
     let link = root.join("app/entry.mjs");
     blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
     symlink(root.join("nope.mjs"), &link).map_err(|err| err.to_string())?;
-    let result = NodeRuntime::prepare(
+    let result = prepare(
         &boot(&root, "boot")?,
         &host.node,
         &host.shim,
@@ -267,7 +293,7 @@ fn a_group_writable_target_behind_a_link_is_admitted_shared_and_refused_by_drop_
     let runtime = common::prepare(host, &boot(&root, "boot-shared")?, &link)?;
     runtime.verify_pins().map_err(|err| err.to_string())?;
     expect_refused(
-        NodeRuntime::prepare(
+        prepare(
             &boot(&root, "boot-drop")?,
             &host.node,
             &host.shim,
@@ -279,75 +305,75 @@ fn a_group_writable_target_behind_a_link_is_admitted_shared_and_refused_by_drop_
     )
 }
 
-/// The view uid when this process is root: a uid that is neither root nor the owner
-/// of any file this suite pins.
-const ROOT_VIEW_UID: u32 = 1;
-
-fn is_root() -> bool {
-    rustix::process::geteuid().as_raw() == 0
-}
-
-/// The view's own uid owns the link, and the file it names belongs to root. The
-/// host's `node` and shim are this uid's, and the owner rule would refuse them
-/// first, so both are `/proc/version` here: a root-owned, world-readable file that
-/// is only ever pinned, never executed, and that the view uid does not own.
-///
-/// Unprivileged, the view uid is this process's own uid and the link is already its
-/// own. As root, the view uid is [`ROOT_VIEW_UID`] and the link is given to it.
-fn a_link_the_view_uid_owns_is_refused_whatever_it_names(_host: &Host) -> Result<(), String> {
-    let root = common::scratch("owned-link")?;
-    let link = root.join("app/entry.mjs");
-    blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
-    symlink("/proc/version", &link).map_err(|err| err.to_string())?;
-    let view_uid = if is_root() {
-        lchown(&link, Some(ROOT_VIEW_UID), None).map_err(|err| err.to_string())?;
-        ROOT_VIEW_UID
-    } else {
-        rustix::process::getuid().as_raw()
+/// A node path that is a symbolic link another uid owns, booted with `identity`: the
+/// link is judged by its own owner before the file it names, so the link is what is
+/// refused. Unprivileged: the boot's uid is passed in, so the owner is one uid away
+/// and no file needs to be given to another user.
+fn refused_link_owned_by_another_uid(
+    host: &Host,
+    tag: &str,
+    privileges: Privileges,
+) -> Result<(), String> {
+    let root = common::scratch(tag)?;
+    let target = root.join("real/node");
+    common::write_file(&target, OK_ENTRY)?;
+    let link = root.join("bin/node-link");
+    blastit_testkit::fs::create_dirs(&root.join("bin")).map_err(|err| err.to_string())?;
+    symlink(&target, &link).map_err(|err| err.to_string())?;
+    let entry = root.join("app/entry.mjs");
+    common::write_file(&entry, OK_ENTRY)?;
+    // The owner is this process's own uid, which the boot does not share: the boot
+    // runs one uid away. Root cannot be refused as an owner, so a root run gives the
+    // link to a route uid (`common::route_uids`) and boots as another.
+    let (owner, init) = match euid() {
+        0 => {
+            let [owner, init] = common::route_uids::<2>(0);
+            (owner, init)
+        }
+        me => (me, me.wrapping_add(1)),
     };
-    let proc_version = Path::new("/proc/version");
+    if euid() == 0 {
+        lchown(&link, Some(owner), None).map_err(|err| err.to_string())?;
+    }
+    let result = NodeRuntime::prepare(
+        &boot(&root, "boot")?,
+        &link,
+        &host.shim,
+        &entry,
+        BootIdentity {
+            privileges,
+            init_uid: init,
+        },
+    );
     expect_refused(
-        NodeRuntime::prepare(
-            &boot(&root, "boot")?,
-            proc_version,
-            proc_version,
-            &link,
-            Privileges::DropTo(view_uid),
+        result,
+        "node",
+        &format!(
+            "is a symbolic link owned by uid {owner}; only root or init's uid ({init}) may own it. \
+             Fix: chown -h root {}",
+            link.display()
         ),
-        "entry",
-        "is a symbolic link that is owned by the view's uid",
     )
 }
 
-/// Under `Shared` the view runs as this boot's uid, so a link another uid owns is
-/// refused by the owner rule even when the file it names is good. Giving a link to
-/// another uid needs root (`lchown`), so an unprivileged run prints a `skip` line
-/// and passes: an unprivileged process cannot create the foreign-owned link at all.
+/// The view's own uid owns the link the node path is: refused whatever it names
+/// (#383 A). The owner rule admits root and the boot's uid, and no route uid, so a
+/// link the route uid owns is a refusal, while the file it names is admitted.
+fn a_link_the_view_uid_owns_is_refused_whatever_it_names(host: &Host) -> Result<(), String> {
+    let (owner, _) = match euid() {
+        0 => {
+            let [owner, init] = common::route_uids::<2>(0);
+            (owner, init)
+        }
+        me => (me, me.wrapping_add(1)),
+    };
+    refused_link_owned_by_another_uid(host, "view-owned-link", Privileges::DropTo(owner))
+}
+
+/// Under `Shared` the boot runs as its own uid, so a link another uid owns is refused
+/// by the owner rule even when the file it names is good.
 fn a_link_owned_by_another_uid_is_refused_under_shared(host: &Host) -> Result<(), String> {
-    if !is_root() {
-        println!(
-            "skip a_link_owned_by_another_uid_is_refused_under_shared: needs root to give a link to another uid"
-        );
-        return Ok(());
-    }
-    let root = common::scratch("foreign-link")?;
-    let good = root.join("real/entry.mjs");
-    common::write_file(&good, OK_ENTRY)?;
-    let link = root.join("app/entry.mjs");
-    blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
-    symlink(&good, &link).map_err(|err| err.to_string())?;
-    lchown(&link, Some(ROOT_VIEW_UID), None).map_err(|err| err.to_string())?;
-    expect_refused(
-        NodeRuntime::prepare(
-            &boot(&root, "boot")?,
-            &host.node,
-            &host.shim,
-            &link,
-            Privileges::Shared,
-        ),
-        "entry",
-        "is a symbolic link that is owned by uid",
-    )
+    refused_link_owned_by_another_uid(host, "foreign-link", Privileges::Shared)
 }
 
 fn a_shim_link_retargeted_after_boot_is_a_replacement(host: &Host) -> Result<(), String> {
@@ -360,7 +386,7 @@ fn a_shim_link_retargeted_after_boot_is_a_replacement(host: &Host) -> Result<(),
     symlink(&shim_a, &shim).map_err(|err| err.to_string())?;
     let entry = root.join("app/entry.mjs");
     common::write_file(&entry, OK_ENTRY)?;
-    let runtime = NodeRuntime::prepare(
+    let runtime = prepare(
         &boot(&root, "boot")?,
         &host.node,
         &shim,
@@ -380,8 +406,8 @@ fn a_shim_link_retargeted_after_boot_is_a_replacement(host: &Host) -> Result<(),
     )
 }
 
-/// A symlinked `node` is refused by the descriptor open that runs it: the owner
-/// rule admits the link, and `O_NOFOLLOW` does the rest.
+/// A symlinked `node` is refused by the descriptor open that runs it: the owner rule
+/// admits the link, and `O_NOFOLLOW` does the rest.
 fn a_symlinked_node_is_refused_at_open(host: &Host) -> Result<(), String> {
     let root = common::scratch("node-link")?;
     let node = root.join("node-link");
@@ -389,7 +415,7 @@ fn a_symlinked_node_is_refused_at_open(host: &Host) -> Result<(), String> {
     let entry = root.join("app/entry.mjs");
     common::write_file(&entry, OK_ENTRY)?;
     expect_refused(
-        NodeRuntime::prepare(
+        prepare(
             &boot(&root, "boot")?,
             &node,
             &host.shim,

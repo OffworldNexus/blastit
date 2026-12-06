@@ -10,7 +10,7 @@
 
 use std::ffi::CString;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -111,7 +111,11 @@ pub fn fork_node_view(spawn: NodeViewSpawn<'_>, forker: Forker<'_>) -> io::Resul
     // when this function returns: only the view writes and reads that end.
     let report_source = report.as_ref().map(|report| report.source);
     let report_fd: Option<OwnedFd> = report.map(|report| OwnedFd::from(report.socket));
-    let mut keep = vec![view_end.as_raw_fd(), runtime.node_fd().as_raw_fd()];
+    let mut keep = vec![
+        view_end.as_raw_fd(),
+        runtime.node_fd().as_raw_fd(),
+        runtime.bootstrap_dir_fd().as_raw_fd(),
+    ];
     keep.extend(report_fd.as_ref().map(AsRawFd::as_raw_fd));
     let report_arg = report_fd
         .as_ref()
@@ -149,10 +153,11 @@ pub fn fork_node_view(spawn: NodeViewSpawn<'_>, forker: Forker<'_>) -> io::Resul
     }
 }
 
-/// What the child execs: the pinned `node` descriptor, its argument vector and
-/// environment.
+/// What the child execs: the runtime whose pinned `node` descriptor it runs, and its
+/// argument vector and environment. The runtime is kept so the child can check the
+/// bootstrap directory once more before the exec.
 struct NodeExec<'a> {
-    node: BorrowedFd<'a>,
+    runtime: &'a NodeRuntime,
     argv: Vec<CString>,
     env: Vec<(String, String)>,
 }
@@ -170,7 +175,7 @@ impl<'a> NodeExec<'a> {
         let mut words = vec![
             "node".to_owned(),
             "--disable-proto=delete".to_owned(),
-            runtime.bootstrap_path().display().to_string(),
+            runtime.bootstrap_arg(),
             format!("--view-fd={view_fd}"),
             format!("--shim={}", runtime.shim_path().display()),
             format!("--entry={}", runtime.entry_path().display()),
@@ -184,11 +189,7 @@ impl<'a> NodeExec<'a> {
             .into_iter()
             .map(to_cstring)
             .collect::<io::Result<Vec<_>>>()?;
-        Ok(Self {
-            node: runtime.node_fd(),
-            argv,
-            env,
-        })
+        Ok(Self { runtime, argv, env })
     }
 }
 
@@ -230,6 +231,24 @@ fn child_main(
     {
         child_exit(&format!("view {}: report: {err}", ctx.route), 1);
     }
-    let err = blastit_sys::exec_fd(exec.node, &exec.argv, &exec.env);
+    // `node` opens `view.mjs` through this descriptor (its read is by name, see below),
+    // so the descriptor stays open across the exec.
+    if let Err(err) = set_cloexec(exec.runtime.bootstrap_dir_fd(), false) {
+        child_exit(
+            &format!("view {}: bootstrap directory: {err}", ctx.route),
+            1,
+        );
+    }
+    // The last check of the bootstrap directory: after the fork, the privilege drop and
+    // the filter, and before `execveat`. A directory the boot did not write is refused
+    // here, so `node` never starts from it. What remains after this check, and is not
+    // closed by the pin: `node` realpath()s `/proc/self/fd/<n>/view.mjs` and reads
+    // `view.mjs` by the path that resolves to; its sibling imports (`upgrade.mjs`,
+    // `accounting.mjs`) and the shim are opened by name once it runs. A swap of any of
+    // those names after this point is not closed.
+    if let Err(err) = exec.runtime.verify_bootstrap_dir() {
+        child_exit(&format!("view {}: {err}", ctx.route), 1);
+    }
+    let err = blastit_sys::exec_fd(exec.runtime.node_fd(), &exec.argv, &exec.env);
     child_exit(&format!("view {}: exec node: {err}", ctx.route), 1)
 }

@@ -133,7 +133,8 @@ pub fn facts_of(path: &Path) -> io::Result<Facts> {
     let writable_by_others = mode & (0o020 | 0o002) != 0;
     // The `node` binary's mode rule, asked rather than restated (`ADR-0018` §4).
     let writable_beyond_root_group =
-        blastit_sys::node_binary::binary_write_refusal(mode, metadata.gid()).is_some();
+        blastit_sys::node_binary::binary_write_refusal(path, mode, metadata.gid(), metadata.uid())
+            .is_some();
     Ok(Facts {
         file: found.file,
         file_kind: if metadata.is_dir() {

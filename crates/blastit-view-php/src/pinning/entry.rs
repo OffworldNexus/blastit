@@ -5,9 +5,7 @@
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{Mode, OFlags};
-
-use super::binding::EntryPin;
+use blastit_sys::pin::{EntryPin, EntryRefusal, record_entry};
 
 /// The boot's half of the entry resolution: the manifest's `entrypoint php`
 /// joined under the manifest directory, refused when that join leaves it
@@ -125,32 +123,24 @@ pub(super) fn pin_entry(
     entry: &Path,
     route: &str,
     declared: &str,
+    init_uid: u32,
 ) -> Result<(EntryPin, OwnedFd), String> {
-    let not_a_file = |detail: String| {
+    let not_a_file = |detail: &str| {
         format!(
             "route {route:?}: entrypoint php {declared:?} is not a file ({}: {detail}); \
              SCRIPT_FILENAME is pinned to it and never taken from the request",
             entry.display()
         )
     };
-    let fd = rustix::fs::open(entry, OFlags::PATH | OFlags::CLOEXEC, Mode::empty())
-        .map_err(|err| not_a_file(err.to_string()))?;
-    // One resolution: the record is `fstat` of the descriptor that is kept, so
-    // the numbers and the reference cannot disagree.
-    let stat = rustix::fs::fstat(&fd).map_err(|err| not_a_file(err.to_string()))?;
-    if !rustix::fs::FileType::from_raw_mode(stat.st_mode).is_file() {
-        return Err(not_a_file("it is not a regular file".to_string()));
-    }
-    let pin = EntryPin {
-        dev: stat.st_dev,
-        ino: stat.st_ino,
-        size: u64::try_from(stat.st_size)
-            .map_err(|_| not_a_file("its st_size is negative".to_string()))?,
-        ctime_s: stat.st_ctime,
-        ctime_ns: i64::try_from(stat.st_ctime_nsec)
-            .map_err(|_| not_a_file("its st_ctime is out of range".to_string()))?,
-    };
-    Ok((pin, fd))
+    // The record and the owner rule are the shared entry pin (`blastit_sys::pin`), so
+    // the PHP entry and the Node entry cannot be judged by two rules.
+    record_entry(entry, init_uid).map_err(|refusal| match refusal {
+        EntryRefusal::Unreadable(detail) => not_a_file(&detail),
+        EntryRefusal::NotRegular => not_a_file("it is not a regular file"),
+        EntryRefusal::Owner(sentence) => {
+            format!("route {route:?}: entrypoint php {declared:?}: {sentence}")
+        }
+    })
 }
 
 /// `ADR-0010` §3, the per-request half: is the file at `entry` still the one the
@@ -181,14 +171,10 @@ pub(crate) fn verify_entry(route: &str, entry: &Path, pin: EntryPin) -> Result<(
     if !metadata.is_file() {
         return Err(changed("it is not a regular file now".to_string()));
     }
-    let now = EntryPin::of(&metadata);
-    if now != pin {
-        let why = if now.dev != pin.dev || now.ino != pin.ino {
-            "its st_dev/st_ino moved: it is another file"
-        } else {
-            "its st_size/st_ctime moved: it was rewritten in place"
-        };
-        return Err(changed(why.to_string()));
+    // The shared comparison (`blastit_sys::pin::Identity::changed`) names the field
+    // that differs; this view reports that reason, and never its own reading of it.
+    match pin.changed(&EntryPin::of(&metadata)) {
+        None => Ok(()),
+        Some(why) => Err(changed(why.to_string())),
     }
-    Ok(())
 }

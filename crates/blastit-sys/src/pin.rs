@@ -5,10 +5,17 @@
 //! descriptor keeps the inode allocated and nothing re-opens the file by path
 //! afterwards (design `universal-distribution.md` §1.1).
 //!
-//! The PHP entry pin is deliberately **not** here: `SCRIPT_FILENAME` is
-//! re-resolved by path per request, so `EntryPin` (`st_size` + `st_ctime` plus
-//! an `O_PATH` descriptor and `repin_entry`) stays in
-//! `blastit-view-php/src/pinning.rs`. A Python shim only `dlopen`s a descriptor.
+//! The entry a PHP view pins (`SCRIPT_FILENAME`, re-resolved by path per request)
+//! is recorded in `pin::entry`: `EntryPin` with its `O_PATH` reference, shared by
+//! every view that pins a path. The owner rule every pinned path answers to lives
+//! here too ([`owner_refusal`], #383 A), so the Node view, the PHP view and the
+//! Provenance judgement cannot disagree about who may own a pinned file.
+
+mod entry;
+mod record;
+
+pub use self::entry::{EntryPin, EntryRefusal, record_entry};
+pub use self::record::{Identity, Pin, VerifyError};
 
 use std::fmt;
 use std::io;
@@ -158,6 +165,17 @@ impl SharedObject {
         Ok((stat.st_dev, stat.st_ino))
     }
 
+    /// The owner uid of the pinned object, read from the descriptor itself, for the
+    /// owner rule ([`owner_refusal`]).
+    ///
+    /// # Errors
+    ///
+    /// [`io::Error`] when `fstat(2)` on the descriptor fails.
+    pub fn owner(&self) -> io::Result<u32> {
+        let stat = rustix::fs::fstat(&self.fd).map_err(io::Error::from)?;
+        Ok(stat.st_uid)
+    }
+
     /// The raw descriptor, for a caller that keeps it across an `execve`.
     #[must_use]
     pub fn as_raw_fd(&self) -> RawFd {
@@ -198,23 +216,39 @@ impl PinnedKind {
     }
 }
 
-/// The owner rule every pinned path answers to (`ADR-0010` §3, `B2`, #478): a
-/// file, a symbolic link or a folder on the way to a pinned path is owned by root
-/// or by init's own uid, and by nobody else. Shared by every pinned-path check,
-/// so the rule and its wording are written once.
+/// The owner rule every pinned path answers to (`ADR-0010` §3, `B2`, #478, #383 A):
+/// a file, a symbolic link or a folder on the way to a pinned path is owned by root
+/// or by init's own uid, and by nobody else. It is the same for every route uid: a
+/// file owned by any route's uid is refused for every slot, not only the slot it
+/// belongs to. Shared by every pinned-path check, so the rule and its wording are
+/// written once.
 ///
-/// Returns the sentence that names the path, its owner and the fix (ending in a
-/// period), or `None` when the owner is admitted.
+/// `init_uid` is this boot's effective uid, passed in by the caller. This function
+/// reads no environment and no process identity, so it is a pure judgement of
+/// `(owner, init_uid)`.
+///
+/// Returns the clause that names the owner and the fix (ending in a period), or
+/// `None` when the owner is admitted. The clause names the path once, in its `Fix:`
+/// command; a caller that prints the path in front gets it twice, once to identify
+/// the file and once to paste into the fix. [`owner_refusal`] is the same sentence
+/// with the path in front.
 #[must_use]
-pub fn owner_refusal(path: &Path, kind: PinnedKind, owner: u32, init_uid: u32) -> Option<String> {
+pub fn owner_clause(path: &Path, kind: PinnedKind, owner: u32, init_uid: u32) -> Option<String> {
     if owner == 0 || owner == init_uid {
         return None;
     }
-    let shown = path.display();
     Some(format!(
-        "{shown} is a {} owned by uid {owner}; only root or init's uid ({init_uid}) may own it. \
-         Fix: {} {shown}.",
+        "is a {} owned by uid {owner}; only root or init's uid ({init_uid}) may own it. Fix: \
+         {} {}.",
         kind.noun(),
-        kind.chown()
+        kind.chown(),
+        path.display()
     ))
+}
+
+/// [`owner_clause`] as one sentence: the path, then the clause (ending in a period),
+/// or `None` when the owner is admitted.
+#[must_use]
+pub fn owner_refusal(path: &Path, kind: PinnedKind, owner: u32, init_uid: u32) -> Option<String> {
+    owner_clause(path, kind, owner, init_uid).map(|clause| format!("{} {clause}", path.display()))
 }
