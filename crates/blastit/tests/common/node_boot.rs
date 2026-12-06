@@ -140,25 +140,13 @@ pub fn for_each_leg(leg: &Leg, restore: impl Fn(&Path), body: impl Fn(&Boot, &st
     };
     Boot::on_each_node(&nodes, &project, &spec, restore, |boot, node| {
         if let Some(line) = leg.serve {
-            await_log(boot, line);
+            // A view writes its boot line before it serves, but the line reaches the
+            // boot's log a moment later, so the wait is on the line itself.
+            boot.await_log(line, Duration::from_secs(10), &node.version);
         }
         // The boot is torn down when `boot` drops, before the next Node starts.
         body(boot, &node.version);
     });
-}
-
-/// Waits (bounded) until the boot's log names `needle`: a view writes its boot line
-/// before it serves, but the line reaches the boot's log a moment later.
-pub fn await_log(boot: &Boot, needle: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !boot.log().contains(needle) {
-        assert!(
-            Instant::now() < deadline,
-            "the boot never logged {needle:?}:\n{}",
-            boot.log()
-        );
-        sleep(Duration::from_millis(100));
-    }
 }
 
 /// What one Node's boot of a project is, for [`Boot::on_each_node`]: the stem of its
@@ -405,6 +393,20 @@ impl Boot {
     /// failure's message.
     #[cfg(feature = "node")]
     pub fn await_log(&self, needle: &str, within: Duration, line: &str) -> String {
+        self.await_log_while(needle, within, line, || sleep(Duration::from_millis(100)))
+    }
+
+    /// [`Boot::await_log`] whose poll step is `tick` instead of a sleep. A leg that
+    /// must keep a socket drained while it waits runs that drain as its tick, so the
+    /// same deadline and the same failure message serve both waits.
+    #[cfg(feature = "node")]
+    pub fn await_log_while(
+        &self,
+        needle: &str,
+        within: Duration,
+        line: &str,
+        mut tick: impl FnMut(),
+    ) -> String {
         let deadline = Instant::now() + within;
         loop {
             let log = self.log();
@@ -415,7 +417,7 @@ impl Boot {
                 Instant::now() < deadline,
                 "{line}: the boot never logged {needle:?}:\n{log}"
             );
-            sleep(Duration::from_millis(100));
+            tick();
         }
     }
 }

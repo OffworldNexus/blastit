@@ -225,15 +225,10 @@ fn vite_hmr_survives_a_plugin_that_refuses_a_change() {
 
         let refused = before + 1;
         save(boot, &format!("{}// {REFUSED}\n", hot_module(refused)));
-        let deadline = Instant::now() + DEADLINE;
-        while !boot.log().contains(REFUSAL_LINE) {
-            assert!(
-                Instant::now() < deadline,
-                "{line}: the refused change was never logged:\n{}",
-                boot.log()
-            );
+        // The socket is drained on each poll of the log, so stale reports never back up.
+        boot.await_log_while(REFUSAL_LINE, DEADLINE, line, || {
             drain_for(&mut socket, Duration::from_millis(200), line);
-        }
+        });
         assert_eq!(
             boot.get("/pid").body,
             pid,
