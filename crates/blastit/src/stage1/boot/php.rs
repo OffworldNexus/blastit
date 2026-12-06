@@ -61,6 +61,7 @@ pub(super) fn bind_php(
             max_requests: php_max_requests(config),
             max_body_bytes: php_max_body_bytes(config),
         },
+        crate::stage0::current_uid(),
     ) {
         Ok(bindings) => bindings,
         Err(message) => fail(emitter, dev, &message),

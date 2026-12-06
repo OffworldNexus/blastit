@@ -55,6 +55,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use blastit_sys::pin::{PinnedKind, owner_clause};
 use rustix::fs::{Mode, OFlags};
 use rustix::process::geteuid;
 
@@ -290,16 +291,12 @@ fn verify(path: &Path) -> Result<Verified, String> {
     if mode & 0o111 == 0 {
         return Err(format!("it is mode {mode:04o}, which is not executable"));
     }
+    // The owner rule every pinned path answers to (#383 A): root or this process's uid.
+    // `refuse` prints the candidate's path in front, so the shared clause (which names
+    // the resolved file once, in its fix) is the sentence, not the whole refusal.
     let euid = geteuid().as_raw();
-    if meta.uid() != euid && meta.uid() != 0 {
-        return Err(if euid == 0 {
-            format!(
-                "it is owned by uid {}, and only root may own it here",
-                meta.uid()
-            )
-        } else {
-            format!("it is owned by uid {}, not {euid} or 0", meta.uid())
-        });
+    if let Some(clause) = owner_clause(&resolved, PinnedKind::File, meta.uid(), euid) {
+        return Err(clause);
     }
     if mode & 0o022 != 0 {
         return Err(format!(

@@ -22,18 +22,23 @@ pub const ACCESS_ACL: &str = "system.posix_acl_access";
 /// The refusal for an access ACL on a root-group `node`: the caller prefixes the file.
 const ACL_REFUSAL: &str = "has an access ACL that can grant write; run setfacl -b";
 
-/// The mode half of the rule: the reason (with the fix) a `node` with this `mode`
-/// and `gid` is refused, or `None` when only root can write it.
+/// The mode half of the rule: the reason (with the owner and the fix naming `path`) a
+/// `node` at `path` with this `mode`, `gid` and `owner` is refused, or `None` when
+/// only root can write it.
 ///
 /// `mode` may carry the file-type bits: only the permission bits count.
 #[must_use]
-pub fn binary_write_refusal(mode: u32, gid: u32) -> Option<String> {
+pub fn binary_write_refusal(path: &Path, mode: u32, gid: u32, owner: u32) -> Option<String> {
     let mode = mode & 0o7777;
     if mode & 0o002 != 0 {
-        Some(format!("is other-writable (mode {mode:o}); run chmod go-w"))
+        Some(format!(
+            "is other-writable (mode {mode:o}, owned by uid {owner}). Fix: chmod go-w {}.",
+            path.display()
+        ))
     } else if mode & 0o020 != 0 && gid != 0 {
         Some(format!(
-            "is writable by group {gid} (mode {mode:o}); run chmod g-w"
+            "is writable by group {gid} (mode {mode:o}, owned by uid {owner}). Fix: chmod g-w {}.",
+            path.display()
         ))
     } else {
         None
@@ -54,7 +59,7 @@ pub fn binary_write_refusal(mode: u32, gid: u32) -> Option<String> {
 pub fn binary_refusal(path: &Path) -> io::Result<Option<String>> {
     let file = File::open(path)?;
     let meta = file.metadata()?;
-    if let Some(reason) = binary_write_refusal(meta.mode(), meta.gid()) {
+    if let Some(reason) = binary_write_refusal(path, meta.mode(), meta.gid(), meta.uid()) {
         return Ok(Some(reason));
     }
     if meta.mode() & 0o020 != 0 && meta.gid() == 0 && has_access_acl(&file)? {

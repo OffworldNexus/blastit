@@ -17,7 +17,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use blastit_view_node::{NodeError, NodeRuntime};
+use blastit_view_node::{BootIdentity, NodeError, NodeRuntime};
 use common::{Case, Host};
 
 const CASES: &[(&str, Case)] = &[
@@ -26,16 +26,16 @@ const CASES: &[(&str, Case)] = &[
         ownership_and_entry_names_refuse_before_boot,
     ),
     (
-        "a_view_uid_that_owns_a_pinned_file_is_refused",
-        a_view_uid_that_owns_a_pinned_file_is_refused,
+        "a_pinned_file_the_boot_owns_is_admitted_for_a_view_uid",
+        a_pinned_file_the_boot_owns_is_admitted_for_a_view_uid,
     ),
     (
         "a_writable_node_is_admitted_shared_and_refused_by_drop_to_by_its_mode",
         a_writable_node_is_admitted_shared_and_refused_by_drop_to_by_its_mode,
     ),
     (
-        "shared_still_refuses_a_directory_and_a_foreign_owner",
-        shared_still_refuses_a_directory_and_a_foreign_owner,
+        "shared_still_refuses_a_directory",
+        shared_still_refuses_a_directory,
     ),
     (
         "pins_refuse_a_replaced_node_shim_bootstrap_or_entry",
@@ -95,6 +95,32 @@ const REQUEST_INPUT: &str = r#"export default {
 };
 "#;
 
+/// This process's effective uid: the boot's own uid, passed to every pin as `init_uid`.
+fn euid() -> u32 {
+    rustix::process::geteuid().as_raw()
+}
+
+/// The runtime for `entry` under `privileges`, booted as this process: the owner rule
+/// judges every pinned file against this process's own uid.
+fn prepare(
+    scratch: &Path,
+    node: &Path,
+    shim: &Path,
+    entry: &Path,
+    privileges: blastit_sys::child::Privileges,
+) -> Result<NodeRuntime, NodeError> {
+    NodeRuntime::prepare(
+        scratch,
+        node,
+        shim,
+        entry,
+        BootIdentity {
+            privileges,
+            init_uid: euid(),
+        },
+    )
+}
+
 fn main() {
     match common::host() {
         Ok(host) => common::run(CASES, &host),
@@ -135,8 +161,8 @@ fn ownership_and_entry_names_refuse_before_boot(host: &Host) -> Result<(), Strin
     let (root, entry) = fresh("names", OK_ENTRY)?;
     let boot = root.join("boot");
     blastit_testkit::fs::create_dirs(&boot).map_err(|err| err.to_string())?;
-    let prepare = |entry: &Path| {
-        NodeRuntime::prepare(
+    let prepare_entry = |entry: &Path| {
+        prepare(
             &boot,
             &host.node,
             &host.shim,
@@ -144,11 +170,11 @@ fn ownership_and_entry_names_refuse_before_boot(host: &Host) -> Result<(), Strin
             blastit_sys::child::Privileges::Shared,
         )
     };
-    expect_refused(prepare(&root.join("app/../escape.mjs")), "`..`")?;
+    expect_refused(prepare_entry(&root.join("app/../escape.mjs")), "`..`")?;
     let text = root.join("app/entry.txt");
     common::write_file(&text, OK_ENTRY)?;
-    expect_refused(prepare(&text), "must end in .mjs")?;
-    expect_refused(prepare(Path::new("app/entry.mjs")), "absolute")?;
+    expect_refused(prepare_entry(&text), "must end in .mjs")?;
+    expect_refused(prepare_entry(Path::new("app/entry.mjs")), "absolute")?;
     fs::set_permissions(&entry, fs::Permissions::from_mode(0o664))
         .map_err(|err| err.to_string())?;
     // `Shared` admits a group-writable entry (the stage-0 advisory names it); a
@@ -156,7 +182,7 @@ fn ownership_and_entry_names_refuse_before_boot(host: &Host) -> Result<(), Strin
     // `host.node` is `0755` (see `common::sealed_node`), so the entry is the only
     // group-writable file this boot can name.
     expect_refused(
-        NodeRuntime::prepare(
+        prepare(
             &boot,
             &host.node,
             &host.shim,
@@ -186,18 +212,19 @@ fn a_writable_node_is_admitted_shared_and_refused_by_drop_to_by_its_mode(
     let node = root.join("node-writable");
     fs::copy(&host.node, &node).map_err(|err| err.to_string())?;
     let gid = fs::metadata(&node).map_err(|err| err.to_string())?.gid();
+    let me = euid();
     let cases = [
         (
             0o775,
-            format!("is writable by group {gid} (mode 775); run chmod g-w"),
+            format!("is writable by group {gid} (mode 775, owned by uid {me}). Fix: chmod g-w "),
         ),
         (
             0o777,
-            "is other-writable (mode 777); run chmod go-w".to_owned(),
+            format!("is other-writable (mode 777, owned by uid {me}). Fix: chmod go-w "),
         ),
         (
             0o757,
-            "is other-writable (mode 757); run chmod go-w".to_owned(),
+            format!("is other-writable (mode 757, owned by uid {me}). Fix: chmod go-w "),
         ),
     ];
     for (mode, needle) in cases {
@@ -205,7 +232,7 @@ fn a_writable_node_is_admitted_shared_and_refused_by_drop_to_by_its_mode(
             .map_err(|err| err.to_string())?;
         let shared = root.join(format!("boot-shared-{mode:o}"));
         blastit_testkit::fs::create_dirs(&shared).map_err(|err| err.to_string())?;
-        let runtime = NodeRuntime::prepare(
+        let runtime = prepare(
             &shared,
             &node,
             &host.shim,
@@ -216,7 +243,7 @@ fn a_writable_node_is_admitted_shared_and_refused_by_drop_to_by_its_mode(
         runtime.verify_pins().map_err(|err| err.to_string())?;
         let drop = root.join(format!("boot-drop-{mode:o}"));
         blastit_testkit::fs::create_dirs(&drop).map_err(|err| err.to_string())?;
-        let dropped = NodeRuntime::prepare(
+        let dropped = prepare(
             &drop,
             &node,
             &host.shim,
@@ -239,7 +266,7 @@ fn a_writable_node_is_admitted_shared_and_refused_by_drop_to_by_its_mode(
     fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).map_err(|err| err.to_string())?;
     let drop = root.join("boot-drop-755");
     blastit_testkit::fs::create_dirs(&drop).map_err(|err| err.to_string())?;
-    NodeRuntime::prepare(
+    prepare(
         &drop,
         &node,
         &host.shim,
@@ -251,15 +278,17 @@ fn a_writable_node_is_admitted_shared_and_refused_by_drop_to_by_its_mode(
     .map_err(|err| err.to_string())
 }
 
-/// What `Shared` still refuses on its own: a directory, and a file another uid
-/// owns (`/proc/version` is root's and world-readable, so only the owner rule
-/// can refuse it). Skipped as root, which owns nothing another uid does.
-fn shared_still_refuses_a_directory_and_a_foreign_owner(host: &Host) -> Result<(), String> {
+/// What `Shared` still refuses on its own: a directory, which is not a regular file
+/// whatever its owner. The owner rule itself (#383 A) is proved with real files by
+/// `critical_pin_routes` (route uids, root-run legs) and `entry_owner`. Owners are
+/// not asserted here: a host's `/proc/version` is not always root's, so no
+/// environment-owned file stands in for one.
+fn shared_still_refuses_a_directory(host: &Host) -> Result<(), String> {
     let (root, entry) = fresh("shared-refusals", OK_ENTRY)?;
     let boot = root.join("boot");
     blastit_testkit::fs::create_dirs(&boot).map_err(|err| err.to_string())?;
     expect_refused(
-        NodeRuntime::prepare(
+        prepare(
             &boot,
             &root,
             &host.shim,
@@ -267,42 +296,32 @@ fn shared_still_refuses_a_directory_and_a_foreign_owner(host: &Host) -> Result<(
             blastit_sys::child::Privileges::Shared,
         ),
         "is not a regular file",
-    )?;
-    if rustix::process::geteuid().as_raw() == 0 {
-        return Ok(());
-    }
-    expect_refused(
-        NodeRuntime::prepare(
-            &boot,
-            Path::new("/proc/version"),
-            &host.shim,
-            &entry,
-            blastit_sys::child::Privileges::Shared,
-        ),
-        "is owned by uid",
     )
 }
 
-/// The owner rule for `DropTo(uid)` (`ADR-0018` §4): a view must not own what it
-/// runs. The view uid here is this process's own, which owns the pinned `node`, so
-/// the boot is refused by name. No root is needed: the rule is a check on the owner.
+/// The owner rule for `DropTo(uid)` (`ADR-0018` §4, #383 A). The files a boot pins
+/// are this boot's own, so they are admitted whichever route uid the view runs as:
+/// the rule admits root and init's uid for every route alike. This replaces the old
+/// `DropTo(uid)` branch, which refused a file owned by the view's own uid; a file a
+/// route uid owns is refused for every route, and `critical_pin_routes` proves that
+/// with real files (it needs root to give a file to a route uid).
 ///
-/// `host.node` is the `0755` scratch copy, so the mode rule admits it and only the
-/// owner rule can refuse. Passing the host's own binary would let a `777` runner
-/// binary be refused for its mode first, and the owner sentence would never print.
-fn a_view_uid_that_owns_a_pinned_file_is_refused(host: &Host) -> Result<(), String> {
+/// `host.node` is the `0755` scratch copy, so the mode rule admits it and the owner
+/// rule is the only one the boot is judged by here.
+fn a_pinned_file_the_boot_owns_is_admitted_for_a_view_uid(host: &Host) -> Result<(), String> {
     let (root, entry) = fresh("owner", OK_ENTRY)?;
     let boot = root.join("boot");
     blastit_testkit::fs::create_dirs(&boot).map_err(|err| err.to_string())?;
-    let uid = rustix::process::getuid().as_raw();
-    let result = NodeRuntime::prepare(
+    let view_uid = 1001_u32;
+    let runtime = prepare(
         &boot,
         &host.node,
         &host.shim,
         &entry,
-        blastit_sys::child::Privileges::DropTo(uid),
-    );
-    expect_refused(result, "owned by the view's uid")
+        blastit_sys::child::Privileges::DropTo(view_uid),
+    )
+    .map_err(|err| format!("the boot's own files were refused for a view uid: {err}"))?;
+    runtime.verify_pins().map_err(|err| err.to_string())
 }
 
 fn pins_refuse_a_replaced_node_shim_bootstrap_or_entry(host: &Host) -> Result<(), String> {
@@ -344,7 +363,7 @@ fn pins_refuse_a_replaced_node_shim_bootstrap_or_entry(host: &Host) -> Result<()
     let shim = root.join("shim-a.node");
     fs::copy(&host.shim, &shim).map_err(|err| err.to_string())?;
     blastit_testkit::fs::create_dirs(&root.join("boot-shim")).map_err(|err| err.to_string())?;
-    let runtime = NodeRuntime::prepare(
+    let runtime = prepare(
         &root.join("boot-shim"),
         &host.node,
         &shim,
@@ -362,7 +381,7 @@ fn pins_refuse_a_replaced_node_shim_bootstrap_or_entry(host: &Host) -> Result<()
     let node = root.join("node-a");
     fs::copy(&host.node, &node).map_err(|err| err.to_string())?;
     blastit_testkit::fs::create_dirs(&root.join("boot-node")).map_err(|err| err.to_string())?;
-    let runtime = NodeRuntime::prepare(
+    let runtime = prepare(
         &root.join("boot-node"),
         &node,
         &host.shim,
@@ -496,7 +515,7 @@ fn a_node_that_cannot_be_executed_ends_the_view_with_a_sentence(host: &Host) -> 
     fs::set_permissions(&node, fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
     let boot = root.join("boot");
     blastit_testkit::fs::create_dirs(&boot).map_err(|err| err.to_string())?;
-    let runtime = NodeRuntime::prepare(
+    let runtime = prepare(
         &boot,
         &node,
         &host.shim,

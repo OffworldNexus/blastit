@@ -98,19 +98,16 @@ fn advisory(scope: NodeScope, entry: &Path, shim: &Path) -> Option<String> {
         .iter()
         .map(|(what, path, mode)| format!("the {what} {} (mode {mode:o})", path.display()))
         .collect();
-    let paths: Vec<String> = writable
-        .iter()
-        .map(|(_, path, _)| path.display().to_string())
-        .collect();
     let (verb, pronoun) = if writable.len() == 1 {
         ("is", "it")
     } else {
         ("are", "them")
     };
+    // Each item already names its path, so the fix is stated once, without repeating them.
     Some(format!(
-        "node: {} {verb} group- or other-writable; production refuses {pronoun}, so run chmod go-w {}",
+        "node: {} {verb} group- or other-writable; production refuses {pronoun}. Fix: chmod go-w \
+         on the file(s) named above",
         items.join(", "),
-        paths.join(" ")
     ))
 }
 
@@ -370,7 +367,7 @@ fn major_of(version: &str) -> Option<u32> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use std::fs;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
 
     use blastit_testkit::scratch::Scratch;
@@ -442,7 +439,14 @@ mod tests {
             err.contains(&format!("reached via {}", link.display())),
             "{err}"
         );
-        assert!(err.contains("is other-writable (mode 777)"), "{err}");
+        // The owner is the stub's own uid (`owner()`), and the fix names the real file the
+        // refusal judged, which is the canonical path `found.binary`.
+        let owner = fs::metadata(&found.binary).expect("the real node").uid();
+        let refusal = format!(
+            "is other-writable (mode 777, owned by uid {owner}). Fix: chmod go-w {}.",
+            found.binary.display()
+        );
+        assert!(err.contains(&refusal), "{err}");
     }
 
     /// The euid these tests run as, which owns the links they create. Init is taken
@@ -587,11 +591,13 @@ mod tests {
     #[test]
     fn production_admits_a_root_group_writable_node_by_its_mode_and_gid() {
         assert!(
-            blastit_sys::node_binary::binary_write_refusal(0o100775, 0).is_none(),
+            blastit_sys::node_binary::binary_write_refusal(Path::new("/x/node"), 0o100775, 0, 0)
+                .is_none(),
             "a group write by root's group is not refused"
         );
         assert!(
-            blastit_sys::node_binary::binary_write_refusal(0o100775, 1000).is_some(),
+            blastit_sys::node_binary::binary_write_refusal(Path::new("/x/node"), 0o100775, 1000, 0)
+                .is_some(),
             "a group write by another group is refused"
         );
         // A root-owned node: the claim clears the group bit, so `writable_by_others`

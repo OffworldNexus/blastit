@@ -12,7 +12,9 @@
 //!
 //! `verify_entry` is the record applied per request — the worker calls it
 //! before the body is read and before `libphp` opens `SCRIPT_FILENAME` — and
-//! [`EntryPin`] is its record.
+//! [`EntryPin`] is its record, the one every pinned entry shares
+//! (`blastit_sys::pin`). The owner rule on the entry, its link, `libphp` and the
+//! shim is the same one the Node view applies (#383 A).
 //!
 //! # Why the pin cannot live anywhere else
 //!

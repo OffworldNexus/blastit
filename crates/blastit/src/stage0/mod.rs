@@ -79,7 +79,7 @@ pub const DBPROXY_READY_TIMEOUT: Duration = Duration::from_secs(30);
 ///
 /// The effective uid, which is the one a `setuid` from it would have to be
 /// authorised for.
-fn current_uid() -> u32 {
+pub(crate) fn current_uid() -> u32 {
     rustix::process::geteuid().as_raw()
 }
 
