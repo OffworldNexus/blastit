@@ -9,7 +9,20 @@
 
 mod common;
 
-use blastit_frame::{DoneOutcome, Frame};
+use std::fs;
+use std::io::Read;
+use std::net::Shutdown;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::{UnixDatagram, UnixStream};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use blastit_frame::{Decoder, DoneOutcome, Frame, Limits};
+use blastit_sys::child::{Filter, Privileges};
+use blastit_sys::{Pid, Rlimits, SeccompRole, current_signal_mask, fork};
+use blastit_view::LoadedReport;
+use blastit_view::spawn::{ForkProtocol, SpawnContext};
+use blastit_view_node::{NodeMode, NodeViewSpawn, fork_node_view};
 use common::{Case, Host};
 
 const CASES: &[(&str, Case)] = &[
@@ -56,6 +69,18 @@ const CASES: &[(&str, Case)] = &[
     (
         "a_response_header_with_crlf_is_refused_by_the_real_validation",
         a_response_header_with_crlf_is_refused_by_the_real_validation,
+    ),
+    (
+        "an_idle_view_makes_no_periodic_wakeups",
+        an_idle_view_makes_no_periodic_wakeups,
+    ),
+    (
+        "a_notice_reaches_the_view_within_50_ms_in_order",
+        a_notice_reaches_the_view_within_50_ms_in_order,
+    ),
+    (
+        "the_view_exits_with_its_channel_while_a_notice_wait_is_armed",
+        the_view_exits_with_its_channel_while_a_notice_wait_is_armed,
     ),
 ];
 
@@ -412,4 +437,250 @@ fn a_response_header_with_crlf_is_refused_by_the_real_validation(
             "a CRLF header was not refused by blastit-http: {other:?}"
         )),
     }
+}
+
+// ---- the notice wait (`ADR-0014`): a Vite-mode view with a report end ----------------
+
+const VITE_ENTRY: &str = "export default { fetch: () => new Response('ok') };\n";
+
+/// The stand-in `vite`'s `package.json`: version 6, the one `view.mjs` accepts.
+const FAKE_VITE_MANIFEST: &str =
+    r#"{"name":"vite","version":"6.0.0","type":"module","module":"index.js"}"#;
+
+/// A stand-in `vite` for the notice cases. `createServer` returns the members
+/// `view.mjs` reads, and one `change` listener that appends each file the view
+/// invalidates to `changes.log` in the working directory, so a case sees what the
+/// view did and in what order.
+const FAKE_VITE: &str = r#"import { appendFileSync } from 'node:fs';
+import { join } from 'node:path';
+const log = join(process.cwd(), 'changes.log');
+export async function createServer() {
+  return {
+    config: {},
+    environments: {},
+    pluginContainer: { buildStart: async () => {} },
+    middlewares: (req, res, next) => next(),
+    watcher: { listeners: (name) => (name === 'change' ? [(file) => appendFileSync(log, `${file}\n`)] : []) },
+  };
+}
+"#;
+
+/// A Vite-mode view past its `READY`, with its report end. `sender` is the other end
+/// of that report socket: a notice written to it is what the view's wait reads.
+struct Reporting {
+    pid: Pid,
+    chan: UnixStream,
+    sender: UnixDatagram,
+    log: PathBuf,
+    _stdout: OwnedFd,
+    _stderr: OwnedFd,
+}
+
+impl Drop for Reporting {
+    fn drop(&mut self) {
+        common::kill_and_reap(self.pid);
+    }
+}
+
+/// Boots a Vite-mode view whose working directory holds the stand-in `vite`. The
+/// report end is non-blocking, as the supervisor makes it, so an empty read is `EAGAIN`.
+fn boot_vite(host: &Host, name: &str) -> Result<Reporting, String> {
+    let root = common::scratch(name)?;
+    let entry = root.join("app/entry.mjs");
+    common::write_file(&entry, VITE_ENTRY)?;
+    let runtime = common::prepare_in(host, &root.join("boot"), &entry, NodeMode::Vite)?;
+    let work = root.join("work");
+    common::write_file(
+        &work.join("node_modules/vite/package.json"),
+        FAKE_VITE_MANIFEST,
+    )?;
+    common::write_file(&work.join("node_modules/vite/index.js"), FAKE_VITE)?;
+    let (sender, view_end) = UnixDatagram::pair().map_err(|err| err.to_string())?;
+    view_end
+        .set_nonblocking(true)
+        .map_err(|err| err.to_string())?;
+    let ctx = SpawnContext {
+        route: "app".to_owned(),
+        uid: rustix::process::getuid().as_raw(),
+        frame_limits: Limits::default(),
+        rlimits: Rlimits {
+            nofile: Some(1024),
+            ..Rlimits::default()
+        },
+        privileges: Privileges::Shared,
+        filter: Filter::Seccomp(SeccompRole::View { egress: false }),
+        egress: false,
+        mask: current_signal_mask().map_err(|err| err.to_string())?,
+    };
+    let log = work.join("changes.log");
+    let forked = fork_node_view(
+        NodeViewSpawn {
+            ctx,
+            runtime: &runtime,
+            working_dir: work,
+            env: common::swapped_env(),
+            protocol: ForkProtocol::NoInterpreter,
+            mode: runtime.mode(),
+            report: Some(LoadedReport {
+                socket: view_end,
+                source: 1,
+            }),
+        },
+        &|_: ForkProtocol| fork(),
+    )
+    .map_err(|err| format!("fork the view: {err}"))?;
+    let mut chan = UnixStream::from(forked.scheduler_end);
+    chan.set_read_timeout(Some(common::WAIT_LIMIT))
+        .map_err(|err| err.to_string())?;
+    await_ready(&mut chan)?;
+    Ok(Reporting {
+        pid: forked.pid,
+        chan,
+        sender,
+        log,
+        _stdout: forked.stdout,
+        _stderr: forked.stderr,
+    })
+}
+
+/// Reads frames until the view's `READY`, the barrier after its entry is imported.
+fn await_ready(chan: &mut UnixStream) -> Result<(), String> {
+    let mut decoder = Decoder::new(Limits::default());
+    let mut buf = vec![0_u8; 4096];
+    loop {
+        if let Some((id, frame)) = decoder.next_frame().map_err(|err| err.to_string())? {
+            return match (id, frame) {
+                (0, Frame::Ready) => Ok(()),
+                (id, frame) => Err(format!("expected READY, got stream {id}: {frame:?}")),
+            };
+        }
+        let read = chan
+            .read(&mut buf)
+            .map_err(|err| format!("view.chan read: {err}"))?;
+        if read == 0 {
+            return Err("view.chan closed before READY".to_owned());
+        }
+        decoder.push(&buf[..read]);
+    }
+}
+
+/// One supervisor notice: `u8 version 1, u8 'H', u16 count, count * { u16 len, bytes }`.
+fn hot_notice(paths: &[&str]) -> Vec<u8> {
+    let mut bytes = vec![1, b'H'];
+    bytes.extend_from_slice(&u16::try_from(paths.len()).unwrap_or(u16::MAX).to_le_bytes());
+    for path in paths {
+        bytes.extend_from_slice(&u16::try_from(path.len()).unwrap_or(u16::MAX).to_le_bytes());
+        bytes.extend_from_slice(path.as_bytes());
+    }
+    bytes
+}
+
+/// The voluntary context switches of every thread of `pid`, from `/proc/<pid>/task`. A
+/// thread that sleeps in the kernel and is woken by an event adds one each time, so a
+/// view that wakes on a timer adds one per tick and an idle one adds none.
+fn voluntary_switches(pid: Pid) -> Result<u64, String> {
+    let tasks = fs::read_dir(format!("/proc/{pid}/task"))
+        .map_err(|err| format!("read the threads of {pid}: {err}"))?;
+    let mut total = 0_u64;
+    for task in tasks {
+        let path = task.map_err(|err| err.to_string())?.path().join("status");
+        let status =
+            fs::read_to_string(&path).map_err(|err| format!("read {}: {err}", path.display()))?;
+        let count = status
+            .lines()
+            .find_map(|line| line.strip_prefix("voluntary_ctxt_switches:"))
+            .ok_or_else(|| format!("{} names no switch count", path.display()))?;
+        total += count
+            .trim()
+            .parse::<u64>()
+            .map_err(|err| format!("a switch count: {err}"))?;
+    }
+    Ok(total)
+}
+
+/// The view's stderr after the view has been stopped: its pipe closes with it, so the
+/// read ends at the view's last line.
+fn stderr_after_exit(view: &Reporting) -> String {
+    common::kill_and_reap(view.pid);
+    match view._stderr.try_clone() {
+        Ok(fd) => common::stderr_text(fs::File::from(fd)),
+        Err(err) => format!("(unreadable: {err})"),
+    }
+}
+
+/// Polls `log` until it begins with `want`, which is the view's invalidations in order.
+fn wait_for_log(log: &Path, want: &str, within: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + within;
+    loop {
+        let text = fs::read_to_string(log).unwrap_or_default();
+        if text.starts_with(want) {
+            return Ok(());
+        }
+        if Instant::now() > deadline {
+            return Err(format!("the view invalidated {text:?}, not {want:?}"));
+        }
+        std::thread::sleep(Duration::from_micros(200));
+    }
+}
+
+/// With no notice, a Vite view makes no periodic call to read its report end: the
+/// wait sleeps in the kernel until the end has input. Counted from outside, a view that
+/// wakes on a timer adds one switch per tick (`25 ms` was 80 in two seconds), so the
+/// window must add none.
+fn an_idle_view_makes_no_periodic_wakeups(host: &Host) -> Result<(), String> {
+    let view = boot_vite(host, "idle")?;
+    std::thread::sleep(Duration::from_millis(300));
+    let before = voluntary_switches(view.pid)?;
+    std::thread::sleep(Duration::from_secs(2));
+    let after = voluntary_switches(view.pid)?;
+    let wakeups = after.saturating_sub(before);
+    if wakeups > 2 {
+        return Err(format!(
+            "an idle view woke {wakeups} times in 2 s with no notice"
+        ));
+    }
+    Ok(())
+}
+
+/// A notice written to the report end reaches the view's invalidation within 50 ms,
+/// and two notices are applied in the order they were sent, even when they are queued
+/// together and one wake reads both.
+fn a_notice_reaches_the_view_within_50_ms_in_order(host: &Host) -> Result<(), String> {
+    let view = boot_vite(host, "notice")?;
+    let sent = Instant::now();
+    view.sender
+        .send(&hot_notice(&["one.mjs"]))
+        .map_err(|err| format!("send a notice: {err}"))?;
+    view.sender
+        .send(&hot_notice(&["two.mjs", "three.mjs"]))
+        .map_err(|err| format!("send a notice: {err}"))?;
+    if let Err(reason) = wait_for_log(
+        &view.log,
+        "one.mjs\ntwo.mjs\nthree.mjs\n",
+        Duration::from_secs(2),
+    ) {
+        return Err(format!(
+            "{reason}; the view's stderr: {}",
+            stderr_after_exit(&view)
+        ));
+    }
+    let elapsed = sent.elapsed();
+    if elapsed > Duration::from_millis(50) {
+        return Err(format!("the notices took {elapsed:?} to reach the view"));
+    }
+    Ok(())
+}
+
+/// The wait holds nothing open: with a notice wait armed, the view still exits `0` as
+/// soon as its channel ends, so a shutdown never waits on the report end.
+fn the_view_exits_with_its_channel_while_a_notice_wait_is_armed(host: &Host) -> Result<(), String> {
+    let view = boot_vite(host, "exit")?;
+    view.chan
+        .shutdown(Shutdown::Both)
+        .map_err(|err| format!("shut the channel down: {err}"))?;
+    let status = common::wait_exit(view.pid, Duration::from_secs(5))?;
+    if status.code() != Some(0) {
+        return Err(format!("expected exit 0 on channel end, got {status}"));
+    }
+    Ok(())
 }
