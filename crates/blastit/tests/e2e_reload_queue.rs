@@ -18,6 +18,11 @@
 //! `Retry-After`) or by the replacement (`200`): none may be lost. A refused
 //! connection, a request with no answer or any other status fails the test,
 //! and the probe timeline names the request.
+//!
+//! A drain that a request keeps open past its grace is abandoned, and the one
+//! retry it starts applies the file as it is then (#483): a save made during the
+//! drain is applied by that retry, a retry that is held too gives up with one
+//! warning, and no third cycle starts.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(feature = "python")]
@@ -732,6 +737,127 @@ fn a_large_valid_blastfile_saved_during_the_drain_is_applied_by_the_replacement(
     assert!(
         boot.child.try_wait().expect("the boot's state").is_none(),
         "the boot exited after the large save:\n{}",
+        boot.text()
+    );
+}
+
+/// The words of the warning an abandoned drain owes: the first abandon says the
+/// retry is starting, the second says it gave up (§4.6 step 4, #483).
+const RETRYING: &str = "trying once more";
+const GAVE_UP: &str = "abandoned again";
+/// What either abandon warning names: the route whose view kept the drain open.
+const ABANDONED: &str = "kept a view alive";
+
+/// A valid save made while an abandoned drain runs is applied by the one retry
+/// the abandon starts: the replacement serves it, and exactly one retry runs.
+#[test]
+fn a_valid_save_during_an_abandoned_drain_is_applied_by_the_retry() {
+    let project = Project::new("reload-abandon-save");
+    let (mut boot, release, holder) = boot_with_a_held_view(&project);
+
+    // Save 1 starts the cycle; save 2 lands while its drain waits for A.
+    std::fs::write(project.path("Blastfile"), manifest_with(&["first"])).expect("the first save");
+    boot.wait_event_mentioning("dev.reload", "Blastfile");
+    std::fs::write(
+        project.path("Blastfile"),
+        manifest_with(&["first", "second"]),
+    )
+    .expect("the second save");
+    watch_quiet(&boot, "dev.reload", 1);
+
+    // A is not released before the drain is abandoned after its grace.
+    boot.wait_event_mentioning("manifest.warning", ABANDONED);
+    // While the retry drains, a half-written Blastfile is saved. The retry does not
+    // apply it; its replacement refuses it when it reconciles the file.
+    std::fs::write(project.path("Blastfile"), HALF_WRITTEN).expect("the half-written save");
+    std::fs::write(&release, b"released\n").expect("the release");
+    let held = holder
+        .join()
+        .expect("request A's thread")
+        .expect("request A is answered");
+    assert_eq!(
+        held.status, 200,
+        "A is answered by its own view: {}",
+        held.body
+    );
+
+    boot.wait_until("serve the second save from the retry", |boot| {
+        serves(boot, "/second/after")
+    });
+    boot.wait_event_mentioning("manifest.warning", "Blastfile");
+    let reloads = boot.events_named("dev.reload");
+    assert_eq!(
+        reloads.len(),
+        2,
+        "the abandon retries once, and the half-written save starts no cycle:\n{}",
+        boot.text()
+    );
+    assert!(
+        serves(&boot, "/second/after") && serves(&boot, "/first/after"),
+        "the refused half-written save keeps the replacement's topology serving:\n{}",
+        boot.text()
+    );
+    assert!(
+        reloads[1].to_string().contains("Blastfile"),
+        "the retry names the Blastfile: {}",
+        reloads[1]
+    );
+    assert!(
+        serves(&boot, "/first/after"),
+        "the first save's route still answers:\n{}",
+        boot.text()
+    );
+    assert!(
+        boot.child.try_wait().expect("the boot's state").is_none(),
+        "the boot exited after the retry:\n{}",
+        boot.text()
+    );
+}
+
+/// A retry that a request also holds gives up after one more drain: the second
+/// warning says so, no third cycle starts, and the old topology keeps serving.
+#[test]
+fn a_retry_that_is_also_held_gives_up_after_one_more_drain() {
+    let project = Project::new("reload-abandon-twice");
+    let (mut boot, release, holder) = boot_with_a_held_view(&project);
+
+    std::fs::write(project.path("Blastfile"), manifest_with(&["first"])).expect("the first save");
+    boot.wait_event_mentioning("dev.reload", "Blastfile");
+
+    // A is never released, so the retry's own drain waits for it too.
+    boot.wait_event_mentioning("manifest.warning", RETRYING);
+    boot.wait_event_mentioning("manifest.warning", GAVE_UP);
+    watch_quiet(&boot, "dev.reload", 2);
+    assert_eq!(
+        boot.events_named("dev.reload").len(),
+        2,
+        "the first cycle and the one retry, and no third:\n{}",
+        boot.text()
+    );
+    assert!(
+        serves(&boot, "/other/after"),
+        "the previous topology keeps serving:\n{}",
+        boot.text()
+    );
+    assert!(
+        !serves(&boot, "/first/after"),
+        "the give-up keeps the previous topology, not the saved one:\n{}",
+        boot.text()
+    );
+    assert!(
+        boot.child.try_wait().expect("the boot's state").is_none(),
+        "the boot exited after the give-up:\n{}",
+        boot.text()
+    );
+
+    // The held client gave up at its own read timeout (`REQUEST_TIMEOUT`), which
+    // is about as long as the two drains: the view it held kept both open, and nobody
+    // is waiting for its answer now. Releasing the view lets the boot settle.
+    std::fs::write(&release, b"released\n").expect("the release");
+    holder.join().expect("request A's thread");
+    assert!(
+        boot.child.try_wait().expect("the boot's state").is_none(),
+        "the boot exited after the held view was released:\n{}",
         boot.text()
     );
 }

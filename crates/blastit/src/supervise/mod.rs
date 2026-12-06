@@ -33,6 +33,7 @@ mod dispatch;
 mod handoff;
 mod policy;
 mod reload;
+mod retry;
 mod shutdown;
 mod spawn;
 
