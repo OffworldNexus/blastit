@@ -19,10 +19,18 @@ pub use blastit_ws::{WS_CLOSE_REASON_MAX, is_valid_close_code as is_wire_close_c
 
 use blastit_ws::CONTROL_PAYLOAD_MAX;
 
-/// Most client messages one websocket may have waiting for its view. Past it the
-/// scheduler closes the socket `1013`. A front end that honours the credit it is
-/// granted never reaches it: it stops reading at the same count.
+/// Most client messages one websocket may hold in the scheduler, not yet admitted to
+/// its view (queued or parked behind the in-view limit). Past it the scheduler closes
+/// the socket `1013`. A front end that honours the credit it is granted never reaches
+/// it: it stops reading at the same count.
 pub const WS_INBOUND_MESSAGES: usize = 256;
+
+/// Most client messages of one websocket the scheduler admits to its view before
+/// the view acknowledges one with a `WINDOW`. A flood keeps at most this many
+/// messages ahead of any other flow inside the view, which is about this many
+/// messages of CPU of added latency, while still keeping the pipe full over one
+/// ack round trip. The rest wait in the scheduler, not in the view.
+pub const WS_VIEW_INFLIGHT: usize = 4;
 
 /// The `kind` of a text message, on `WS_RECV` and `WS_SEND`.
 const KIND_TEXT: u8 = 0;

@@ -342,6 +342,10 @@ impl Scheduler {
 
     /// `WINDOW` from a view: the app consumed that much of the request body,
     /// which extends the credit http may send under (§3.1).
+    ///
+    /// On a websocket it is the acknowledgement of one admitted message instead
+    /// ([`Scheduler::ws_ack`]): http's window was granted at admission, so the
+    /// frame neither extends it nor reaches http.
     pub(super) fn view_window(
         &mut self,
         key: ViewKey,
@@ -352,6 +356,10 @@ impl Scheduler {
             self.dropped += 1;
             return Ok(());
         };
+        if self.ws_phase(stream_id).is_some() {
+            self.ws_ack(stream_id);
+            return Ok(());
+        }
         match self.requests.get(&stream_id) {
             Some(request) if !request.complete => {}
             _ => return Ok(()),
