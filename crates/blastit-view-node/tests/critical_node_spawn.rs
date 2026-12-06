@@ -13,7 +13,7 @@
 mod common;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -30,8 +30,8 @@ const CASES: &[(&str, Case)] = &[
         a_view_uid_that_owns_a_pinned_file_is_refused,
     ),
     (
-        "a_group_writable_node_is_admitted_shared_and_refused_by_drop_to",
-        a_group_writable_node_is_admitted_shared_and_refused_by_drop_to,
+        "a_writable_node_is_admitted_shared_and_refused_by_drop_to_by_its_mode",
+        a_writable_node_is_admitted_shared_and_refused_by_drop_to_by_its_mode,
     ),
     (
         "shared_still_refuses_a_directory_and_a_foreign_owner",
@@ -172,39 +172,83 @@ fn other_uid() -> u32 {
     rustix::process::getuid().as_raw().wrapping_add(1)
 }
 
-/// R7 under the two modes (`ADR-0018` §4). `dev` runs every view as this boot's
-/// uid, so `Shared` admits a group-writable `node` and a deployment's `DropTo`
-/// refuses the same file with the production sentence, unchanged.
-fn a_group_writable_node_is_admitted_shared_and_refused_by_drop_to(
+/// R7 for the `node` binary under the two modes (`ADR-0018` §4). `dev` runs every
+/// view as this boot's uid, so `Shared` admits any mode of `node`. A deployment's
+/// `DropTo` admits only what root alone can write: `0755` and a `0775` whose group
+/// is root's are admitted, and `0775` for a non-root group, `0777` and `0757` are
+/// refused, each with its fix. The copy's group is the caller's: a non-root caller
+/// gets a non-root group (the refusal arm), and only a root caller gets gid 0 (the
+/// admission arm).
+fn a_writable_node_is_admitted_shared_and_refused_by_drop_to_by_its_mode(
     host: &Host,
 ) -> Result<(), String> {
-    let (root, entry) = fresh("group-node", OK_ENTRY)?;
-    let node = root.join("node-775");
+    let (root, entry) = fresh("writable-node", OK_ENTRY)?;
+    let node = root.join("node-writable");
     fs::copy(&host.node, &node).map_err(|err| err.to_string())?;
-    fs::set_permissions(&node, fs::Permissions::from_mode(0o775)).map_err(|err| err.to_string())?;
-    let shared = root.join("boot-shared");
-    blastit_testkit::fs::create_dirs(&shared).map_err(|err| err.to_string())?;
-    let runtime = NodeRuntime::prepare(
-        &shared,
-        &node,
-        &host.shim,
-        &entry,
-        blastit_sys::child::Privileges::Shared,
-    )
-    .map_err(|err| format!("Shared refused a group-writable node: {err}"))?;
-    runtime.verify_pins().map_err(|err| err.to_string())?;
-    let drop = root.join("boot-drop");
-    blastit_testkit::fs::create_dirs(&drop).map_err(|err| err.to_string())?;
-    expect_refused(
-        NodeRuntime::prepare(
+    let gid = fs::metadata(&node).map_err(|err| err.to_string())?.gid();
+    let cases = [
+        (
+            0o775,
+            format!("is writable by group {gid} (mode 775); run chmod g-w"),
+        ),
+        (
+            0o777,
+            "is other-writable (mode 777); run chmod go-w".to_owned(),
+        ),
+        (
+            0o757,
+            "is other-writable (mode 757); run chmod go-w".to_owned(),
+        ),
+    ];
+    for (mode, needle) in cases {
+        fs::set_permissions(&node, fs::Permissions::from_mode(mode))
+            .map_err(|err| err.to_string())?;
+        let shared = root.join(format!("boot-shared-{mode:o}"));
+        blastit_testkit::fs::create_dirs(&shared).map_err(|err| err.to_string())?;
+        let runtime = NodeRuntime::prepare(
+            &shared,
+            &node,
+            &host.shim,
+            &entry,
+            blastit_sys::child::Privileges::Shared,
+        )
+        .map_err(|err| format!("Shared refused a {mode:o} node: {err}"))?;
+        runtime.verify_pins().map_err(|err| err.to_string())?;
+        let drop = root.join(format!("boot-drop-{mode:o}"));
+        blastit_testkit::fs::create_dirs(&drop).map_err(|err| err.to_string())?;
+        let dropped = NodeRuntime::prepare(
             &drop,
             &node,
             &host.shim,
             &entry,
             blastit_sys::child::Privileges::DropTo(other_uid()),
-        ),
-        "is group- or other-writable (mode 775); run chmod go-w",
+        );
+        if mode == 0o775 && gid == 0 {
+            // Root's group: admitted. An unprivileged run cannot give a file gid 0, so
+            // this arm runs when the suite is run as root; the production root leg
+            // proves the same admission through the real binary.
+            dropped
+                .map_err(|err| format!("DropTo refused a 0775 node whose group is root's: {err}"))?
+                .verify_pins()
+                .map_err(|err| err.to_string())?;
+        } else {
+            expect_refused(dropped, &needle)?;
+        }
+    }
+    // The owner-only-writable `0755` binary is admitted by `DropTo` for any group.
+    fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).map_err(|err| err.to_string())?;
+    let drop = root.join("boot-drop-755");
+    blastit_testkit::fs::create_dirs(&drop).map_err(|err| err.to_string())?;
+    NodeRuntime::prepare(
+        &drop,
+        &node,
+        &host.shim,
+        &entry,
+        blastit_sys::child::Privileges::DropTo(other_uid()),
     )
+    .map_err(|err| format!("DropTo refused a 0755 node: {err}"))?
+    .verify_pins()
+    .map_err(|err| err.to_string())
 }
 
 /// What `Shared` still refuses on its own: a directory, and a file another uid

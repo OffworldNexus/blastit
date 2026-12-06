@@ -16,6 +16,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use blastit_sys::child::Privileges;
+use blastit_sys::node_binary::binary_refusal;
 use rustix::fs::{FileType, Stat, lstat, stat};
 use rustix::io::Errno;
 use rustix::process::geteuid;
@@ -34,6 +35,17 @@ pub struct Pin {
     link: Option<Stat>,
 }
 
+/// Who may write a pinned file besides its owner, under `DropTo` (R7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteRule {
+    /// Neither the group nor other may write it: the shim, the bootstrap, the
+    /// upgrade and accounting modules, and the entry.
+    GroupAndOther,
+    /// The `node` binary: only root may write it, so a group write is admitted
+    /// when the group is root's, and an access ACL is refused (`blastit_sys::node_binary`).
+    Binary,
+}
+
 impl Pin {
     /// Admits `path` as a regular file whose owner and mode fit `privileges`, and
     /// records its identity. A symbolic link is admitted when the link's owner fits
@@ -43,15 +55,16 @@ impl Pin {
     ///
     /// [`NodeError::Io`] when the file cannot be stat'ed (a dangling link
     /// included), and [`NodeError::Refused`] when it is not a regular file, is
-    /// writable by a group or other, or is owned by the wrong uid, or when the
-    /// link itself is owned by the wrong uid (see [`admit`]).
+    /// writable by someone `rule` does not allow, or is owned by the wrong uid, or
+    /// when the link itself is owned by the wrong uid (see [`admit`]).
     pub fn record(
         what: &'static str,
         path: &Path,
         privileges: Privileges,
+        rule: WriteRule,
     ) -> Result<Self, NodeError> {
         let recorded = read(what, path)?;
-        admit(what, path, &recorded, privileges)?;
+        admit(what, path, &recorded, privileges, rule)?;
         let link = link_of(what, path)?;
         if let Some(link) = &link {
             admit_link(what, path, link, privileges)?;
@@ -134,48 +147,69 @@ fn refuse(what: &'static str, path: &Path, reason: String) -> NodeError {
 }
 
 /// Whether a mode lets a group or other write the file: the mode half of the R7
-/// rule. Production refuses such a file; `dev` and `check` only advise (see
-/// `admit`).
+/// rule for a shim, a bootstrap or an entry. Production refuses such a file; `dev`
+/// and `check` only advise (see `admit`). The `node` binary has its own rule, in
+/// `blastit_sys::node_binary`.
 #[must_use]
 pub const fn group_or_other_writable(mode: u32) -> bool {
     mode & 0o022 != 0
 }
 
-/// The ownership and mode rule (R7): a regular file, not writable by a group or
-/// other, and owned by a uid other than the view's.
+/// The ownership and mode rule (R7): a regular file, writable only as `rule`
+/// allows under `DropTo`, and owned by a uid other than the view's.
 ///
 /// Under [`Privileges::Shared`] the view runs as this boot's own uid, so the
 /// owner that the rule allows is that uid. The single-uid simulation of `dev` is
 /// the one place the two uids are the same, and the rule says so instead of
-/// refusing every file. `Shared` also admits a group- or other-writable file:
-/// the stage-0 gate prints that as one advisory line, and the owner and identity
-/// rules still refuse. Production (`DropTo`) refuses it as before.
+/// refusing every file. `Shared` admits any mode: the stage-0 gate prints the
+/// advisory for a shim or an entry, and the owner and identity rules still refuse.
+/// Production (`DropTo`) refuses a mode its rule does not admit, as before.
 ///
 /// # Errors
 ///
-/// [`NodeError::Refused`] with the reason and the fix.
+/// [`NodeError::Refused`] with the reason and the fix, or [`NodeError::Io`] when
+/// the binary's rule cannot read the file to judge it.
 pub fn admit(
     what: &'static str,
     path: &Path,
     recorded: &Stat,
     privileges: Privileges,
+    rule: WriteRule,
 ) -> Result<(), NodeError> {
     if !FileType::from_raw_mode(recorded.st_mode).is_file() {
         return Err(refuse(what, path, "is not a regular file".to_owned()));
     }
-    if group_or_other_writable(recorded.st_mode) && privileges != Privileges::Shared {
-        return Err(refuse(
-            what,
-            path,
-            format!(
-                "is group- or other-writable (mode {:o}); run chmod go-w",
-                recorded.st_mode & 0o7777
-            ),
-        ));
+    if privileges != Privileges::Shared
+        && let Some(reason) = write_refusal(what, path, recorded, rule)?
+    {
+        return Err(refuse(what, path, reason));
     }
     match owner_refusal(recorded, privileges) {
         Some(reason) => Err(refuse(what, path, reason)),
         None => Ok(()),
+    }
+}
+
+/// The write refusal `rule` gives under `DropTo`, or `None` when it admits the file.
+/// The binary's rule reads the file itself (its ACL is an attribute, not a mode).
+fn write_refusal(
+    what: &'static str,
+    path: &Path,
+    recorded: &Stat,
+    rule: WriteRule,
+) -> Result<Option<String>, NodeError> {
+    match rule {
+        WriteRule::GroupAndOther => Ok(group_or_other_writable(recorded.st_mode).then(|| {
+            format!(
+                "is group- or other-writable (mode {:o}); run chmod go-w",
+                recorded.st_mode & 0o7777
+            )
+        })),
+        WriteRule::Binary => binary_refusal(path).map_err(|source| NodeError::Io {
+            what,
+            path: path.to_path_buf(),
+            source,
+        }),
     }
 }
 

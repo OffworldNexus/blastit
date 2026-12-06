@@ -12,11 +12,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use blastit_manifest::Manifest;
+use blastit_sys::node_binary::binary_refusal;
 use blastit_view_node::group_or_other_writable;
 
 use super::provenance::{object_is_protected, tree_is_protected};
 use super::{NodeGate, NodeScope};
 use crate::config::{Config, NodeHandoff};
+use crate::host::{Claim, Provenance};
 use crate::stage0::current_uid;
 
 mod build;
@@ -55,28 +57,26 @@ pub(crate) fn node_refusal(
     if scope != NodeScope::Development {
         build::check(&config.manifest_dir, &node.entry)?;
     }
-    let advisory = advisory(
-        scope,
-        &config.manifest_dir.join(&node.entry),
-        &binary,
-        &shim,
-    );
+    let advisory = advisory(scope, &config.manifest_dir.join(&node.entry), &shim);
     Ok(NodeGate {
         handoff: Some(NodeHandoff { binary, shim }),
         advisory,
     })
 }
 
-/// The advisory `dev` and `check` print for each pinned file production would
-/// refuse on its mode alone (`R7`): one `node:` line, in the style of the other
-/// dev warnings, naming every such file, its mode and the `chmod go-w` that fixes
-/// it. `None` in a deployment, which refuses them, and when no pinned file is
+/// The advisory `dev` and `check` print for each pinned shim or entry production
+/// would refuse on its mode alone (`R7`): one `node:` line, in the style of the
+/// other dev warnings, naming every such file, its mode and the `chmod go-w` that
+/// fixes it. `None` in a deployment, which refuses them, and when no such file is
 /// group- or other-writable.
-fn advisory(scope: NodeScope, entry: &Path, binary: &Path, shim: &Path) -> Option<String> {
+///
+/// The `node` binary is not listed: its rule is root's alone (`ADR-0018` §4), and
+/// production enforces it while `dev` and `check` admit it silently.
+fn advisory(scope: NodeScope, entry: &Path, shim: &Path) -> Option<String> {
     if scope == NodeScope::Deployment {
         return None;
     }
-    let mut pinned = vec![("binary", binary), ("shim", shim)];
+    let mut pinned = vec![("shim", shim)];
     if entry.is_file() {
         pinned.push(("entry", entry));
     }
@@ -159,13 +159,37 @@ fn locate_shim(scope: NodeScope) -> Result<PathBuf, String> {
 /// the build to run; inspecting it here would print a less useful refusal.
 fn provenance(config: &Config, binary: &Path, entry: &str) -> Result<(), String> {
     let init_uid = current_uid();
-    object_is_protected(init_uid, "the node binary", binary)?;
+    binary_is_protected(init_uid, binary)?;
     tree_is_protected(init_uid, &config.manifest_dir)?;
     let entry_path = config.manifest_dir.join(entry);
     if entry_path.exists() {
         tree_is_protected(init_uid, &entry_path)?;
     }
     Ok(())
+}
+
+/// `ADR-0018` §4: the write rule of the `node` binary is `blastit_sys::node_binary`'s,
+/// the one the view pin asks too, so both refuse the same file with the same reason.
+/// Owner, directories, file capabilities and search paths are the shared object
+/// decision, with the root-group admission the rule gives.
+fn binary_is_protected(init_uid: u32, binary: &Path) -> Result<(), String> {
+    match binary_refusal(binary) {
+        Ok(None) => {}
+        Ok(Some(reason)) => return Err(format!("the node binary ({}) {reason}", binary.display())),
+        Err(err) => {
+            return Err(format!(
+                "the node binary ({}) cannot be inspected ({err}), so the boot cannot tell whether \
+                 another uid could replace it",
+                binary.display()
+            ));
+        }
+    }
+    Provenance {
+        init_uid,
+        objects: vec![Claim::new("the node binary", binary).root_group_may_write()],
+        trees: Vec::new(),
+    }
+    .check_objects()
 }
 
 /// The Node binary to probe: `BLASTIT_NODE` when set (the only candidate then),

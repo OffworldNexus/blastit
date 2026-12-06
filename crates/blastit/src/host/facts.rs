@@ -89,6 +89,11 @@ pub struct Facts {
     pub owner: u32,
     /// Whether the file is group- or other-writable.
     pub writable_by_others: bool,
+    /// Whether a uid other than root could write it through a bit root's group
+    /// does not grant: the other-write bit, or a group-write bit on a group other
+    /// than root's (gid 0). A claim that admits a root-group write (the `node`
+    /// binary, `ADR-0018` §4) is judged by this instead of [`Self::writable_by_others`].
+    pub writable_beyond_root_group: bool,
     /// Whether any directory above it is group- or other-writable.
     pub directory_writable_by_others: bool,
 }
@@ -107,6 +112,9 @@ pub fn facts_of(path: &Path) -> io::Result<Facts> {
     // `S_IWGRP | S_IWOTH`: anybody but the owner may write it, so anybody but
     // the owner may replace the binary the children `execve`.
     let writable_by_others = mode & (0o020 | 0o002) != 0;
+    // The `node` binary's mode rule, asked rather than restated (`ADR-0018` §4).
+    let writable_beyond_root_group =
+        blastit_sys::node_binary::binary_write_refusal(mode, metadata.gid()).is_some();
     let mut directory_writable_by_others = false;
     let mut directory = path.parent();
     while let Some(current) = directory {
@@ -119,6 +127,7 @@ pub fn facts_of(path: &Path) -> io::Result<Facts> {
     Ok(Facts {
         owner: metadata.uid(),
         writable_by_others,
+        writable_beyond_root_group,
         directory_writable_by_others,
     })
 }
