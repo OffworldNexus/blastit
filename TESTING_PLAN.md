@@ -94,6 +94,7 @@ Focused non-E2E tests exist **only** for self-contained language, protocol, and 
 - **Malformed websocket traffic:** An unmasked, malformed or oversized websocket frame closes the connection with the standard error code. The app never receives it.
 - **WebSocket heartbeat:** A server that pings its websocket clients more often than the idle timeout keeps each client that answers its pings connected, in development and in production. A client that stops reading and answering is disconnected with the going-away close code.
 - **Replaced runtime refused:** If the Node runtime, the app entry or the bootstrap file is replaced after startup, the new file is not run.
+- **A Node install that other people can write:** If only root can write my `node`, Blastit starts normally. If someone else can write it, Blastit in production refuses to start and tells me how to fix it; in development it just starts.
 - **Noisy neighbours cannot starve others:** A client that floods requests or websocket messages, or whose requests burn CPU, cannot starve other clients. Quiet routes keep answering while the heavy traffic is slowed, and the heavy traffic is cancelled if it stays over budget.
 
 ---

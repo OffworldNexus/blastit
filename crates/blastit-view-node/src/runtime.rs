@@ -18,7 +18,7 @@ use blastit_sys::child::Privileges;
 use blastit_sys::pin::open_pinned;
 
 use crate::error::NodeError;
-use crate::pin::Pin;
+use crate::pin::{Pin, WriteRule};
 
 /// The bootstrap module, embedded here: `blastit-view-node` owns it, and it is
 /// written `0444` into a `0555` directory at every spawn, never read from the
@@ -139,22 +139,37 @@ impl NodeRuntime {
         require_absolute("entry", entry)?;
         check_entry_name(entry)?;
 
-        let node_pin = Pin::record("node", node, privileges)?;
+        let node_pin = Pin::record("node", node, privileges, WriteRule::Binary)?;
         let node_object =
             open_pinned(node, Some(node_pin.identity())).map_err(|err| NodeError::Refused {
                 what: "node",
                 path: node.to_path_buf(),
                 reason: err.to_string(),
             })?;
-        let shim_pin = Pin::record("shim", shim, privileges)?;
+        let shim_pin = Pin::record("shim", shim, privileges, WriteRule::GroupAndOther)?;
         let entry_pin = match mode {
-            NodeMode::Serve => Some(Pin::record("entry", entry, privileges)?),
+            NodeMode::Serve => Some(Pin::record(
+                "entry",
+                entry,
+                privileges,
+                WriteRule::GroupAndOther,
+            )?),
             NodeMode::Vite => None,
         };
         let (bootstrap, upgrade, accounting) = write_bootstrap(scratch)?;
-        let bootstrap_pin = Pin::record("bootstrap", &bootstrap, privileges)?;
-        let upgrade_pin = Pin::record("upgrade", &upgrade, privileges)?;
-        let accounting_pin = Pin::record("accounting", &accounting, privileges)?;
+        let bootstrap_pin = Pin::record(
+            "bootstrap",
+            &bootstrap,
+            privileges,
+            WriteRule::GroupAndOther,
+        )?;
+        let upgrade_pin = Pin::record("upgrade", &upgrade, privileges, WriteRule::GroupAndOther)?;
+        let accounting_pin = Pin::record(
+            "accounting",
+            &accounting,
+            privileges,
+            WriteRule::GroupAndOther,
+        )?;
         Ok(Self {
             node: node_object,
             node_pin,
@@ -179,7 +194,12 @@ impl NodeRuntime {
     /// The refusal the entry's identity check gives, as for the boot's own pin.
     pub fn repin_entry(&mut self) -> Result<(), NodeError> {
         if let Some(pin) = self.entry_pin.as_mut() {
-            *pin = Pin::record("entry", &self.entry, self.privileges)?;
+            *pin = Pin::record(
+                "entry",
+                &self.entry,
+                self.privileges,
+                WriteRule::GroupAndOther,
+            )?;
         }
         Ok(())
     }
