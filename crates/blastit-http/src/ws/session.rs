@@ -83,7 +83,10 @@ where
 pub(super) enum Done {
     /// Send `WS_DISCONNECT` with this code, then close.
     Disconnect(u16),
-    /// The scheduler has no use for the stream any more: close without a word.
+    /// The scheduler has no use for the stream any more (it ended the stream, or a
+    /// frame could not be handed to it): the view is told `WS_DISCONNECT` with
+    /// `1011` (internal error), as [`run`] does, and the socket lingers before it
+    /// closes.
     Gone,
 }
 
