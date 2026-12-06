@@ -159,6 +159,13 @@ pub fn run(host: &Host, options: &CheckOptions, colour: Colour) -> u8 {
     }
 }
 
+/// What `check` says for an `entrypoint node` file, in place of the pytest install
+/// hint: true today (no Node runner exists, and `dev` does serve the app), and it
+/// names no command that does not work. The `blastit check: ` head comes from `run`.
+const NODE_CHECK_REFUSAL: &str = "the check suite is pytest, which needs a Python entrypoint; \
+     this file's entrypoint is Node, and Node has no test runner yet (planned, ADR-0018), so \
+     nothing ran: blastit dev serves the app";
+
 /// One `blastit check` run.
 ///
 /// # Errors
@@ -244,6 +251,13 @@ fn execute(host: &Host, options: &CheckOptions, colour: Colour) -> Result<u8, St
             emit_report(&Report::all_static(&manifest), true)?;
         }
         return Ok(CLEAN);
+    }
+
+    // `ADR-0018` point 9: the suite `check` runs is pytest, and a Node file has no
+    // Python entrypoint to run it with. Refused before the runtime directory, a
+    // proxy or any interpreter is touched, so exit `2` means nothing ran.
+    if manifest.node().is_some() {
+        return Err(NODE_CHECK_REFUSAL.to_string());
     }
 
     let mut runtime = CheckRoot::create()?;

@@ -137,6 +137,11 @@ pub(super) fn encode_into_with(out: &mut Vec<u8>, event: &Event, truncated: &[&'
                     push_str_member(out, "version", &py.version);
                     push_str_member(out, "environment", &py.environment);
                 }
+                Runtime::Node(node) => {
+                    push_str_member(out, "entrypoint", "node");
+                    push_str_member(out, "version", &node.version);
+                    push_str_member(out, "binary", &node.binary);
+                }
                 Runtime::Static => push_str_member(out, "entrypoint", "static"),
             }
         }

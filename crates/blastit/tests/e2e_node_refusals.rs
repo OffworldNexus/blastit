@@ -353,6 +353,25 @@ fn a_node_22_or_later_passes_the_gate_and_the_view_is_forked_from_the_pins() {
     }
 }
 
+/// `ADR-0018` point 9: `check` runs pytest, and a Node file has no Python entrypoint
+/// to run it. The one sentence says so, names only what works today, and exits `2`
+/// with nothing run, where the pytest install hint used to be.
+#[test]
+fn check_on_a_node_file_says_it_ran_nothing_and_names_dev_not_a_pytest_install() {
+    const SENTENCE: &str = "the check suite is pytest, which needs a Python entrypoint; this file's entrypoint is Node, and Node has no test runner yet (planned, ADR-0018), so nothing ran: blastit dev serves the app";
+    let fixture = Fixture::new("check-node-no-pytest");
+    fixture.built_project(Some("pnpm-lock.yaml"));
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert!(check.stdout.is_empty(), "{}", stderr(&check));
+    assert_line(&check, &format!("{CHECK}{SENTENCE}"));
+    let text = stderr(&check);
+    assert!(
+        !text.contains("uv ") && !text.contains("pip") && !text.contains("install pytest"),
+        "{text}"
+    );
+}
+
 #[test]
 fn a_missing_entry_is_refused_by_check_with_the_build_command() {
     let fixture = Fixture::new("missing-entry");

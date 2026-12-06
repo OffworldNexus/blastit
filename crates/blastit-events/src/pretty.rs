@@ -234,6 +234,11 @@ fn runtime_summary(info: &Runtime) -> String {
             escape_inline(py.version()),
             escape_inline(py.environment())
         ),
+        Runtime::Node(node) => format!(
+            "node {}  binary {}",
+            escape_inline(node.version()),
+            escape_inline(node.binary())
+        ),
         Runtime::Static => "static  serving static assets only".to_owned(),
     }
 }

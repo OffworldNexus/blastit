@@ -53,7 +53,7 @@ pub(crate) fn node_refusal(
         provenance(config, &found, &node.entry)?;
         object_is_protected(current_uid(), "the node shim", &shim)?;
     }
-    require_version(&found)?;
+    let version = require_version(&found)?;
     if scope != NodeScope::Development {
         build::check(&config.manifest_dir, &node.entry)?;
     }
@@ -63,6 +63,7 @@ pub(crate) fn node_refusal(
             binary: found.binary,
             shim,
             link: found.named,
+            version,
         }),
         advisory,
     })
@@ -326,7 +327,10 @@ fn is_executable(path: &Path) -> bool {
 
 /// Runs `binary --version` with an empty environment and refuses anything below
 /// [`MIN_MAJOR`], naming the version it saw and `BLASTIT_NODE` as the way out.
-fn require_version(found: &Located) -> Result<(), String> {
+///
+/// On success it returns the version without its `v` (`22.11.0`), which the handoff
+/// keeps for the boot's `runtime` line.
+fn require_version(found: &Located) -> Result<String, String> {
     let answer = Command::new(&found.binary)
         .arg("--version")
         .env_clear()
@@ -336,7 +340,10 @@ fn require_version(found: &Located) -> Result<(), String> {
         .ok()
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
     match answer.as_deref().and_then(major_of) {
-        Some(major) if major >= MIN_MAJOR => Ok(()),
+        Some(major) if major >= MIN_MAJOR => Ok(answer
+            .unwrap_or_default()
+            .trim_start_matches('v')
+            .to_owned()),
         Some(_) => Err(format!(
             "node at {} is {}; Node {MIN_MAJOR} or later is required: install Node \
              {MIN_MAJOR} or later (NodeSource packages it), or set BLASTIT_NODE to a Node \

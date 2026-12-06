@@ -91,6 +91,10 @@ fn string_slots(event: &mut Event) -> Vec<(&'static str, &mut String)> {
                 slots.push(("version", &mut py.version));
                 slots.push(("environment", &mut py.environment));
             }
+            Runtime::Node(node) => {
+                slots.push(("version", &mut node.version));
+                slots.push(("binary", &mut node.binary));
+            }
             // `static` carries one fixed word and nothing else.
             Runtime::Static => {}
         },
