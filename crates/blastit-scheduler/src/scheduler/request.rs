@@ -287,9 +287,11 @@ impl Scheduler {
         Ok(())
     }
 
-    /// Tells a view its request is over because the client went away. A socket's
-    /// view gets `WS_DISCONNECT 1013`, the final frame of its stream, and nothing
-    /// else follows it (ADR-0018 point 8); any other request gets `CANCEL`.
+    /// Tells a view its request is over because the client went away. An accepted
+    /// socket's view gets `WS_DISCONNECT 1013`, the final frame of its stream, and
+    /// nothing else follows it (ADR-0018 point 8); any other request gets `CANCEL`.
+    /// A refusal in flight gets `CANCEL` too: the view may have forgotten its stream
+    /// already, where `CANCEL` is a no-op and a `WS_DISCONNECT` is a fault.
     fn cancel_at_view(
         &mut self,
         stream_id: u32,
@@ -297,7 +299,7 @@ impl Scheduler {
         id: u32,
     ) -> Result<(), SchedulerError> {
         match self.ws_phase(stream_id) {
-            None => self.view_push(key, id, Frame::Cancel),
+            None | Some(WsPhase::Refused) => self.view_push(key, id, Frame::Cancel),
             // Already told, or ended by the scheduler: the view heard enough.
             Some(WsPhase::Disconnected | WsPhase::Ended) => Ok(()),
             Some(_) => {
