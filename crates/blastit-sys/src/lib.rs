@@ -178,7 +178,8 @@ pub use crate::probe_limit::{PROBE_TIMEOUT_DEFAULT, not_loaded_refusal};
 pub use crate::proc::{Fork, fork, fork_unchecked, process_cpu, thread_count};
 pub use crate::seccomp::{SeccompRole, install};
 pub use crate::signal::{
-    SignalFd, SignalMask, current_signal_mask, kill, reap, restore_signal_mask_in_child,
+    SignalFd, SignalMask, current_signal_mask, kill, reap, reap_with_probe,
+    restore_signal_mask_in_child,
 };
 pub use crate::sock::{
     bind_tcp, bind_unix_listener, make_private_dir, pipe, recv_with_fd, send_with_fd,
