@@ -312,7 +312,9 @@ fn a_pinned_file_the_boot_owns_is_admitted_for_a_view_uid(host: &Host) -> Result
     let (root, entry) = fresh("owner", OK_ENTRY)?;
     let boot = root.join("boot");
     blastit_testkit::fs::create_dirs(&boot).map_err(|err| err.to_string())?;
-    let view_uid = 1001_u32;
+    // Not the caller's uid: the scratch this test made is owned by the caller, and a view
+    // uid the caller owns is refused by the scratch chain (see `common::route_uids`).
+    let view_uid = common::route_uids::<1>(euid())[0];
     let runtime = prepare(
         &boot,
         &host.node,

@@ -6,9 +6,11 @@
 //! runs under. The suite drives the real `NodeRuntime::prepare` with real files and
 //! links. Every case runs unprivileged and skips nothing: the boot's uid is passed in as
 //! data, so a refusal is produced by booting with a uid one more than the files' owner.
-//! Under root the owner is route uid 1001 instead, since root is always an admitted
-//! owner. The `node` binary keeps its mode rule (#476); its owner is judged by the same
-//! owner rule.
+//! The route uids are computed from the caller's uid (`common::route_uids`), never fixed:
+//! a route uid equal to the caller's refuses the caller's own fixtures, so a fixed uid
+//! passes on one runner and fails on another. Under root the owner is a route uid instead,
+//! since root is always an admitted owner. The `node` binary keeps its mode rule (#476);
+//! its owner is judged by the same owner rule.
 //!
 //! `harness = false`: the cases run in order on the main thread, as in the other Node
 //! suites.
@@ -24,14 +26,11 @@ use blastit_sys::pin::{PinnedKind, owner_clause, owner_refusal};
 use blastit_view_node::{BootIdentity, NodeError, NodeRuntime};
 use common::{Case, Host};
 
-/// The route uids the owner rule is checked under: each is a view's own uid.
-const ROUTE_UIDS: [u32; 4] = [1001, 1002, 1003, 1004];
-
-/// The owner a root run gives a file or a link to, and `ROUTE_OWNER - 1` the boot.
-const ROUTE_OWNER: u32 = 1001;
-
-/// The boot uid the pure legs judge against: neither root nor any route uid.
-const PURE_INIT: u32 = 2000;
+/// The route uids the owner rule is checked under: each is a view's own uid, and none is
+/// this process's uid, its group or root (`common::route_uids`).
+fn route_uids() -> [u32; 4] {
+    common::route_uids::<4>(euid())
+}
 
 const OK_ENTRY: &str = "export default { fetch: () => new Response('ok') };\n";
 
@@ -79,11 +78,14 @@ fn euid() -> u32 {
 
 /// The owner a refused file or link is given, and the boot uid it is judged against.
 /// Neither is root, so the owner rule refuses it. An ordinary run owns its own files
-/// and boots one uid away; a root run gives the file to [`ROUTE_OWNER`] (root cannot be
-/// refused as an owner) and boots as `ROUTE_OWNER - 1`.
+/// and boots one uid away; a root run gives the file to a route uid (root cannot be
+/// refused as an owner) and boots as another.
 fn foreign_owner() -> (u32, u32) {
     match euid() {
-        0 => (ROUTE_OWNER, ROUTE_OWNER - 1),
+        0 => {
+            let [owner, init] = common::route_uids::<2>(0);
+            (owner, init)
+        }
         me => (me, me.wrapping_add(1)),
     }
 }
@@ -171,7 +173,7 @@ fn a_boot_owned_entry_is_admitted_for_every_route_uid(host: &Host) -> Result<(),
     let shim = shim_copy(host, &root)?;
     let entry = root.join("app/index.mjs");
     entry_at(&entry)?;
-    for uid in ROUTE_UIDS {
+    for uid in route_uids() {
         let boot_dir = boot(&root, &format!("boot-{uid}"))?;
         let identity = BootIdentity {
             privileges: Privileges::DropTo(uid),
@@ -193,7 +195,7 @@ fn a_group_or_other_writable_entry_is_refused_for_every_route_uid(
     entry_at(&entry)?;
     for mode in [0o664_u32, 0o646] {
         set_mode(&entry, mode)?;
-        for uid in ROUTE_UIDS {
+        for uid in route_uids() {
             let boot_dir = boot(&root, &format!("boot-{mode:o}-{uid}"))?;
             let identity = BootIdentity {
                 privileges: Privileges::DropTo(uid),
@@ -218,8 +220,8 @@ fn a_node_another_uid_owns_is_refused_for_every_route_uid(host: &Host) -> Result
     }
     // The pure leg, every run: the shared rule for each route uid as the owner of a
     // pinned file, with a boot uid that is neither root nor any route uid.
-    for uid in ROUTE_UIDS {
-        let refusal = owner_refusal(&entry, PinnedKind::File, uid, PURE_INIT)
+    for uid in route_uids() {
+        let refusal = owner_refusal(&entry, PinnedKind::File, uid, euid())
             .ok_or_else(|| format!("route uid {uid} was admitted as an owner"))?;
         let fix = format!("Fix: chown root {}.", entry.display());
         if !refusal.contains(&format!("owned by uid {uid}; ")) || !refusal.ends_with(&fix) {
@@ -232,7 +234,7 @@ fn a_node_another_uid_owns_is_refused_for_every_route_uid(host: &Host) -> Result
          root {}",
         node.display()
     );
-    for uid in ROUTE_UIDS {
+    for uid in route_uids() {
         let boot_dir = boot(&root, &format!("boot-owned-{uid}"))?;
         let identity = BootIdentity {
             privileges: Privileges::DropTo(uid),
@@ -255,7 +257,7 @@ fn a_symlinked_entry_whose_link_the_boot_owns_is_admitted_for_every_route_uid(
     let link = root.join("app/index.mjs");
     blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
     symlink(&real, &link).map_err(|err| err.to_string())?;
-    for uid in ROUTE_UIDS {
+    for uid in route_uids() {
         let boot_dir = boot(&root, &format!("boot-link-{uid}"))?;
         let identity = BootIdentity {
             privileges: Privileges::DropTo(uid),
@@ -287,7 +289,7 @@ fn a_node_link_another_uid_owns_is_refused_for_every_route_uid(host: &Host) -> R
          Fix: chown -h root {}",
         link.display()
     );
-    for uid in ROUTE_UIDS {
+    for uid in route_uids() {
         let boot_dir = boot(&root, &format!("boot-node-link-{uid}"))?;
         let identity = BootIdentity {
             privileges: Privileges::DropTo(uid),
@@ -304,7 +306,8 @@ fn a_node_link_another_uid_owns_is_refused_for_every_route_uid(host: &Host) -> R
 /// from the path and the uids only, so no environment value or secret can reach it.
 fn the_refusal_names_the_file_the_owner_and_the_chown_fix(_host: &Host) -> Result<(), String> {
     let path = Path::new("/srv/app/index.mjs");
-    let clause = owner_clause(path, PinnedKind::File, 1001, PURE_INIT)
+    // A pure judgement of literal uids: no file is created, so no caller uid is involved.
+    let clause = owner_clause(path, PinnedKind::File, 1001, 2000)
         .ok_or_else(|| "route uid 1001 was admitted as an owner".to_owned())?;
     let text = NodeError::Refused {
         what: "entry",
