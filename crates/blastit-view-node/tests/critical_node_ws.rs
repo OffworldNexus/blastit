@@ -302,7 +302,8 @@ fn install_fixture(name: &str, marker: &str) -> Result<PathBuf, String> {
         .join(name);
     if !dir.join(marker).is_file() {
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
+        blastit_testkit::fs::create_dirs(&dir)
+            .map_err(|err| format!("create {}: {err}", dir.display()))?;
         for name in ["package.json", "package-lock.json"] {
             fs::copy(fixture.join(name), dir.join(name))
                 .map_err(|err| format!("copy {name}: {err}"))?;
@@ -405,7 +406,9 @@ fn next(launched: &mut Launched, id: u32) -> Result<Frame, String> {
             Ok(next) => next,
             Err(err) => return Err(format!("{err}; the view said: {}", diagnose(launched))),
         };
-        if got == id {
+        // A COST is the CPU charge the view sends before a frame (ADR-0018 point 7), not a
+        // frame of the case: the next real frame is the one a case reads.
+        if got == id && !matches!(frame, Frame::Cost { .. }) {
             return Ok(frame);
         }
     }
@@ -1225,8 +1228,8 @@ fn a_refusal_body_over_the_window_is_cut_off_and_the_view_keeps_serving(
         }
         launched.wire.send(&Frame::Cancel, 1)?;
         launched.wire.send(&connect("/chat", &[]), 2)?;
-        match launched.wire.recv()? {
-            (2, Frame::WsAccept { subprotocol, .. }) if subprotocol.is_empty() => {}
+        match next(&mut launched, 2)? {
+            Frame::WsAccept { subprotocol, .. } if subprotocol.is_empty() => {}
             other => return Err(format!("the next upgrade was not accepted: {other:?}")),
         }
         launched.wire.send(&Frame::WsDisconnect { code: 1000 }, 2)?;
@@ -1336,7 +1339,7 @@ fn reply_granting_once(launched: &mut Launched) -> Result<common::Reply, String>
                 reply.done = Some(outcome);
                 return Ok(reply);
             }
-            Frame::RespEnd | Frame::Window { .. } => {}
+            Frame::RespEnd | Frame::Window { .. } | Frame::Cost { .. } => {}
             other => return Err(format!("stream 1: unexpected {other:?}")),
         }
         if !granted && reply.body.len() == WINDOW {

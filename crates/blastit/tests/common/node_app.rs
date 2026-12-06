@@ -22,11 +22,6 @@ use std::process::Command;
 use super::NodeUnderTest;
 use super::target_tmp;
 
-/// Directory creation with an explicit mode (see `mkdir.rs`).
-#[path = "mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
-
 /// The Node app fixtures (`e2e/apps/node`).
 #[cfg(feature = "node")]
 pub const APPS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../e2e/apps/node");
@@ -135,7 +130,7 @@ fn scaffold_react_router(dest: &Path, source: &Path, path: &str, served: Served)
     if !ready {
         let _ = fs::remove_dir_all(dest);
         let parent = dest.parent().expect("a parent directory");
-        mkdir::create_dirs(parent).expect("create the app directory");
+        blastit_testkit::fs::create_dirs(parent).expect("create the app directory");
         let name = dest
             .file_name()
             .and_then(|name| name.to_str())
@@ -166,7 +161,7 @@ fn scaffold_react_router(dest: &Path, source: &Path, path: &str, served: Served)
         copy_tree(&source.join("app"), &dest.join("app"));
     }
     fs::copy(source.join("Blastfile"), dest.join("Blastfile")).expect("copy Blastfile");
-    mkdir::create_dirs(&dest.join("server")).expect("server directory");
+    blastit_testkit::fs::create_dirs(&dest.join("server")).expect("server directory");
     fs::copy(source.join("handler.mjs"), dest.join("server/handler.mjs")).expect("copy handler");
 }
 
@@ -194,13 +189,13 @@ pub fn remove_tree(dir: &Path) {
 /// Writes `blastfile` and `files` under `dir`, each `0644` (the pins refuse a group-
 /// or other-writable entry, ADR-0018 §4).
 pub fn write_project(dir: &Path, blastfile: &str, files: &[(&str, &str)]) {
-    mkdir::create_dirs(dir).expect("the project directory");
+    blastit_testkit::fs::create_dirs(dir).expect("the project directory");
     let mut all: Vec<(&str, &str)> = vec![("Blastfile", blastfile)];
     all.extend_from_slice(files);
     for (name, body) in all {
         let path = dir.join(name);
         if let Some(parent) = path.parent() {
-            mkdir::create_dirs(parent).expect("a project subdirectory");
+            blastit_testkit::fs::create_dirs(parent).expect("a project subdirectory");
         }
         fs::write(&path, body).expect("a project file");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("a file mode");
@@ -210,7 +205,7 @@ pub fn write_project(dir: &Path, blastfile: &str, files: &[(&str, &str)]) {
 /// Copies an app's sources, leaving out what a build or an install produces.
 #[cfg(feature = "node")]
 pub fn copy_tree(from: &Path, to: &Path) {
-    mkdir::create_dirs(to).expect("create the copy");
+    blastit_testkit::fs::create_dirs(to).expect("create the copy");
     for entry in fs::read_dir(from).expect("read the app source") {
         let entry = entry.expect("read an entry");
         let name = entry.file_name();

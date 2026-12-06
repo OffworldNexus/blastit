@@ -6,10 +6,6 @@
 //! name the mode instead. A umask can only clear bits, so the result is the
 //! requested mode or a tighter one: `0755` stays `0755` under `002` and `022`,
 //! and a `077` umask makes it `0700`, which the handoff accepts too.
-//!
-//! Each fixture module that makes a directory includes this file by path, so a
-//! test binary that includes two of them loads it twice; the declarations allow
-//! `clippy::duplicate_mod` for that reason.
 
 use std::fs::DirBuilder;
 use std::io;
@@ -32,6 +28,10 @@ pub fn create_private_dirs(path: &Path) -> io::Result<()> {
     with_mode(0o700, path)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this is the one place a fixture directory is made: the mode is named here, never inherited from the umask"
+)]
 fn with_mode(mode: u32, path: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(mode).create(path)
 }

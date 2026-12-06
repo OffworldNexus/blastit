@@ -22,10 +22,6 @@
 //! Each leg runs on every Node under test (22, 24, 26) through `common/node_boot.rs`,
 //! and speaks the wire with `common/ws_wire.rs` (standard library only).
 
-/// Directory creation with an explicit mode (see `mkdir.rs`).
-#[path = "../common/mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
 #[path = "../common/node_boot.rs"]
 mod node_boot;
 #[path = "../common/ports.rs"]

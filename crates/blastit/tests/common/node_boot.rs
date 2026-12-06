@@ -25,11 +25,6 @@ use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use crate::ports::{boot_on_ports, free_port, lost_the_port};
 use crate::views::{self, Body, Response};
 
-/// Directory creation with an explicit mode (see `mkdir.rs`).
-#[path = "mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
-
 /// The project copies (`node_app.rs`).
 #[path = "node_app.rs"]
 mod node_app;
@@ -273,7 +268,7 @@ impl Boot {
         port: u16,
     ) -> Result<(Self, Response), String> {
         let dir = target_tmp("node-boots").join(format!("{tag}-{port}"));
-        mkdir::create_private_dirs(&dir).expect("boot log directory");
+        blastit_testkit::fs::create_private_dirs(&dir).expect("boot log directory");
         let stdout = File::create(dir.join("stdout.txt")).expect("stdout log");
         let stderr = File::create(dir.join("stderr.txt")).expect("stderr log");
         let mut command = Command::new(BINARY);

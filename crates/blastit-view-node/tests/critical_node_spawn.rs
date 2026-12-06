@@ -134,7 +134,7 @@ fn expect_refused(result: Result<NodeRuntime, NodeError>, needle: &str) -> Resul
 fn ownership_and_entry_names_refuse_before_boot(host: &Host) -> Result<(), String> {
     let (root, entry) = fresh("names", OK_ENTRY)?;
     let boot = root.join("boot");
-    fs::create_dir_all(&boot).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&boot).map_err(|err| err.to_string())?;
     let prepare = |entry: &Path| {
         NodeRuntime::prepare(
             &boot,
@@ -183,7 +183,7 @@ fn a_group_writable_node_is_admitted_shared_and_refused_by_drop_to(
     fs::copy(&host.node, &node).map_err(|err| err.to_string())?;
     fs::set_permissions(&node, fs::Permissions::from_mode(0o775)).map_err(|err| err.to_string())?;
     let shared = root.join("boot-shared");
-    fs::create_dir_all(&shared).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&shared).map_err(|err| err.to_string())?;
     let runtime = NodeRuntime::prepare(
         &shared,
         &node,
@@ -194,7 +194,7 @@ fn a_group_writable_node_is_admitted_shared_and_refused_by_drop_to(
     .map_err(|err| format!("Shared refused a group-writable node: {err}"))?;
     runtime.verify_pins().map_err(|err| err.to_string())?;
     let drop = root.join("boot-drop");
-    fs::create_dir_all(&drop).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&drop).map_err(|err| err.to_string())?;
     expect_refused(
         NodeRuntime::prepare(
             &drop,
@@ -213,7 +213,7 @@ fn a_group_writable_node_is_admitted_shared_and_refused_by_drop_to(
 fn shared_still_refuses_a_directory_and_a_foreign_owner(host: &Host) -> Result<(), String> {
     let (root, entry) = fresh("shared-refusals", OK_ENTRY)?;
     let boot = root.join("boot");
-    fs::create_dir_all(&boot).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&boot).map_err(|err| err.to_string())?;
     expect_refused(
         NodeRuntime::prepare(
             &boot,
@@ -249,7 +249,7 @@ fn shared_still_refuses_a_directory_and_a_foreign_owner(host: &Host) -> Result<(
 fn a_view_uid_that_owns_a_pinned_file_is_refused(host: &Host) -> Result<(), String> {
     let (root, entry) = fresh("owner", OK_ENTRY)?;
     let boot = root.join("boot");
-    fs::create_dir_all(&boot).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&boot).map_err(|err| err.to_string())?;
     let uid = rustix::process::getuid().as_raw();
     let result = NodeRuntime::prepare(
         &boot,
@@ -299,7 +299,7 @@ fn pins_refuse_a_replaced_node_shim_bootstrap_or_entry(host: &Host) -> Result<()
     let (root, entry) = fresh("shim-pin", OK_ENTRY)?;
     let shim = root.join("shim-a.node");
     fs::copy(&host.shim, &shim).map_err(|err| err.to_string())?;
-    fs::create_dir_all(root.join("boot-shim")).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&root.join("boot-shim")).map_err(|err| err.to_string())?;
     let runtime = NodeRuntime::prepare(
         &root.join("boot-shim"),
         &host.node,
@@ -317,7 +317,7 @@ fn pins_refuse_a_replaced_node_shim_bootstrap_or_entry(host: &Host) -> Result<()
     let (root, entry) = fresh("node-pin", OK_ENTRY)?;
     let node = root.join("node-a");
     fs::copy(&host.node, &node).map_err(|err| err.to_string())?;
-    fs::create_dir_all(root.join("boot-node")).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&root.join("boot-node")).map_err(|err| err.to_string())?;
     let runtime = NodeRuntime::prepare(
         &root.join("boot-node"),
         &node,
@@ -451,7 +451,7 @@ fn a_node_that_cannot_be_executed_ends_the_view_with_a_sentence(host: &Host) -> 
     let (node, _dir) = common::sealed_node(&host.node)?;
     fs::set_permissions(&node, fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
     let boot = root.join("boot");
-    fs::create_dir_all(&boot).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&boot).map_err(|err| err.to_string())?;
     let runtime = NodeRuntime::prepare(
         &boot,
         &node,

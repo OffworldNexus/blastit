@@ -3,14 +3,16 @@
 //!
 //! Each codec function returns the bytes to write to `view.chan` (or to the socket `ws`
 //! reads), or throws with the codec's one-line reason. None of them reads a
-//! descriptor or a clock. The one exception is the notice wait in [`crate::notice`],
-//! which waits on a descriptor the bootstrap names, on a thread of its own, and never
-//! reads from it.
+//! descriptor. [`thread_cpu_ns`] reads the calling thread's CPU clock and nothing
+//! else. The one descriptor exception is the notice wait in [`crate::notice`], which
+//! waits on a descriptor the bootstrap names, on a thread of its own, and never reads
+//! from it.
 
 use blastit_frame::{Frame, Limits, ReqHead, Scheme, WsMessage};
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
 
+use crate::clock;
 use crate::codec::{self, Channel};
 use crate::ws::{self, Outbound, OutboundParser};
 
@@ -281,6 +283,36 @@ pub fn encode_done(id: u32, outcome: u32) -> napi::Result<Buffer> {
 #[napi]
 pub fn encode_window(id: u32, bytes: u32) -> napi::Result<Buffer> {
     encode(&Frame::Window { bytes }, id)
+}
+
+/// `threadCpuNs()`: the calling thread's CPU time in nanoseconds, as a `Number`. Exact
+/// up to `2^53 - 1` ns (about 104 days of CPU on one thread); past that the reading is
+/// rounded, by at most one `f64` spacing in a delta (about 2 µs at 2^63), and never
+/// refused. Read it on the thread whose work is being charged.
+///
+/// # Errors
+///
+/// The clock gave a reading that is not a time: a negative second, or a count past `u64`.
+#[napi]
+pub fn thread_cpu_ns() -> napi::Result<f64> {
+    Ok(clock::as_number(clock::thread_cpu_ns().map_err(fail)?))
+}
+
+/// `COST`: the thread CPU time, in nanoseconds, the view spent since its previous
+/// send. `id` is the stream the cost belongs to.
+///
+/// # Errors
+///
+/// A stream id or a CPU count that is not a whole number from `0` to `2^53 - 1`, or
+/// an id past `u32`. Neither is rounded or wrapped.
+#[napi]
+pub fn encode_cost(id: f64, cpu_ns: f64) -> napi::Result<Buffer> {
+    let id = u32::try_from(codec::exact_integer(id).map_err(fail)?)
+        .map_err(|_| fail("a stream id is a whole number from 0 to 2^32 - 1"))?;
+    encode(
+        &codec::cost(codec::exact_integer(cpu_ns).map_err(fail)?),
+        id,
+    )
 }
 
 /// `WS_ACCEPT`: the upgrade is accepted. `subprotocol` is empty for none, and

@@ -18,10 +18,6 @@
 //!   writes a marker, and the marker is absent afterwards);
 //! * a module exporting `handler` and `default` boots, and `handler` answers.
 
-/// Directory creation with an explicit mode (see `mkdir.rs`).
-#[path = "common/mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
 #[path = "common/node_boot.rs"]
 mod node_boot;
 #[path = "common/ports.rs"]
@@ -73,7 +69,7 @@ export default { fetch: () => new Response('from default') };\n";
 fn project(test: &str, source: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("node-exports-{test}"));
     let _ = fs::remove_dir_all(&dir);
-    mkdir::create_dirs(&dir).expect("the project directory");
+    blastit_testkit::fs::create_dirs(&dir).expect("the project directory");
     for (name, body) in [("Blastfile", BLASTFILE), ("server.mjs", source)] {
         let path = dir.join(name);
         fs::write(&path, body).expect("a project file");

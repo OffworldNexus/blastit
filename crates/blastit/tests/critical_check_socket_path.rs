@@ -59,7 +59,7 @@ fn long_tmpdir(project: &project::Project) -> std::path::PathBuf {
     while dir.as_os_str().len() <= SUN_PATH_MAX + 8 {
         dir = dir.join("a-deliberately-long-directory-name");
     }
-    std::fs::create_dir_all(&dir).expect("the long TMPDIR");
+    blastit_testkit::fs::create_dirs(&dir).expect("the long TMPDIR");
     dir
 }
 
