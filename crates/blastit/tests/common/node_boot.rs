@@ -4,12 +4,13 @@
 //! Node resolution is the one `ADR-0018` §4 names: `BLASTIT_NODE` names the one Node,
 //! otherwise the newest `~/.nvm` install of each tested major, otherwise `node` on
 //! `PATH`, and a Node under 22 is refused by name. The project copies a leg boots are
-//! made in `node_app.rs` and re-exported here. The wire is `views.rs` (`round_trip`,
-//! `parse`, `dechunk`); what this module adds is the request a Node leg writes: a
-//! `Host` that names the boot's port, because SvelteKit's form-origin check compares
-//! the `Origin` with that URL, and a chunked body framed on the wire when a leg asks
-//! for it. A boot that lost its port to another process retries on a fresh one
-//! (`ports.rs`, `boot_on_free_port`).
+//! made in `node_app.rs` and re-exported here. The wire is `views.rs` (`frame`,
+//! `round_trip`, `parse`, `dechunk`); what this module adds is the request a Node leg
+//! writes: a `Host` that names the boot's port, because SvelteKit's form-origin check
+//! compares the `Origin` with that URL, and a chunked body framed on the wire when a leg
+//! asks for it. A boot that lost its port to another process retries on a fresh one
+//! (`ports.rs`, `boot_on_free_port`). [`Boot::on_each_node`] is the loop the legs share:
+//! one boot at a time, on each Node under test.
 
 #![allow(dead_code)] // each suite uses its own subset of these helpers
 
@@ -20,7 +21,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use crate::ports::{boot_on_free_port, lost_the_port};
-use crate::views::{self, Response};
+use crate::views::{self, Body, Response};
 
 /// Directory creation with an explicit mode (see `mkdir.rs`).
 #[path = "mkdir.rs"]
@@ -30,6 +31,13 @@ mod mkdir;
 /// The project copies (`node_app.rs`).
 #[path = "node_app.rs"]
 mod node_app;
+
+/// Which Nodes the legs run on (`nodes.rs`).
+#[cfg(feature = "node")]
+#[path = "nodes.rs"]
+mod nodes;
+#[cfg(feature = "node")]
+pub use nodes::{NodeUnderTest, nodes_under_test};
 
 // Each suite re-uses a different subset of these (the websocket legs use `prepared_app`
 // and `plain_project`; the dev and prod legs use `Served`), so each may be unused.
@@ -47,89 +55,9 @@ pub const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 /// wait out a cold start of the app, so this is longer than the shared client's.
 pub const READ: Duration = Duration::from_secs(60);
 
-/// The Node majors the legs are tested on (`ADR-0018` §4).
-#[cfg(feature = "node")]
-const TESTED_MAJORS: [u32; 3] = [22, 24, 26];
-
-/// One Node the legs run on: its path and the version `node --version` names.
-#[cfg(feature = "node")]
-pub struct NodeUnderTest {
-    pub version: String,
-    pub path: PathBuf,
-}
-
-/// The Nodes the legs run on, in order (see the module doc).
-#[cfg(feature = "node")]
-pub fn nodes_under_test() -> Vec<NodeUnderTest> {
-    if let Some(explicit) = std::env::var_os("BLASTIT_NODE") {
-        return vec![probe_node(Path::new(&explicit), "BLASTIT_NODE")];
-    }
-    let mut nvm = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
-        for major in TESTED_MAJORS {
-            let root = Path::new(&home).join(".nvm/versions/node");
-            if let Some(path) = newest_nvm_install(&root, major) {
-                nvm.push(path);
-            }
-        }
-    }
-    if nvm.len() == TESTED_MAJORS.len() {
-        return nvm.iter().map(|path| probe_node(path, "~/.nvm")).collect();
-    }
-    if let Some(path) = node_on_path() {
-        return vec![probe_node(&path, "PATH")];
-    }
-    panic!(
-        "no Node 22 or newer for the legs: set BLASTIT_NODE to a Node 22+ binary, or install \
-         Node 22, 24 and 26 with nvm (`nvm install 22 && nvm install 24 && nvm install 26`)"
-    );
-}
-
-#[cfg(feature = "node")]
-fn newest_nvm_install(root: &Path, major: u32) -> Option<PathBuf> {
-    let prefix = format!("v{major}.");
-    let mut found: Vec<PathBuf> = fs::read_dir(root)
-        .ok()?
-        .flatten()
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
-        .map(|entry| entry.path().join("bin/node"))
-        .filter(|path| path.is_file())
-        .collect();
-    found.sort();
-    found.pop()
-}
-
-#[cfg(feature = "node")]
-fn node_on_path() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join("node"))
-        .find(|candidate| candidate.is_file())
-}
-
-/// Runs `node --version` on `path` and refuses anything under Node 22. `origin` is
-/// where the path came from, for the message.
-#[cfg(feature = "node")]
-fn probe_node(path: &Path, origin: &str) -> NodeUnderTest {
-    let output = Command::new(path)
-        .arg("--version")
-        .output()
-        .unwrap_or_else(|err| panic!("run {} --version ({origin}): {err}", path.display()));
-    let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    let major = version
-        .strip_prefix('v')
-        .and_then(|rest| rest.split('.').next())
-        .and_then(|major| major.parse::<u32>().ok());
-    assert!(
-        major.is_some_and(|major| major >= 22),
-        "{origin}: {} reports {version:?}; the legs need Node 22 or newer",
-        path.display()
-    );
-    NodeUnderTest {
-        version,
-        path: path.to_path_buf(),
-    }
-}
+/// How long one poll of a starting boot may wait for its answer. A poll that gets
+/// no answer is retried, so this only needs to outlast one slow answer.
+const POLL_READ: Duration = Duration::from_secs(20);
 
 /// A directory under this run's target temp dir.
 fn target_tmp(sub: &str) -> PathBuf {
@@ -162,17 +90,13 @@ pub fn for_each_node_env(
 ) {
     let nodes = nodes_under_test();
     let project = prepared_app(fixture, test, &nodes[0], blastfile, files);
-    for node in &nodes {
-        let tag = format!("{test}-{}", node.version);
-        let mut env = vec![("BLASTIT_NODE", node.path.display().to_string())];
-        env.extend(
-            extra
-                .iter()
-                .map(|(name, value)| (*name, (*value).to_owned())),
-        );
-        let boot = Boot::start(&project, &tag, &env);
-        body(&boot, node);
-    }
+    let spec = BootSpec {
+        tag: test,
+        env: extra,
+        args: &[],
+        ready: "/",
+    };
+    Boot::on_each_node(&nodes, &project, &spec, |_| {}, body);
 }
 
 /// One Node leg's app: what it is, how it is prepared, and what its boots add to
@@ -205,22 +129,20 @@ pub fn for_each_leg(leg: &Leg, restore: impl Fn(&Path), body: impl Fn(&Boot, &st
         fs::remove_file(project.join("vite.config.js"))
             .expect("drop the Vite config: this leg is the serve path");
     }
-    for node in &nodes {
-        let tag = format!("{}-{}-{}", leg.app, leg.test, node.version);
-        restore(&project);
-        let mut env = vec![("BLASTIT_NODE", node.path.display().to_string())];
-        env.extend(
-            leg.env
-                .iter()
-                .map(|(name, value)| (*name, (*value).to_owned())),
-        );
-        let boot = Boot::start(&project, &tag, &env);
+    let tag = format!("{}-{}", leg.app, leg.test);
+    let spec = BootSpec {
+        tag: &tag,
+        env: leg.env,
+        args: &[],
+        ready: "/",
+    };
+    Boot::on_each_node(&nodes, &project, &spec, restore, |boot, node| {
         if let Some(line) = leg.serve {
-            await_log(&boot, line);
+            await_log(boot, line);
         }
         // The boot is torn down when `boot` drops, before the next Node starts.
-        body(&boot, &node.version);
-    }
+        body(boot, &node.version);
+    });
 }
 
 /// Waits (bounded) until the boot's log names `needle`: a view writes its boot line
@@ -237,6 +159,28 @@ pub fn await_log(boot: &Boot, needle: &str) {
     }
 }
 
+/// What one Node's boot of a project is, for [`Boot::on_each_node`]: the stem of its
+/// log directory (`{tag}-{version}`), the environment added to `BLASTIT_NODE`, the
+/// flags it starts with, and the path it waits on before the body runs.
+pub struct BootSpec<'a> {
+    pub tag: &'a str,
+    pub env: &'a [(&'a str, &'a str)],
+    pub args: &'a [&'a str],
+    pub ready: &'a str,
+}
+
+/// The environment of a boot on the Node at `node`: `BLASTIT_NODE` names it, then `extra`.
+#[cfg(feature = "node")]
+pub fn node_env<'a>(node: &Path, extra: &[(&'a str, &str)]) -> Vec<(&'a str, String)> {
+    let mut env = vec![("BLASTIT_NODE", node.display().to_string())];
+    env.extend(
+        extra
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned())),
+    );
+    env
+}
+
 /// A running `blastit dev` on one project, stopped on drop.
 pub struct Boot {
     child: Child,
@@ -249,6 +193,28 @@ pub struct Boot {
 }
 
 impl Boot {
+    /// Runs `body` against one boot of `project` on each of `nodes`, one boot at a
+    /// time: each boot is `blastit dev` on that Node (`BLASTIT_NODE`) with `spec`'s
+    /// environment and flags, and `before` runs on the project ahead of each boot.
+    /// `body` runs once the boot answers `spec.ready`, and the boot is torn down
+    /// before the next Node starts.
+    #[cfg(feature = "node")]
+    pub fn on_each_node(
+        nodes: &[NodeUnderTest],
+        project: &Path,
+        spec: &BootSpec,
+        before: impl Fn(&Path),
+        body: impl Fn(&Boot, &NodeUnderTest),
+    ) {
+        for node in nodes {
+            before(project);
+            let tag = format!("{}-{}", spec.tag, node.version);
+            let env = node_env(&node.path, spec.env);
+            let boot = Boot::start_with(project, &tag, &env, spec.args, spec.ready);
+            body(&boot, node);
+        }
+    }
+
     /// Starts `blastit dev` in `project` with `env` added to a scrubbed environment,
     /// and waits until `GET /` answers. `env` is where a leg sets `BLASTIT_NODE`,
     /// `BLASTIT_PYTHON`, `BLASTIT_FRAME_MAX` or a credential.
@@ -337,9 +303,12 @@ impl Boot {
     }
 
     /// Polls `GET path` (bounded) until any answer arrives, and returns that answer.
-    /// `Err` names the boot's exit and its log when the process ends first.
+    /// The first poll waits up to [`READ`], which can outlast a cold start of the app;
+    /// the polls after it wait [`POLL_READ`] each. `Err` names the boot's exit and its
+    /// log when the process ends first.
     fn wait_until_answering(&mut self, path: &str) -> Result<Response, String> {
         let deadline = Instant::now() + Duration::from_secs(120);
+        let mut read = READ;
         loop {
             if let Ok(Some(status)) = self.child.try_wait() {
                 return Err(format!(
@@ -347,9 +316,10 @@ impl Boot {
                     self.log()
                 ));
             }
-            if let Some(reply) = send(self.port, "GET", path, &[], None, READ) {
+            if let Some(reply) = send(self.port, "GET", path, &[], None, read) {
                 return Ok(reply);
             }
+            read = POLL_READ;
             assert!(
                 Instant::now() < deadline,
                 "blastit dev never answered:\n{}",
@@ -447,8 +417,9 @@ impl Drop for Boot {
 }
 
 /// One request a Node leg writes on a fresh connection: `Host` names the boot's own
-/// port, and a body with a `Transfer-Encoding: chunked` header is framed as a client
-/// sends it. `None` while the boot does not answer, which is how a starting boot looks.
+/// port, and a body is framed as a client sends it (a `Transfer-Encoding: chunked`
+/// header chunks it). `None` while the boot does not answer, which is how a starting
+/// boot looks.
 fn send(
     port: u16,
     method: &str,
@@ -457,37 +428,15 @@ fn send(
     body: Option<&[u8]>,
     read: Duration,
 ) -> Option<Response> {
-    let mut head =
-        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
     let chunked = headers
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("transfer-encoding"));
-    let framed = match body {
-        None => {
-            head.push_str("\r\n");
-            Vec::new()
-        }
-        Some(data) if chunked => {
-            head.push_str("\r\n");
-            chunk(data)
-        }
-        Some(data) => {
-            head.push_str(&format!("Content-Length: {}\r\n\r\n", data.len()));
-            data.to_vec()
-        }
+    let framing = match body {
+        None => Body::Empty,
+        Some(data) if chunked => Body::Chunked(data),
+        Some(data) => Body::Length(data),
     };
-    let mut wire = head.into_bytes();
-    wire.extend_from_slice(&framed);
+    let host = format!("127.0.0.1:{port}");
+    let wire = views::frame(&host, method, path, headers, framing);
     views::round_trip(port, &wire, read)
-}
-
-/// The body as one chunk, then the last chunk.
-fn chunk(data: &[u8]) -> Vec<u8> {
-    let mut out = format!("{:x}\r\n", data.len()).into_bytes();
-    out.extend_from_slice(data);
-    out.extend_from_slice(b"\r\n0\r\n\r\n");
-    out
 }

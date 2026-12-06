@@ -46,8 +46,8 @@ mod ports;
 mod views;
 
 use node_boot::{
-    APPS, BINARY, Boot, Leg, NodeUnderTest, READ, Served, copy_tree, for_each_leg,
-    nodes_under_test, prepared_served,
+    APPS, BINARY, Boot, BootSpec, Leg, NodeUnderTest, READ, Served, copy_tree, for_each_leg,
+    node_env, nodes_under_test, prepared_served,
 };
 use ports::{boot_on_free_port, output_lost_the_port};
 use views::Response;
@@ -112,15 +112,9 @@ fn boot_dev(
     first: &str,
     settings: &[(&str, &str)],
 ) -> (Boot, Response) {
-    let mut env = vec![
-        ("BLASTIT_NODE", node.display().to_string()),
-        ("BLASTIT_TEST_CREDENTIAL", CREDENTIAL.to_owned()),
-    ];
-    env.extend(
-        settings
-            .iter()
-            .map(|(name, value)| (*name, (*value).to_owned())),
-    );
+    let mut extra: Vec<(&str, &str)> = vec![("BLASTIT_TEST_CREDENTIAL", CREDENTIAL)];
+    extra.extend_from_slice(settings);
+    let env = node_env(node, &extra);
     Boot::start_first(project, tag, &env, &[], first)
 }
 
@@ -598,12 +592,23 @@ fn the_quick_start_blastfile_and_handler_serve_from_a_fresh_project() {
         "export default {\n  fetch: () => new Response(\"hello from your handler\", { headers: { \"content-type\": \"text/plain\" } }),\n};\n",
     )
     .expect("the handler");
-    for node in nodes_under_test() {
-        let boot = start_dev(&dir, &node.path, &format!("quick-start-{}", node.version));
-        let reply = boot.get("/");
-        assert_eq!(reply.status, 200, "{}: {}", node.version, boot.log());
-        assert_eq!(reply.body, "hello from your handler", "{}", node.version);
-    }
+    let spec = BootSpec {
+        tag: "quick-start",
+        env: &[("BLASTIT_TEST_CREDENTIAL", CREDENTIAL)],
+        args: &[],
+        ready: "/",
+    };
+    Boot::on_each_node(
+        &nodes_under_test(),
+        &dir,
+        &spec,
+        |_| {},
+        |boot, node| {
+            let reply = boot.get("/");
+            assert_eq!(reply.status, 200, "{}: {}", node.version, boot.log());
+            assert_eq!(reply.body, "hello from your handler", "{}", node.version);
+        },
+    );
 }
 
 /// `R7` in `dev`: a `node` another uid could write is accepted and served, and the

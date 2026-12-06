@@ -24,7 +24,7 @@ use crate::node_boot::Boot;
 #[cfg(any(feature = "python", feature = "php"))]
 use crate::node_boot::plain_project;
 #[cfg(feature = "node")]
-use crate::node_boot::{for_each_node, nodes_under_test, prepared_app};
+use crate::node_boot::{BootSpec, for_each_node, nodes_under_test, prepared_app};
 #[cfg(feature = "node")]
 use crate::ws_wire::{open_accepted, upgrade};
 #[cfg(feature = "node")]
@@ -94,40 +94,44 @@ fn dev_learn_accepts_a_declared_node_upgrade_and_refuses_an_unrouted_one_with_40
     let nodes = nodes_under_test();
     let project = prepared_app("node-ws", "learn-upgrade", &nodes[0], LEARN_BLASTFILE, &[]);
     let blastfile = fs::read_to_string(project.join("Blastfile")).expect("the Blastfile");
-    for node in &nodes {
-        let env = [("BLASTIT_NODE", node.path.display().to_string())];
-        // The boot's readiness is a declared route, so `--learn` never learns on boot.
-        let boot = Boot::start_with(
-            &project,
-            &format!("learn-upgrade-{}", node.version),
-            &env,
-            &["--learn"],
-            "/chat/ready",
-        );
-        let line = node.version.as_str();
+    // The boot's readiness is a declared route, so `--learn` never learns on boot.
+    let spec = BootSpec {
+        tag: "learn-upgrade",
+        env: &[],
+        args: &["--learn"],
+        ready: "/chat/ready",
+    };
+    Boot::on_each_node(
+        &nodes,
+        &project,
+        &spec,
+        |_| {},
+        |boot, node| {
+            let line = node.version.as_str();
 
-        let mut socket = open_accepted(boot.port, "/chat/room", &[])
-            .unwrap_or_else(|err| panic!("{line}: a declared route takes the upgrade: {err}"));
-        socket.send_text("learn").unwrap();
-        assert_eq!(
-            socket.next().unwrap(),
-            crate::ws_wire::Msg::Text("learn".into()),
-            "{line}: the declared route echoes"
-        );
+            let mut socket = open_accepted(boot.port, "/chat/room", &[])
+                .unwrap_or_else(|err| panic!("{line}: a declared route takes the upgrade: {err}"));
+            socket.send_text("learn").unwrap();
+            assert_eq!(
+                socket.next().unwrap(),
+                crate::ws_wire::Msg::Text("learn".into()),
+                "{line}: the declared route echoes"
+            );
 
-        let (answer, none) = upgrade(boot.port, "/nowhere", &[]).unwrap();
-        assert_eq!(
-            answer.status, 404,
-            "{line}: an unrouted upgrade:\n{}",
-            answer.head
-        );
-        assert!(none.is_none(), "{line}: a refused upgrade opens no socket");
-        assert_eq!(
-            fs::read_to_string(project.join("Blastfile")).expect("the Blastfile"),
-            blastfile,
-            "{line}: the unrouted upgrade learned nothing"
-        );
-    }
+            let (answer, none) = upgrade(boot.port, "/nowhere", &[]).unwrap();
+            assert_eq!(
+                answer.status, 404,
+                "{line}: an unrouted upgrade:\n{}",
+                answer.head
+            );
+            assert!(none.is_none(), "{line}: a refused upgrade opens no socket");
+            assert_eq!(
+                fs::read_to_string(project.join("Blastfile")).expect("the Blastfile"),
+                blastfile,
+                "{line}: the unrouted upgrade learned nothing"
+            );
+        },
+    );
 }
 
 /// The CPython 3.14 a WSGI leg boots with, or `None` (the leg then skips).

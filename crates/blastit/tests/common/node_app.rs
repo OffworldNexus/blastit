@@ -60,11 +60,18 @@ pub fn prepared_app(
     files: &[(&str, &str)],
 ) -> PathBuf {
     let dest = target_tmp("node-ws-apps").join(format!("{fixture}-{test}"));
-    remove_tree(&dest);
-    copy_tree(&fixture_dir(fixture), &dest);
+    install_fresh(&dest, &fixture_dir(fixture), &node_path(node));
     write_project(&dest, blastfile, files);
-    npm(&dest, &node_path(node), &["ci", "--no-audit", "--no-fund"]);
     dest
+}
+
+/// Replaces `dest` with a fresh copy of the sources at `src`, then installs its lock
+/// with `npm ci` under `path`, which must succeed.
+#[cfg(feature = "node")]
+fn install_fresh(dest: &Path, src: &Path, path: &str) {
+    remove_tree(dest);
+    copy_tree(src, dest);
+    npm(dest, path, &["ci", "--no-audit", "--no-fund"]);
 }
 
 /// `crates/blastit-view-node/tests/fixtures/<name>`.
@@ -92,9 +99,7 @@ pub fn prepared_served(served: Served, app: &str, test: &str, node: &NodeUnderTe
     if app == "react-router" {
         scaffold_react_router(&dest, &source, &path, served);
     } else {
-        remove_tree(&dest);
-        copy_tree(&source, &dest);
-        npm(&dest, &path, &["ci", "--no-audit", "--no-fund"]);
+        install_fresh(&dest, &source, &path);
         // The SvelteKit build is `npm run build` (`vite build`, adapter-node); the Hono
         // app has no build, and its file is its own entry.
         if served == Served::Built && dest.join("vite.config.js").is_file() {

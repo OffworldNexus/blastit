@@ -71,22 +71,63 @@ pub fn request_with(
     headers: &[(&str, &str)],
     body: Option<&str>,
 ) -> Option<Response> {
-    let mut head = format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n");
+    let body = match body {
+        Some(text) => Body::Length(text.as_bytes()),
+        None => Body::Empty,
+    };
+    let wire = frame("127.0.0.1", method, target, headers, body);
+    round_trip(port, &wire, REQUEST_TIMEOUT)
+}
+
+/// How a request's body is framed on the wire.
+#[derive(Clone, Copy)]
+pub enum Body<'a> {
+    /// No body, and no `Content-Length`.
+    Empty,
+    /// The bytes, with a `Content-Length` header.
+    Length(&'a [u8]),
+    /// The bytes as one chunk and the last chunk. Only a caller that asks for it chunks:
+    /// a `Transfer-Encoding` header alone does not, so a smuggling leg can send both
+    /// framings on purpose.
+    Chunked(&'a [u8]),
+}
+
+/// One request as a client writes it: the request line, `Host: host`, the caller's
+/// `headers`, the body's framing (see [`Body`]), `Connection: close`, and the body.
+pub fn frame(
+    host: &str,
+    method: &str,
+    target: &str,
+    headers: &[(&str, &str)],
+    body: Body,
+) -> Vec<u8> {
+    let mut head = format!("{method} {target} HTTP/1.1\r\nHost: {host}\r\n");
     for (name, value) in headers {
         head.push_str(name);
         head.push_str(": ");
         head.push_str(value);
         head.push_str("\r\n");
     }
-    if let Some(body) = body {
-        head.push_str(&format!("Content-Length: {}\r\n", body.len()));
-    }
+    let data = match body {
+        Body::Empty => Vec::new(),
+        Body::Length(data) => {
+            head.push_str(&format!("Content-Length: {}\r\n", data.len()));
+            data.to_vec()
+        }
+        Body::Chunked(data) => chunk(data),
+    };
     head.push_str("Connection: close\r\n\r\n");
     let mut wire = head.into_bytes();
-    if let Some(body) = body {
-        wire.extend_from_slice(body.as_bytes());
-    }
-    round_trip(port, &wire, REQUEST_TIMEOUT)
+    wire.extend_from_slice(&data);
+    wire
+}
+
+/// The body as one chunk, then the last chunk.
+fn chunk(data: &[u8]) -> Vec<u8> {
+    let mut out = format!("{:x}\r\n", data.len()).into_bytes();
+    out.extend_from_slice(data);
+    out.extend_from_slice(b"\r\n0\r\n\r\n");
+    out
 }
 
 /// Sends `wire`, one request its caller has framed, on a fresh connection, and reads
