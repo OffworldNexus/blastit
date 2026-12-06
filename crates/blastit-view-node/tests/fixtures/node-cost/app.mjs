@@ -1,15 +1,15 @@
 // The HTTP app of the cost suites (ADR-0018 point 7, #220). Each route spins CPU where
 // its case says, and answers with what it measured, so a case sets the COST the view
 // sends beside the CPU the flow really spent. The clock is the shim's `threadCpuNs`, the
-// one the bootstrap reads: the bootstrap is started with `--shim=<addon>`, and that is
-// how this module loads the same addon.
+// one the bootstrap reads: the bootstrap is started with `--shim-fd=<n>`, and that is
+// how this module loads the same addon, through the same descriptor.
 import { once } from 'node:events';
-import { createRequire } from 'node:module';
 import net from 'node:net';
 
-const require = createRequire(import.meta.url);
-const shimPath = process.argv.find((arg) => arg.startsWith('--shim='))?.slice('--shim='.length);
-const shim = require(shimPath);
+const shimFd = process.argv.find((arg) => arg.startsWith('--shim-fd='))?.slice('--shim-fd='.length);
+const holder = { exports: {} };
+process.dlopen(holder, `/proc/self/fd/${shimFd}`);
+const shim = holder.exports;
 
 // A unix socket, relative to the view's working directory so its path stays short.
 const SOCKET = 'cost.sock';

@@ -79,7 +79,7 @@ fn boot(host: &Host, name: &str) -> Result<Launched, String> {
     let root = common::scratch(name)?;
     let entry = root.join("app/entry.mjs");
     common::write_file(&entry, APP)?;
-    let runtime = common::prepare(host, &root.join("boot"), &entry)?;
+    let runtime = common::prepare(host, &entry)?;
     let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
     if let Err(err) = launched.wire.ready() {
         common::kill_and_reap(launched.pid);

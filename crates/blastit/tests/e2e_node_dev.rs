@@ -399,15 +399,19 @@ fn serve_mode_never_imports_vite_and_vite_mode_does() {
         let _ = fs::remove_file(&marker);
         // `--view-fd=999` is not open in the child, so the bootstrap stops at its
         // socket, after every import it makes before READY.
-        let mut child = Command::new(&node.path)
-            .arg("--disable-proto=delete")
+        // The bootstrap takes its shim as a descriptor (`--shim-fd`), as the spawn passes it:
+        // the shell opens the shim on descriptor 9, which `node` inherits across its exec.
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(
+                "exec 9<\"$0\" && exec \"$1\" --disable-proto=delete \"$2\" --view-fd=999 \
+                 --shim-fd=9 --entry=\"$3\" --mode=\"$4\" --frame-max=1048576",
+            )
+            .arg(shim_path())
+            .arg(&node.path)
             .arg(BOOTSTRAP)
-            .arg("--view-fd=999")
-            .arg(format!("--shim={}", shim_path().display()))
-            .arg(format!("--entry={}", dir.join("server.mjs").display()))
-            .arg(format!("--mode={mode}"))
-            // The spawn always passes the frame limit; the bootstrap refuses to start without it.
-            .arg("--frame-max=1048576")
+            .arg(dir.join("server.mjs"))
+            .arg(mode)
             .current_dir(&dir)
             .env_clear()
             .stdin(Stdio::null())
