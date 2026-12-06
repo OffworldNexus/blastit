@@ -25,6 +25,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
+#[cfg(feature = "python")]
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 

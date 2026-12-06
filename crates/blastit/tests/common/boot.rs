@@ -173,11 +173,6 @@ impl Running {
         }
     }
 
-    /// The loopback port the boot serves on.
-    pub fn port(&self) -> u16 {
-        self.port
-    }
-
     /// Every complete line stdout has produced so far.
     pub fn stdout_lines(&self) -> Vec<String> {
         lines_of(&self.stdout)
@@ -220,18 +215,33 @@ impl Running {
         self.stderr.finish(wait::PATIENCE);
     }
 
-    /// Waits up to `within` for a line that is the event `name`, in its JSON or its
-    /// pretty form, and returns that line. `Err` is the boot's exit with its output,
-    /// or its silence past `within`.
+    /// Waits up to `within` for a line that is the event `name` on either stream, in
+    /// its JSON or its pretty form, and returns that line. `Err` is the boot's exit with
+    /// its output, or its silence past `within`.
     pub fn wait_event(&mut self, name: &str, within: Duration) -> Result<String, String> {
+        self.await_event(name, within, true)
+    }
+
+    /// [`Running::wait_event`] for an event that the boot writes on stdout only.
+    pub fn wait_event_on_stdout(&mut self, name: &str, within: Duration) -> Result<String, String> {
+        self.await_event(name, within, false)
+    }
+
+    /// The one loop both event waits share: `stderr_too` decides whether stderr counts.
+    fn await_event(
+        &mut self,
+        name: &str,
+        within: Duration,
+        stderr_too: bool,
+    ) -> Result<String, String> {
         let deadline = Instant::now() + within;
         loop {
-            if let Some(line) = self.event_line(name) {
+            if let Some(line) = self.event_line(name, stderr_too) {
                 return Ok(line);
             }
             if let Ok(Some(status)) = self.child.try_wait() {
                 self.drain_readers();
-                return self.event_line(name).ok_or_else(|| {
+                return self.event_line(name, stderr_too).ok_or_else(|| {
                     format!(
                         "the boot exited with {status} before `{name}`\n{}",
                         self.transcript()
@@ -273,7 +283,16 @@ impl Running {
     ) -> Result<Response, String> {
         let deadline = Instant::now() + within;
         loop {
-            if let Some(reply) = self.send("GET", target, &[]).filter(|reply| accept(reply)) {
+            // A probe may not outlive the deadline: its read is capped at the time left
+            // (and at the shared request timeout), and a zero bound is refused by the socket.
+            let left = deadline.saturating_duration_since(Instant::now());
+            let read = views::REQUEST_TIMEOUT
+                .min(left)
+                .max(Duration::from_millis(1));
+            if let Some(reply) = self
+                .send_within("GET", target, &[], read)
+                .filter(|reply| accept(reply))
+            {
                 return Ok(reply);
             }
             let exited = matches!(self.child.try_wait(), Ok(Some(_)));
@@ -341,17 +360,33 @@ impl Running {
 
     /// One request on a fresh connection, or `None` while the boot does not answer.
     fn send(&self, method: &str, target: &str, headers: &[(&str, &str)]) -> Option<Response> {
-        let wire = views::frame(&self.host, method, target, headers, Body::Empty);
-        views::round_trip(self.port, &wire, views::REQUEST_TIMEOUT)
+        self.send_within(method, target, headers, views::REQUEST_TIMEOUT)
     }
 
-    /// The first line of stdout or stderr that is the event `name`.
-    fn event_line(&self, name: &str) -> Option<String> {
+    /// [`Running::send`] with the answer read for at most `read`.
+    fn send_within(
+        &self,
+        method: &str,
+        target: &str,
+        headers: &[(&str, &str)],
+        read: Duration,
+    ) -> Option<Response> {
+        let wire = views::frame(&self.host, method, target, headers, Body::Empty);
+        views::round_trip(self.port, &wire, read)
+    }
+
+    /// The first line of stdout (and of stderr, when `stderr_too`) that is the event `name`.
+    fn event_line(&self, name: &str, stderr_too: bool) -> Option<String> {
         let json = format!("\"event\":\"{name}\"");
         let pretty = format!("INFO  {name}");
+        let stderr = if stderr_too {
+            lines_of(&self.stderr)
+        } else {
+            Vec::new()
+        };
         self.stdout_lines()
             .into_iter()
-            .chain(lines_of(&self.stderr))
+            .chain(stderr)
             .find(|line| line.contains(&json) || line.contains(&pretty))
     }
 }

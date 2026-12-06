@@ -346,7 +346,7 @@ impl Deployment {
                     _binary: staged,
                     _node: node_stage,
                 };
-                match deployment.running.wait_event("ready", READY) {
+                match deployment.running.wait_event_on_stdout("ready", READY) {
                     Ok(_) => Ok(deployment),
                     // A lost port is the one failure a fresh attempt cures.
                     Err(text) if lost_the_port(&text) => Err(text),

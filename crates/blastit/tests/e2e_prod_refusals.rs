@@ -41,8 +41,8 @@ mod exec_stop;
 #[allow(dead_code)] // `port` is read by the database legs, not by this suite
 mod pg_upstream;
 
-/// A **deployment** boot (root, real uid isolation) for the §6 serving legs.
-/// The facade every boot goes through (`common/boot.rs`).
+/// The boot facade (`common/boot.rs`): `BootCommand` describes a boot, and `Running`
+/// is the started one, with its streams and its requests.
 #[path = "common/boot.rs"]
 #[expect(dead_code, reason = "this suite uses a subset of the boot facade")]
 mod boot;
@@ -120,10 +120,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 #[cfg(any(feature = "python", feature = "php"))]
 use std::path::PathBuf;
+#[cfg(feature = "php")]
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use blastit_testkit::{child, scratch::Scratch};
+#[cfg(all(feature = "python", feature = "node"))]
+use blastit_testkit::child;
+use blastit_testkit::scratch::Scratch;
 
 /// How long a boot may take to bind, refuse, or answer.
 const BOOT: Duration = Duration::from_secs(20);
@@ -2033,7 +2036,7 @@ fn heartbeat_deployment(tag: &str, candidate: &Path) -> (deployment::Deployment,
 /// The upgrade of `/` on a production Node boot, which must be accepted.
 #[cfg(all(feature = "python", feature = "node"))]
 fn production_upgrade(deployment: &deployment::Deployment, line: &str) -> ws_wire::Socket {
-    ws_wire::open_accepted(deployment.port(), "/", &[])
+    ws_wire::open_accepted(deployment.port, "/", &[])
         .unwrap_or_else(|err| panic!("{line}: upgrade /: {err}\n{}", boot_text(deployment)))
 }
 
@@ -2420,7 +2423,7 @@ fn a_production_node_without_an_upgrade_export_refuses_the_websocket_403_and_kee
             &candidate,
         );
         let line = version.as_str();
-        let (answer, socket) = ws_wire::upgrade(deployment.port(), "/", &[])
+        let (answer, socket) = ws_wire::upgrade(deployment.port, "/", &[])
             .unwrap_or_else(|err| panic!("{line}: upgrade /: {err}\n{}", boot_text(&deployment)));
         assert!(
             socket.is_none(),
@@ -2467,7 +2470,7 @@ fn a_production_wsgi_view_answers_an_upgrade_501_and_keeps_serving() {
         &[],
         &[],
     );
-    let (answer, socket) = ws_wire::upgrade(deployment.port(), "/", &[])
+    let (answer, socket) = ws_wire::upgrade(deployment.port, "/", &[])
         .unwrap_or_else(|err| panic!("upgrade /: {err}\n{}", boot_text(&deployment)));
     assert!(socket.is_none(), "a refused upgrade opens no socket");
     assert_eq!(

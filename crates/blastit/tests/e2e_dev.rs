@@ -445,22 +445,8 @@ mod runtime_root {
 /// 250 ms rather than [`views::REQUEST_TIMEOUT`].
 #[cfg(feature = "static")]
 fn probe_root(port: u16) -> bool {
-    use std::io::{Read, Write};
-
-    let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
-        return false;
-    };
-    if stream
-        .set_read_timeout(Some(Duration::from_millis(250)))
-        .is_err()
-        || stream
-            .write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-            .is_err()
-    {
-        return false;
-    }
-    let mut status_line = [0u8; 9];
-    stream.read_exact(&mut status_line).is_ok() && status_line.starts_with(b"HTTP/1.")
+    let wire = views::frame("127.0.0.1", "GET", "/", &[], views::Body::Empty);
+    views::round_trip(port, &wire, Duration::from_millis(250)).is_some()
 }
 
 /// One `blastit dev` on `port` against `project`: `Ok` with the port once `GET /`
