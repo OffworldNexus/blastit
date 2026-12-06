@@ -1,4 +1,4 @@
-//! Critical: per-flow CPU attribution in a Node view (ADR-0018 point 7, #454).
+//! Critical: per-flow CPU attribution in a Node view (ADR-0018 point 7, #220).
 //!
 //! Real `node`, the real shim and the real bootstrap run `tests/fixtures/node-cost/app.mjs`
 //! over real `view.chan` frames. A flow is charged the CPU it spends and no other flow's:
@@ -263,32 +263,56 @@ fn a_cancelled_streams_late_callbacks_charge_nothing_after_done(host: &Host) -> 
     conclude(launched, outcome)
 }
 
-/// A timer the cancelled stream made fires 40 ms after its DONE and burns 60 ms. Nothing
-/// may be sent for the dead stream, and a later flow must not carry that 60 ms.
+/// Two cancelled streams whose handler runs late: `/late` fires 40 ms after its DONE and
+/// burns 60 ms, and `/late-head` writes its head 40 ms after its DONE. Nothing may be sent
+/// for a dead stream (no RESP_HEAD, no COST, no RESP_END), and a later flow must not carry
+/// the 60 ms.
 fn check_late(launched: &mut Launched) -> Result<(), String> {
-    launched.wire.send(&common::head("GET", "/late", &[]), 1)?;
-    launched.wire.send(&Frame::Cancel, 1)?;
-    let cancelled = cost::replies(&mut launched.wire, &[1])?.remove(0);
-    if cancelled.done != Some(DoneOutcome::Aborted) {
+    for (cancelled, later, path) in [(1, 2, "/late"), (3, 4, "/late-head")] {
+        cancel_then_late(launched, path, cancelled, later)?;
+    }
+    Ok(())
+}
+
+/// Cancels stream `cancelled` on `path`, then watches the 300 ms in which its late callback
+/// would answer: a frame in that window, a RESP_HEAD or a COST among them, fails the case.
+/// Then a quiet flow `later` must not carry the late CPU.
+fn cancel_then_late(
+    launched: &mut Launched,
+    path: &str,
+    cancelled: u32,
+    later: u32,
+) -> Result<(), String> {
+    launched
+        .wire
+        .send(&common::head("GET", path, &[]), cancelled)?;
+    launched.wire.send(&Frame::Cancel, cancelled)?;
+    let stream = cost::replies(&mut launched.wire, &[cancelled])?.remove(0);
+    if stream.done != Some(DoneOutcome::Aborted) {
         return Err(format!(
-            "the cancelled stream closed with {:?}",
-            cancelled.done
+            "{path}: the cancelled stream closed with {:?}",
+            stream.done
         ));
     }
-    if cancelled
+    if stream
         .steps
         .iter()
         .any(|step| matches!(step, Step::Frame("RESP_END")))
     {
-        return Err("a cancelled stream sent RESP_END".to_owned());
+        return Err(format!("{path}: a cancelled stream sent RESP_END"));
     }
-    launched.wire.quiet_for(Duration::from_millis(300))?;
-    launched.wire.send(&common::head("GET", "/quiet", &[]), 2)?;
-    let later = cost::replies(&mut launched.wire, &[2])?.remove(0);
-    if later.cost > QUIET_CEILING_NS {
+    launched
+        .wire
+        .quiet_for(Duration::from_millis(300))
+        .map_err(|err| format!("{path}: a frame followed the DONE: {err}"))?;
+    launched
+        .wire
+        .send(&common::head("GET", "/quiet", &[]), later)?;
+    let after = cost::replies(&mut launched.wire, &[later])?.remove(0);
+    if after.cost > QUIET_CEILING_NS {
         return Err(format!(
-            "a later flow was charged {} ns of the cancelled stream's late CPU",
-            later.cost
+            "{path}: a later flow was charged {} ns of the cancelled stream's late CPU",
+            after.cost
         ));
     }
     Ok(())

@@ -59,7 +59,7 @@ name = "critical_cost_shim"
 path = "tests/critical_cost_shim.rs"
 harness = false
 
-# The per-flow CPU attribution of a running Node view (ADR-0018 point 7, #454): a flow is
+# The per-flow CPU attribution of a running Node view (ADR-0018 point 7, #220): a flow is
 # charged its own CPU, its continuations, and nothing a neighbour or a startup callback spent.
 [[test]]
 name = "critical_cost_attribution"

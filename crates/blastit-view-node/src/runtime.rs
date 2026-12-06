@@ -30,7 +30,7 @@ pub const BOOTSTRAP_SOURCE: &str = include_str!("../bootstrap/view.mjs");
 pub const UPGRADE_SOURCE: &str = include_str!("../bootstrap/upgrade.mjs");
 
 /// The per-flow CPU accounting the bootstrap imports beside itself (ADR-0018 point 7,
-/// #454). It is written and pinned with the bootstrap, in the same sealed directory.
+/// #220). It is written and pinned with the bootstrap, in the same sealed directory.
 pub const ACCOUNTING_SOURCE: &str = include_str!("../bootstrap/accounting.mjs");
 
 /// The lowest `node` major a view may run on (ADR-0018 point 4). The tested lines

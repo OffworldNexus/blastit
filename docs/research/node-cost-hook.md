@@ -1,4 +1,4 @@
-# Node per-flow CPU hook: measured overhead (#454, ADR-0018 point 7)
+# Node per-flow CPU hook: measured overhead (#220, ADR-0018 point 7)
 
 **Dated 2026-12-06, one run per Node version on this host.** The hook is implemented as ADR-0018 point 7 and the #219 decision specify: coalesced, no `init` hook of our own, unowned callbacks never guessed into a flow. The budget is **not met for HTTP** on this host: the hook adds +150 to +171 µs of CPU per request at concurrency 32, against the 100 µs budget. This is a blocker for the owner's decision (see [What the owner decides](#what-the-owner-decides)). Nothing was relaxed to pass it.
 
@@ -11,7 +11,7 @@
 | websocket echo-like | 32 | +41 µs (Node 24), +39 µs (Node 22) | within |
 | websocket echo-like | 1 | +37 µs (Node 24), +45 µs (Node 22) | within |
 
-The attribution property holds on both versions (the attribution, propagation and wire-order suites pass on Node 22, 24 and 26). The overhead does not.
+The attribution property holds on both versions (the attribution, propagation and wire-order suites pass on Node 22 and 24). The overhead does not.
 
 ## What the hook does (as implemented)
 
@@ -55,7 +55,7 @@ The `on` values for HTTP at concurrency 32 ranged 229.7 to 266.2 µs on Node 22 
 
 ## Where the cost goes
 
-Not decomposed by this run: the brief allowed one run per Node version, and no ablation was done. What the numbers show:
+Not decomposed by this run. This run is one pass per Node version, and no ablation was done. What the numbers show:
 
 - **Two clock reads per flow callback.** Between two callbacks the thread runs no flow, so each callback of a flow switches in (`before`) and back out (`after`), and each switch reads the thread clock. Coalescing removes the reads between callbacks that run nested inside one flow, and an HTTP echo's callbacks are not nested.
 - **ALS and the hooks.** Each request makes one `AsyncLocalStorage.run` and each hooked callback makes a `getStore()` and a stack push and pop. Node's own `AsyncLocalStorage` is itself an `init` hook.
@@ -70,13 +70,13 @@ A callback with no flow is **unowned**. Its CPU goes to the view's own budget `U
 - A library that drops the async context (a callback not routed through `AsyncResource`). Node's `EventEmitter` runs a listener in the emitter's flow, not the listener's (S0 §5).
 - The view's own frame reads (`codec.feed` and `drain`), which run before each frame is dispatched.
 - CPU between callbacks: libuv processing and the V8 microtask checkpoint, which run while no flow is set.
-- Frames of a stream already closed (a late `WINDOW`, a late timer after `CANCEL`), which charge nothing and send nothing.
+- Frames of a stream already closed (a late `WINDOW`, a late timer after `CANCEL`). They send nothing, and their CPU goes to the view's unowned budget `U`, never to a client flow.
 
 The implementation's tests show this. A callback of a startup socket that spins 40 ms charges no flow (`a_callback_of_a_socket_made_at_startup_is_unowned`), and a cancelled stream's late 60 ms charges no later flow (`a_cancelled_streams_late_callbacks_charge_nothing_after_done`).
 
 ## What the owner decides
 
-The measured HTTP overhead is over the #219 budget (<100 µs per request), and the design cannot meet it as written, so this is the owner's call, not an implementation detail. The S0 spike's options still stand, with the new numbers:
+The measured HTTP overhead is over the #219 budget (<100 µs per request), and the design as written does not meet it on this host, so this is the owner's call, not an implementation detail. The S0 spike's options still stand, with the new numbers:
 
 - **(A) Re-set the budget to a measured number** for the HTTP echo, about 150 µs at concurrency 32 on this host, and keep the per-flow model. The ws echo already meets 100 µs.
 - **(B) Cut the hooked callbacks per flow**, the ALS and promise hooks, with a spike on what remains.

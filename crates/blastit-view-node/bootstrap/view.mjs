@@ -244,11 +244,21 @@ function dispatch(frame) {
   }
 }
 
+// Takes stream `id` out of the open set and marks its response settled, so a late
+// callback of its handler (a writeHead or a write after CANCEL, say) sends nothing.
+// Returns the stream's entry, or undefined when it was not open.
+function retire(id) {
+  const stream = streams.get(id);
+  if (stream === undefined) return undefined;
+  streams.delete(id);
+  stream.res.settled = true;
+  return stream;
+}
+
 // Runs `send` once for a stream that is still open. A stream that already
 // finished or was cancelled gets nothing more.
 function settle(id, send) {
-  if (!streams.has(id)) return;
-  streams.delete(id);
+  if (retire(id) === undefined) return;
   send();
 }
 
@@ -722,9 +732,8 @@ function failStream(id, err) {
 // CANCEL from the scheduler: the client is gone. The scheduler already knows, so
 // nothing goes back but DONE.
 function cancel(id) {
-  const stream = streams.get(id);
+  const stream = retire(id);
   if (stream === undefined) return;
-  streams.delete(id);
   stream.req.destroy();
   stream.res.destroy();
   endStream(id, OUTCOME.aborted);
@@ -861,6 +870,9 @@ class OutgoingResponse extends Writable {
     this.headerList = [];
     this.credit = INITIAL_WINDOW;
     this.held = null;
+    // Set once the stream is over (finished, failed or cancelled): nothing the handler
+    // writes after that sends a frame (see `retire`).
+    this.settled = false;
   }
 
   setHeader(name, value) {
@@ -910,7 +922,7 @@ class OutgoingResponse extends Writable {
   }
 
   flushHead() {
-    if (this.headersSent) return;
+    if (this.headersSent || this.settled) return;
     this.headersSent = true;
     sendFrame(this.id, encodeRespHead(this.id, this.statusCode, this.statusMessage, this.headerList.flat()));
   }
@@ -925,6 +937,10 @@ class OutgoingResponse extends Writable {
   }
 
   sendBody(chunk, offset, callback) {
+    if (this.settled) {
+      callback();
+      return;
+    }
     let at = offset;
     while (at < chunk.length) {
       if (this.credit <= 0) {

@@ -1,4 +1,4 @@
-// Per-flow CPU accounting for a Node view (ADR-0018 point 7, #454).
+// Per-flow CPU accounting for a Node view (ADR-0018 point 7, #220).
 //
 // A flow is one stream's work: the frames the scheduler sent for it, and every promise,
 // timer, `nextTick` and libuv callback created while that work runs. Each slice of the
@@ -63,20 +63,22 @@ export class Accounting {
 
   /** Opens stream `id`'s flow. Called once, for a request's `REQ_HEAD` or a websocket's `WS_CONNECT`. */
   open(id) {
+    if (this.#flows.has(id)) throw new Error(`the scheduler opened stream ${id} twice; this is a Blastit bug`);
     this.#flows.set(id, { pending: 0, closed: false });
   }
 
   /**
    * Runs `fn` as work of stream `id`: the synchronous part is charged to its flow, and
    * so is every promise, timer and callback `fn` creates. An id with no open flow runs
-   * unowned. Returns what `fn` returns.
+   * unowned, under a null store, so no flow leaks into what it creates. Returns what
+   * `fn` returns.
    */
   within(id, fn) {
     const flow = this.#flows.get(id) ?? null;
-    this.#stack.push(this.#current);
-    this.#switch(flow);
     try {
-      return flow === null ? fn() : this.#als.run(flow, fn);
+      this.#stack.push(this.#current);
+      this.#switch(flow);
+      return this.#als.run(flow, fn);
     } finally {
       this.#leave();
     }

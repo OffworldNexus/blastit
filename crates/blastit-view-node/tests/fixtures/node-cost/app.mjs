@@ -1,4 +1,4 @@
-// The HTTP app of the cost suites (ADR-0018 point 7, #454). Each route spins CPU where
+// The HTTP app of the cost suites (ADR-0018 point 7, #220). Each route spins CPU where
 // its case says, and answers with what it measured, so a case sets the COST the view
 // sends beside the CPU the flow really spent. The clock is the shim's `threadCpuNs`, the
 // one the bootstrap reads: the bootstrap is started with `--shim=<addon>`, and that is
@@ -106,6 +106,14 @@ export function handler(req, res) {
       // Answers 40 ms later, after the case has cancelled the stream: its CPU is late.
       setTimeout(() => {
         spin(60);
+        res.end('late');
+      }, 40);
+      return;
+    case '/late-head':
+      // Writes its head 40 ms later, after the case has cancelled the stream: a late head
+      // must send nothing, not RESP_HEAD and not a COST.
+      setTimeout(() => {
+        res.writeHead(200);
         res.end('late');
       }, 40);
       return;

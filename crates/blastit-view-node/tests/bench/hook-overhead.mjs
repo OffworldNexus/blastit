@@ -1,4 +1,4 @@
-// The hook overhead of per-flow CPU accounting (ADR-0018 point 7, #454): CPU microseconds
+// The hook overhead of per-flow CPU accounting (ADR-0018 point 7, #220): CPU microseconds
 // per request with accounting off and on, for an HTTP-echo-like and a websocket-echo-like
 // workload. Off and on alternate, five times each, and the medians are reported.
 //

@@ -1,4 +1,4 @@
-//! Per-flow CPU accounting seen from the wire (ADR-0018 point 7, #454): what a stream's
+//! Per-flow CPU accounting seen from the wire (ADR-0018 point 7, #220): what a stream's
 //! frames add up to, in the order the view sent them, the reads the cost suites share,
 //! and the `ws` install they need. Every number here comes off real `view.chan` bytes.
 

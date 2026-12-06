@@ -10,7 +10,7 @@
 //! thread CPU clock ([`clock`], exposed as `threadCpuNs()`) and the `COST` frame
 //! encoder (`encodeCost`, built on the canonical `blastit-frame` codec). The shim
 //! reads and encodes; it never attributes. Which flow a reading belongs to, and when
-//! it is sent, is the bootstrap's job (#454).
+//! it is sent, is the bootstrap's job (#220).
 //!
 //! The Node glue is behind the `node` feature. Without it the crate is a plain
 //! library whose [`codec`] and [`clock`] the tests exercise without a Node process.

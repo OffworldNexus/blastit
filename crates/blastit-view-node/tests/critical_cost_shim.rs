@@ -6,7 +6,9 @@
 //! bootstrap writes is the frame the scheduler reads. Allowed paths (the clock advances
 //! over work and not over a sleep; a cost keeps its stream id and its exact count up to
 //! the largest a `Number` holds) and refused paths (an id or a count a `Number` cannot
-//! carry exactly, and a value of the wrong type) are both checked.
+//! carry exactly, and a value of the wrong type) are both checked. A clock reading past
+//! `2^53 - 1` ns is not refused: `threadCpuNs()` rounds it, and the rounding is unit-tested
+//! in the shim (`clock::tests`).
 
 mod common;
 
@@ -254,9 +256,6 @@ fn thread_cpu_ns_advances_over_work_and_not_over_a_sleep(host: &Host) -> Result<
     }
     if readings.windows(2).any(|pair| pair[0] > pair[1]) {
         return Err("the thread CPU clock went backwards".to_owned());
-    }
-    if readings.iter().any(|reading| *reading > MAX_EXACT) {
-        return Err("a reading is past 2^53 - 1 and would not be exact".to_owned());
     }
     if last - first < WORK_FLOOR_NS {
         return Err(format!(

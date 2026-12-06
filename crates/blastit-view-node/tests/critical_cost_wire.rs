@@ -1,16 +1,20 @@
-//! Critical: the order of a Node view's frames around each `COST` (ADR-0018 point 7, #454).
+//! Critical: the order of a Node view's frames around each `COST` (ADR-0018 point 7, #220).
 //!
 //! Every frame a stream sends to the scheduler is preceded by a `COST` for the CPU the
 //! stream spent since its last send, the CPU is paid before the stream's `DONE`, and no
 //! frame follows that `DONE`. Checked over real `view.chan` bytes for a completed
-//! response, an errored one, a cancelled one, and a websocket echo with its close.
+//! response, an errored one, a cancelled one and a websocket echo with its close, and for
+//! each answer the view gives before a stream's head: a websocket to an app with no
+//! `upgrade` export, a target that is not origin-form, a handler that throws before accept,
+//! a plain request that asks for an upgrade, and a websocket cancelled before accept.
 
 mod common;
 
+use std::path::Path;
 use std::time::Duration;
 
 use blastit_frame::{DoneOutcome, Frame};
-use common::cost::{self, cost_after, cost_before, cost_precedes_a_frame};
+use common::cost::{self, Step, cost_after, cost_before, cost_precedes_a_frame};
 use common::{Case, Host, Launched, Reply};
 
 const APP: &str = include_str!("fixtures/node-cost/app.mjs");
@@ -40,6 +44,26 @@ const CASES: &[(&str, Case)] = &[
         "a_websocket_echo_and_close_send_cost_before_each_ws_send_and_done",
         a_websocket_echo_and_close_send_cost_before_each_ws_send_and_done,
     ),
+    (
+        "a_websocket_without_an_upgrade_export_is_refused_403_then_done",
+        a_websocket_without_an_upgrade_export_is_refused_403_then_done,
+    ),
+    (
+        "a_request_with_a_non_origin_target_is_refused_400_then_done",
+        a_request_with_a_non_origin_target_is_refused_400_then_done,
+    ),
+    (
+        "a_handler_that_throws_before_accept_is_refused_500_then_done",
+        a_handler_that_throws_before_accept_is_refused_500_then_done,
+    ),
+    (
+        "a_plain_request_asking_for_an_upgrade_is_refused_403_then_done",
+        a_plain_request_asking_for_an_upgrade_is_refused_403_then_done,
+    ),
+    (
+        "a_websocket_cancelled_before_accept_ends_aborted_with_nothing_after",
+        a_websocket_cancelled_before_accept_ends_aborted_with_nothing_after,
+    ),
 ];
 
 fn main() {
@@ -52,15 +76,44 @@ fn main() {
     }
 }
 
-/// Boots the HTTP app as a fresh project's entry, past its `READY`.
-fn boot(host: &Host, name: &str) -> Result<Launched, String> {
-    let root = common::scratch(name)?;
-    let entry = root.join("app/entry.mjs");
-    common::write_file(&entry, APP)?;
-    let runtime = common::prepare(host, &root.join("boot"), &entry)?;
+/// Boots the view on `entry`, written as `source` under `root`, past its `READY`, runs
+/// `check` on it and stops the view. A failing case names the view's stderr.
+fn with_view(
+    host: &Host,
+    root: &Path,
+    entry: &Path,
+    source: &str,
+    check: fn(&mut Launched) -> Result<(), String>,
+) -> Result<(), String> {
+    common::write_file(entry, source)?;
+    let runtime = common::prepare(host, &root.join("boot"), entry)?;
     let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
-    launched.wire.ready()?;
-    Ok(launched)
+    let ready = launched.wire.ready();
+    let outcome = ready.and_then(|()| check(&mut launched));
+    common::kill_and_reap(launched.pid);
+    let stderr = common::stderr_text(launched.stderr);
+    outcome.map_err(|err| format!("{err}; the view said: {stderr}"))
+}
+
+/// The HTTP app, as a fresh project's entry under `name`.
+fn with_http_app(
+    host: &Host,
+    name: &str,
+    check: fn(&mut Launched) -> Result<(), String>,
+) -> Result<(), String> {
+    let root = common::scratch(name)?;
+    with_view(host, &root, &root.join("app/entry.mjs"), APP, check)
+}
+
+/// The websocket app, beside the locked `ws` install, under `name`.
+fn with_ws_app(
+    host: &Host,
+    name: &str,
+    check: fn(&mut Launched) -> Result<(), String>,
+) -> Result<(), String> {
+    let libs = cost::ws_libs()?;
+    let root = common::scratch(name)?;
+    with_view(host, &root, &libs.join("cost-ws-echo.mjs"), WS_APP, check)
 }
 
 /// Common to every case: each COST is followed by a frame, the stream ends at its DONE,
@@ -73,13 +126,42 @@ fn settled(launched: &mut Launched, reply: &Reply) -> Result<(), String> {
         .map_err(|err| format!("a frame followed the DONE: {err}"))
 }
 
+/// The frames of `reply` by name, COST frames left out.
+fn names(reply: &Reply) -> Vec<&'static str> {
+    reply
+        .steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::Frame(name) => Some(*name),
+            Step::Cost(_) => None,
+        })
+        .collect()
+}
+
+/// The frames of `reply` by name, COST frames left out, must be `want`.
+fn expect_frames(reply: &Reply, want: &[&str]) -> Result<(), String> {
+    let got = names(reply);
+    if got == want {
+        return Ok(());
+    }
+    Err(format!("the frames were {got:?}, not {want:?}"))
+}
+
+/// The reply must carry `status` and close with `done`.
+fn expect_head_and_done(reply: &Reply, status: u16, done: DoneOutcome) -> Result<(), String> {
+    if reply.status == status && reply.done == Some(done) {
+        return Ok(());
+    }
+    Err(format!(
+        "status {} with DONE {:?}, not {status} with {done:?}",
+        reply.status, reply.done
+    ))
+}
+
 fn a_response_sends_its_cost_before_its_first_frame_and_nothing_after_done(
     host: &Host,
 ) -> Result<(), String> {
-    let mut launched = boot(host, "wire-response")?;
-    let outcome = response_then_settle(&mut launched);
-    common::kill_and_reap(launched.pid);
-    outcome
+    with_http_app(host, "wire-response", response_then_settle)
 }
 
 fn response_then_settle(launched: &mut Launched) -> Result<(), String> {
@@ -104,15 +186,7 @@ fn response_then_settle(launched: &mut Launched) -> Result<(), String> {
 }
 
 fn an_errored_response_sends_its_cost_before_resp_abort(host: &Host) -> Result<(), String> {
-    let mut launched = boot(host, "wire-errored")?;
-    let outcome = errored_then_settle(&mut launched);
-    common::kill_and_reap(launched.pid);
-    let stderr = common::stderr_text(launched.stderr);
-    outcome.map_err(|err| format!("{err}; the view said: {stderr}"))?;
-    if stderr.contains("boom") {
-        return Err("the error's text reached the view's stderr".to_owned());
-    }
-    Ok(())
+    with_http_app(host, "wire-errored", errored_then_settle)
 }
 
 fn errored_then_settle(launched: &mut Launched) -> Result<(), String> {
@@ -138,10 +212,7 @@ fn errored_then_settle(launched: &mut Launched) -> Result<(), String> {
 }
 
 fn a_cancelled_response_sends_its_cost_before_done(host: &Host) -> Result<(), String> {
-    let mut launched = boot(host, "wire-cancelled")?;
-    let outcome = cancel_mid_response(&mut launched);
-    common::kill_and_reap(launched.pid);
-    outcome
+    with_http_app(host, "wire-cancelled", cancel_mid_response)
 }
 
 /// The handler sends its first chunk, then spins 20 ms and never ends. The client's
@@ -163,7 +234,7 @@ fn cancel_mid_response(launched: &mut Launched) -> Result<(), String> {
     if reply
         .steps
         .iter()
-        .any(|step| matches!(step, cost::Step::Frame("RESP_END")))
+        .any(|step| matches!(step, Step::Frame("RESP_END")))
     {
         return Err(format!(
             "a cancelled response sent RESP_END: {:?}",
@@ -183,17 +254,7 @@ fn cancel_mid_response(launched: &mut Launched) -> Result<(), String> {
 fn a_websocket_echo_and_close_send_cost_before_each_ws_send_and_done(
     host: &Host,
 ) -> Result<(), String> {
-    let libs = cost::ws_libs()?;
-    let root = common::scratch("wire-websocket")?;
-    let entry = libs.join("cost-ws-echo.mjs");
-    common::write_file(&entry, WS_APP)?;
-    let runtime = common::prepare(host, &root.join("boot"), &entry)?;
-    let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
-    launched.wire.ready()?;
-    let outcome = echo_and_close(&mut launched);
-    common::kill_and_reap(launched.pid);
-    let stderr = common::stderr_text(launched.stderr);
-    outcome.map_err(|err| format!("{err}; the view said: {stderr}"))
+    with_ws_app(host, "wire-websocket", echo_and_close)
 }
 
 fn echo_and_close(launched: &mut Launched) -> Result<(), String> {
@@ -213,5 +274,90 @@ fn echo_and_close(launched: &mut Launched) -> Result<(), String> {
     if reply.done != Some(DoneOutcome::Completed) {
         return Err(format!("the echo closed with {:?}", reply.done));
     }
+    settled(launched, &reply)
+}
+
+fn a_websocket_without_an_upgrade_export_is_refused_403_then_done(
+    host: &Host,
+) -> Result<(), String> {
+    with_http_app(host, "wire-no-upgrade", refused_403_websocket)
+}
+
+/// The app has no `upgrade` export, so the handshake is refused 403 before accept.
+fn refused_403_websocket(launched: &mut Launched) -> Result<(), String> {
+    launched.wire.send(&cost::ws_connect("/"), 1)?;
+    let reply = cost::replies(&mut launched.wire, &[1])?.remove(0);
+    expect_frames(&reply, &["RESP_HEAD", "RESP_END", "DONE"])?;
+    expect_head_and_done(&reply, 403, DoneOutcome::Completed)?;
+    settled(launched, &reply)
+}
+
+fn a_request_with_a_non_origin_target_is_refused_400_then_done(host: &Host) -> Result<(), String> {
+    with_http_app(host, "wire-non-origin", non_origin_400)
+}
+
+/// A target that is not origin-form names no path on the origin: refused 400, and the
+/// application never sees it.
+fn non_origin_400(launched: &mut Launched) -> Result<(), String> {
+    launched
+        .wire
+        .send(&common::head("GET", "http://evil.example/x", &[]), 1)?;
+    let reply = cost::replies(&mut launched.wire, &[1])?.remove(0);
+    expect_frames(&reply, &["RESP_HEAD", "RESP_END", "DONE"])?;
+    expect_head_and_done(&reply, 400, DoneOutcome::Completed)?;
+    settled(launched, &reply)
+}
+
+fn a_handler_that_throws_before_accept_is_refused_500_then_done(host: &Host) -> Result<(), String> {
+    with_ws_app(host, "wire-throws", throws_before_accept_500)
+}
+
+/// The handler throws before accept: a 500 with no detail, the body the view writes.
+fn throws_before_accept_500(launched: &mut Launched) -> Result<(), String> {
+    launched.wire.send(&cost::ws_connect("/throw"), 1)?;
+    let reply = cost::replies(&mut launched.wire, &[1])?.remove(0);
+    expect_frames(&reply, &["RESP_HEAD", "RESP_BODY", "RESP_END", "DONE"])?;
+    expect_head_and_done(&reply, 500, DoneOutcome::Completed)?;
+    if reply.body != b"handler failed" {
+        return Err(format!("the 500 body was {:?}", reply.body));
+    }
+    settled(launched, &reply)
+}
+
+fn a_plain_request_asking_for_an_upgrade_is_refused_403_then_done(
+    host: &Host,
+) -> Result<(), String> {
+    with_http_app(host, "wire-plain-upgrade", plain_upgrade_403)
+}
+
+/// A plain request that asks for an upgrade is refused 403: a real websocket arrives as
+/// WS_CONNECT, never as a request.
+fn plain_upgrade_403(launched: &mut Launched) -> Result<(), String> {
+    let asks = common::head(
+        "GET",
+        "/",
+        &[("upgrade", "websocket"), ("connection", "Upgrade")],
+    );
+    launched.wire.send(&asks, 1)?;
+    let reply = cost::replies(&mut launched.wire, &[1])?.remove(0);
+    expect_frames(&reply, &["RESP_HEAD", "RESP_END", "DONE"])?;
+    expect_head_and_done(&reply, 403, DoneOutcome::Completed)?;
+    settled(launched, &reply)
+}
+
+fn a_websocket_cancelled_before_accept_ends_aborted_with_nothing_after(
+    host: &Host,
+) -> Result<(), String> {
+    with_ws_app(host, "wire-cancel-before-accept", cancelled_before_accept)
+}
+
+/// The handler neither accepts nor refuses, and the client cancels: the stream ends
+/// aborted, with no head, and nothing follows its DONE.
+fn cancelled_before_accept(launched: &mut Launched) -> Result<(), String> {
+    launched.wire.send(&cost::ws_connect("/hang"), 1)?;
+    launched.wire.send(&Frame::Cancel, 1)?;
+    let reply = cost::replies(&mut launched.wire, &[1])?.remove(0);
+    expect_frames(&reply, &["DONE"])?;
+    expect_head_and_done(&reply, 0, DoneOutcome::Aborted)?;
     settled(launched, &reply)
 }

@@ -285,16 +285,17 @@ pub fn encode_window(id: u32, bytes: u32) -> napi::Result<Buffer> {
     encode(&Frame::Window { bytes }, id)
 }
 
-/// `threadCpuNs()`: the calling thread's CPU time in nanoseconds, as a `Number` that
-/// holds the count exactly. Read it on the thread whose work is being charged.
+/// `threadCpuNs()`: the calling thread's CPU time in nanoseconds, as a `Number`. Exact
+/// up to `2^53 - 1` ns (about 104 days of CPU on one thread); past that the reading is
+/// rounded, by at most one `f64` spacing in a delta (about 2 µs at 2^63), and never
+/// refused. Read it on the thread whose work is being charged.
 ///
 /// # Errors
 ///
-/// The clock gave a reading that is not a time, or a count past `2^53 - 1` ns (about
-/// 104 days of CPU on one thread), which a `Number` would round.
+/// The clock gave a reading that is not a time: a negative second, or a count past `u64`.
 #[napi]
 pub fn thread_cpu_ns() -> napi::Result<f64> {
-    codec::exact_number(clock::thread_cpu_ns().map_err(fail)?).map_err(fail)
+    Ok(clock::as_number(clock::thread_cpu_ns().map_err(fail)?))
 }
 
 /// `COST`: the thread CPU time, in nanoseconds, the view spent since its previous

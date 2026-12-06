@@ -185,18 +185,6 @@ pub fn exact_integer(value: f64) -> Result<u64, String> {
     Ok(value as u64)
 }
 
-/// The `Number` a count is handed to JavaScript as, exactly.
-///
-/// # Errors
-///
-/// A count above [`MAX_EXACT`], which a `Number` would round.
-pub fn exact_number(count: u64) -> Result<f64, String> {
-    if count > MAX_EXACT {
-        return Err("the count is past 2^53 - 1 and a Number cannot hold it exactly".to_owned());
-    }
-    Ok(count as f64)
-}
-
 /// `COST` (`0x0D`): the thread CPU time, in nanoseconds, since the previous send on
 /// the view's channel. The canonical frame, encoded by [`encode`].
 #[must_use]
