@@ -107,10 +107,7 @@ fn command(project: &Path, node: &NodeUnderTest, args: &[&str]) -> Command {
 fn run_bounded(mut command: Command, bound: Duration) -> (Output, bool) {
     let mut child = command.spawn().expect("run blastit");
     let timed_out = child::wait_or_kill(&mut child, bound).is_none();
-    (
-        child.wait_with_output().expect("blastit's output"),
-        timed_out,
-    )
+    (child::output(&mut child, wait::PATIENCE), timed_out)
 }
 
 fn text(output: &Output) -> String {

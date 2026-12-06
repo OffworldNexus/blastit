@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use blastit_frame::{DoneOutcome, Frame, RequestCost};
-use blastit_testkit::{proc, wait};
+use blastit_testkit::{child, proc, wait};
 use common::{Options, Script, ViewProcess, World, get, head_from, resp_head, spawn_process};
 use tokio::sync::Semaphore;
 
@@ -227,7 +227,7 @@ impl Sleeper {
 impl Drop for Sleeper {
     fn drop(&mut self) {
         let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = child::wait_or_kill(&mut self.0, wait::PATIENCE);
     }
 }
 

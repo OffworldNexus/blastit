@@ -153,6 +153,13 @@ pub fn run_pytest(spawn: PytestSpawn<'_>) -> Result<i32, String> {
             python.display()
         )
     })?;
+    // No deadline: the suite runs as long as the project's own tests need, and a
+    // bounded wait would kill a healthy run. Production cannot use blastit_testkit
+    // (dev-only, ADR-0019).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the project's own pytest run is unbounded by design; a deadline would kill a healthy suite"
+    )]
     let status = child
         .wait()
         .map_err(|error| format!("waiting for pytest: {error}"))?;

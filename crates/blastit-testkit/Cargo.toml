@@ -9,11 +9,12 @@ repository.workspace = true
 publish.workspace = true
 
 # The testkit depends on no workspace crate and reads no environment variable, so
-# every base, binary and deadline is a parameter. Its one dependency is `rustix`,
-# for `child::terminate`'s `SIGTERM`, with `process` only. The feature is enabled
-# for dev builds alone, so it never reaches a production build (ADR-0019 point 6).
+# every base, binary and deadline is a parameter. Its one dependency is `rustix`:
+# `process` for `child::terminate`'s `SIGTERM`, and `event` for the thread-free
+# `poll` of `child::await_pipe_line`. The features are enabled for dev builds alone,
+# so they never reach a production build (ADR-0019 point 6).
 [dependencies]
-rustix = { version = "1.1.5", features = ["process"] }
+rustix = { version = "1.1.5", features = ["process", "event"] }
 
 [lints]
 workspace = true

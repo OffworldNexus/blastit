@@ -16,7 +16,7 @@
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -170,7 +170,7 @@ pub fn node_env<'a>(node: &Path, extra: &[(&'a str, &str)]) -> Vec<(&'a str, Str
 
 /// A running `blastit dev` on one project, stopped on drop.
 pub struct Boot {
-    child: Child,
+    pub(crate) child: Child,
     pub port: u16,
     /// The boot's own log directory (stdout and stderr, for a failure's message).
     pub dir: PathBuf,
@@ -459,7 +459,7 @@ impl Boot {
     }
 
     /// Whether the boot's process has exited. The status is read without reaping the
-    /// child (`WNOWAIT`), so [`Boot::wait_exit`] and `Drop` still find it to collect.
+    /// child (`WNOWAIT`), so `blastit_testkit::child::wait_exit` and `Drop` still find it to collect.
     fn has_exited(&self) -> bool {
         let Some(pid) = i32::try_from(self.child.id()).ok().and_then(Pid::from_raw) else {
             return false;
@@ -480,21 +480,6 @@ impl Boot {
             Pid::from_child(&self.child),
             rustix::process::Signal::TERM,
         );
-    }
-
-    /// Waits, bounded by `within`, for the boot to exit, and gives back its status;
-    /// `None` if it has not exited by then.
-    pub fn wait_exit(&mut self, within: Duration) -> Option<ExitStatus> {
-        let deadline = Instant::now() + within;
-        loop {
-            if let Ok(Some(status)) = self.child.try_wait() {
-                return Some(status);
-            }
-            if Instant::now() >= deadline {
-                return None;
-            }
-            sleep(Duration::from_millis(100));
-        }
     }
 }
 

@@ -19,9 +19,8 @@
 // of a dead-code shell that `--no-default-features --all-targets` refuses.
 #![cfg(any(feature = "python", feature = "php", feature = "static"))]
 
-use std::io::Read;
 #[cfg(feature = "static")]
-use std::io::Write;
+use std::io::{Read, Write};
 #[cfg(feature = "static")]
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -119,8 +118,9 @@ const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 /// How long a boot may take to answer, or to be refused.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How long a boot may take to leave after `SIGTERM`/`SIGINT`.
-const STOP_TIMEOUT: Duration = wait::PATIENCE;
+/// How long a boot may take to leave after `SIGTERM`/`SIGINT`. A promptness assertion,
+/// so it is not the busy-host bound: a drained boot still up after this has hung.
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the port and the exit may take past [`STOP_TIMEOUT`].
 #[cfg(feature = "static")]
@@ -249,10 +249,16 @@ fn run_dev_with(project: &Project, extra: &[(&str, &str)], flags: &[&str]) -> Ou
     // to serve and another process held the port: a fresh port is taken.
     boot_on_free_port(
         |port| {
-            let child = dev_command(&project.dir, port, extra, flags)
+            let mut child = dev_command(&project.dir, port, extra, flags)
                 .spawn()
                 .expect("spawn `blastit dev`");
-            run_to_end(child)
+            // Killed and reaped at the bound, with both pipes read to their end.
+            let collected = child::collect(&mut child, wait::PATIENCE);
+            Outcome {
+                status: collected.status,
+                stdout: String::from_utf8_lossy(&collected.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&collected.stderr).into_owned(),
+            }
         },
         lost_port,
     )
@@ -261,26 +267,6 @@ fn run_dev_with(project: &Project, extra: &[(&str, &str)], flags: &[&str]) -> Ou
 /// Whether a boot's transcript says it lost its port to another process.
 fn lost_port(outcome: &Outcome) -> bool {
     lost_the_port(&outcome.stdout) || lost_the_port(&outcome.stderr)
-}
-
-/// Everything left in `pipe`, read to end of file.
-fn drain<R: Read>(pipe: Option<R>) -> String {
-    let mut text = String::new();
-    if let Some(mut pipe) = pipe {
-        let _ = pipe.read_to_string(&mut text);
-    }
-    text
-}
-
-/// Waits for `child` to end, or kills it at [`wait::PATIENCE`], and collects what it
-/// wrote on both descriptors.
-fn run_to_end(mut child: Child) -> Outcome {
-    let collected = child::collect(&mut child, wait::PATIENCE);
-    Outcome {
-        status: collected.status,
-        stdout: collected.stdout,
-        stderr: collected.stderr,
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -327,7 +313,7 @@ mod runtime_root {
         let _serial = boot_lock();
         boot_on_free_port(
             |port| {
-                let child = dev_command(
+                let mut child = dev_command(
                     &project.dir,
                     port,
                     &[
@@ -343,7 +329,13 @@ mod runtime_root {
                 .arg(source)
                 .spawn()
                 .expect("spawn `blastit dev`");
-                run_to_end(child)
+                // Killed and reaped at the bound, with both pipes read to their end.
+                let collected = child::collect(&mut child, wait::PATIENCE);
+                Outcome {
+                    status: collected.status,
+                    stdout: String::from_utf8_lossy(&collected.stdout).into_owned(),
+                    stderr: String::from_utf8_lossy(&collected.stderr).into_owned(),
+                }
             },
             lost_port,
         )
@@ -511,7 +503,7 @@ fn serve_once(project: &Project, port: u16) -> Result<u16, String> {
         std::thread::sleep(Duration::from_millis(25));
     };
     let _ = child.kill();
-    let output = child.wait_with_output().expect("collect the boot's output");
+    let output = child::output(&mut child, wait::PATIENCE);
     if answered {
         return Ok(port);
     }
@@ -1086,6 +1078,7 @@ impl Dev {
     }
 
     /// `signal` to the pid this test started — init, after the `execve`.
+    #[cfg(feature = "static")]
     fn signal(&self, signal: i32) {
         // SAFETY: the pid came from `spawn`, so it is this test's own child.
         let killed = unsafe { libc::kill(self.child.id() as i32, signal) };
@@ -1096,19 +1089,6 @@ impl Dev {
     fn join_readers(&mut self) {
         for reader in std::mem::take(&mut self.readers) {
             let _ = reader.join();
-        }
-    }
-
-    /// Waits bounded for the boot to exit and reaps it.
-    fn wait_exit(&mut self, deadline: Instant) -> Option<ExitStatus> {
-        loop {
-            if let Some(status) = self.child.try_wait().expect("the boot's state") {
-                return Some(status);
-            }
-            if Instant::now() >= deadline {
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -4169,14 +4149,13 @@ fn sigterm_and_sigint_reap_the_tree_close_the_port_and_remove_the_root() {
         let port = dev.port;
 
         dev.signal(signal);
-        let status = dev
-            .wait_exit(Instant::now() + STOP_TIMEOUT + STOP_SLACK)
-            .unwrap_or_else(|| {
-                panic!(
-                    "blastit dev did not exit within {STOP_TIMEOUT:?} + {STOP_SLACK:?}\n{}",
-                    dev.text()
-                )
-            });
+        let within = STOP_TIMEOUT + STOP_SLACK;
+        let status = child::wait_exit(&mut dev.child, within).unwrap_or_else(|| {
+            panic!(
+                "blastit dev did not exit within {STOP_TIMEOUT:?} + {STOP_SLACK:?}\n{}",
+                dev.text()
+            )
+        });
         assert_eq!(
             status.code(),
             Some(0),
@@ -4304,15 +4283,12 @@ fn a_raw_route_without_the_acknowledgement_is_refused_on_the_production_path() {
                 exec::inherit(&mut command, &["LD_LIBRARY_PATH", "PYTHONHOME"]);
                 let mut child = command.spawn().expect("the blastit binary starts");
                 drop(file);
-                // Killed and reaped at the bound: std caches the status, so the
-                // fallback reads the killed stage 1's own exit.
-                let status = child::wait_or_kill(&mut child, wait::PATIENCE)
-                    .or_else(|| child.try_wait().ok().flatten())
-                    .expect("the killed stage 1");
+                // Killed and reaped at the bound: `child::output` then panics naming both streams.
+                let output = child::output(&mut child, wait::PATIENCE);
                 (
-                    status,
-                    drain(child.stdout.take()),
-                    drain(child.stderr.take()),
+                    output.status,
+                    String::from_utf8_lossy(&output.stdout).into_owned(),
+                    String::from_utf8_lossy(&output.stderr).into_owned(),
                 )
             },
             |(_, stdout, stderr): &(ExitStatus, String, String)| {

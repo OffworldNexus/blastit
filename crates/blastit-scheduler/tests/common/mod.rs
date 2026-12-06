@@ -26,6 +26,7 @@ use blastit_manifest::{Manifest, RoutingTable, UidLayout};
 use blastit_scheduler::{
     CtlChannel, Emit, FairConfig, SchedulerConfig, SchedulerError, routes_from_manifest, run,
 };
+use blastit_testkit::{child, wait};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -933,7 +934,7 @@ fn stop_view(log: &Arc<Mutex<Log>>, pid: u32) {
     if let Some(index) = log.processes.iter().position(|(seen, _)| *seen == pid) {
         let (_, mut child) = log.processes.swap_remove(index);
         let _ = child.kill();
-        let _ = child.wait();
+        let _ = child::wait_or_kill(&mut child, wait::PATIENCE);
     }
 }
 
@@ -942,7 +943,7 @@ impl Drop for World {
         let processes = std::mem::take(&mut self.log.lock().expect("log lock").processes);
         for (_, mut child) in processes {
             let _ = child.kill();
-            let _ = child.wait();
+            let _ = child::wait_or_kill(&mut child, wait::PATIENCE);
         }
     }
 }
