@@ -8,7 +8,7 @@ the app.
 
 **One container.** `blastit` is PID 1 and your app runs inside it: one view process per route
 namespace, forked from `blastit` on demand, under that route's uid. One image serves every
-interface — Python, PHP and static — because one binary does.
+interface — Python, PHP, Node and static — because one binary does.
 
 **Blastit's ingress role is the app's front door.** It takes the connection and decodes the body,
 the scheduler admits the request and owns the worker budget, and only then does the view run your
@@ -22,6 +22,15 @@ holds the real role, the password and the allowlist of what the route may run. Y
 controller on the host's embedded NTS `libphp` (one shim per minor the [install
 table](../install.md#one-package-per-language-version) lists), `entrypoint node` a built Node handler, and a `static` mount serves a built
 front end with no interpreter at all ([frameworks](../frameworks/index.md)).
+
+## Node apps
+
+A Node app ships a prebuilt handler: your build writes `dist/server/handler.mjs` before the image is
+made, and production never builds it. The image needs Node 22 or later (22, 24 and 26 are the
+supported lines), with `node` owned by root in `/usr/local/bin` or `/usr/bin`. [Node in
+production](../frameworks/node/production.md) gives the boot order. [Node views and ownership
+rules](../frameworks/node/security.md) lists what root must own and each refusal, and [Anywhere
+else](anything-else.md#node-view) has the image steps.
 
 ## A pooler in front of the database { #pooler }
 
@@ -95,3 +104,5 @@ guess which header your edge writes. After the first deploy, forge one and read
 - [Anywhere else](anything-else.md): every lever, plus Docker, systemd and Kubernetes.
 - [Release layout](release-layout.md): a `current` symlink, and the owner and mode production needs.
 - [Fair queuing](fair-queuing.md): what happens to a burst under load.
+- [Node in production](../frameworks/node/production.md): the prebuilt handler, Node 22 or later, and the shim.
+- [Node ownership rules](../frameworks/node/security.md): what root must own, and each refusal sentence.
