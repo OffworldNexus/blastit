@@ -71,6 +71,10 @@ const CASES: &[(&str, Case)] = &[
         a_window_grant_mid_refusal_lets_a_body_past_the_window_through_whole,
     ),
     (
+        "a_refusal_cut_after_a_grant_names_the_credit_granted_in_total",
+        a_refusal_cut_after_a_grant_names_the_credit_granted_in_total,
+    ),
+    (
         "a_101_is_accepted_with_its_subprotocol_and_no_handshake_header",
         a_101_is_accepted_with_its_subprotocol_and_no_handshake_header,
     ),
@@ -1455,8 +1459,7 @@ fn check_named_cut(stderr: &str) -> Result<(), String> {
 }
 
 /// The view's plain line for a refusal cut at the window.
-const CUT_LINE: &str =
-    "the refusal body of this websocket is over the 1048576-byte window, so it is cut off";
+const CUT_LINE: &str = "the refusal body of this websocket is over the 1048576 bytes granted to it so far, so it is cut off";
 
 /// The cut answer: status 401, exactly the window's bytes, RESP_ABORT, then DONE errored.
 fn check_cut(reply: &common::Reply) -> Result<(), String> {
@@ -1572,6 +1575,58 @@ fn a_window_grant_mid_refusal_lets_a_body_past_the_window_through_whole(
     }
     if stderr.contains("cut off") {
         return Err(format!("a granted body was cut off: {stderr}"));
+    }
+    Ok(())
+}
+
+/// A head, one window of body, then one window and a byte more 500 ms later. The test
+/// grants one window once the first has arrived, so the view's credit is two windows in
+/// all, and the body is cut at two windows, one byte short of the second write.
+const GRANT_THEN_CUT: &str = r#"export function upgrade(req, socket) {
+  socket.write('HTTP/1.1 401 Unauthorized\r\nContent-Length: 3145728\r\n\r\n');
+  socket.write(Buffer.alloc(1024 * 1024, 65));
+  setTimeout(() => socket.end(Buffer.alloc(1024 * 1024 + 1, 65)), 500);
+}
+export default function handler(req, res) {
+  res.end('alive');
+}
+"#;
+
+/// The cut line after one granted window: the credit granted in total, two windows.
+const CUT_AFTER_GRANT: &str = "the refusal body of this websocket is over the 2097152 bytes granted to it so far, so it is cut off";
+
+/// A refusal cut after a grant names the credit the stream was granted in total, not the
+/// initial window: the answer is exactly two windows, then RESP_ABORT and DONE errored.
+fn a_refusal_cut_after_a_grant_names_the_credit_granted_in_total(
+    host: &Host,
+) -> Result<(), String> {
+    let mut launched = boot(host, "refusal-grant-cut", GRANT_THEN_CUT)?;
+    launched.wire.send(&connect("/", &[]), 1)?;
+    let reply = reply_granting_once(&mut launched);
+    let stderr = stop_once_logged(&mut launched, CUT_AFTER_GRANT);
+    let reply = reply.map_err(|err| format!("{err}; the view said: {stderr}"))?;
+    if reply.status != 401
+        || reply.body != vec![b'A'; 2 * WINDOW]
+        || !reply.aborted
+        || reply.done != Some(DoneOutcome::Errored)
+    {
+        return Err(format!(
+            "the granted refusal was not cut at two windows: status {}, {} body bytes, aborted {}, done {:?}: {stderr}",
+            reply.status,
+            reply.body.len(),
+            reply.aborted,
+            reply.done
+        ));
+    }
+    if !stderr.contains(CUT_AFTER_GRANT) {
+        return Err(format!(
+            "the cut does not name the granted credit: {stderr}"
+        ));
+    }
+    if stderr.contains(CUT_LINE) {
+        return Err(format!(
+            "the cut still names only the initial bytes: {stderr}"
+        ));
     }
     Ok(())
 }
