@@ -23,9 +23,11 @@ pub fn create_dirs(path: &Path) -> io::Result<()> {
     with_mode(0o755, path)
 }
 
-/// Creates `path` and its missing parents, each `0700`. Use it for per-run
-/// scratch roots only: `Project::new`'s root, the ports reservation directory and
-/// a node boot-log directory.
+/// Creates `path` and its missing parents, each `0700`. The criterion is who has
+/// to reach the directory: use it for a per-run scratch root that only the test's
+/// own uid traverses, one made for a single run and never read by another user or
+/// by a dropped view uid. Anything a boot, a handoff's ancestor walk or another uid
+/// must reach is `create_dirs`, even when a test later chmods it.
 pub fn create_private_dirs(path: &Path) -> io::Result<()> {
     with_mode(0o700, path)
 }

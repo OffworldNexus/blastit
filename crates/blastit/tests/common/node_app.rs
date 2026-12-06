@@ -20,7 +20,12 @@ use std::process::Command;
 
 #[cfg(feature = "node")]
 use super::NodeUnderTest;
-use super::{mkdir, target_tmp};
+use super::target_tmp;
+
+/// Directory creation with an explicit mode (see `mkdir.rs`).
+#[path = "mkdir.rs"]
+#[allow(clippy::duplicate_mod, dead_code)]
+mod mkdir;
 
 /// The Node app fixtures (`e2e/apps/node`).
 #[cfg(feature = "node")]
@@ -130,7 +135,7 @@ fn scaffold_react_router(dest: &Path, source: &Path, path: &str, served: Served)
     if !ready {
         let _ = fs::remove_dir_all(dest);
         let parent = dest.parent().expect("a parent directory");
-        fs::create_dir_all(parent).expect("create the app directory");
+        mkdir::create_dirs(parent).expect("create the app directory");
         let name = dest
             .file_name()
             .and_then(|name| name.to_str())
@@ -161,7 +166,7 @@ fn scaffold_react_router(dest: &Path, source: &Path, path: &str, served: Served)
         copy_tree(&source.join("app"), &dest.join("app"));
     }
     fs::copy(source.join("Blastfile"), dest.join("Blastfile")).expect("copy Blastfile");
-    fs::create_dir_all(dest.join("server")).expect("server directory");
+    mkdir::create_dirs(&dest.join("server")).expect("server directory");
     fs::copy(source.join("handler.mjs"), dest.join("server/handler.mjs")).expect("copy handler");
 }
 
