@@ -42,6 +42,8 @@ mod adopt;
 mod boot;
 #[cfg(feature = "python")]
 mod load;
+#[cfg(feature = "python")]
+mod load_watch;
 mod serve;
 mod spawn;
 

@@ -467,6 +467,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
         // instead of a silent refusal. A replacement image boots with the new
         // manifest, which is exactly why a change is warned on the save that
         // makes it (the first image) and not again on every later save.
+        load_limit: php_probe_limits.cpu,
         boot_pairs: crate::supervise::policy_pairs(&manifest)
             .into_iter()
             .collect(),

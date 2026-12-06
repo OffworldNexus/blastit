@@ -24,6 +24,7 @@ use crate::logs::{Emitter, output_event};
 use crate::mem_usage;
 
 use super::adopt::{Immortalised, emit_preload, refresh_memory};
+use super::load_watch::LoadWatch;
 
 #[cfg(feature = "python")]
 use blastit_py_sapi::{LoadedPy, PinnedRef, PyForkHooks, PyZygote};
@@ -55,6 +56,9 @@ pub(super) struct Inputs<'a> {
     pub(super) memory: Option<mem_usage::Usage>,
     /// Whether this image is the first half of a run (§4.6 step 7).
     pub(super) announce: bool,
+    /// The clock limit and the stop signals, held beside the app's import only: the
+    /// visibility gate before it forks, and a fork needs a single-threaded init.
+    pub(super) watch: &'a LoadWatch<'a>,
 }
 
 /// The `init_paths` request (design §1.2), as the shim reads it.
@@ -141,7 +145,7 @@ pub(super) fn embed(
     if !inputs.dev {
         check_visibility(&paths, inputs.config, inputs.routes, Some(loaded.hooks()))?;
     }
-    let preloaded = preload_with(&loaded, inputs)?;
+    let preloaded = inputs.watch.guard(|| preload_with(&loaded, inputs))??;
     announce(inputs, &preloaded.outcome);
     Ok(Loaded {
         python: loaded,

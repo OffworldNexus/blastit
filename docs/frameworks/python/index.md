@@ -40,7 +40,11 @@ view products GET "/products" {
 ```
 
 `entrypoint python` names `module:attribute`, and `preload` imports each module once before the
-workers fork — name the URLconf or the app module, never `settings`. Grants nest inside the `view`
+workers fork — name the URLconf or the app module, never `settings`.
+
+If the app's import raises, the boot is refused before the port opens: `blastit` prints one line, `BLASTIT_APP (shop.wsgi:application): <the interpreter's own error>`, and exits `1`, so nothing serves and the first request never sees the error. An app still loading when `BLASTIT_PROBE_TIMEOUT_MS` passes (`5000` ms by default, the same limit `entrypoint php` and `entrypoint node` read) is stopped and the boot refused the same way, exit `1`, with `shop.wsgi:application did not finish loading within 5 s; raise BLASTIT_PROBE_TIMEOUT_MS if it is slow on purpose`; a slow load that finishes in time is served.
+
+Grants nest inside the `view`
 that may run them, and views are tried in the order written, so a specific pattern goes above a
 catch-all.
 

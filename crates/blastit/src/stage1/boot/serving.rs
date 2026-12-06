@@ -81,6 +81,10 @@ pub(in crate::stage1) struct Serving {
     /// The instant the cycle that started this image began, for the one-shot
     /// post-boot `Policy::reconcile` (§4.6 step 7).
     pub(in crate::stage1) reload_since: Option<std::time::SystemTime>,
+    /// How long the app may take to load: `BLASTIT_PROBE_TIMEOUT_MS`, the one
+    /// boot-probe limit. Only a build with an interpreter loads an app.
+    #[cfg_attr(not(feature = "python"), allow(dead_code))]
+    pub(in crate::stage1) load_limit: std::time::Duration,
     /// The `(route, proxy)` pairs this image's manifest declares, which are the
     /// pairs dbproxy's listeners were bound for (§4.8).
     pub(in crate::stage1) boot_pairs: std::collections::BTreeSet<(String, String)>,
