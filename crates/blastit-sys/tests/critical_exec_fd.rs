@@ -68,6 +68,10 @@ fn main() -> ExitCode {
 /// A fresh directory for one case.
 fn scratch(name: &str) -> Result<PathBuf, String> {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("exec-fd-{name}"));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fixed-name fixture under CARGO_TARGET_TMPDIR, replaced before each run: a cache keyed by case name, not a per-run scratch tree"
+    )]
     let _ = fs::remove_dir_all(&dir);
     blastit_testkit::fs::create_dirs(&dir)
         .map_err(|err| format!("create {}: {err}", dir.display()))?;

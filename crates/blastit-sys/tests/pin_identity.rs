@@ -28,16 +28,9 @@ use std::path::Path;
 use blastit_sys::pin::{PinError, SharedObject};
 use blastit_testkit::scratch::Scratch;
 
-/// A private scratch directory named for `tag`, under `/tmp/opencode` or, when that
-/// cannot be made, the system temporary directory.
+/// A private scratch directory named for `tag`, under the cargo target directory.
 fn fixture_scratch(tag: &str) -> Scratch {
-    let base = Path::new("/tmp/opencode");
-    let base = if blastit_testkit::fs::create_dirs(base).is_ok() {
-        base.to_path_buf()
-    } else {
-        std::env::temp_dir()
-    };
-    Scratch::private(&base, "blastit-pin", tag)
+    Scratch::private(Path::new(env!("CARGO_TARGET_TMPDIR")), "blastit-pin", tag)
 }
 
 /// The `(st_dev, st_ino)` a path names right now.

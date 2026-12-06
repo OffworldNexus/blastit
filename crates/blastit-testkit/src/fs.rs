@@ -16,7 +16,7 @@ use std::path::Path;
 /// that is not a per-run scratch root. Deployment fixtures are `0755` too, because
 /// the view uids a dropped boot runs as must traverse them.
 pub fn create_dirs(path: &Path) -> io::Result<()> {
-    with_mode(0o755, path)
+    build(0o755, path, true)
 }
 
 /// Creates `path` and its missing parents, each `0700`. The criterion is who has
@@ -25,13 +25,28 @@ pub fn create_dirs(path: &Path) -> io::Result<()> {
 /// by a dropped view uid. Anything a boot, a handoff's ancestor walk or another uid
 /// must reach is `create_dirs`, even when a test later chmods it.
 pub fn create_private_dirs(path: &Path) -> io::Result<()> {
-    with_mode(0o700, path)
+    build(0o700, path, true)
+}
+
+/// Creates `path` alone, `0755`, and fails with `AlreadyExists` when anything is
+/// already there. The creation is exclusive: a symlink at `path` is not followed
+/// and not reused, and a parent that is missing is an error, not created.
+pub fn create_new_dir(path: &Path) -> io::Result<()> {
+    build(0o755, path, false)
+}
+
+/// [`create_new_dir`] at `0700`, for a scratch directory only the test's uid reaches.
+pub fn create_new_private_dir(path: &Path) -> io::Result<()> {
+    build(0o700, path, false)
 }
 
 #[expect(
     clippy::disallowed_methods,
     reason = "this is the one place a fixture directory is made: the mode is named here, never inherited from the umask"
 )]
-fn with_mode(mode: u32, path: &Path) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(mode).create(path)
+fn build(mode: u32, path: &Path, recursive: bool) -> io::Result<()> {
+    DirBuilder::new()
+        .recursive(recursive)
+        .mode(mode)
+        .create(path)
 }

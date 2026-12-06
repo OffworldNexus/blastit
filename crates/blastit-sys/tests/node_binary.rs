@@ -13,6 +13,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use blastit_sys::node_binary::{ACCESS_ACL, binary_refusal, has_access_acl};
+use blastit_testkit::scratch::Scratch;
 use rustix::fs::{XattrFlags, fsetxattr};
 use rustix::io::Errno;
 
@@ -38,19 +39,15 @@ fn access_acl(named_uid: u32) -> Vec<u8> {
     value
 }
 
-/// A fresh directory for one test, under the target's temporary directory.
-fn scratch(name: &str) -> io::Result<PathBuf> {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("node-binary-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    blastit_testkit::fs::create_dirs(&dir)?;
-    Ok(dir)
+/// A scratch directory for one case, removed when the case passes and kept as
+/// evidence when it fails.
+fn scratch(tag: &str) -> Scratch {
+    Scratch::private(Path::new(env!("CARGO_TARGET_TMPDIR")), "node-binary", tag)
 }
 
-/// The file a case judges, mode `0755`, created fresh.
-fn binary(dir: &Path) -> io::Result<PathBuf> {
-    let path = dir.join("node");
-    fs::write(&path, b"#!/bin/sh\n")?;
+/// The file a case judges, mode `0755`, written fresh into `dir`.
+fn binary(dir: &Scratch) -> io::Result<PathBuf> {
+    let path = dir.write("node", b"#!/bin/sh\n");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
     Ok(path)
 }
@@ -58,7 +55,7 @@ fn binary(dir: &Path) -> io::Result<PathBuf> {
 /// A file with no ACL has no access-ACL attribute, so it is not an ACL file.
 #[test]
 fn a_file_without_an_access_acl_is_not_judged_by_one() -> io::Result<()> {
-    let dir = scratch("plain")?;
+    let dir = scratch("plain");
     let path = binary(&dir)?;
     let file = File::open(&path)?;
     assert!(
@@ -70,7 +67,7 @@ fn a_file_without_an_access_acl_is_not_judged_by_one() -> io::Result<()> {
         None,
         "0755 is admitted by the mode rule"
     );
-    fs::remove_dir_all(&dir)
+    Ok(())
 }
 
 /// A named user entry is an access ACL on the file it is set on. Its group class
@@ -78,7 +75,7 @@ fn a_file_without_an_access_acl_is_not_judged_by_one() -> io::Result<()> {
 /// through. Skipped where the filesystem has no ACLs.
 #[test]
 fn a_named_user_entry_is_an_access_acl_on_the_file_it_is_set_on() -> io::Result<()> {
-    let dir = scratch("named")?;
+    let dir = scratch("named");
     let path = binary(&dir)?;
     let file = File::open(&path)?;
     match fsetxattr(&file, ACCESS_ACL, &access_acl(4_321), XattrFlags::empty()) {
@@ -86,9 +83,9 @@ fn a_named_user_entry_is_an_access_acl_on_the_file_it_is_set_on() -> io::Result<
         Err(errno) if errno == Errno::NOTSUP => {
             eprintln!(
                 "skip: the filesystem under {} has no ACL support",
-                dir.display()
+                dir.path().display()
             );
-            return fs::remove_dir_all(&dir);
+            return Ok(());
         }
         Err(errno) => return Err(io::Error::from(errno)),
     }
@@ -105,5 +102,5 @@ fn a_named_user_entry_is_an_access_acl_on_the_file_it_is_set_on() -> io::Result<
         binary_refusal(&path)?.is_some(),
         "a writable group class is refused"
     );
-    fs::remove_dir_all(&dir)
+    Ok(())
 }

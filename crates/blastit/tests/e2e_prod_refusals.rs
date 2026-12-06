@@ -113,14 +113,17 @@ use std::net::TcpStream;
 #[cfg(feature = "php")]
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(feature = "python", feature = "php"))]
+use std::path::PathBuf;
 #[cfg(any(feature = "python", feature = "php"))]
 use std::process::Child;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(any(feature = "python", feature = "php"))]
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use blastit_testkit::scratch::Scratch;
 
 /// How long a boot may take to bind, refuse, or answer.
 const BOOT: Duration = Duration::from_secs(20);
@@ -133,9 +136,6 @@ const REAPED: Duration = Duration::from_secs(2);
 /// One request's whole exchange.
 #[cfg(any(feature = "python", feature = "php"))]
 const REQUEST: Duration = Duration::from_secs(20);
-
-/// A counter for unique fixture directories.
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 /// The route every fixture declares.
 #[cfg(feature = "php")]
@@ -154,57 +154,31 @@ const RAW_REFUSAL: &str = "view \"upload\": body raw hands the request body to t
 
 // ------------------------------------------------------------------ fixtures
 
-/// A `0755` fixture directory holding its `Blastfile`, removed on drop.
-struct Scratch {
-    dir: PathBuf,
+/// A `0755` fixture directory holding `manifest` as its `Blastfile`, removed when
+/// the case passes and kept with its files when it panics. It is rooted at
+/// `temp_dir()` on purpose: `make e2e-root` runs these legs with `TMPDIR=/tmp/ev`,
+/// and CI's `root-only` upload collects the `blastit-*` trees under that root.
+fn fixture(tag: &str, manifest: &str) -> Scratch {
+    fixture_in(&std::env::temp_dir(), tag, manifest)
 }
 
-impl Scratch {
-    fn new(tag: &str, manifest: &str) -> Self {
-        Self::new_in(&std::env::temp_dir(), tag, manifest)
-    }
-
-    /// [`Scratch::new`] under `base` (a deployment leg needs one no other uid can write).
-    fn new_in(base: &Path, tag: &str, manifest: &str) -> Self {
-        let dir = base.join(format!(
-            "blastit-prod-{}-{tag}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        blastit_testkit::fs::create_dirs(&dir).expect("a fixture directory");
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).expect("a readable fixture");
-        fs::write(dir.join("Blastfile"), manifest).expect("write Blastfile");
-        fs::set_permissions(dir.join("Blastfile"), fs::Permissions::from_mode(0o644))
-            .expect("a readable Blastfile");
-        Self { dir }
-    }
-
-    fn path(&self) -> &Path {
-        &self.dir
-    }
-
-    /// Writes `rel` under the fixture and returns its path.
-    fn write(&self, rel: &str, text: &str) -> PathBuf {
-        let path = self.dir.join(rel);
-        exec::create_parent(&path);
-        fs::write(&path, text).expect("write a fixture file");
-        path
-    }
-
-    /// Writes a `0755` stand-in executable, as a WSGI host probe expects.
-    #[cfg(feature = "python")]
-    fn stand_in(&self, rel: &str) -> PathBuf {
-        let path = self.dir.join(rel);
-        exec::write_executable(&path, "#!/bin/sh\nexit 0\n");
-        path
-    }
+/// [`fixture`] under `base` (a deployment leg needs one no other uid can write).
+fn fixture_in(base: &Path, tag: &str, manifest: &str) -> Scratch {
+    let scratch = Scratch::shared(base, "blastit-prod", tag);
+    fs::set_permissions(scratch.path(), fs::Permissions::from_mode(0o755))
+        .expect("a readable fixture");
+    let blastfile = scratch.write("Blastfile", manifest);
+    fs::set_permissions(blastfile, fs::Permissions::from_mode(0o644))
+        .expect("a readable Blastfile");
+    scratch
 }
 
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
-    }
+/// Writes a `0755` stand-in executable at `rel` under `dir`, as a WSGI host probe expects.
+#[cfg(feature = "python")]
+fn stand_in(dir: &Scratch, rel: &str) -> PathBuf {
+    let path = dir.path().join(rel);
+    exec::write_executable(&path, "#!/bin/sh\nexit 0\n");
+    path
 }
 
 /// A `Blastfile` whose one view is a WSGI route, for the Python discovery legs.
@@ -652,7 +626,7 @@ fn assert_port_closed(port: u16, what: &str) {
 /// grammar can smuggle a boot past the isolation check.
 #[test]
 fn production_never_serves_without_isolation_privileges() {
-    let dir = Scratch::new(
+    let dir = fixture(
         "caps",
         "app \"app\"\nentrypoint python \"app:application\"\n\nview home regex '/.*' {}\n",
     );
@@ -803,7 +777,7 @@ fn a_production_boot_that_sets_trust_forwarded_is_refused_before_it_binds() {
         0,
         "this leg runs a production boot as root: run it with `{ROOT_RUNNER}`"
     );
-    let dir = Scratch::new_in(&deployment::fixture_root(), "trust-forwarded", STATIC_ONLY);
+    let dir = fixture_in(&deployment::fixture_root(), "trust-forwarded", STATIC_ONLY);
     let port = free_port();
     let port_text = port.to_string();
     let (code, stdout, stderr) = run_bounded(
@@ -833,7 +807,7 @@ fn a_relative_php_shim_dir_does_not_stop_a_production_boot() {
         0,
         "this leg runs a production boot as root: run it with `{ROOT_RUNNER}`"
     );
-    let dir = Scratch::new_in(&deployment::fixture_root(), "shim-relative", STATIC_ONLY);
+    let dir = fixture_in(&deployment::fixture_root(), "shim-relative", STATIC_ONLY);
     dir.write("public/index.html", "ok\n");
     let (answered, stdout, stderr) =
         production_answers(dir.path(), &[("BLASTIT_PHP_SHIM_DIR", "shims")]);
@@ -856,7 +830,7 @@ fn the_retired_fq_knobs_do_not_stop_a_production_boot() {
         0,
         "this leg runs a production boot as root: run it with `{ROOT_RUNNER}`"
     );
-    let dir = Scratch::new_in(&deployment::fixture_root(), "fq-retired", STATIC_ONLY);
+    let dir = fixture_in(&deployment::fixture_root(), "fq-retired", STATIC_ONLY);
     dir.write("public/index.html", "ok\n");
     let mut env = vec![("BLASTIT_FAIR_QUEUING", "on")];
     env.extend_from_slice(retired::RETIRED_FQ);
@@ -874,7 +848,7 @@ fn the_retired_fq_knobs_do_not_stop_a_production_boot() {
 /// this leg's bound is the assertion that the refusal never waits.
 #[test]
 fn a_blastfile_that_is_a_fifo_is_refused_without_reading_it() {
-    let dir = Scratch::new("fifo", "");
+    let dir = fixture("fifo", "");
     let fifo = dir.path().join("Blastfile");
     fs::remove_file(&fifo).expect("remove the fixture file");
     let path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).expect("a path");
@@ -923,7 +897,7 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     require_root("a_tree_another_uid_can_write_is_refused_before_serving");
     // Under a directory only root can write: a `/tmp` parent would itself be the
     // refused ancestor, and the leg is about the entries below it.
-    let dir = Scratch::new_in(
+    let dir = fixture_in(
         &deployment::fixture_root(),
         "writable",
         "app \"app\"\nentrypoint python \"app:application\"\n\nview home regex '/.*' {}\n",
@@ -1080,7 +1054,7 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
 #[test]
 fn one_boot_reports_every_environment_refusal_by_name_only() {
     const SECRET: &str = "S3NT1NEL-d0-not-log-me";
-    let dir = Scratch::new(
+    let dir = fixture(
         "env-refusals",
         "\
 postgres $DATABASE_URL
@@ -1157,7 +1131,7 @@ def application(environ, start_response):
                               ("Content-Length", str(len(body)))])
     return [body]
 "#;
-    let dir = Scratch::new(
+    let dir = fixture(
         "worker-env",
         "\
 app \"app\"
@@ -1222,7 +1196,7 @@ view home regex '.*' {}
 /// silently picks another one.
 #[test]
 fn a_port_that_is_not_a_port_is_a_refusal_that_names_the_value() {
-    let dir = Scratch::new("bad-port", "");
+    let dir = fixture("bad-port", "");
     // `PORT=70000` is refused by the CLI before anything binds, so this case
     // takes no `--port`: the refusal is the point, not a port.
     let (code, stdout, stderr) = run_bounded(dir.path(), &["dev"], &[("PORT", "70000")], BOOT);
@@ -1253,7 +1227,7 @@ def application(environ, start_response):
     start_response(\"200 OK\", [(\"Content-Length\", \"0\")])
     return [b\"\"]
 ";
-    let dir = Scratch::new("dev-preset", WSGI_MANIFEST);
+    let dir = fixture("dev-preset", WSGI_MANIFEST);
     dir.write("app.py", APP);
 
     for (label, preset) in [
@@ -1284,7 +1258,7 @@ def application(environ, start_response):
 #[cfg(feature = "python")]
 #[test]
 fn an_empty_directory_names_the_missing_manifest_before_the_app() {
-    let dir = Scratch::new("no-manifest", "");
+    let dir = fixture("no-manifest", "");
     fs::remove_file(dir.path().join("Blastfile")).expect("the empty fixture has no manifest");
 
     let (code, stdout, stderr) = run_dev(dir.path(), &[], BOOT);
@@ -1316,7 +1290,7 @@ fn an_empty_directory_names_the_missing_manifest_before_the_app() {
 #[cfg(feature = "python")]
 #[test]
 fn an_environment_driven_abort_is_a_real_exit_code_and_names_its_cause() {
-    let dir = Scratch::new("seccomp", WSGI_MANIFEST);
+    let dir = fixture("seccomp", WSGI_MANIFEST);
     dir.write(
         "app.py",
         "
@@ -1356,7 +1330,7 @@ def application(environ, start_response):
 #[cfg(feature = "python")]
 #[test]
 fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
-    let dir = Scratch::new("py-refusals", WSGI_MANIFEST);
+    let dir = fixture("py-refusals", WSGI_MANIFEST);
     dir.write(
         "app.py",
         "def application(environ, start_response):\n    pass\n",
@@ -1377,7 +1351,7 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
         )
     };
 
-    let old = dir.stand_in("py312/bin/python3.12");
+    let old = stand_in(&dir, "py312/bin/python3.12");
     let (code, stdout, stderr) = run(&old.to_string_lossy());
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     for expected in [
@@ -1392,7 +1366,7 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
         );
     }
 
-    let free = dir.stand_in("pyt/bin/python3.14t");
+    let free = stand_in(&dir, "pyt/bin/python3.14t");
     let (_, _, stderr) = run(&free.to_string_lossy());
     for expected in [
         "CPython 3.14t at",
@@ -1542,7 +1516,7 @@ fn only_a_granted_route_gets_a_pg_socket() {
     let before = dev_roots::snapshot();
     let server = pg_upstream::PgUpstream::start();
     let url = database_url(&server);
-    let dir = Scratch::new(
+    let dir = fixture(
         "pg-sockets",
         &pg_manifest(
             "\
@@ -1627,7 +1601,7 @@ fn an_empty_grant_gets_a_denying_listener() {
     let before = dev_roots::snapshot();
     let server = pg_upstream::PgUpstream::start();
     let url = database_url(&server);
-    let dir = Scratch::new(
+    let dir = fixture(
         "pg-denying",
         &pg_manifest(
             "\
@@ -1683,7 +1657,7 @@ view open regex '/open/.*' {
 fn an_egress_false_view_cannot_open_inet() {
     let server = pg_upstream::PgUpstream::start();
     let url = database_url(&server);
-    let dir = Scratch::new(
+    let dir = fixture(
         "egress",
         &pg_manifest(
             "\
@@ -1743,7 +1717,7 @@ fn json_events_never_carry_a_port_key() {
         }
     }
 
-    let dir = Scratch::new("no-port", WSGI_MANIFEST);
+    let dir = fixture("no-port", WSGI_MANIFEST);
     dir.write(
         "app.py",
         "def application(environ, start_response):\n    pass\n",
@@ -1774,7 +1748,7 @@ fn json_events_never_carry_a_port_key() {
 fn a_dev_boot_on_an_occupied_port_names_the_bind_failure() {
     let held = TcpListener::bind(("127.0.0.1", 0)).expect("an occupied port");
     let port = held.local_addr().expect("the address").port();
-    let dir = Scratch::new("occupied-port", WSGI_MANIFEST);
+    let dir = fixture("occupied-port", WSGI_MANIFEST);
     dir.write(
         "app.py",
         "def application(environ, start_response):\n    pass\n",
@@ -2285,7 +2259,7 @@ fn a_production_node_another_uid_can_write_is_refused_by_name_and_a_root_group_i
 fn production_node_boot(blastit: &Path, node: &Path, tag: &str) -> (Option<i32>, String, String) {
     const BLASTFILE: &str =
         "entrypoint node \"dist/server/handler.mjs\"\n\nview page GET \"/*\" {}\n";
-    let dir = Scratch::new_in(&deployment::fixture_root(), tag, BLASTFILE);
+    let dir = fixture_in(&deployment::fixture_root(), tag, BLASTFILE);
     let manifest = dir.path().join("Blastfile").to_string_lossy().into_owned();
     let node = node.to_string_lossy().into_owned();
     let uid_base = DEPLOY_UID_BASE.to_string();
@@ -2875,7 +2849,7 @@ fn assert_stage0_refusal(code: Option<i32>, stdout: &str, stderr: &str, what: &s
 #[cfg(feature = "php")]
 #[test]
 fn a_libphp_that_is_not_a_shared_object_names_the_package() {
-    let dir = Scratch::new("php-not-elf", PHP_MANIFEST);
+    let dir = fixture("php-not-elf", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let text = dir.write("libphp8.4.so", "this is not an ELF shared object");
     let (code, stdout, stderr) = run_dev(
@@ -2896,7 +2870,7 @@ fn a_libphp_that_is_not_a_shared_object_names_the_package() {
 #[cfg(feature = "php")]
 #[test]
 fn a_zts_libphp_is_refused_from_dynsym_without_a_dlopen() {
-    let dir = Scratch::new("php-zts", PHP_MANIFEST);
+    let dir = fixture("php-zts", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let canary = dir.path().join("zts.canary");
     let source = format!(
@@ -2933,7 +2907,7 @@ fn a_zts_libphp_is_refused_from_dynsym_without_a_dlopen() {
 #[cfg(feature = "php")]
 #[test]
 fn an_unsupported_php_minor_names_the_supported_set() {
-    let dir = Scratch::new("php-minor", PHP_MANIFEST);
+    let dir = fixture("php-minor", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let canary = dir.path().join("libphp82.canary");
     let source = format!(
@@ -2970,7 +2944,7 @@ fn an_unsupported_php_minor_names_the_supported_set() {
 #[cfg(feature = "php")]
 #[test]
 fn a_shim_for_another_minor_refuses_before_the_listener() {
-    let dir = Scratch::new("php-shim", PHP_MANIFEST);
+    let dir = fixture("php-shim", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let libphp_canary = dir.path().join("libphp.canary");
     let shim_canary = dir.path().join("shim.canary");
@@ -3050,7 +3024,7 @@ fn a_shim_for_another_minor_refuses_before_the_listener() {
 #[cfg(feature = "php")]
 #[test]
 fn a_relative_blastit_libphp_is_refused() {
-    let dir = Scratch::new("php-relative", PHP_MANIFEST);
+    let dir = fixture("php-relative", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     dir.write("libphp8.4.so", "not an ELF object");
     let (code, stdout, stderr) = run_dev(dir.path(), &[("BLASTIT_LIBPHP", "./libphp8.4.so")], BOOT);
@@ -3256,7 +3230,7 @@ fn php_pair(dir: &Path, shim_source: &str) -> PathBuf {
 #[test]
 fn a_probe_that_spins_is_refused_by_its_cpu_budget() {
     const CPU_MS: u64 = 400;
-    let dir = Scratch::new("php-spin", PHP_MANIFEST);
+    let dir = fixture("php-spin", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     php_pair(dir.path(), SPIN_SHIM_STUB_C);
 
@@ -3295,7 +3269,7 @@ fn a_probe_that_spins_is_refused_by_its_cpu_budget() {
 #[cfg(feature = "php")]
 #[test]
 fn a_healthy_pair_is_accepted_within_its_cpu_budget() {
-    let dir = Scratch::new("php-healthy", PHP_MANIFEST);
+    let dir = fixture("php-healthy", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let shim_source = format!(
         "#define BT_CANARY {}\n{}",
@@ -3330,7 +3304,7 @@ fn a_healthy_pair_is_accepted_within_its_cpu_budget() {
 #[test]
 fn a_probe_that_sleeps_forever_is_killed_by_the_wall_backstop_and_reaped() {
     const WALL_MS: u64 = 1_500;
-    let dir = Scratch::new("php-hang", PHP_MANIFEST);
+    let dir = fixture("php-hang", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let shape = dir.path().join("shape");
     let shim_source = format!(
@@ -3451,7 +3425,7 @@ fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
     let shim_source = format!("#define BT_CANARY {}\n{}", quote(""), SHIM_STUB_C);
 
     for what in ["libphp", "shim"] {
-        let dir = Scratch::new(&format!("php-swap-{what}"), PHP_MANIFEST);
+        let dir = fixture(&format!("php-swap-{what}"), PHP_MANIFEST);
         dir.write("public/index.php", NORMAL_PHP);
         let libphp = compile(dir.path(), "libphp8.4.so", &source, &[]);
         let shim = compile(
@@ -3529,7 +3503,7 @@ fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
 #[test]
 fn no_libphp_is_mapped_above_the_view_worker() {
     let host = php_host::require_host_php("no libphp is mapped above the view worker");
-    let dir = Scratch::new("php-maps", PHP_MANIFEST);
+    let dir = fixture("php-maps", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let mut boot = Boot::start(
         dir.path(),
@@ -3613,7 +3587,7 @@ fn no_libphp_is_mapped_above_the_view_worker() {
 fn no_php_server_stands_between_blastit_and_the_library() {
     require_root("no_php_server_stands_between_blastit_and_the_library");
     let host = php_host::require_host_php("no PHP server stands between blastit and the library");
-    let dir = Scratch::new("php-beside", PHP_MANIFEST);
+    let dir = fixture("php-beside", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let mut boot = Boot::start(
         dir.path(),
@@ -3846,7 +3820,7 @@ fn production_refuses_a_raw_route_without_the_acknowledgement() {
         blastit::config::LogFormat::Json,
         blastit::config::LogFormat::Pretty,
     ] {
-        let dir = Scratch::new("raw", &raw_manifest(""));
+        let dir = fixture("raw", &raw_manifest(""));
         let port = free_port();
         let config = blastit::config::Config {
             manifest: dir.path().join("Blastfile"),
@@ -3882,7 +3856,7 @@ fn production_refuses_a_raw_route_without_the_acknowledgement() {
 #[cfg(feature = "python")]
 #[test]
 fn a_manifest_edited_after_stage_zero_approved_it_is_still_refused() {
-    let dir = Scratch::new("toctou", &raw_manifest(" unvalidated\n"));
+    let dir = fixture("toctou", &raw_manifest(" unvalidated\n"));
     let port = free_port();
     let document = config_document(dir.path(), port);
     let text = String::from_utf8_lossy(&document).into_owned();
@@ -3921,7 +3895,7 @@ fn a_manifest_edited_after_stage_zero_approved_it_is_still_refused() {
 #[cfg(feature = "python")]
 #[test]
 fn stage_one_refuses_a_document_without_the_production_member() {
-    let dir = Scratch::new("no-production", "view all regex '.*' {}\n");
+    let dir = fixture("no-production", "view all regex '.*' {}\n");
     let port = free_port();
     let mut value: serde_json::Value =
         serde_json::from_slice(&config_document(dir.path(), port)).expect("the document");
@@ -3955,7 +3929,7 @@ fn stage_one_refuses_a_document_without_the_production_member() {
 #[cfg(feature = "python")]
 #[test]
 fn stage_one_refuses_a_document_with_a_non_boolean_production_member() {
-    let dir = Scratch::new("bad-production", "view all regex '.*' {}\n");
+    let dir = fixture("bad-production", "view all regex '.*' {}\n");
     let port = free_port();
     let mut value: serde_json::Value =
         serde_json::from_slice(&config_document(dir.path(), port)).expect("the document");
@@ -3994,7 +3968,7 @@ fn a_wsgi_manifest_is_refused_by_the_capability_gate() {
     let install = "install the Python package: uv add blastit";
     let app_rule = "BLASTIT_APP: the WSGI callable (`module:attribute`) is required";
 
-    let dir = Scratch::new("no-python", "view web regex '.*' {}\n");
+    let dir = fixture("no-python", "view web regex '.*' {}\n");
     let (code, stdout, stderr) = run_dev(dir.path(), &[], BOOT);
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     assert_eq!(stdout, "", "a startup error writes nothing on stdout");
@@ -4022,7 +3996,7 @@ fn a_php_only_manifest_is_refused_by_the_php_discovery_gate() {
     let capability = "this build has no Python support (built without feature \"python\")";
     let install = "install the Python package: uv add blastit";
     let app_rule = "BLASTIT_APP: the WSGI callable (`module:attribute`) is required";
-    let php = Scratch::new(
+    let php = fixture(
         "php-only",
         "entrypoint php \"public/index.php\"\n\nview app regex '.*' {}\n",
     );

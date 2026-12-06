@@ -33,6 +33,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use blastit_testkit::scratch::Scratch;
+
 use node_boot::{BINARY, Boot, NodeUnderTest, nodes_under_test};
 use ports::{boot_on_free_port, output_lost_the_port};
 
@@ -66,17 +68,21 @@ const BOTH: &str = "export const handler = { fetch: () => new Response('from han
 export default { fetch: () => new Response('from default') };\n";
 
 /// A fresh project holding `server.mjs` with `source`, apart from any other test's.
-fn project(test: &str, source: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("node-exports-{test}"));
-    let _ = fs::remove_dir_all(&dir);
-    blastit_testkit::fs::create_dirs(&dir).expect("the project directory");
+/// The scratch ends the case with the guard: removed on a pass, kept on a panic.
+fn project(test: &str, source: &str) -> (Scratch, PathBuf) {
+    let scratch = Scratch::shared(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "e2e-node-exports",
+        test,
+    );
+    let dir = scratch.path().to_path_buf();
     for (name, body) in [("Blastfile", BLASTFILE), ("server.mjs", source)] {
         let path = dir.join(name);
         fs::write(&path, body).expect("a project file");
         // The pins refuse a group- or other-writable entry (ADR-0018 §4).
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("a file mode");
     }
-    dir
+    (scratch, dir)
 }
 
 fn command(project: &Path, node: &NodeUnderTest, args: &[&str]) -> Command {
@@ -141,7 +147,7 @@ fn listening(port: u16) -> bool {
 #[test]
 fn a_module_with_neither_handler_nor_default_refuses_the_boot_before_binding() {
     for node in nodes_under_test() {
-        let dir = project("named-only", NAMED_ONLY);
+        let (_scratch, dir) = project("named-only", NAMED_ONLY);
         let (output, port, timed_out) = boot_on_free_port(
             |port| {
                 let (output, timed_out) = run_bounded(
@@ -190,7 +196,7 @@ fn a_module_with_neither_handler_nor_default_refuses_the_boot_before_binding() {
 #[test]
 fn a_loud_top_level_write_does_not_stall_the_refusal() {
     for node in nodes_under_test() {
-        let dir = project("loud-named", LOUD_NAMED);
+        let (_scratch, dir) = project("loud-named", LOUD_NAMED);
         let (output, port, timed_out, elapsed) = boot_on_free_port(
             |port| {
                 let started = Instant::now();
@@ -232,7 +238,7 @@ fn a_loud_top_level_write_does_not_stall_the_refusal() {
 #[test]
 fn a_top_level_write_to_stdout_does_not_refuse_a_valid_entry() {
     for node in nodes_under_test() {
-        let dir = project("stdout-boot", STDOUT_BOOT);
+        let (_scratch, dir) = project("stdout-boot", STDOUT_BOOT);
         let boot = Boot::start(
             &dir,
             &format!("exports-stdout-{}", node.version),
@@ -251,7 +257,7 @@ fn a_top_level_write_to_stdout_does_not_refuse_a_valid_entry() {
 #[test]
 fn check_starts_no_view_and_never_loads_the_module() {
     let node = nodes_under_test().remove(0);
-    let dir = project("check-marker", NAMED_ONLY);
+    let (_scratch, dir) = project("check-marker", NAMED_ONLY);
     let marker = dir.join("marker");
     let (output, timed_out) = run_bounded(command(&dir, &node, &["check"]), REFUSAL_BOUND);
     assert!(!timed_out, "check did not finish:\n{}", text(&output));
@@ -266,7 +272,7 @@ fn check_starts_no_view_and_never_loads_the_module() {
 #[test]
 fn handler_wins_over_default_and_the_boot_serves() {
     for node in nodes_under_test() {
-        let dir = project("both", BOTH);
+        let (_scratch, dir) = project("both", BOTH);
         let boot = Boot::start(
             &dir,
             &format!("exports-both-{}", node.version),

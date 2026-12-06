@@ -57,3 +57,6 @@ mod port_race;
 mod refusals;
 #[cfg(feature = "node")]
 mod sigterm;
+#[cfg(feature = "node")]
+#[path = "../common/silent_ws.rs"]
+mod silent_ws;

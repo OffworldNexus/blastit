@@ -625,14 +625,18 @@ endif
 # The test's exit status is kept (`|| status=$$?`), and the readability fix runs
 # either way; a failed fix turns a green run red, because the upload would be empty.
 e2e-root: python-runtime php-sapi node-shim ## The uid-0 legs (per-view uids, writable-tree refusal, socket table) under sudo
-	@# The `sudo chmod -R` below follows a symlink planted at the scratch root on a shared
-	@# host, so refuse anything that is not a directory this caller owns.
+	@# The readability fix below follows a symlink planted at the scratch root on a shared
+	@# host, so refuse anything that is not a directory this caller owns. Below the root it
+	@# follows no link: `find` does not descend into one, and `! -type l` never hands one to
+	@# `chmod`, so a link a test planted in the kept tree cannot widen its target. `-xdev`
+	@# keeps it on the root's filesystem. A link swapped in after `find` reads it is a race
+	@# this recipe does not close: it is safe on the single-tenant runner it is for.
 	if [ -L "$(E2E_ROOT_TMPDIR)" ] || { [ -e "$(E2E_ROOT_TMPDIR)" ] && { [ ! -d "$(E2E_ROOT_TMPDIR)" ] || [ ! -O "$(E2E_ROOT_TMPDIR)" ]; }; }; then echo "e2e-root: $(E2E_ROOT_TMPDIR) must be a directory you own, not a symlink" >&2; exit 1; fi
 	install -d -m 0755 "$(E2E_ROOT_TMPDIR)"; \
 	status=0; \
 	$(RUST_ENV) $(E2E_ROOT_RUNNER_VAR)="sudo --non-interactive env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin TMPDIR=$(E2E_ROOT_TMPDIR) PYO3_PYTHON=$(PYO3_BIN) PYTHONHOME=$(PYO3_PREFIX) LD_LIBRARY_PATH=$(PYO3_LIBDIR) $(E2E_ROOT_NODE_ENV)" \
 		$(CARGO) test -p blastit --locked --features python --test e2e_prod_refusals -- --ignored --test-threads=1 --nocapture || status=$$?; \
-	sudo --non-interactive chmod -R a+rX "$(E2E_ROOT_TMPDIR)" || { echo "e2e-root: cannot make $(E2E_ROOT_TMPDIR) readable by the runner" >&2; [ "$$status" -ne 0 ] || status=1; }; \
+	sudo --non-interactive find "$(E2E_ROOT_TMPDIR)" -xdev ! -type l -exec chmod a+rX {} + || { echo "e2e-root: cannot make $(E2E_ROOT_TMPDIR) readable by the runner" >&2; [ "$$status" -ne 0 ] || status=1; }; \
 	exit "$$status"
 
 # `TESTING_PLAN.md` §3 (`MB.56.4.3`): one leg per install story, and each leg

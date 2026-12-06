@@ -34,6 +34,8 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use blastit_testkit::scratch::Scratch;
+
 /// The Node boots and project copies (shared with `e2e_node_prod.rs`).
 #[path = "common/node_boot.rs"]
 mod node_boot;
@@ -390,8 +392,12 @@ fn wait_or_kill(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
 #[test]
 fn serve_mode_never_imports_vite_and_vite_mode_does() {
     let node = nodes_under_test().remove(0);
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("node-dev-vite-probe");
-    let _ = fs::remove_dir_all(&dir);
+    let scratch = Scratch::shared(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "e2e-node-dev",
+        "vite-probe",
+    );
+    let dir = scratch.path().to_path_buf();
     blastit_testkit::fs::create_dirs(&dir.join("node_modules/vite")).expect("a fake vite");
     fs::write(
         dir.join("node_modules/vite/package.json"),
@@ -618,9 +624,12 @@ fn the_quick_start_blastfile_and_handler_serve_from_a_fresh_project() {
 #[test]
 fn dev_starts_a_node_another_uid_can_write_without_a_line_about_it() {
     let node = nodes_under_test().remove(0);
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("node-dev-writable");
-    let _ = fs::remove_dir_all(&dir);
-    blastit_testkit::fs::create_dirs(&dir).expect("the project directory");
+    let scratch = Scratch::shared(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "e2e-node-dev",
+        "node-writable",
+    );
+    let dir = scratch.path().to_path_buf();
     fs::write(
         dir.join("Blastfile"),
         "app \"site\"\n\nentrypoint node \"handler.mjs\"\n\nview site \"/*\" {}\n",
@@ -778,42 +787,38 @@ fn await_new_pid(boot: &Boot, old: u32, file: &str, line: &str) -> u32 {
 /// cycle and exits on its own (`status`, `0`); a `SIGTERM` (`signal`, `15`) is the
 /// fallback. Until then a request can still reach it.
 fn await_scheduler_exit(boot: &Boot, line: &str) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let all = events(boot);
-        let exited = all
-            .iter()
-            .rposition(|event| event["event"] == "dev.reload")
-            .is_some_and(|reload| {
-                all[reload..].iter().any(|event| {
-                    event["event"] == "process.exited"
-                        && event.get("route").is_none()
-                        && (event["signal"] == 15 || event["status"] == 0)
-                })
-            });
-        if exited {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{line}: the reload's scheduler never exited:\n{}",
-            boot.log()
-        );
-        sleep(Duration::from_millis(100));
-    }
+    boot.await_log_with(
+        Duration::from_secs(60),
+        line,
+        "the reload's scheduler never exited",
+        |_| scheduler_exited(&events(boot)),
+        || sleep(Duration::from_millis(100)),
+    );
+}
+
+/// Whether the latest `dev.reload` is followed by the exit of a scheduler that named no
+/// route, from `status` `0` or a `SIGTERM` fallback.
+fn scheduler_exited(all: &[serde_json::Value]) -> bool {
+    all.iter()
+        .rposition(|event| event["event"] == "dev.reload")
+        .is_some_and(|reload| {
+            all[reload..].iter().any(|event| {
+                event["event"] == "process.exited"
+                    && event.get("route").is_none()
+                    && (event["signal"] == 15 || event["status"] == 0)
+            })
+        })
 }
 
 /// Polls (bounded) until a `dev.reload` names `file`.
 fn await_reload(boot: &Boot, file: &str, line: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while reloads_of(boot, file).is_empty() {
-        assert!(
-            Instant::now() < deadline,
-            "{line}: no dev.reload names {file}:\n{}",
-            boot.log()
-        );
-        sleep(Duration::from_millis(100));
-    }
+    boot.await_log_with(
+        Duration::from_secs(10),
+        line,
+        &format!("no dev.reload names {file}"),
+        |_| !reloads_of(boot, file).is_empty(),
+        || sleep(Duration::from_millis(100)),
+    );
 }
 
 /// The reloads whose `files` name `file`, in order.
@@ -960,6 +965,14 @@ fn sveltekit_blastfile_edits_reload_as_before_on_every_node_line() {
         let after = await_new_pid(boot, before, "Blastfile", line);
         assert_ne!(after, before, "{line}");
         assert_eq!(reloads_of(boot, "Blastfile").len(), 1, "{line}");
+        // §4.6 step 7: the replacement image repeats no `ready`. The new view is
+        // answering, so the replacement has already reached its serving loop.
+        assert_eq!(
+            events_named(boot, "ready").len(),
+            1,
+            "{line}: a reload repeated `ready`:\n{}",
+            boot.log()
+        );
         assert_eq!(
             boot.get("/hot").body,
             "hot-js-v1",
@@ -1030,15 +1043,13 @@ fn sveltekit_edit_cycle_under_the_view_filter_is_sigsys_free_and_reports_each_sa
             )
             .expect("save hot.js");
             await_body(boot, "/hot", &format!("hot-js-round-{round}"), line);
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while reloads_of(boot, "src/lib/hot.js").len() < round {
-                assert!(
-                    Instant::now() < deadline,
-                    "{line}: save {round} never reloaded:\n{}",
-                    boot.log()
-                );
-                sleep(Duration::from_millis(100));
-            }
+            boot.await_log_with(
+                Duration::from_secs(10),
+                line,
+                &format!("save {round} never reloaded"),
+                |_| reloads_of(boot, "src/lib/hot.js").len() >= round,
+                || sleep(Duration::from_millis(100)),
+            );
             assert_eq!(view_pid(boot), pid, "{line}: round {round} kept the view");
             assert_eq!(seccomp_mode(pid), "2", "{line}: round {round} filter on");
         }

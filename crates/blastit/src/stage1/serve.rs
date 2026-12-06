@@ -12,7 +12,6 @@ use crate::logs::Emitter;
 use crate::supervise::{Parts, Supervisor};
 
 use super::boot::Serving;
-#[cfg(feature = "python")]
 use super::emit_ready;
 #[cfg(feature = "python")]
 use super::load::{self, Inputs, Loaded};
@@ -137,7 +136,7 @@ fn settle_reload(reload: &mut Option<Reload>, serving: &Serving, emitter: &Emitt
 /// `dlopen`s it **after** the `http`/scheduler forks, so no half-initialised
 /// interpreter is inherited.
 #[cfg(feature = "python")]
-pub(super) fn serve(emitter: &Emitter, mut serving: Serving) -> ! {
+pub(super) fn serve(emitter: &Emitter, serving: Serving) -> ! {
     // The watcher exists **before** the first import, so the `preload` phase's
     // modules and file opens are watched too (§4.1 boot order), and the marking
     // pass runs once the load has reported what it opened.
@@ -199,50 +198,71 @@ pub(super) fn serve(emitter: &Emitter, mut serving: Serving) -> ! {
         Ok(loaded) => loaded,
         Err(message) => super::fail(emitter, serving.dev.as_ref(), &message),
     };
-    if serving.announce {
-        emit_ready(emitter, &serving.config, serving.declared_routes);
-    }
-    // §1.2.1 item 6: the pinned `(libpython, shim)` descriptors are held only
-    // when a `dev` cycle can re-exec from them; every other boot drops them the
-    // moment the `dlopen` above finished (`take` releases them here, since this
-    // frame never returns).
-    let keep_py_fds = serving.reload_source.is_some();
-    let py_fds = serving.py_fds.take().filter(|_| keep_py_fds);
+    announce_ready(emitter, &serving);
     // The handle borrows the loader, and the supervisor borrows both: declared
     // in this order so the supervisor drops first. A boot with no pinned
     // runtime (static-only, PHP-only) has neither.
     let runtime = loaded
         .as_ref()
         .map(|loaded| loaded.python.runtime(loaded.zygote));
-    let mut supervisor = Supervisor::new(
-        Parts {
-            cfg: serving.config,
-            limits: serving.limits,
-            routes: serving.routes,
-            #[cfg(feature = "php")]
-            php: serving.php,
-            #[cfg(feature = "node")]
-            node: serving.node,
-            egress: serving.egress,
-            plans: serving.plans,
-            runtime,
-            py_fds,
-            ctl: serving.ctl,
-            signals: serving.signals,
-            mask: serving.mask,
-            components: serving.components,
-            dev: serving.dev,
-            learn: serving.learn,
-            reload,
-            reload_source: serving.reload_source,
-            chan: serving.chan,
-            policy: serving.policy,
-            learn_fds: serving.learn_fds,
-            boot_pairs: serving.boot_pairs,
-        },
-        emitter,
-    );
+    let mut supervisor = Supervisor::new(supervisor_parts(serving, reload, runtime), emitter);
     supervisor.run()
+}
+
+/// `ready`, once per run: only the first image (`announce`) emits it. A
+/// replacement image after a reload cycle repeats neither `ready` nor the boot
+/// line, because claiming a boot that did not happen is what the observable
+/// contract must not do (§4.6 step 7). Shared by the WSGI and no-interpreter
+/// boots, so both apply the same gate.
+pub(super) fn announce_ready(emitter: &Emitter, serving: &Serving) {
+    if serving.announce {
+        emit_ready(emitter, &serving.config, serving.declared_routes);
+    }
+}
+
+/// The supervisor's [`Parts`] for one boot, shared by the WSGI path ([`serve`])
+/// and the no-interpreter path (`no_interpreter::serve_without_interpreter`), so
+/// both hand the supervisor the same adoption fields (§4.6 step 6): a build
+/// without `python` cycles a save exactly as a WSGI build does.
+///
+/// The pinned `(libpython, shim)` descriptors are held only when a `dev` cycle
+/// can re-exec from them (§1.2.1 item 6); every other boot drops them here, since
+/// the `dlopen` that used them has already finished.
+pub(super) fn supervisor_parts<'a>(
+    mut serving: Serving,
+    reload: Option<Reload>,
+    #[cfg(feature = "python")] runtime: Option<crate::py::PyRuntime<'a>>,
+) -> Parts<'a> {
+    let keep_py_fds = serving.reload_source.is_some();
+    let py_fds = serving.py_fds.take().filter(|_| keep_py_fds);
+    Parts {
+        cfg: serving.config,
+        limits: serving.limits,
+        routes: serving.routes,
+        #[cfg(feature = "php")]
+        php: serving.php,
+        #[cfg(feature = "node")]
+        node: serving.node,
+        egress: serving.egress,
+        plans: serving.plans,
+        #[cfg(feature = "python")]
+        runtime,
+        #[cfg(not(feature = "python"))]
+        _runtime: std::marker::PhantomData,
+        py_fds,
+        ctl: serving.ctl,
+        signals: serving.signals,
+        mask: serving.mask,
+        components: serving.components,
+        dev: serving.dev,
+        learn: serving.learn,
+        reload,
+        reload_source: serving.reload_source,
+        chan: serving.chan,
+        policy: serving.policy,
+        learn_fds: serving.learn_fds,
+        boot_pairs: serving.boot_pairs,
+    }
 }
 
 /// Builds the routing table for `dev --learn`, reserving slot `0` for the

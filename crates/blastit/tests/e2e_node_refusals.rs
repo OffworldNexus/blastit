@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, SystemTime};
 
+use blastit_testkit::scratch::Scratch;
+
 /// The loopback ports every boot here takes: a reserved one, never `8080`.
 #[path = "common/ports.rs"]
 mod ports;
@@ -35,19 +37,27 @@ const BLASTFILE: &str = "entrypoint node \"dist/server/handler.mjs\"\n\nview pag
 const CHECK: &str = "blastit check: ";
 const DEV: &str = "blastit dev: ";
 
-/// One fixture project under `CARGO_TARGET_TMPDIR`, removed on drop.
+/// One fixture project under `CARGO_TARGET_TMPDIR`: removed when the case passes,
+/// kept with its files when it panics.
 struct Fixture {
     dir: PathBuf,
+    _scratch: Scratch,
 }
 
 impl Fixture {
     fn new(name: &str) -> Self {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("node-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let scratch = Scratch::private(
+            Path::new(env!("CARGO_TARGET_TMPDIR")),
+            "e2e-node-refusals",
+            name,
+        );
+        let dir = scratch.path().to_path_buf();
         blastit_testkit::fs::create_private_dirs(&dir.join("empty")).expect("create the fixture");
         fs::write(dir.join("Blastfile"), BLASTFILE).expect("write the Blastfile");
-        Self { dir }
+        Self {
+            dir,
+            _scratch: scratch,
+        }
     }
 
     /// Writes `rel` with its modification time `age` seconds in the past.
@@ -93,12 +103,6 @@ impl Fixture {
         }
         self.file("src/routes/+page.ts", "export {};\n", 120);
         self.file("dist/server/handler.mjs", "export const handler = 1;\n", 0);
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 

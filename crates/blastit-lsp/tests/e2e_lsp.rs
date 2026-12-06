@@ -833,7 +833,8 @@ fn the_header_block_cap_is_eight_thousand_one_hundred_ninety_two() {
 /// no writer is answered at once, so the path was never opened.
 #[test]
 fn nothing_a_document_names_is_opened() {
-    let path = std::env::temp_dir().join(format!("blastit-lsp-e2e-fifo-{}", std::process::id()));
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("blastit-lsp-e2e-fifo-{}", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let created = std::process::Command::new("mkfifo")
         .args(["-m", "600"])

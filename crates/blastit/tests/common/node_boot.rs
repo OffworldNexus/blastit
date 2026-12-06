@@ -16,9 +16,11 @@
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
+
+use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 
 use crate::ports::{boot_on_ports, free_port, lost_the_port};
 use crate::views::{self, Body, Response};
@@ -415,19 +417,84 @@ impl Boot {
         needle: &str,
         within: Duration,
         line: &str,
+        tick: impl FnMut(),
+    ) -> String {
+        self.await_log_with(
+            within,
+            line,
+            &format!("the boot never logged {needle:?}"),
+            |log| log.contains(needle),
+            tick,
+        )
+    }
+
+    /// The one deadline loop over the boot's log: polls it (bounded by `within`) until
+    /// `done` accepts it, running `tick` between polls, and returns the log. `line` names
+    /// the Node under test and `what` the wait, in a failure's message. A boot that exits
+    /// before `done` accepts its log fails at once, with that log, not at `within`.
+    #[cfg(feature = "node")]
+    pub fn await_log_with(
+        &self,
+        within: Duration,
+        line: &str,
+        what: &str,
+        mut done: impl FnMut(&str) -> bool,
         mut tick: impl FnMut(),
     ) -> String {
         let deadline = Instant::now() + within;
         loop {
+            // The exit is read before the log: once the boot has exited, the log read
+            // after it is final, so a failure below names everything the boot wrote.
+            let exited = self.has_exited();
             let log = self.log();
-            if log.contains(needle) {
+            if done(&log) {
                 return log;
             }
             assert!(
-                Instant::now() < deadline,
-                "{line}: the boot never logged {needle:?}:\n{log}"
+                !exited,
+                "{line}: blastit dev exited before the wait ended ({what}):\n{log}"
             );
+            assert!(Instant::now() < deadline, "{line}: {what}:\n{log}");
             tick();
+        }
+    }
+
+    /// Whether the boot's process has exited. The status is read without reaping the
+    /// child (`WNOWAIT`), so [`Boot::wait_exit`] and `Drop` still find it to collect.
+    fn has_exited(&self) -> bool {
+        let Some(pid) = i32::try_from(self.child.id()).ok().and_then(Pid::from_raw) else {
+            return false;
+        };
+        matches!(
+            waitid(
+                WaitId::Pid(pid),
+                WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+            ),
+            Ok(Some(_))
+        )
+    }
+
+    /// `SIGTERM` to the boot, the operator's stop: `blastit dev` drains its open sockets
+    /// and removes its runtime root before it exits.
+    pub fn terminate(&self) {
+        let _ = Command::new("kill")
+            .arg("-TERM")
+            .arg(self.child.id().to_string())
+            .status();
+    }
+
+    /// Waits, bounded by `within`, for the boot to exit, and gives back its status;
+    /// `None` if it has not exited by then.
+    pub fn wait_exit(&mut self, within: Duration) -> Option<ExitStatus> {
+        let deadline = Instant::now() + within;
+        loop {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                return Some(status);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            sleep(Duration::from_millis(100));
         }
     }
 }
@@ -440,19 +507,11 @@ impl Drop for Boot {
             return;
         }
         // SIGTERM first: `blastit dev` stops its views and removes its runtime root.
-        let _ = Command::new("kill")
-            .arg("-TERM")
-            .arg(self.child.id().to_string())
-            .status();
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while Instant::now() < deadline {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            sleep(Duration::from_millis(100));
+        self.terminate();
+        if self.wait_exit(Duration::from_secs(15)).is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
