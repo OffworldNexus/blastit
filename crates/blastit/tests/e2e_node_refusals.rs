@@ -19,7 +19,7 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use blastit_testkit::{child, scratch::Scratch};
 
@@ -82,6 +82,15 @@ impl Fixture {
             .expect("create directory");
         fs::write(&path, format!("#!/bin/sh\necho {version}\n")).expect("write the stub");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod the stub");
+        path
+    }
+
+    /// A symbolic link at `rel` that names `target` exactly as given.
+    fn link(&self, rel: &str, target: &Path) -> PathBuf {
+        let path = self.dir.join(rel);
+        blastit_testkit::fs::create_dirs(path.parent().expect("a parent directory"))
+            .expect("create directory");
+        symlink(target, &path).expect("link the node");
         path
     }
 
@@ -568,6 +577,263 @@ fn dev_never_checks_the_prebuilt_entry_because_vite_builds_it() {
         !text.contains("is missing; run"),
         "dev does not run the build check: {text}"
     );
+}
+
+/// Whether a stdout line is the `ready` event: `<time> INFO  ready …`.
+fn is_ready_event(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    words.get(1) == Some(&"INFO") && words.get(2) == Some(&"ready")
+}
+
+/// Asserts that a `blastit dev` run reached its `ready` event, so the gate and the
+/// pins passed for the `node` it was given (`ADR-0018` §4).
+fn assert_ready(dev: &Output, label: &str) {
+    let out = String::from_utf8_lossy(&dev.stdout);
+    assert!(
+        out.lines().any(is_ready_event),
+        "{label}: no `ready` event:\n{out}{}",
+        stderr(dev)
+    );
+}
+
+/// `blastit dev` on a port the shared helper reserves, run until its `ready` event
+/// and then stopped. A serving boot never exits by itself, so the wait is for the
+/// event, and the stop is `SIGTERM` with a `SIGKILL` after [`STOP_GRACE`]. A boot
+/// that never reaches `ready` returns what it wrote, so the caller's assertion names
+/// it; a lost port is retried on a fresh one.
+fn run_dev_until_ready(fixture: &Fixture, env: &[(&str, &str)], within: Duration) -> Output {
+    boot_on_free_port(
+        |port| {
+            let mut process = command(fixture, &["dev", "--port", &port.to_string()], env);
+            process.stdout(Stdio::piped()).stderr(Stdio::piped());
+            let mut child = process.spawn().expect("run blastit dev");
+            let out_lines = child::Lines::capture(child.stdout.take().expect("a piped stdout"));
+            let err_lines = child::Lines::capture(child.stderr.take().expect("a piped stderr"));
+            await_ready(&out_lines, within);
+            let status = child::terminate(&mut child, STOP_GRACE).expect("stop blastit dev");
+            out_lines.finish(STOP_GRACE);
+            err_lines.finish(STOP_GRACE);
+            Output {
+                status,
+                stdout: out_lines.bytes(),
+                stderr: err_lines.bytes(),
+            }
+        },
+        output_lost_the_port,
+    )
+}
+
+/// Polls `lines` until a `ready` event is in it or `within` has passed, and says
+/// whether it came. It never panics: the caller's assertion names a missing event.
+fn await_ready(lines: &child::Lines, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    loop {
+        if lines.text().lines().any(is_ready_event) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The entry `dev` serves in the legs that run a real Node: the shape the quick
+/// start documents, which the view can import and call.
+const REAL_HANDLER: &str = "export default {\n  fetch: () => new Response(\"ready\", { headers: { \"content-type\": \"text/plain\" } }),\n};\n";
+
+/// How long a `dev` leg may take to reach its `ready` event before it is stopped.
+const DEV_WITHIN: Duration = Duration::from_secs(20);
+
+/// How long a stopped `dev` boot may take to exit after `SIGTERM`, before it is killed.
+const STOP_GRACE: Duration = Duration::from_secs(15);
+
+/// The real Node the `dev` legs run, as the path the link forms point at: `BLASTIT_NODE`,
+/// else the newest nvm install of the lowest tested major that has one, else `node` on
+/// `PATH` (the order `common/node_boot.rs` uses). The file is canonicalised, so the leg
+/// names the binary it runs. Panics when there is no Node 22 or newer (fail closed).
+fn real_node() -> PathBuf {
+    let found = std::env::var_os("BLASTIT_NODE")
+        .map(PathBuf::from)
+        .or_else(nvm_node)
+        .or_else(node_on_path)
+        .unwrap_or_else(|| {
+            panic!(
+                "no Node 22 or newer for the legs: set BLASTIT_NODE to a Node 22+ binary, or \
+                 install Node 22, 24 and 26 with nvm (`nvm install 22 && nvm install 24 && nvm install 26`)"
+            )
+        });
+    let path =
+        fs::canonicalize(&found).unwrap_or_else(|err| panic!("resolve {}: {err}", found.display()));
+    let output = Command::new(&path)
+        .arg("--version")
+        .output()
+        .unwrap_or_else(|err| panic!("run {} --version: {err}", path.display()));
+    let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let major = version
+        .strip_prefix('v')
+        .and_then(|rest| rest.split('.').next())
+        .and_then(|major| major.parse::<u32>().ok());
+    assert!(
+        major.is_some_and(|major| major >= 22),
+        "{} reports {version:?}; the legs need Node 22 or newer",
+        path.display()
+    );
+    path
+}
+
+fn nvm_node() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    let root = Path::new(&home).join(".nvm/versions/node");
+    [22, 24, 26]
+        .into_iter()
+        .find_map(|major| newest_nvm_install(&root, major))
+}
+
+fn newest_nvm_install(root: &Path, major: u32) -> Option<PathBuf> {
+    let prefix = format!("v{major}.");
+    let mut found: Vec<PathBuf> = fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|entry| entry.path().join("bin/node"))
+        .filter(|path| path.is_file())
+        .collect();
+    found.sort();
+    found.pop()
+}
+
+fn node_on_path() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("node"))
+        .find(|candidate| candidate.is_file())
+}
+
+/// `target` written relative to the directory `from`; both are absolute and canonical.
+fn relative_from(from: &Path, target: &Path) -> PathBuf {
+    let from: Vec<_> = from.components().collect();
+    let target: Vec<_> = target.components().collect();
+    let common = from.iter().zip(&target).take_while(|(a, b)| a == b).count();
+    let mut relative = PathBuf::new();
+    for _ in common..from.len() {
+        relative.push("..");
+    }
+    for part in &target[common..] {
+        relative.push(part);
+    }
+    relative
+}
+
+/// The three forms a `node` link takes, each naming `target`: absolute, relative to
+/// its own directory, and a chain of two links. Each lives under `under/`, and the
+/// directory a form's `node` sits in is the `PATH` entry for that form.
+fn node_links(fixture: &Fixture, under: &str, target: &Path) -> Vec<(&'static str, PathBuf)> {
+    let target = fs::canonicalize(target).expect("the node to link");
+    let absolute = fixture.link(&format!("{under}/absolute/node"), &target);
+    let relative_dir = fixture.dir.join(format!("{under}/relative"));
+    blastit_testkit::fs::create_dirs(&relative_dir).expect("create the link directory");
+    let relative_dir = fs::canonicalize(&relative_dir).expect("the link directory");
+    let relative = fixture.link(
+        &format!("{under}/relative/node"),
+        &relative_from(&relative_dir, &target),
+    );
+    let inner = fixture.link(&format!("{under}/chain/b/node"), &target);
+    let chain = fixture.link(&format!("{under}/chain/a/node"), &inner);
+    vec![
+        ("absolute", absolute),
+        ("relative", relative),
+        ("chain", chain),
+    ]
+}
+
+/// The directory a link form's `node` sits in, as a `PATH` entry.
+fn link_dir(link: &Path) -> String {
+    link.parent()
+        .expect("a directory")
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[test]
+fn a_symlinked_node_on_path_boots_in_check_and_dev() {
+    // Debian alternatives and NodeSource put `node` on `PATH` as a link. The boot
+    // follows it once and judges, pins and runs the real file, so the link is never
+    // what a view opens (`ADR-0018` §4, `#394`). `check` probes a stub; `dev` runs a
+    // real Node, which the view executes by descriptor.
+    let fixture = Fixture::new("symlink-path");
+    fixture.built_project(Some("pnpm-lock.yaml"));
+    let stub = fixture.stub("stub", "v22.1.0");
+    for (_, link) in node_links(&fixture, "stub-path", &stub) {
+        let check = blastit(&fixture, "check", &[("PATH", &link_dir(&link))]);
+        assert_gate_passed(&check);
+    }
+    fixture.file("dist/server/handler.mjs", REAL_HANDLER, 0);
+    let node = real_node();
+    for (label, link) in node_links(&fixture, "node-path", &node) {
+        let dev = run_dev_until_ready(&fixture, &[("PATH", &link_dir(&link))], DEV_WITHIN);
+        assert_gate_passed(&dev);
+        assert_ready(&dev, label);
+    }
+}
+
+#[test]
+fn a_symlinked_blastit_node_boots_in_check_and_dev() {
+    let fixture = Fixture::new("symlink-env");
+    fixture.built_project(Some("pnpm-lock.yaml"));
+    let stub = fixture.stub("stub", "v22.1.0");
+    for (_, link) in node_links(&fixture, "stub-env", &stub) {
+        let shown = link.to_string_lossy().into_owned();
+        let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &shown)]);
+        assert_gate_passed(&check);
+    }
+    fixture.file("dist/server/handler.mjs", REAL_HANDLER, 0);
+    let node = real_node();
+    for (label, link) in node_links(&fixture, "node-env", &node) {
+        let shown = link.to_string_lossy().into_owned();
+        let dev = run_dev_until_ready(&fixture, &[("BLASTIT_NODE", &shown)], DEV_WITHIN);
+        assert_gate_passed(&dev);
+        assert_ready(&dev, label);
+    }
+}
+
+#[test]
+fn a_dangling_node_link_is_refused_by_name_and_never_panics() {
+    let fixture = Fixture::new("dangling");
+    let gone = fixture.dir.join("gone/node");
+    let link = fixture.link("dangling/node", &gone);
+    let shown = link.to_string_lossy().into_owned();
+
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &shown)]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!(
+            "{CHECK}BLASTIT_NODE: {shown} does not exist or is not an executable file; point it at Node 22 or later"
+        ),
+    );
+    assert!(!stderr(&check).contains("panicked"), "{}", stderr(&check));
+
+    let dev = run_dev(&fixture, &[("BLASTIT_NODE", &shown)]);
+    assert_eq!(exit(&dev), Some(1), "{}", stderr(&dev));
+    assert!(!stderr(&dev).contains("panicked"), "{}", stderr(&dev));
+
+    // On `PATH` the refusal says the link is dangling and what it names.
+    let dir = link
+        .parent()
+        .expect("a directory")
+        .to_string_lossy()
+        .into_owned();
+    let check = blastit(&fixture, "check", &[("PATH", &dir)]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!(
+            "{CHECK}no node found on PATH: {shown} is a dangling symbolic link to {}; install Node 22 or later, or set BLASTIT_NODE to its path",
+            gone.display()
+        ),
+    );
+    assert!(!stderr(&check).contains("panicked"), "{}", stderr(&check));
 }
 
 #[test]
