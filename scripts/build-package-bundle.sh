@@ -76,7 +76,7 @@ usage: scripts/build-package-bundle.sh --out <dir> [--arch x86_64|aarch64]
   --py-shim-dir   the CPython shims `make py-sapi` built and probed
                   (default target/py-sapi)
   --node-shim-dir the Node addon `make node-shim-release` built for this arch,
-                  libblastit_node-<arch>-gnu.node (default target/node-shim; #517)
+                  libblastit_node-<arch>-gnu.node (default target/node-shim)
   --binary-floor  ceiling for blastit/blastit-lsp in the manylinux image (2_28)
   --bundle-floor  ceiling for the whole bundle, every shim included (the matrix's
                   `--shim-floor`: the oldest advertised distribution)

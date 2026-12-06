@@ -260,7 +260,7 @@ check_tree() {
     # a package set is one architecture's and names no host.
     node_shims="$(find "$lib" -maxdepth 1 -name 'libblastit_node-*.node' | wc -l)"
     if [ "$node_shims" -ne 1 ]; then
-        fail "$(plural "$node_shims" 'Node addon') in $lib: a tree ships exactly one, libblastit_node-<arch>-<libc>.node (#517); run make node-shim-release, then re-run make install"
+        fail "$(plural "$node_shims" 'Node addon') in $lib: a tree ships exactly one, libblastit_node-<arch>-<libc>.node; run make node-shim-release, then re-run make install"
     elif [ "$mode" = prefix ]; then
         node_name="$(node_shim_name)"
         if [ ! -f "$lib/$node_name" ]; then

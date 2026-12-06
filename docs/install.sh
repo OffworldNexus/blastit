@@ -506,7 +506,7 @@ note_skipped_shims() {
         note "this host has no libphp $missing_php (PHP views need one), so those shims are not installed: static views are unaffected"
     fi
     if [ -n "$missing_node" ]; then
-        note "this host's package manager has no nodejs 22 or later, so blastit-node (entrypoint node views) is not installed: static views are unaffected. For it, install Node 22+ as a package (NodeSource: curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs, or the rpm.nodesource.com setup with dnf), then re-run this installer; nvm's node is outside apt and dnf, so the archive install (--user) is the route for it"
+        note "this host's package manager has no nodejs 22 or later, so blastit-node (entrypoint node views) is not installed: static views are unaffected. To add it, install Node 22+ as a package and re-run this installer. Debian or Ubuntu: curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs. Fedora or RHEL: curl -fsSL https://rpm.nodesource.com/setup_22.x | sudo bash - && sudo dnf install -y nodejs. nvm's node is outside apt and dnf: use the archive install (--user), and because production only searches /usr/local/bin and /usr/bin, also set BLASTIT_NODE=\$(command -v node) for the server"
     fi
 }
 

@@ -332,7 +332,7 @@ packages: py-sapi php-sapi ## Build the .deb + .rpm from a manylinux bundle (slo
 		--bundle "$(PACKAGES_PREFIX)" --out "$(PACKAGES_OUT)" \
 		--max-glibc "$(PACKAGES_SHIM_FLOOR)"
 
-# The output directory holds the seven-package set, so the glob must be the core
+# The output directory holds the nine-package set, so the glob must be the core
 # package: `*.deb` would hand `newest` a `blastit-python-3.13_…` shim.
 packages-test: ## The deb/rpm legs of `make e2e-packaging` for the packages under $(PACKAGES_OUT) (Docker, slow)
 	@set -eu; \

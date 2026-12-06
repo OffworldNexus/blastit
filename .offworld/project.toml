@@ -45,6 +45,11 @@ summary = "PHP 8.6 embed SAPI shim, so Blastit can serve PHP 8.6 routes."
 formats = ["deb", "rpm"]
 
 [[packages]]
+name = "blastit-node"
+summary = "Node.js view addon, so Blastit can serve `entrypoint node` views. Requires Node 22 or later on the host, which this package never bundles."
+formats = ["deb", "rpm"]
+
+[[packages]]
 name = "blastit-python-3.13"
 summary = "CPython 3.13 shim for WSGI routes on Python 3.13."
 formats = ["deb", "rpm"]

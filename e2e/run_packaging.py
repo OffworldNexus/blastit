@@ -226,7 +226,7 @@ for minor in {php}; do
         if [ -e "$dir/libphp$minor.so" ]; then present="$present blastit-php-$minor"; break; fi
     done
 done
-node_major=$( (dpkg-query -W -f='${{Version}}' nodejs || rpm -q --qf '%{{VERSION}}' nodejs) 2>/dev/null | sed 's/^[0-9]*://; s/\\..*//')
+node_major=$( ( if dpkg-query -W -f='${{Status}}' nodejs 2>/dev/null | grep -qx 'install ok installed'; then dpkg-query -W -f='${{Version}}' nodejs; else rpm -q --qf '%{{VERSION}}' nodejs; fi ) 2>/dev/null | sed 's/^[0-9]*://; s/\\..*//')
 case "$node_major" in '' | *[!0-9]*) ;; *) if [ "$node_major" -ge {node.min_major} ]; then present="$present {node.package}"; fi ;; esac
 printf '%s\\n' $present
 """

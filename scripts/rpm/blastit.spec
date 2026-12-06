@@ -247,7 +247,9 @@ AutoProv: no
 The libblastit_node shim is the Node-API addon that lets blastit serve
 `entrypoint node` views in the host's Node.js, version 22 or later. The
 blastit binary loads it into that node; it needs no Node of its own and
-never bundles one. The package requires nodejs, so install it with blastit.
+never bundles one. The package requires nodejs.
+Debian and Ubuntu ship a nodejs older than 22: install Node 22 or later first
+(NodeSource, or any nodejs >= 22 package), or use the release archive with --user.
 
 %prep
 

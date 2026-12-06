@@ -436,7 +436,9 @@ for shim in "$lib"/libblastit_*.so "$lib"/libblastit_*.node; do
             "Node.js view addon for blastit (entrypoint node)" \
             "The libblastit_node addon lets blastit serve entrypoint node views in the
 host's Node.js, version ${BLASTIT_NODE_MIN_MAJOR} or later. The blastit binary loads it
-into that node; the package needs nodejs and never bundles a Node of its own." ""
+into that node; the package needs nodejs and never bundles a Node of its own.
+Debian and Ubuntu ship a nodejs older than ${BLASTIT_NODE_MIN_MAJOR}: install Node ${BLASTIT_NODE_MIN_MAJOR} or later first
+(NodeSource, or any nodejs >= ${BLASTIT_NODE_MIN_MAJOR} package), or use the release archive with --user." ""
         finish_package "$stage" "$owner"
         shims=$((shims + 1))
         continue
