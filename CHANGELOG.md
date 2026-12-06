@@ -7,7 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
-- **Fixed:** `SIGTERM` now ends every open websocket with close `1001` (going away) before `blastit` exits, as ADR-0018 point 8 specifies. The view learns it with `WS_DISCONNECT 1001`, and the process exits only after each client's close has been written.
+- **Fixed:** Ctrl-C and `SIGTERM` now close every open websocket with code `1001` (going away), and the view's `close` event sees `1001`. `blastit` waits up to `BLASTIT_REQUEST_TIMEOUT` (30 s) for those closes before it exits.
 - **Fixed:** a production boot now recycles a view whose CPU, spent with no request open, passes `BLASTIT_FQ_MAX_DEBT` for `BLASTIT_FQ_DEBT_TTL` (`process.unowned` with `action: "recycled"`, then `process.retired` with `cpu_without_request`). The production mode never reached the scheduler, so a production view was only warned about, as `blastit dev` does.
 - `blastit dev` live reload no longer misses a save of a file that only one of a route's several workers loaded: a second worker forked under load used to close the first worker's loaded-file report, so that worker's files were never watched and their saves never reloaded. Every worker now reports on its own, and queued reports are absorbed before a save is judged.
 - `BLASTIT_PROBE_TIMEOUT_MS` now bounds the CPU time of the `entrypoint php` boot probe (default `5000` CPU ms; a healthy probe needs about 30), not its wall time, so a busy host or a cold page cache no longer refuses a pair that loads. A probe that spins is killed at the budget; one that sleeps forever is killed at a wall backstop of `max(6 x BLASTIT_PROBE_TIMEOUT_MS, 30 s)`. The refusal now says which limit tripped.

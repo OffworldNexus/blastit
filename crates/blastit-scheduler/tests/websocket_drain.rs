@@ -4,6 +4,10 @@
 //! returns only after http has reported each socket's disconnect, so the close
 //! reaches the client before the process exits. A drain with no socket open
 //! returns at once, as it always did.
+//!
+//! The wait is bounded by the drain deadline, and a socket that is already gone
+//! (closed by its client, or by its view, or released by its view) never
+//! receives a second close.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -15,11 +19,15 @@ use std::time::Duration;
 use blastit_frame::{Ctl, Frame, WsOutput};
 use common::{Options, Script, World, head, settle};
 use tokio::sync::Semaphore;
+use tokio::time::Instant;
 
 /// A Node view's Blastfile: `entrypoint node` is what makes its views take
 /// upgrades, and nothing else is declared.
 const NODE: &str =
     "entrypoint node \"handler.mjs\"\n\nview app \"/*\" {\n  body raw unvalidated\n}\n";
+
+/// The drain deadline the tests that wait for one use.
+const SHORT_DEADLINE: Duration = Duration::from_secs(2);
 
 fn node(script: Script) -> Options {
     Options::new().blastfile(NODE).script(0, script)
@@ -70,6 +78,27 @@ fn view_disconnects_1001(world: &World) -> usize {
         .iter()
         .filter(|(_, _, frame)| *frame == Frame::WsDisconnect { code: 1001 })
         .count()
+}
+
+/// The code of every `WS_DISCONNECT` the view has been sent for stream `id`, in
+/// order.
+fn view_disconnect_codes(world: &World, id: u32) -> Vec<u16> {
+    world
+        .log
+        .lock()
+        .expect("log lock")
+        .received
+        .iter()
+        .filter_map(|(_, seen, frame)| match frame {
+            Frame::WsDisconnect { code } if *seen == id => Some(*code),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the scheduler has finished a request on the route `/chat`.
+fn chat_finished(world: &World) -> bool {
+    world.requests().iter().any(|event| event.path() == "/chat")
 }
 
 #[tokio::test(start_paused = true)]
@@ -180,4 +209,152 @@ async fn a_drain_with_no_socket_open_returns_at_once() {
         .finish()
         .await
         .expect("a drain with no websocket open returns as it always did");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_drain_gives_up_at_its_deadline_when_http_never_reports_the_socket() {
+    let mut options = node(accepting());
+    options.cfg.request_timeout = SHORT_DEADLINE;
+    let mut world = World::start(options);
+    connect(&mut world, 1).await;
+
+    let started = Instant::now();
+    world.ctl_send(Ctl::Drain);
+    assert!(
+        is_close_1001(&world.http.next_frame(1).await),
+        "the socket is closed 1001"
+    );
+    // The view has answered its disconnect, but http never reports the socket:
+    // the drain waits for the deadline and then returns.
+    world
+        .finish()
+        .await
+        .expect("a drain returns at its deadline when http never reports");
+    let waited = started.elapsed();
+    assert!(
+        waited >= SHORT_DEADLINE,
+        "the drain returned before its deadline: {waited:?}"
+    );
+    assert!(
+        waited < Duration::from_secs(10),
+        "the drain did not return at its deadline: {waited:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_socket_the_client_closed_before_the_drain_is_disconnected_once_and_not_closed_1001() {
+    let mut world = World::start(node(accepting()));
+    connect(&mut world, 1).await;
+    world
+        .http
+        .send(1, &Frame::WsDisconnect { code: 1000 })
+        .await;
+    world
+        .until(|w| !view_disconnect_codes(w, 1).is_empty())
+        .await;
+    world.until(chat_finished).await;
+
+    world.ctl_send(Ctl::Drain);
+    settle().await;
+    assert_eq!(
+        view_disconnect_codes(&world, 1),
+        vec![1000],
+        "the view hears one disconnect, the client's own"
+    );
+    assert!(
+        !world.http.has_frame(1),
+        "http is sent no 1001 close for a socket the client already closed"
+    );
+    world
+        .finish()
+        .await
+        .expect("a drain with no open socket returns at once");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_socket_the_view_closed_gets_no_1001_and_the_drain_waits_for_http() {
+    // The view closes the socket itself, `1000`, once the test opens the gate.
+    let gate = Arc::new(Semaphore::new(0));
+    let view_close = Frame::WsSend(WsOutput::Close {
+        code: 1000,
+        reason: String::new(),
+    });
+    let script = Script::Ws {
+        on_connect: vec![accept()],
+        raw_on_connect: Vec::new(),
+        on_recv: Vec::new(),
+        on_disconnect: Vec::new(),
+        done_on_disconnect: true,
+        gate: Some((gate.clone(), 1)),
+        on_gate: vec![view_close.clone()],
+    };
+    let mut options = node(script);
+    options.cfg.request_timeout = SHORT_DEADLINE;
+    let mut world = World::start(options);
+    connect(&mut world, 1).await;
+    gate.add_permits(1);
+    assert_eq!(
+        world.http.next_frame(1).await,
+        view_close,
+        "the view's close reaches http"
+    );
+    settle().await;
+
+    let started = Instant::now();
+    world.ctl_send(Ctl::Drain);
+    settle().await;
+    assert!(
+        !world.http.has_frame(1),
+        "a socket the view closed is not closed 1001 again"
+    );
+    assert!(
+        view_disconnect_codes(&world, 1).is_empty(),
+        "the view is not disconnected while http still owes its report"
+    );
+    // http never reports this socket, so the drain waits out its deadline.
+    world
+        .finish()
+        .await
+        .expect("a drain returns at its deadline when http never reports");
+    assert!(
+        started.elapsed() >= SHORT_DEADLINE,
+        "the drain did not wait for http's report of the closed socket"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_disconnect_report_after_the_view_released_the_socket_is_no_fault() {
+    let mut world = World::start(node(accepting()));
+    connect(&mut world, 1).await;
+
+    world.ctl_send(Ctl::Drain);
+    assert!(
+        is_close_1001(&world.http.next_frame(1).await),
+        "the socket is closed 1001"
+    );
+    // The view answers its disconnect with DONE, which releases the request...
+    world
+        .until(|w| view_disconnect_codes(w, 1) == vec![1001])
+        .await;
+    world.until(chat_finished).await;
+
+    // ...and only then does http report the socket closed. The drain ends at once
+    // rather than at its deadline, and nothing is retired.
+    world
+        .http
+        .send(1, &Frame::WsDisconnect { code: 1001 })
+        .await;
+    let started = Instant::now();
+    world
+        .finish()
+        .await
+        .expect("a late disconnect report ends the drain");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "the drain waited for the deadline after http reported the socket"
+    );
+    assert!(
+        world.log.lock().expect("log lock").retires.is_empty(),
+        "a disconnect report for a released socket is no fault"
+    );
 }
