@@ -409,7 +409,13 @@ mod tests {
         // The host decides whether its shell is protected: a root-owned file in a
         // tree no other uid can write. If not, there is nothing to admit here.
         let facts = crate::host::facts_of(&resolved).expect("the system shell's facts");
-        if facts.owner != 0 || facts.writable_by_others || facts.directory_writable_by_others {
+        if facts.owner != 0
+            || facts.writable_by_others
+            || facts
+                .directories
+                .iter()
+                .any(|folder| folder.writable_by_others)
+        {
             eprintln!(
                 "skipped: {} is not a root-owned, protected file on this host ({facts:?})",
                 resolved.display()
@@ -439,10 +445,12 @@ mod tests {
         // A root-owned node: the claim clears the group bit, so `writable_by_others`
         // is what `writable_beyond_root_group` says, and the decision admits it.
         let admitted = Facts {
+            file: std::path::PathBuf::from("/usr/bin/node"),
+            file_kind: blastit_sys::pin::PinnedKind::File,
             owner: 0,
             writable_by_others: false,
             writable_beyond_root_group: false,
-            directory_writable_by_others: false,
+            directories: Vec::new(),
             links: Vec::new(),
         };
         protected(&admitted, 0).expect("a root-owned node that root's group may write is admitted");

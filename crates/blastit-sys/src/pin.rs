@@ -164,3 +164,57 @@ impl SharedObject {
         self.fd.as_raw_fd()
     }
 }
+
+/// What a pinned path names, for the owner rule and its refusal (#478).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinnedKind {
+    /// A regular file.
+    File,
+    /// A folder (a tree the boot reads).
+    Folder,
+    /// A symbolic link, judged by its own owner.
+    Link,
+}
+
+impl PinnedKind {
+    /// The noun a refusal names the path by.
+    #[must_use]
+    pub fn noun(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Folder => "folder",
+            Self::Link => "symbolic link",
+        }
+    }
+
+    /// The command that fixes the owner. A link has no owner of its own to change
+    /// any other way, so it takes `chown -h`.
+    #[must_use]
+    fn chown(self) -> &'static str {
+        match self {
+            Self::File | Self::Folder => "chown root",
+            Self::Link => "chown -h root",
+        }
+    }
+}
+
+/// The owner rule every pinned path answers to (`ADR-0010` §3, `B2`, #478): a
+/// file, a symbolic link or a folder on the way to a pinned path is owned by root
+/// or by init's own uid, and by nobody else. Shared by every pinned-path check,
+/// so the rule and its wording are written once.
+///
+/// Returns the sentence that names the path, its owner and the fix (ending in a
+/// period), or `None` when the owner is admitted.
+#[must_use]
+pub fn owner_refusal(path: &Path, kind: PinnedKind, owner: u32, init_uid: u32) -> Option<String> {
+    if owner == 0 || owner == init_uid {
+        return None;
+    }
+    let shown = path.display();
+    Some(format!(
+        "{shown} is a {} owned by uid {owner}; only root or init's uid ({init_uid}) may own it. \
+         Fix: {} {shown}.",
+        kind.noun(),
+        kind.chown()
+    ))
+}

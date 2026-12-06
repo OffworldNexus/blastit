@@ -956,6 +956,115 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     );
 }
 
+// ------------------------------------------------ owners on a link (#478)
+
+/// The release layout the two owner legs boot, as a deployment lays one out:
+/// `current` is a link to `open/releases/1`, and the boot reads its manifest and
+/// application through that link. `releases_owner` owns `open/releases`, the
+/// folder the link's target sits in; everything else is root's.
+#[cfg(feature = "python")]
+fn release_layout(tag: &str, releases_owner: u32) -> Scratch {
+    let dir = fixture_in(&deployment::fixture_root(), tag, WSGI_MANIFEST);
+    let release = dir.path().join("open/releases/1");
+    blastit_testkit::fs::create_dirs(&release).expect("a release directory");
+    for folder in ["open", "open/releases", "open/releases/1"] {
+        fs::set_permissions(dir.path().join(folder), fs::Permissions::from_mode(0o755))
+            .expect("a release folder's mode");
+    }
+    fs::write(release.join("Blastfile"), WSGI_MANIFEST).expect("the release's manifest");
+    fs::write(
+        release.join("app.py"),
+        "def application(environ, start_response):\n    pass\n",
+    )
+    .expect("the release's application");
+    for file in ["Blastfile", "app.py"] {
+        fs::set_permissions(release.join(file), fs::Permissions::from_mode(0o644))
+            .expect("a readable release file");
+    }
+    std::os::unix::fs::chown(dir.path().join("open/releases"), Some(releases_owner), None)
+        .expect("the owner of the folder the link's target sits in");
+    std::os::unix::fs::symlink("open/releases/1", dir.path().join("current"))
+        .expect("the release link");
+    dir
+}
+
+/// Boots the release `current` names as root, with `BLASTIT_PRELOAD` as the
+/// step that follows the provenance check: a boot that passes the check reaches
+/// it, and a boot that refuses never does.
+#[cfg(feature = "python")]
+fn boot_release(
+    dir: &Scratch,
+    staged: &deployment::StagedBinary,
+    base: &str,
+) -> (Option<i32>, String, String) {
+    let manifest = dir.path().join("current/Blastfile");
+    let python_path = dir.path().join("current");
+    run_bounded(
+        &staged.path(),
+        dir.path(),
+        &[],
+        &[
+            ("BLASTIT_APP", "app:application"),
+            ("BLASTIT_MANIFEST", &manifest.to_string_lossy()),
+            ("PYTHONPATH", &python_path.to_string_lossy()),
+            ("BLASTIT_UID_BASE", base),
+            ("BLASTIT_PRELOAD", "no.such.module"),
+            ("BLASTIT_LOG_FORMAT", "json"),
+        ],
+        BOOT,
+    )
+}
+
+/// §6 / #478: a link whose target sits in a folder another uid owns is refused
+/// before it serves, and the refusal names that folder and the `chown` that fixes
+/// it. The link and the release are root's, so the folder alone decides.
+#[cfg(feature = "python")]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_link_whose_target_folder_another_uid_owns_is_refused_naming_the_folder() {
+    require_root("a_link_whose_target_folder_another_uid_owns_is_refused_naming_the_folder");
+    let dir = release_layout("link-owner", 1001);
+    let staged = deployment::StagedBinary::new("link-owner");
+    let (code, stdout, stderr) = boot_release(&dir, &staged, "48910");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert_eq!(code, Some(1), "{refusal}");
+    let folder = fs::canonicalize(dir.path().join("open/releases"))
+        .expect("the folder the link's target sits in")
+        .display()
+        .to_string();
+    assert!(
+        refusal.contains(&format!("{folder} is a folder owned by uid 1001"))
+            && refusal.contains(&format!("chown root {folder}")),
+        "the folder another uid owns is named with its fix: {refusal}"
+    );
+    assert!(
+        !announced_ready(&stdout),
+        "a refused boot serves nothing: {stdout}"
+    );
+}
+
+/// #478's accepted twin: the same link, with every folder and link root's, gets
+/// past the provenance check and stops at the step after it.
+#[cfg(feature = "python")]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_link_through_folders_root_owns_is_admitted_by_provenance() {
+    require_root("a_link_through_folders_root_owns_is_admitted_by_provenance");
+    let dir = release_layout("link-root", 0);
+    let staged = deployment::StagedBinary::new("link-root");
+    let (code, stdout, stderr) = boot_release(&dir, &staged, "48920");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert_eq!(code, Some(1), "{refusal}");
+    assert!(
+        !refusal.contains("could be replaced by another uid"),
+        "root's folders and links are admitted: {refusal}"
+    );
+    assert!(
+        refusal.contains("BLASTIT_PRELOAD"),
+        "and the boot stopped at the step after the check: {refusal}"
+    );
+}
+
 // ---------------------------------------------------- environment & config
 
 /// §6/§5.3: every environment refusal lands in **one** boot, one line each,
