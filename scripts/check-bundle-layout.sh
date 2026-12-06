@@ -63,11 +63,6 @@ mode=prefix
 prefix=""
 setdir=""
 arch=""
-# The Node addon is part of a prefix tree (`make install`, the archives). The
-# package sets do not carry it until the deb/rpm builders stage it (#517, part 2),
-# so a set check does not demand it yet; a builder that has not caught up opts out
-# with BUNDLE_SKIP_NODE_SHIM=1.
-require_node_shim=1
 
 usage_text() {
     cat <<'USAGE'
@@ -134,9 +129,6 @@ done
 # (`MB.75`): the required names are the channel's, so the layout check never
 # calls `blastit-python-3.16` unowned, and a stable set is still exactly the
 # stable names.
-[ "${BUNDLE_SKIP_NODE_SHIM:-0}" = 1 ] && require_node_shim=0
-[ "$mode" = prefix ] || require_node_shim=0
-
 blastit_channel_is_valid "$BLASTIT_LANGUAGES_CHANNEL" ||
     usage_error "--channel '$BLASTIT_LANGUAGES_CHANNEL' is not one of: ${BLASTIT_LANGUAGES_CHANNELS// /, }"
 
@@ -262,15 +254,17 @@ check_tree() {
         fail "$(plural "$php_shims" 'PHP shim') shipped, and BUNDLE_REQUIRE_PHP_SHIMS=$BUNDLE_REQUIRE_PHP_SHIMS; run make php-sapi on a host with php<m.m>-dev and libphp<m.m>-embed"
     fi
 
-    # the Node view's addon for this host: exactly one, the right name, not writable
-    # by another group or uid (production refuses such an addon, `ADR-0018` §4)
+    # The Node view's addon (`ADR-0018` §4, #517): a tree ships exactly one, and it
+    # is not writable by another group or uid (production refuses such an addon). A
+    # prefix tree is for this host, so its one addon must also be this host's name;
+    # a package set is one architecture's and names no host.
     node_shims="$(find "$lib" -maxdepth 1 -name 'libblastit_node-*.node' | wc -l)"
-    if [ "$require_node_shim" -eq 1 ]; then
+    if [ "$node_shims" -ne 1 ]; then
+        fail "$(plural "$node_shims" 'Node addon') in $lib: a tree ships exactly one, libblastit_node-<arch>-<libc>.node (#517); run make node-shim-release, then re-run make install"
+    elif [ "$mode" = prefix ]; then
         node_name="$(node_shim_name)"
         if [ ! -f "$lib/$node_name" ]; then
             fail "$lib/$node_name is missing: a Node view cannot boot here; run make node-shim-release, then re-run make install"
-        elif [ "$node_shims" -ne 1 ]; then
-            fail "$(plural "$node_shims" 'Node addon') in $lib, and this host's is $node_name: a tree ships exactly one; re-run make install"
         else
             node_mode="$(stat -c %a "$lib/$node_name")"
             if [ $((8#$node_mode & 022)) -ne 0 ]; then
@@ -375,7 +369,7 @@ for name in "${package_names[@]}"; do
         if [ "$name" = "$core_name" ]; then
             fail "the core package is missing from the $mode set ($pattern): run \`make packages\` for $arch, or point --$mode-set at the build directory"
         else
-            fail "the $mode set has no $name package ($pattern): the release ships 7 and a set missing a shim would install a tree with no $name shim"
+            fail "the $mode set has no $name package ($pattern): the release ships ${#package_names[@]} (the core, one package per language shim row, and blastit-node), and a set missing one installs a tree with no $name shim"
         fi
         continue
     fi

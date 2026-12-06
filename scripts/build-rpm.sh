@@ -11,6 +11,10 @@
 #
 #   blastit                       /usr/bin/{blastit,blastit-lsp}, LICENSE, python/blastit/*.py
 #   blastit-<language>-<version>  /usr/share/blastit/lib/libblastit_<slug>-<arch>-gnu.so
+#   blastit-node                  /usr/share/blastit/lib/libblastit_node-<arch>-gnu.node (0644)
+#
+# blastit-node `Requires: nodejs >= 22` (a hard requirement, #517); the language
+# shims only `Recommends:` their interpreter.
 #
 # `scripts/rpm/gen_spec.py --channel <channel>` renders the spec a build packages,
 # into a scratch directory: the committed `scripts/rpm/blastit.spec` is the stable
@@ -321,7 +325,7 @@ while IFS=$'\t' read -r owner glob; do
         die "$lib/$glob matches ${#matches[@]} file(s); $owner ships exactly one shim, so build the leg or remove the stray"
 done < <(blastit_package_shims)
 
-for shim in "$lib"/libblastit_*.so; do
+for shim in "$lib"/libblastit_*.so "$lib"/libblastit_*.node; do
     [ -e "$shim" ] || continue
     basename=$(basename "$shim")
     owners=$(blastit_package_owners "$basename" || true)
@@ -349,9 +353,14 @@ install -d -m 0755 "$stage/usr/bin" "$stage/usr/share/blastit/lib" \
     "$stage/usr/share/blastit/python/blastit"
 install -m 0755 "$lib/blastit" "$lib/blastit-lsp" "$stage/usr/share/blastit/lib/"
 shims=0
-for shim in "$lib"/libblastit_*.so; do
+for shim in "$lib"/libblastit_*.so "$lib"/libblastit_*.node; do
     [ -e "$shim" ] || continue
-    install -m 0755 "$shim" "$stage/usr/share/blastit/lib/"
+    # The Node addon is 0644 (production refuses a group/other-writable one); the
+    # dlopen-ed shims are 0755, as they always were.
+    case "$shim" in
+        *.node) install -m 0644 "$shim" "$stage/usr/share/blastit/lib/" ;;
+        *) install -m 0755 "$shim" "$stage/usr/share/blastit/lib/" ;;
+    esac
     shims=$((shims + 1))
 done
 install -m 0644 "$share/LICENSE" "$stage/usr/share/blastit/LICENSE"
@@ -365,11 +374,9 @@ ln -s ../share/blastit/lib/blastit "$stage/usr/bin/blastit"
 ln -s ../share/blastit/lib/blastit-lsp "$stage/usr/bin/blastit-lsp"
 
 # --- the payload is §6.1's, or this is not a Blastit package ------------------
-# BUNDLE_SKIP_NODE_SHIM: the .rpm does not stage the Node addon yet (#517, part 2).
 layout=$(BLASTIT_LANGUAGES_CHANNEL="$BLASTIT_LANGUAGES_CHANNEL" \
     BUNDLE_REQUIRE_PY_SHIMS="$(shim_count_of python)" \
     BUNDLE_REQUIRE_PHP_SHIMS="$(shim_count_of php)" BUNDLE_SKIP_VERSION=1 \
-    BUNDLE_SKIP_NODE_SHIM=1 \
     "$root/scripts/check-bundle-layout.sh" "$stage/usr")
 printf '%s\n' "$layout" | sed 's/^/build-rpm: layout: /'
 
@@ -425,6 +432,7 @@ while IFS=$'\t' read -r owner glob; do
             tag="php${owner##blastit-php-}"
             tag=${tag//./}
             ;;
+        blastit-node) tag=node ;;
         *) die "$owner is a shim package whose floor define this builder does not know" ;;
     esac
     echo "build-rpm: $owner: measured glibc floor $measured_floor, libgcc $(libgcc_of), needed: $measured_needed"

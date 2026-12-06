@@ -116,6 +116,7 @@ jobs:
       packages: ${{ steps.legs.outputs.packages }}
       shims_gnu: ${{ steps.legs.outputs.shims_gnu }}
       py_shims_gnu: ${{ steps.legs.outputs.py_shims_gnu }}
+      node_shims: ${{ steps.legs.outputs.node_shims }}
       hosts: ${{ steps.legs.outputs.hosts }}
     steps:
       - uses: actions/checkout@v5
@@ -131,6 +132,7 @@ jobs:
           echo "packages=$(uv run --no-project scripts/platform_matrix.py --matrix packages --channel stable)" >> "$GITHUB_OUTPUT"
           echo "shims_gnu=$(uv run --no-project scripts/platform_matrix.py --matrix shims --libc gnu --channel stable)" >> "$GITHUB_OUTPUT"
           echo "py_shims_gnu=$(uv run --no-project scripts/platform_matrix.py --matrix py-shims --libc gnu --channel stable)" >> "$GITHUB_OUTPUT"
+          echo "node_shims=$(uv run --no-project scripts/platform_matrix.py --matrix node-shims)" >> "$GITHUB_OUTPUT"
           # The host stories (install.sh --user, the Composer wrapper) run on a
           # native runner per architecture, from the same matrix.
           echo "hosts=$(uv run --no-project scripts/platform_matrix.py --matrix hosts)" >> "$GITHUB_OUTPUT"
@@ -187,9 +189,54 @@ jobs:
           path: target/py-sapi/${{ matrix.shim }}
           if-no-files-found: error
 
+  node_shims:
+    name: '§2 Node view addon, built in the floor image (${{ matrix.arch }}-${{ matrix.libc }})'
+    needs: [matrix]
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.node_shims) }}
+    steps:
+      - uses: actions/checkout@v5
+      # One addon per architecture, not per Node version (N-API is ABI-stable). It is
+      # built inside the same `manylinux_2_28` floor image as the binaries, on the
+      # native runner of its architecture, so its glibc is the package's floor
+      # (`MB.3.60`), and the ELF gate proves that floor before it is uploaded.
+      - name: build the addon in the floor image (release)
+        run: |
+          set -euo pipefail
+          docker run --rm \
+              -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+              -e ARCH="${{ matrix.arch }}" \
+              -e RUSTUP_HOME=/host-rustup \
+              -e CARGO_HOME=/tmp/build-cargo-home \
+              -v "$PWD:/src" \
+              -v "$HOME/.rustup:/host-rustup:ro" \
+              -v "$HOME/.cargo:/host-cargo:ro" \
+              -w /src \
+              "${{ matrix.builder_image }}" \
+              bash -euo pipefail -c '
+                  export PATH="/host-rustup/toolchains/stable-$ARCH-unknown-linux-gnu/bin:$PATH"
+                  mkdir -p "$CARGO_HOME"
+                  if [ -d /host-cargo/registry ]; then cp -a /host-cargo/registry "$CARGO_HOME/"; fi
+                  if [ -f /host-cargo/config.toml ]; then cp /host-cargo/config.toml "$CARGO_HOME/config.toml"; fi
+                  make node-shim-release NODE_SHIM_OUT=/src/target/node-shim NODE_SHIM_ARCH="$ARCH" NODE_SHIM_LIBC=gnu
+                  chown -R "$HOST_UID:$HOST_GID" /src/target/node-shim
+              '
+      - name: prove the addon's glibc floor and its own entry point
+        run: |
+          set -euo pipefail
+          scripts/check-portable-elf.sh --max-glibc "${{ matrix.shim_floor }}" \
+              "target/node-shim/${{ matrix.shim }}"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: node-shim-${{ matrix.name }}
+          path: target/node-shim/${{ matrix.shim }}
+
   packages:
     name: '§3 build the ${{ matrix.format }} packages for ${{ matrix.arch }}'
-    needs: [plan, matrix, shims, py_shims]
+    needs: [plan, matrix, shims, py_shims, node_shims]
     runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 60
     strategy:
@@ -208,6 +255,11 @@ jobs:
           pattern: py-shim-${{ matrix.arch }}-gnu-*
           path: target/py-sapi
           merge-multiple: true
+      - uses: actions/download-artifact@v7
+        with:
+          name: node-shim-${{ matrix.arch }}-gnu
+          path: target/node-shim
+          merge-multiple: true
       # The bundle, not a host `make install`: `blastit`/`blastit-lsp` are
       # compiled inside `manylinux_2_28` and the whole tree is measured against
       # the matrix's shim floor, so the package's `Depends:`/`Requires:` is a
@@ -220,6 +272,7 @@ jobs:
               --arch "${{ matrix.arch }}" \
               --shim-dir target/proven-shims \
               --py-shim-dir target/py-sapi \
+              --node-shim-dir target/node-shim \
               --bundle-floor "$(uv run --no-project scripts/platform_matrix.py --shim-floor)" \
               --channel stable
       # One package per interpreter the bundle carries (plus the core `blastit`),

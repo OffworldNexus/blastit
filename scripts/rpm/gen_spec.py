@@ -42,6 +42,10 @@ sys.path.insert(0, str(SCRIPT_DIR.parent))
 
 import languages  # noqa: E402
 
+# The Node view package's macro tag (`blastit_glibc_node`), the same spelling the
+# builder defines for it (`scripts/build-rpm.sh`).
+NODE_TAG = "node"
+
 SPEC = SCRIPT_DIR / "blastit.spec"
 
 _USAGE = """usage: scripts/rpm/gen_spec.py [--channel stable|nightly] [--stdout|--write|--check]
@@ -211,7 +215,28 @@ Blastit runs 12-factor web applications as isolated per-route sandboxes, validat
 every inbound byte, and keeps credentials behind protocol-aware capability proxies.
 This package ships the interpreter-free server, the native language server, the
 licence and the pure-Python helper package; the language shims are the
-`blastit-python-*` and `blastit-php-*` subpackages beside it."""
+`blastit-python-*` and `blastit-php-*` subpackages beside it, and `blastit-node`
+is the Node view addon."""
+
+
+def _prose_node(node: languages.NodePackage) -> str:
+    """The header's statement of the Node package's hard requirement (#517).
+
+    Unlike a language shim, the Node addon is *useless* without the host's Node, so
+    its `Requires:` is hard (`nodejs >= <min>`), and the RPM spec says why it is not
+    the weak `Recommends:` the interpreter shims use.
+    """
+    return (
+        "# # The Node view addon needs a hard Node, and says so\n"
+        "#\n"
+        f"# `{node.package}` `Requires: {node.rpm_requires}`: an `entrypoint node` view\n"
+        "# runs in the host's Node, and an addon without one can serve nothing, so the\n"
+        "# relation is hard where the language shims' is a `Recommends:`. One addon\n"
+        "# serves every Node version (N-API is ABI-stable), so the package is per\n"
+        "# architecture and libc, never per Node. It never `Provides:`/`Conflicts:`\n"
+        "# nodejs, never bundles it, and never requires `npm`."
+    )
+
 
 # `cp -a` keeps the staging user on disk; the payload's *recorded* owner is the
 # `%defattr` of every `%files` block below, which is what a non-root build needs
@@ -281,15 +306,15 @@ def _count_word(count: int) -> str:
 
 
 def _tags(rows: list[languages.Language]) -> str:
-    """The per-package macro tags, `core` first: `` `core`, `py313`, ... ``."""
-    tags = ("core", *(row.slug for row in rows))
+    """The per-package macro tags, `core` first: `` `core`, `py313`, ..., `node` ``."""
+    tags = ("core", *(row.slug for row in rows), NODE_TAG)
     return ", ".join(f"`{tag}`" for tag in tags)
 
 
 def _intro(rows: list[languages.Language]) -> str:
     return (
         "# Packs a staged Blastit bundle (`make install PREFIX=<dir>`) as "
-        f"{_count_word(len(rows) + 1)} RPM\n"
+        f"{_count_word(len(rows) + 2)} RPM\n"
         "# packages (`universal-distribution.md` §6.1, `MB.65`).\n"
         "#\n"
         "# `scripts/build-rpm.sh` drives this spec; it defines `blastit_version`,\n"
@@ -317,13 +342,9 @@ def _floors(rows: list[languages.Language]) -> str:
         "%{!?blastit_glibc_core:%global blastit_glibc_core 2.17}",
         "%{!?blastit_libgcc_core:%global blastit_libgcc_core 0}",
     ]
-    for row in rows:
-        lines.append(
-            f"%{{!?blastit_glibc_{row.slug}:%global blastit_glibc_{row.slug} 2.17}}"
-        )
-        lines.append(
-            f"%{{!?blastit_libgcc_{row.slug}:%global blastit_libgcc_{row.slug} 0}}"
-        )
+    for slug in (*(row.slug for row in rows), NODE_TAG):
+        lines.append(f"%{{!?blastit_glibc_{slug}:%global blastit_glibc_{slug} 2.17}}")
+        lines.append(f"%{{!?blastit_libgcc_{slug}:%global blastit_libgcc_{slug} 0}}")
     return "\n".join(lines)
 
 
@@ -375,13 +396,59 @@ def _files(row: languages.Language) -> str:
     )
 
 
-def render(rows: list[languages.Language]) -> str:
-    """The whole spec, byte for byte, from the declared language rows."""
+def _node_package(node: languages.NodePackage) -> str:
+    """The Node subpackage: a hard `Requires:` on the host's Node (#517)."""
+    return "\n".join(
+        [
+            f"%package -n {node.package}",
+            "Summary: Node.js view addon for blastit (entrypoint node)",
+            f"Requires: glibc >= %{{blastit_glibc_{NODE_TAG}}}",
+            f'%if "%{{blastit_libgcc_{NODE_TAG}}}" == "1"',
+            "Requires: libgcc",
+            "%endif",
+            "Requires: blastit = %{version}-%{release}",
+            f"Requires: {node.rpm_requires}",
+            "AutoReq: no",
+            "AutoProv: no",
+        ]
+    )
+
+
+def _node_description(node: languages.NodePackage) -> str:
+    return "\n".join(
+        [
+            f"%description -n {node.package}",
+            "The libblastit_node shim is the Node-API addon that lets blastit serve\n"
+            "`entrypoint node` views in the host's Node.js, version 22 or later. The\n"
+            "blastit binary loads it into that node; it needs no Node of its own and\n"
+            "never bundles one. The package requires nodejs, so install it with blastit.",
+        ]
+    )
+
+
+def _node_files(node: languages.NodePackage) -> str:
+    return "\n".join(
+        [
+            f"%files -n {node.package}",
+            "%defattr(-,root,root,-)",
+            "%{_datadir}/blastit/lib/libblastit_node-*.node",
+        ]
+    )
+
+
+def render(rows: list[languages.Language], node: languages.NodePackage) -> str:
+    """The whole spec, byte for byte, from the declared language rows and the Node package."""
     blocks = [
         # The header is one contiguous comment run: the generated intro, a `#`
-        # separator, then the measured-floor rationale and the ownership
-        # invariant (`MB.69`).
-        _intro(rows) + "\n#\n" + _prose_one_floor(rows) + "\n#\n" + _prose_ownership(),
+        # separator, then the measured-floor rationale, the Node package's hard
+        # requirement and the ownership invariant (`MB.69`).
+        _intro(rows)
+        + "\n#\n"
+        + _prose_one_floor(rows)
+        + "\n#\n"
+        + _prose_node(node)
+        + "\n#\n"
+        + _prose_ownership(),
         _GLOBALS,
         _VARIABLES,
         _floors(rows),
@@ -392,9 +459,12 @@ def render(rows: list[languages.Language]) -> str:
     for row in rows:
         blocks.append(_package(row))
         blocks.append(_description(row))
+    blocks.append(_node_package(node))
+    blocks.append(_node_description(node))
     blocks.extend(["%prep", "%build", _INSTALL, _CORE_FILES])
     for row in rows:
         blocks.append(_files(row))
+    blocks.append(_node_files(node))
     return "\n\n".join(blocks) + "\n"
 
 
@@ -435,12 +505,13 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         rows = languages.rows_in_channel(languages.load(), channel)
+        node = languages.node_package()
     except languages.LanguageError as error:
         sys.stderr.write(f"gen_spec: {error}\n")
         return 1
 
     try:
-        generated = render(rows)
+        generated = render(rows, node)
     except CannotRender as error:
         # A distinct exit code: this is "the table cannot be rendered", not
         # "the committed file is stale", and `--write` cannot fix it either.
