@@ -22,13 +22,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(feature = "python")]
 
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::ExitStatus;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
-use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -42,7 +41,20 @@ mod ports;
 #[path = "common/project.rs"]
 mod project;
 
-use blastit_testkit::{child, wait};
+/// The boot facade every `blastit dev` launch goes through (`common/boot.rs`).
+#[path = "common/boot.rs"]
+#[expect(dead_code, reason = "this suite uses a subset of the boot facade")]
+mod boot;
+/// The wire reader: one request, and its parsed answer (`common/views.rs`).
+#[path = "common/views.rs"]
+#[expect(
+    dead_code,
+    reason = "this suite uses the request and the answer of the views reader"
+)]
+mod views;
+use boot::{BootCommand, Running};
+use views::Response;
+
 use ports::{PORT_ATTEMPTS, boot_on_ports, free_port, lost_the_port};
 use project::Project;
 
@@ -57,7 +69,7 @@ const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 const ANSWER_BOUND: Duration = Duration::from_secs(10);
 
 /// The client's own read timeout: the wait the bug used to end in.
-const READ_TIMEOUT: Duration = Duration::from_secs(20);
+const READ_TIMEOUT: Duration = views::REQUEST_TIMEOUT;
 
 /// How many clients keep asking across the exec window, so a request accepted
 /// while the scheduler is replaced cannot hide behind a later one.
@@ -104,56 +116,17 @@ def app(environ, start_response):
     )
 }
 
-/// One parsed response with its head, so `Retry-After` can be read.
-struct Raw {
-    status: u16,
-    head: String,
-    body: String,
-}
-
-impl Raw {
-    fn header(&self, name: &str) -> Option<&str> {
-        self.head.lines().skip(1).find_map(|line| {
-            let (key, value) = line.split_once(':')?;
-            key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
-        })
-    }
-}
-
-/// One request on its own connection, or `None` when no answer arrives: a
-/// refused connection, a reset, or a read that outlives [`READ_TIMEOUT`].
-fn fetch(port: u16, method: &str, path: &str) -> Option<Raw> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(READ_TIMEOUT)).ok()?;
-    let request =
-        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).ok()?;
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).ok()?;
-    let split = raw.windows(4).position(|window| window == b"\r\n\r\n")?;
-    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
-    let status = head
-        .lines()
-        .next()?
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()?;
-    let body = String::from_utf8_lossy(&raw[split + 4..]).into_owned();
-    Some(Raw { status, head, body })
-}
-
 /// One request across the exec window: when it was sent, how long its answer
 /// took, and the answer (`None`: nothing came back within the client timeout).
 struct Probe {
     sent: Duration,
     took: Duration,
-    answer: Option<Raw>,
+    answer: Option<Response>,
 }
 
 /// Whether an answer is one a reload may owe a request: the replacement
 /// image's own `200`, or a `503` that names when to retry.
-fn is_reload_answer(answer: &Raw) -> bool {
+fn is_reload_answer(answer: &Response) -> bool {
     match answer.status {
         200 => answer.body.contains("reload:2"),
         503 => answer
@@ -171,7 +144,7 @@ fn probe_until(port: u16, origin: Instant, served: &AtomicBool, deadline: Instan
     let mut probes = Vec::new();
     while !served.load(Ordering::Acquire) && Instant::now() < deadline {
         let sent = Instant::now();
-        let answer = fetch(port, "GET", "/app/after");
+        let answer = views::request(port, "GET", "/app/after");
         let took = sent.elapsed();
         let replaced = answer
             .as_ref()
@@ -209,46 +182,25 @@ fn timeline(probes: &[Probe]) -> String {
 
 /// The environment every boot runs under: empty, plus the loader variables the
 /// embedded CPython needs, as the other `blastit dev` suites set them.
-fn dev_command(dir: &Path, port: u16, extra: &[(String, String)]) -> Command {
-    let mut command = Command::new(BINARY);
-    command
-        .arg("dev")
-        .arg("--port")
-        .arg(port.to_string())
-        .current_dir(dir)
-        .env_clear()
-        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    exec::inherit(&mut command, &["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"]);
+fn dev_boot(dir: &Path, port: u16, extra: &[(String, String)]) -> BootCommand {
+    let mut boot = BootCommand::new(BINARY)
+        .dir(dir)
+        .args(&["dev", "--port", &port.to_string()])
+        .inherit(&["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"])
+        .env("BLASTIT_MEM_HIGH_WATERMARK", "100");
     if let Some(shim) = python_shim_dir() {
-        command.env("BLASTIT_PY_SHIM_DIR", shim);
+        boot = boot.env("BLASTIT_PY_SHIM_DIR", shim);
     }
     for (name, value) in extra {
-        command.env(name, value);
+        boot = boot.env(name, value);
     }
-    command
+    boot
 }
 
 /// `target/py-sapi`, where `make py-sapi` writes the per-minor CPython shims.
 fn python_shim_dir() -> Option<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/py-sapi");
     dir.is_dir().then_some(dir)
-}
-
-/// Copies every line of `pipe` into `into`, until the pipe ends.
-fn collect(
-    pipe: impl std::io::Read + Send + 'static,
-    into: Arc<Mutex<Vec<String>>>,
-) -> JoinHandle<()> {
-    std::thread::spawn(move || {
-        use std::io::BufRead;
-        for line in std::io::BufReader::new(pipe).lines() {
-            let Ok(line) = line else { break };
-            into.lock().expect("a stream buffer").push(line);
-        }
-    })
 }
 
 /// How one launch's wait for `ready` ended.
@@ -260,15 +212,26 @@ enum Settled {
     Waiting,
 }
 
-/// A running `blastit dev` with both of its streams collected line by line.
+/// A running `blastit dev`: the facade's [`Running`] (reached through `Deref`, with its
+/// streams collected line by line), and the project and environment a relaunch uses.
 struct Boot {
     dir: PathBuf,
     extra: Vec<(String, String)>,
-    child: Child,
-    port: u16,
-    stdout: Arc<Mutex<Vec<String>>>,
-    stderr: Arc<Mutex<Vec<String>>>,
-    readers: Vec<JoinHandle<()>>,
+    running: Running,
+}
+
+impl Deref for Boot {
+    type Target = Running;
+
+    fn deref(&self) -> &Running {
+        &self.running
+    }
+}
+
+impl DerefMut for Boot {
+    fn deref_mut(&mut self) -> &mut Running {
+        &mut self.running
+    }
 }
 
 impl Boot {
@@ -281,49 +244,19 @@ impl Boot {
     }
 
     fn launch(dir: PathBuf, extra: Vec<(String, String)>, port: u16) -> Self {
-        let mut child = dev_command(&dir, port, &extra)
-            .spawn()
-            .expect("spawn `blastit dev`");
-        let stdout = Arc::new(Mutex::new(Vec::new()));
-        let stderr = Arc::new(Mutex::new(Vec::new()));
-        let readers = vec![
-            collect(
-                child.stdout.take().expect("the boot's stdout"),
-                Arc::clone(&stdout),
-            ),
-            collect(
-                child.stderr.take().expect("the boot's stderr"),
-                Arc::clone(&stderr),
-            ),
-        ];
+        let running = dev_boot(&dir, port, &extra).spawn(port);
         Self {
             dir,
             extra,
-            child,
-            port,
-            stdout,
-            stderr,
-            readers,
-        }
-    }
-
-    /// Waits for the readers of a reaped child to reach end of file, so the
-    /// transcript is complete. Bounded, so a grandchild that still holds a pipe
-    /// cannot wedge the wait.
-    fn drain_readers(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while Instant::now() < deadline && !self.readers.iter().all(JoinHandle::is_finished) {
-            std::thread::sleep(Duration::from_millis(10));
+            running,
         }
     }
 
     /// Stops a launch that lost its port to another process, and starts it
     /// again on `port`.
     fn relaunch(&mut self, port: u16) {
-        let _ = self.child.kill();
-        let _ = child::wait_or_kill(&mut self.child, wait::PATIENCE);
-        self.drain_readers();
-        *self = Self::launch(self.dir.clone(), self.extra.clone(), port);
+        self.running.kill();
+        self.running = dev_boot(&self.dir, port, &self.extra).spawn(port);
     }
 
     /// Waits until `ready` holds, or the child exits, or [`BOOT_TIMEOUT`] passes.
@@ -385,16 +318,12 @@ impl Boot {
 
     /// The boot's whole transcript: stdout, then stderr.
     fn text(&self) -> String {
-        let stdout = self.stdout.lock().expect("the stdout buffer").join("\n");
-        let stderr = self.stderr.lock().expect("the stderr buffer").join("\n");
-        format!("{stdout}\n{stderr}")
+        format!("{}\n{}", self.stdout_text(), self.stderr_text())
     }
 
     /// Every stdout line that parses as a JSON event.
     fn events(&self) -> Vec<serde_json::Value> {
-        self.stdout
-            .lock()
-            .expect("the stdout buffer")
+        self.stdout_lines()
             .iter()
             .filter_map(|line| serde_json::from_str(line).ok())
             .collect()
@@ -417,29 +346,15 @@ impl Boot {
         });
     }
 
-    /// One request on the boot's port, or `None` while it does not answer.
-    fn fetch(&self, method: &str, path: &str) -> Option<Raw> {
-        fetch(self.port, method, path)
-    }
-
     /// One `GET` that must be answered.
-    fn get(&self, path: &str) -> Raw {
-        self.fetch("GET", path).unwrap_or_else(|| {
+    fn get(&self, path: &str) -> Response {
+        views::request(self.port, "GET", path).unwrap_or_else(|| {
             panic!(
                 "no answer to GET {path} on 127.0.0.1:{}:\n{}",
                 self.port,
                 self.text()
             )
         })
-    }
-}
-
-impl Drop for Boot {
-    fn drop(&mut self) {
-        if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
-            let _ = child::wait_or_kill(&mut self.child, wait::PATIENCE);
-        }
     }
 }
 
@@ -459,7 +374,7 @@ fn a_request_queued_when_a_reload_stops_the_scheduler_is_answered() {
     );
 
     boot.wait_until("answer /other/warm", |boot| {
-        boot.fetch("GET", "/other/warm").is_some()
+        views::request(boot.port, "GET", "/other/warm").is_some()
     });
     boot.wait_until("announce ready", |boot| {
         boot.events().iter().any(|event| event["event"] == "ready")
@@ -471,13 +386,13 @@ fn a_request_queued_when_a_reload_stops_the_scheduler_is_answered() {
 
     // A takes the only worker slot and stays in the app until released.
     let port = boot.port;
-    let holder = std::thread::spawn(move || fetch(port, "GET", "/app/block"));
+    let holder = std::thread::spawn(move || views::request(port, "GET", "/app/block"));
     boot.wait_until("start the blocking request", |_| entered.exists());
 
     // B is admitted while A holds the slot, so it waits behind it.
     let (answers, queued) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = answers.send(fetch(port, "GET", "/app/queued"));
+        let _ = answers.send(views::request(port, "GET", "/app/queued"));
     });
 
     // The save: a module change starts the reload cycle while A is in flight.
@@ -620,8 +535,7 @@ const WATCH_WINDOW: Duration = Duration::from_secs(2);
 
 /// Whether `boot` answers `path` with a `200`.
 fn serves(boot: &Boot, path: &str) -> bool {
-    boot.fetch("GET", path)
-        .is_some_and(|answer| answer.status == 200)
+    views::request(boot.port, "GET", path).is_some_and(|answer| answer.status == 200)
 }
 
 /// Fails if `name` reaches more than `count` events during [`WATCH_WINDOW`].
@@ -640,7 +554,7 @@ fn watch_quiet(boot: &Boot, name: &str, count: usize) {
 
 /// Boots `blastit dev` on the two-route project, with request A holding the
 /// `app` view inside the app. The drain of any cycle now waits for A.
-fn boot_with_a_held_view(project: &Project) -> (Boot, PathBuf, JoinHandle<Option<Raw>>) {
+fn boot_with_a_held_view(project: &Project) -> (Boot, PathBuf, JoinHandle<Option<Response>>) {
     let entered = project.path("entered");
     let release = project.path("release");
     project.write("Blastfile", MANIFEST);
@@ -651,7 +565,7 @@ fn boot_with_a_held_view(project: &Project) -> (Boot, PathBuf, JoinHandle<Option
         boot.events().iter().any(|event| event["event"] == "ready")
     });
     let port = boot.port;
-    let holder = std::thread::spawn(move || fetch(port, "GET", "/app/block"));
+    let holder = std::thread::spawn(move || views::request(port, "GET", "/app/block"));
     boot.wait_until("start the blocking request", |_| entered.exists());
     (boot, release, holder)
 }

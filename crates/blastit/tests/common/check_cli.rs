@@ -1,20 +1,20 @@
-//! The CLI harness `e2e_check_fmt` drives: one clean environment, one run, and
-//! the one `dev` boot the static case needs.
+//! The CLI harness `e2e_check_fmt` drives: one clean environment, and one run.
 //!
 //! It lives here so the suite file is the §5 cases and their fixtures: every
-//! helper is a real process invocation or a real loopback request.
+//! helper is a real process invocation. `command` and `run_bounded` are the two
+//! names the protected `critical_check_*` suites import from this module, so they
+//! stay here; the `dev` boot `e2e_check_fmt` needs is `common/boot.rs`'s.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use blastit_testkit::{child, wait};
+use blastit_testkit::child;
 use serde_json::Value;
 
 use crate::check_suite;
 use crate::exec;
 use crate::pg_upstream::PgUpstream;
-use crate::ports::{boot_on_free_port, lost_the_port};
 use crate::project::Project;
 
 /// The binary cargo built for this suite.
@@ -122,79 +122,4 @@ pub fn env_pg<'a>(shim: &'a Path, tmp: &'a Path, url: &'a str) -> [(&'a str, &'a
 pub fn write_static_root(dir: &Path) {
     blastit_testkit::fs::create_dirs(&dir.join("public")).expect("the static root");
     std::fs::write(dir.join("public/index.html"), "<h1>static</h1>\n").expect("the index");
-}
-
-/// One `GET` that returns the status as soon as the boot answers.
-fn get(port: u16, path: &str) -> Option<u16> {
-    use std::io::{Read, Write};
-
-    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
-    let request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).ok()?;
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).ok()?;
-    String::from_utf8_lossy(&raw)
-        .lines()
-        .next()?
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()
-}
-
-/// One `blastit dev` on `port` in `dir`: `Ok` once `GET /` answers `200`, else
-/// the boot's stdout and stderr once it exits or the deadline ends it.
-fn serve_dev_on(dir: &Path, tmp: &Path, port: u16) -> Result<(), String> {
-    let mut child = command(
-        Path::new(BINARY),
-        dir,
-        &["dev", "--no-reload", "--port", &port.to_string()],
-        &[
-            DEV_ENV[0],
-            ("TMPDIR", tmp.to_str().expect("a UTF-8 fixture path")),
-        ],
-    )
-    .spawn()
-    .expect("spawn `blastit dev`");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let mut served = false;
-    while Instant::now() < deadline {
-        if get(port, "/") == Some(200) {
-            served = true;
-            break;
-        }
-        if child.try_wait().expect("poll `blastit dev`").is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let _ = child.kill();
-    let output = child::output(&mut child, wait::PATIENCE);
-    if served {
-        return Ok(());
-    }
-    Err(format!(
-        "stdout:\n{}\nstderr:\n{}",
-        text(&output.stdout),
-        text(&output.stderr)
-    ))
-}
-
-/// Starts `blastit dev` in `dir`, waits for `GET /` to answer `200`, and stops
-/// it. Only a port another process took between the choice and the child's bind
-/// is retried on a fresh one; any other failure panics at once.
-pub fn dev_serves(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-
-    let tmp = dir.join("tmp");
-    let _ = blastit_testkit::fs::create_dirs(&tmp);
-    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
-    let served = boot_on_free_port(
-        |port| serve_dev_on(dir, &tmp, port),
-        |run: &Result<(), String>| run.as_ref().is_err_and(|text| lost_the_port(text)),
-    );
-    if let Err(transcript) = served {
-        panic!("blastit dev never served `GET /` in {dir:?}\n{transcript}");
-    }
 }

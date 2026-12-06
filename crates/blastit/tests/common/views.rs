@@ -34,13 +34,26 @@ pub const CONTROL_FLOOR: Duration = Duration::from_millis(800);
 #[cfg(feature = "python")]
 pub const CONTROL_MARGIN: Duration = Duration::from_millis(400);
 
-/// One parsed response: the status and everything after the blank line.
+/// One parsed response: the status, the head (status line and headers) and the body.
 #[derive(Debug)]
 pub struct Response {
     /// The status code from the first line.
     pub status: u16,
+    /// The status line and the headers, exactly as they arrived.
+    pub head: String,
     /// The body exactly as it arrived (these fixtures declare a length).
     pub body: String,
+}
+
+impl Response {
+    /// The value of the header `name` (matched without case), trimmed, or `None` when
+    /// the head has no such header.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.head.lines().skip(1).find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+        })
+    }
 }
 
 /// One `GET`/`POST`, or `None` while the boot does not answer.
@@ -163,7 +176,11 @@ pub fn parse(raw: &str) -> Option<Response> {
     } else {
         body.to_owned()
     };
-    Some(Response { status, body })
+    Some(Response {
+        status,
+        head: head.to_owned(),
+        body,
+    })
 }
 
 /// The body of a chunked response with its chunk framing removed, or `None` when the

@@ -25,6 +25,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use blastit_frame::{Decoder, DoneOutcome, Frame, Limits, ReqHead, Scheme};
 use blastit_sys::child::{Filter, Privileges};
 use blastit_sys::{ExitStatus, Pid, Rlimits, SeccompRole, current_signal_mask, fork};
+use blastit_testkit::wait;
 use blastit_view::spawn::{ForkProtocol, SpawnContext};
 use blastit_view_node::{
     MIN_NODE_MAJOR, NodeMode, NodeRuntime, NodeViewSpawn, fork_node_view, node_major,
@@ -291,22 +292,28 @@ pub fn wait_exit(pid: Pid, timeout: Duration) -> Result<ExitStatus, String> {
     let raw = rustix::process::Pid::from_raw(pid.as_raw())
         .ok_or_else(|| "the view pid is not positive".to_owned())?;
     let deadline = Instant::now() + timeout;
-    loop {
-        match rustix::process::waitpid(Some(raw), rustix::process::WaitOptions::NOHANG) {
-            Ok(Some((_, status))) => {
-                return ExitStatus::from_raw(status.as_raw())
-                    .ok_or_else(|| "the view stopped instead of exiting".to_owned());
+    // `until` gets one step more than `timeout`, so its own panic cannot fire before the
+    // probe reports the deadline as an `Err`.
+    wait::until(
+        timeout + Duration::from_millis(10),
+        "the view's exit",
+        || {
+            match rustix::process::waitpid(Some(raw), rustix::process::WaitOptions::NOHANG) {
+                Ok(Some((_, status))) => {
+                    return Ok(ExitStatus::from_raw(status.as_raw())
+                        .ok_or_else(|| "the view stopped instead of exiting".to_owned()));
+                }
+                Ok(None) => {}
+                // `WNOHANG` does not block, but a signal may still interrupt the call.
+                Err(rustix::io::Errno::INTR) => {}
+                Err(err) => return Ok(Err(format!("waitpid {pid}: {err}"))),
             }
-            Ok(None) => {}
-            // `WNOHANG` does not block, but a signal may still interrupt the call.
-            Err(rustix::io::Errno::INTR) => {}
-            Err(err) => return Err(format!("waitpid {pid}: {err}")),
-        }
-        if Instant::now() > deadline {
-            return Err(format!("view {pid} did not exit within {timeout:?}"));
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+            if Instant::now() > deadline {
+                return Ok(Err(format!("view {pid} did not exit within {timeout:?}")));
+            }
+            Err("still running".to_owned())
+        },
+    )
 }
 
 /// Kills the view and reaps it. A view that already exited is not an error.

@@ -41,7 +41,15 @@ mod exec_stop;
 #[allow(dead_code)] // `port` is read by the database legs, not by this suite
 mod pg_upstream;
 
-/// A **deployment** boot (root, real uid isolation) for the §6 serving legs.
+/// The boot facade (`common/boot.rs`): `BootCommand` describes a boot, and `Running`
+/// is the started one, with its streams and its requests.
+#[path = "common/boot.rs"]
+#[expect(dead_code, reason = "this suite uses a subset of the boot facade")]
+mod boot;
+use boot::BootCommand;
+#[cfg(any(feature = "python", feature = "php"))]
+use boot::Running;
+
 #[cfg(feature = "python")]
 #[path = "common/deployment.rs"]
 mod deployment;
@@ -58,8 +66,7 @@ mod burn;
 #[path = "common/node_boot.rs"]
 mod node_boot;
 
-/// The HTTP client `node_boot` reads its boot's counters with.
-#[cfg(feature = "python")]
+/// The HTTP client `node_boot` reads its boot's counters with, and the boot facade's.
 #[path = "common/views.rs"]
 #[allow(dead_code)]
 mod views;
@@ -102,29 +109,24 @@ mod dev_roots;
 use blastit_sys::node_binary::ACCESS_ACL;
 use ports::{boot_on_free_port, free_port, lost_the_port};
 use std::fs;
-#[cfg(any(feature = "python", feature = "php"))]
-use std::io::BufRead;
-#[cfg(any(feature = "python", feature = "php"))]
-use std::io::Read;
-#[cfg(any(feature = "python", feature = "php"))]
-use std::io::Write;
 #[cfg(feature = "python")]
 use std::net::TcpListener;
 use std::net::TcpStream;
+#[cfg(any(feature = "python", feature = "php"))]
+use std::ops::{Deref, DerefMut};
 #[cfg(feature = "php")]
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 #[cfg(any(feature = "python", feature = "php"))]
 use std::path::PathBuf;
-#[cfg(any(feature = "python", feature = "php"))]
-use std::process::Child;
-use std::process::{Command, Stdio};
-#[cfg(any(feature = "python", feature = "php"))]
-use std::sync::{Arc, Mutex};
+#[cfg(feature = "php")]
+use std::process::Command;
 use std::time::{Duration, Instant};
 
-use blastit_testkit::{child, scratch::Scratch};
+#[cfg(all(feature = "python", feature = "node"))]
+use blastit_testkit::child;
+use blastit_testkit::scratch::Scratch;
 
 /// How long a boot may take to bind, refuse, or answer.
 const BOOT: Duration = Duration::from_secs(20);
@@ -134,9 +136,6 @@ const NO_HANG: Duration = Duration::from_secs(15);
 /// How long a killed probe may linger in `/proc` before the reap is the failure.
 #[cfg(feature = "php")]
 const REAPED: Duration = Duration::from_secs(2);
-/// One request's whole exchange.
-#[cfg(any(feature = "python", feature = "php"))]
-const REQUEST: Duration = Duration::from_secs(20);
 
 /// The route every fixture declares.
 #[cfg(feature = "php")]
@@ -194,9 +193,7 @@ view app regex '.*' {}
 /// The loader and interpreter variables the embedded CPython needs, exactly as
 /// `make check` sets them; the children get `env_clear` so no ambient
 /// `BLASTIT_*` can reach a case that is about the environment.
-fn runtime_env(command: &mut Command) {
-    exec::inherit(command, &["LD_LIBRARY_PATH", "PYTHONHOME"]);
-}
+const RUNTIME_ENV: &[&str] = &["LD_LIBRARY_PATH", "PYTHONHOME"];
 
 /// This process's effective uid.
 fn effective_uid() -> u32 {
@@ -240,27 +237,27 @@ fn run_bounded(
     env: &[(&str, &str)],
     bound: Duration,
 ) -> (Option<i32>, String, String) {
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .env_clear()
-        // A loaded host must not turn a refusal case into the watermark one.
-        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    runtime_env(&mut command);
-    for (name, value) in env {
-        command.env(name, value);
-    }
-    let mut child = command.spawn().expect("the blastit binary starts");
-    let collected = child::collect(&mut child, bound);
+    let collected = one_shot(program, dir, args, env).run(bound);
     (
         collected.status.and_then(|status| status.code()),
         String::from_utf8_lossy(&collected.stdout).into_owned(),
         String::from_utf8_lossy(&collected.stderr).into_owned(),
     )
+}
+
+/// The command every one-shot case runs: `env_clear`, the runtime variables, the
+/// watermark (a loaded host must not turn a refusal case into the watermark one), and
+/// `env` on top.
+fn one_shot(program: &Path, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> BootCommand {
+    let mut boot = BootCommand::new(program)
+        .dir(dir)
+        .args(args)
+        .inherit(RUNTIME_ENV)
+        .env("BLASTIT_MEM_HIGH_WATERMARK", "100");
+    for (name, value) in env {
+        boot = boot.env(name, value);
+    }
+    boot
 }
 
 /// [`run_bounded`] for `blastit dev` on a port the shared helper reserves, never
@@ -326,16 +323,29 @@ struct Swap {
     to: PathBuf,
 }
 
-/// A running `blastit dev`, with both streams collected as they arrive.
+/// A running `blastit dev`: the facade's [`Running`], reached through `Deref`, and
+/// whether a PHP leg's rename ran inside the boot's stage-1 `execve`.
 #[cfg(any(feature = "python", feature = "php"))]
 struct Boot {
-    child: Child,
-    port: u16,
-    stdout: Arc<Mutex<Vec<String>>>,
-    stderr: Arc<Mutex<Vec<String>>>,
-    readers: Vec<std::thread::JoinHandle<()>>,
+    running: Running,
     #[cfg(feature = "php")]
     swapped: bool,
+}
+
+#[cfg(any(feature = "python", feature = "php"))]
+impl Deref for Boot {
+    type Target = Running;
+
+    fn deref(&self) -> &Running {
+        &self.running
+    }
+}
+
+#[cfg(any(feature = "python", feature = "php"))]
+impl DerefMut for Boot {
+    fn deref_mut(&mut self) -> &mut Running {
+        &mut self.running
+    }
 }
 
 #[cfg(any(feature = "python", feature = "php"))]
@@ -350,7 +360,7 @@ impl Boot {
                     Some(_) => {
                         // An exit is seen before its output is read: the lost-port
                         // line is only in the buffers once the readers have drained.
-                        boot.join_readers();
+                        boot.drain_readers();
                         lost_the_port(&boot.all_text())
                     }
                     None => false,
@@ -364,49 +374,27 @@ impl Boot {
 
     /// Spawns `blastit dev` on `port` in `dir` and returns without waiting.
     fn spawn_on(dir: &Path, env: &[(&str, &str)], port: u16) -> Self {
-        let child = Self::command(dir, env, port)
-            .spawn()
-            .expect("spawning `blastit dev`");
-        Self::attach(child, port)
+        Self::wrap(Self::command(dir, env, port).spawn(port))
     }
 
     /// The `blastit dev` command on `port` in `dir`, with `env` applied.
-    fn command(dir: &Path, env: &[(&str, &str)], port: u16) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
-        command
-            .args(["dev", "--port", &port.to_string(), "--no-reload"])
-            .env_clear()
+    fn command(dir: &Path, env: &[(&str, &str)], port: u16) -> BootCommand {
+        let mut boot = BootCommand::new(BLASTIT)
+            .dir(dir)
+            .args(&["dev", "--port", &port.to_string(), "--no-reload"])
+            .inherit(RUNTIME_ENV)
             .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-            .env("BLASTIT_LOG_FORMAT", "json")
-            .current_dir(dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        runtime_env(&mut command);
+            .env("BLASTIT_LOG_FORMAT", "json");
         for (name, value) in env {
-            command.env(name, value);
+            boot = boot.env(name, value);
         }
-        command
+        boot
     }
 
-    /// Takes a spawned boot's pipes: one reader thread per stream, into the
-    /// buffers the accessors read.
-    fn attach(mut child: Child, port: u16) -> Self {
-        let stdout = Arc::new(Mutex::new(Vec::new()));
-        let stderr = Arc::new(Mutex::new(Vec::new()));
-        let mut readers = Vec::new();
-        if let Some(pipe) = child.stdout.take() {
-            readers.push(spawn_reader(pipe, Arc::clone(&stdout)));
-        }
-        if let Some(pipe) = child.stderr.take() {
-            readers.push(spawn_reader(pipe, Arc::clone(&stderr)));
-        }
+    /// Wraps a started boot. No PHP leg's rename has run yet.
+    fn wrap(running: Running) -> Self {
         Self {
-            child,
-            port,
-            stdout,
-            stderr,
-            readers,
+            running,
             #[cfg(feature = "php")]
             swapped: false,
         }
@@ -423,16 +411,17 @@ impl Boot {
     /// lost the pin. [`Self::swapped`] says whether the rename ran.
     #[cfg(feature = "php")]
     fn start_swapped_at_stage1(dir: &Path, env: &[(&str, &str)], swap: &Swap, port: u16) -> Self {
-        let mut command = Self::command(dir, env, port);
-        exec_stop::traced(&mut command);
-        let child = command.spawn().unwrap_or_else(|err| {
-            panic!(
-                "spawning `blastit dev` traced to hold it at its stage-1 `execve` needs ptrace \
-                 of the test's own child (kernel.yama.ptrace_scope <= 2; at 2 the test also \
-                 needs CAP_SYS_PTRACE): {err}"
-            )
-        });
-        let mut boot = Self::attach(child, port);
+        let running = Self::command(dir, env, port)
+            .configure(exec_stop::traced)
+            .try_spawn(port)
+            .unwrap_or_else(|err| {
+                panic!(
+                    "spawning `blastit dev` traced to hold it at its stage-1 `execve` needs ptrace \
+                     of the test's own child (kernel.yama.ptrace_scope <= 2; at 2 the test also \
+                     needs CAP_SYS_PTRACE): {err}"
+                )
+            });
+        let mut boot = Self::wrap(running);
         boot.swapped = exec_stop::at_exec(
             boot.pid(),
             BOOT,
@@ -470,27 +459,9 @@ impl Boot {
         }
     }
 
-    /// `GET <path>` over a fresh connection, as the raw response.
-    fn get(&self, path: &str) -> String {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).expect("connecting");
-        stream
-            .set_read_timeout(Some(REQUEST))
-            .expect("a read timeout");
-        write!(
-            stream,
-            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
-        )
-        .expect("writing the request");
-        let mut response = Vec::new();
-        let _ = stream.read_to_end(&mut response);
-        String::from_utf8_lossy(&response).into_owned()
-    }
-
     #[cfg(feature = "php")]
     fn events(&self) -> Vec<serde_json::Value> {
-        self.stdout
-            .lock()
-            .expect("the stdout buffer")
+        self.stdout_lines()
             .iter()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .collect()
@@ -522,59 +493,15 @@ impl Boot {
         self.swapped
     }
 
-    fn stdout_text(&self) -> String {
-        self.stdout.lock().expect("the stdout buffer").join("\n")
-    }
-
-    fn stderr_text(&self) -> String {
-        self.stderr.lock().expect("the stderr buffer").join("\n")
-    }
-
     /// Everything a refusal case reads, either stream.
     fn all_text(&self) -> String {
         format!("{}\n{}", self.stdout_text(), self.stderr_text())
     }
 
-    /// Waits for both reader threads to reach end of file, so the buffers hold
-    /// everything the boot wrote.
-    fn join_readers(&mut self) {
-        for reader in self.readers.drain(..) {
-            let _ = reader.join();
-        }
-    }
-
     fn stop(&mut self) {
         // `SIGTERM`, then 10 s for the boot to drain, then `SIGKILL`, reaped.
-        let _ = child::terminate(&mut self.child, Duration::from_secs(10));
-        for reader in self.readers.drain(..) {
-            let _ = reader.join();
-        }
+        let _ = self.terminate_within(Duration::from_secs(10));
     }
-}
-
-#[cfg(any(feature = "python", feature = "php"))]
-impl Drop for Boot {
-    fn drop(&mut self) {
-        // Zero: a boot still running is killed at once, and reaped either way.
-        let _ = child::wait_or_kill(&mut self.child, Duration::ZERO);
-        for reader in self.readers.drain(..) {
-            let _ = reader.join();
-        }
-    }
-}
-
-/// Reads a child's pipe into `sink`, line by line.
-#[cfg(any(feature = "python", feature = "php"))]
-fn spawn_reader(
-    pipe: impl Read + Send + 'static,
-    sink: Arc<Mutex<Vec<String>>>,
-) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
-        for line in std::io::BufReader::new(pipe).lines() {
-            let Ok(line) = line else { break };
-            sink.lock().expect("the line buffer").push(line);
-        }
-    })
 }
 
 /// A boot that must never have served: no `ready`, nothing on the port.
@@ -723,21 +650,9 @@ fn production_answers(dir: &Path, env: &[(&str, &str)]) -> (bool, String, String
 /// One [`production_answers`] boot on `port`.
 #[cfg(feature = "python")]
 fn production_answers_on(dir: &Path, env: &[(&str, &str)], port: u16) -> (bool, String, String) {
-    let port_text = port.to_string();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
-    command
-        .env_clear()
-        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .env("PORT", &port_text)
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    runtime_env(&mut command);
-    for (name, value) in env {
-        command.env(name, value);
-    }
-    let mut child = command.spawn().expect("the blastit binary starts");
+    let mut running = one_shot(Path::new(BLASTIT), dir, &[], env)
+        .env("PORT", port.to_string())
+        .spawn(port);
     let deadline = Instant::now() + BOOT;
     let mut answered = false;
     while Instant::now() < deadline {
@@ -745,18 +660,18 @@ fn production_answers_on(dir: &Path, env: &[(&str, &str)], port: u16) -> (bool, 
             answered = true;
             break;
         }
-        if child.try_wait().expect("the child's state").is_some() {
+        if running
+            .child
+            .try_wait()
+            .expect("the child's state")
+            .is_some()
+        {
             break;
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    let _ = child.kill();
-    let collected = child::collect(&mut child, BOOT);
-    (
-        answered,
-        String::from_utf8_lossy(&collected.stdout).into_owned(),
-        String::from_utf8_lossy(&collected.stderr).into_owned(),
-    )
+    running.kill();
+    (answered, running.stdout_text(), running.stderr_text())
 }
 
 /// `BLASTIT_TRUST_FORWARDED` in production (D5): refused before the listener
@@ -1156,11 +1071,7 @@ view home regex '.*' {}
         "the boot must serve: {}",
         boot.stderr_text()
     );
-    let response = boot.get("/");
-    let body = response
-        .split_once("\r\n\r\n")
-        .map(|(_, body)| body.to_owned())
-        .unwrap_or_default();
+    let body = boot.get("/").body;
     let value: serde_json::Value = serde_json::from_str(&body).expect("the app's JSON body");
     let env = value["env"].as_object().expect("the worker's environment");
     assert!(
@@ -1244,7 +1155,7 @@ def application(environ, start_response):
             boot.all_text()
         );
         assert!(
-            boot.get("/").contains("200 OK"),
+            boot.get("/").status == 200,
             "{label}: it answers: {}",
             boot.stdout_text()
         );
@@ -1501,12 +1412,8 @@ fn database_url(server: &pg_upstream::PgUpstream) -> String {
 
 /// The JSON body of a served response.
 #[cfg(feature = "python")]
-fn json_body(response: &str) -> serde_json::Value {
-    let body = response
-        .split_once("\r\n\r\n")
-        .map(|(_, body)| body.to_owned())
-        .unwrap_or_default();
-    serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"))
+fn json_body(response: &views::Response) -> serde_json::Value {
+    serde_json::from_str(&response.body).unwrap_or_else(|err| panic!("{err}: {}", response.body))
 }
 
 /// §6: only a route with a grant gets a PostgreSQL socket; the ungranted route
@@ -1827,7 +1734,7 @@ fn deployed(tag: &str, args: &[&str], env: &[(&str, &str)]) -> deployment::Deplo
 
 /// The JSON body a deployment view answered with.
 #[cfg(feature = "python")]
-fn deployed_body(response: &deployment::Response) -> serde_json::Value {
+fn deployed_body(response: &views::Response) -> serde_json::Value {
     assert_eq!(response.status, 200, "{}", response.body);
     serde_json::from_str(&response.body).expect("the view's JSON body")
 }
@@ -1948,7 +1855,8 @@ fn a_deployment_preset_is_reported_and_decides_which_forwarded_header_is_trusted
             "the harness's own format won over the preset's: {preset}: {overridden:?}"
         );
 
-        let trusted = deployed_body(&deployment.request_with(
+        let trusted = deployed_body(&deployment.request(
+            "GET",
             "/one",
             &[(believed, "198.51.100.7"), (ignored, "203.0.113.9")],
         ));
@@ -1959,7 +1867,7 @@ fn a_deployment_preset_is_reported_and_decides_which_forwarded_header_is_trusted
 
         // The untrusted header alone is ignored: the peer's own address wins.
         let untrusted =
-            deployed_body(&deployment.request_with("/one", &[(ignored, "203.0.113.9")]));
+            deployed_body(&deployment.request("GET", "/one", &[(ignored, "203.0.113.9")]));
         assert_eq!(
             untrusted["remote_addr"], "127.0.0.1",
             "{preset} must ignore {ignored}: {untrusted}"
@@ -2128,7 +2036,7 @@ fn heartbeat_deployment(tag: &str, candidate: &Path) -> (deployment::Deployment,
 /// The upgrade of `/` on a production Node boot, which must be accepted.
 #[cfg(all(feature = "python", feature = "node"))]
 fn production_upgrade(deployment: &deployment::Deployment, line: &str) -> ws_wire::Socket {
-    ws_wire::open_accepted(deployment.port(), "/", &[])
+    ws_wire::open_accepted(deployment.port, "/", &[])
         .unwrap_or_else(|err| panic!("{line}: upgrade /: {err}\n{}", boot_text(deployment)))
 }
 
@@ -2515,7 +2423,7 @@ fn a_production_node_without_an_upgrade_export_refuses_the_websocket_403_and_kee
             &candidate,
         );
         let line = version.as_str();
-        let (answer, socket) = ws_wire::upgrade(deployment.port(), "/", &[])
+        let (answer, socket) = ws_wire::upgrade(deployment.port, "/", &[])
             .unwrap_or_else(|err| panic!("{line}: upgrade /: {err}\n{}", boot_text(&deployment)));
         assert!(
             socket.is_none(),
@@ -2562,7 +2470,7 @@ fn a_production_wsgi_view_answers_an_upgrade_501_and_keeps_serving() {
         &[],
         &[],
     );
-    let (answer, socket) = ws_wire::upgrade(deployment.port(), "/", &[])
+    let (answer, socket) = ws_wire::upgrade(deployment.port, "/", &[])
         .unwrap_or_else(|err| panic!("upgrade /: {err}\n{}", boot_text(&deployment)));
     assert!(socket.is_none(), "a refused upgrade opens no socket");
     assert_eq!(
@@ -2599,7 +2507,7 @@ fn a_production_ws_open_socket_closes_1001_on_sigterm_and_the_boot_exits_0() {
         socket
             .set_read_timeout(Some(Duration::from_secs(15)))
             .unwrap();
-        deployment.terminate();
+        deployment.sigterm();
         match socket.next_answering() {
             Ok(ws_wire::Msg::Close(1001, _)) => {}
             other => panic!(
@@ -3143,23 +3051,16 @@ fn php_stage_one_on(dir: &Path, limits: &ProbeLimits, bound: Duration, port: u16
     fs::write(&path, serde_json::to_vec(&document).expect("the document")).expect("write it");
     let file = fs::File::open(&path).expect("open the configuration document");
     rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::empty()).expect("clear FD_CLOEXEC");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
-    command
-        .arg("--stage=1")
-        .arg(format!("--config-fd={}", file.as_raw_fd()))
-        .arg(format!("--dev-root={}", root.display()))
-        .env_clear()
-        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    runtime_env(&mut command);
+    let config = format!("--config-fd={}", file.as_raw_fd());
+    let dev_root = format!("--dev-root={}", root.display());
     let started = Instant::now();
-    let mut child = command.spawn().expect("the blastit binary starts");
-    drop(file);
-    let pid = child.id();
-    let collected = child::collect(&mut child, bound);
+    let (pid, collected) = one_shot(
+        Path::new(BLASTIT),
+        dir,
+        &["--stage=1", &config, &dev_root],
+        &[],
+    )
+    .run_with_pid(bound);
     let elapsed = started.elapsed();
     PhpStageOne {
         pid,
@@ -3448,7 +3349,7 @@ fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
             free_port(),
         );
         let code = boot.await_boot();
-        // `stop` also joins the readers, so the refusal is in the buffers below.
+        // `stop` also drains the readers, so the refusal is in the buffers below.
         boot.stop();
         let all = boot.all_text();
         assert!(
@@ -3518,8 +3419,10 @@ fn no_libphp_is_mapped_above_the_view_worker() {
     );
     let response = boot.get("/");
     assert!(
-        response.starts_with("HTTP/1.1 200") && response.contains("blastit-php-ok"),
-        "the embedded worker did not answer: {response}"
+        response.status == 200 && response.body.contains("blastit-php-ok"),
+        "the embedded worker did not answer: {}{}",
+        response.head,
+        response.body
     );
     let init = boot.pid();
     let maps = fs::read_to_string(format!("/proc/{init}/maps")).expect("init's maps");
@@ -3598,10 +3501,7 @@ fn no_php_server_stands_between_blastit_and_the_library() {
         "the route must be served: {}",
         boot.all_text()
     );
-    assert!(
-        boot.get("/").starts_with("HTTP/1.1 200"),
-        "the worker answers"
-    );
+    assert!(boot.get("/").status == 200, "the worker answers");
 
     // The real socket tables of the forked tree: every socket descriptor the
     // tree holds is matched, by inode, against the network namespace's TCP and
@@ -3749,19 +3649,8 @@ fn stage_one(dir: &Path, document: &[u8]) -> (Option<i32>, String, String) {
     // The child inherits this descriptor at this number, exactly as stage 0
     // hands stage 1 its pipe.
     rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::empty()).expect("clear FD_CLOEXEC");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
-    command
-        .arg("--stage=1")
-        .arg(format!("--config-fd={fd}"))
-        .env_clear()
-        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    runtime_env(&mut command);
-    let mut child = command.spawn().expect("the blastit binary starts");
-    let collected = child::collect(&mut child, BOOT);
+    let config = format!("--config-fd={fd}");
+    let collected = one_shot(Path::new(BLASTIT), dir, &["--stage=1", &config], &[]).run(BOOT);
     drop(file);
     (
         collected.status.and_then(|status| status.code()),
