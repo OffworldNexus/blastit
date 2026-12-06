@@ -384,6 +384,27 @@ impl Boot {
             sleep(Duration::from_millis(200));
         }
     }
+
+    /// Polls the boot's log (bounded by `within`) until it contains `needle`, then
+    /// returns the log. The boot writes its lines asynchronously, so a line about a
+    /// refusal the client already saw can land after the client's read: the wait is on
+    /// the line itself, never on a fixed delay. `line` names the Node under test in a
+    /// failure's message.
+    #[cfg(feature = "node")]
+    pub fn await_log(&self, needle: &str, within: Duration, line: &str) -> String {
+        let deadline = Instant::now() + within;
+        loop {
+            let log = self.log();
+            if log.contains(needle) {
+                return log;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{line}: the boot never logged {needle:?}:\n{log}"
+            );
+            sleep(Duration::from_millis(100));
+        }
+    }
 }
 
 impl Drop for Boot {
