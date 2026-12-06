@@ -205,6 +205,10 @@ impl Dbproxy {
         if let Err(reason) = ready.wait() {
             let mut child = child;
             let _ = child.kill();
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "production cannot use blastit_testkit (dev-only, ADR-0019); this reap follows a SIGKILL, so the child exits at once and the wait only collects its status"
+            )]
             let _ = child.wait();
             return Err(reason);
         }
@@ -228,6 +232,10 @@ impl Dbproxy {
             std::thread::sleep(Duration::from_millis(20));
         }
         let _ = self.child.kill();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "production cannot use blastit_testkit (dev-only, ADR-0019); this reap follows a SIGKILL, so the child exits at once and the wait only collects its status"
+        )]
         let _ = self.child.wait();
     }
 }

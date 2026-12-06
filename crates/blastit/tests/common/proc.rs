@@ -61,16 +61,6 @@ pub fn children_of(pid: i32) -> Vec<i32> {
     children
 }
 
-/// `/proc/<pid>/stat` after its parenthesised `comm` (fields 3..), or `None`
-/// when the entry is gone.
-#[cfg(any(feature = "php", feature = "static"))]
-fn stat_fields(pid: i32) -> Option<String> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // `comm` is parenthesised and may contain spaces, so fields resume after the
-    // *last* `)`.
-    Some(stat.rsplit_once(')')?.1.to_string())
-}
-
 /// Field 22 of `/proc/<pid>/stat` (the start time), or `None` when it is gone.
 ///
 /// A `Z` entry is gone too: the process has already exited and only its exit
@@ -80,7 +70,9 @@ fn stat_fields(pid: i32) -> Option<String> {
 /// process is still field 22, unchanged.
 #[cfg(feature = "static")]
 pub fn starttime(pid: i32) -> Option<u64> {
-    let rest = stat_fields(pid)?;
+    let rest = u32::try_from(pid)
+        .ok()
+        .and_then(blastit_testkit::proc::stat)?;
     let mut fields = rest.split_whitespace();
     if fields.next()? == "Z" {
         return None;
@@ -91,8 +83,5 @@ pub fn starttime(pid: i32) -> Option<u64> {
 /// Whether `pid` is a live process: a `/proc` entry in any state but `Z`.
 #[cfg(feature = "php")]
 pub fn in_proc(pid: u32) -> bool {
-    i32::try_from(pid)
-        .ok()
-        .and_then(stat_fields)
-        .is_some_and(|rest| rest.split_whitespace().next() != Some("Z"))
+    blastit_testkit::proc::stat(pid).is_some_and(|rest| rest.split_whitespace().next() != Some("Z"))
 }

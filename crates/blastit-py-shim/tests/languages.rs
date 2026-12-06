@@ -2,20 +2,17 @@
 //! fresh parse of `packaging/languages.tsv`.
 //!
 //! `build.rs` emits `SUPPORTED_PY_MINORS` and `supports_py_minor` from
-//! `packaging/languages.tsv`; this file parses the same file with the same
-//! include-only fragment and asserts the emitted list equals it. This is
-//! generator-output verification (the "one declaration" rule: no crate restates
-//! a version), not a user-facing surface story, so it cites no
-//! `TESTING_PLAN.md` section. A build script that emits a wrong minor turns this
-//! red (verified by hand once, see `RESULT.md`).
+//! `packaging/languages.tsv`; this file reads the same rows through
+//! `blastit_testkit::languages` (the one test-side reader of that file) and
+//! asserts the emitted list equals them. This is generator-output verification
+//! (the "one declaration" rule: no crate restates a version), not a user-facing
+//! surface story, so it cites no `TESTING_PLAN.md` section. A build script that
+//! emits a wrong minor turns this red (verified by hand once, see `RESULT.md`).
 
-#![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
-
-include!("../../../packaging/languages.rs.inc");
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use blastit_py_shim::{SUPPORTED_PY_MINORS, supports_py_minor};
-
-const TSV: &str = include_str!("../../../packaging/languages.tsv");
+use blastit_testkit::languages::{Row, rows};
 
 /// `"3.13"` as the `py_minor` encoding (`313`).
 fn encoded(version: &str) -> u32 {
@@ -27,9 +24,8 @@ fn encoded(version: &str) -> u32 {
 
 #[test]
 fn the_supported_minors_are_the_tsv_newest_first() {
-    let rows = parse(TSV).expect("packaging/languages.tsv parses");
-    let expected: Vec<u32> = rows_of(&rows, "python")
-        .into_iter()
+    let expected: Vec<u32> = rows("python")
+        .iter()
         .map(|row| encoded(&row.version))
         .collect();
     assert_eq!(SUPPORTED_PY_MINORS.to_vec(), expected);
@@ -49,8 +45,7 @@ fn supports_py_minor_is_exactly_the_declared_set() {
 /// stable package set never names it.
 #[test]
 fn a_nightly_only_minor_is_selectable_but_never_in_the_stable_package_set() {
-    let rows = parse(TSV).expect("packaging/languages.tsv parses");
-    let python = rows_of(&rows, "python");
+    let python = rows("python");
 
     // The runtime table is the whole file, newest first: the same shipped binary
     // serves a nightly install, so 3.16 is selectable even though only the
@@ -65,17 +60,16 @@ fn a_nightly_only_minor_is_selectable_but_never_in_the_stable_package_set() {
     // Exactly one CPython row is nightly-only, and it is 3.16.
     let nightly_only: Vec<&Row> = python
         .iter()
-        .copied()
-        .filter(|row| !in_channel(row, "stable"))
+        .filter(|row| !row.in_channel("stable"))
         .collect();
     assert_eq!(nightly_only.len(), 1, "one nightly-only CPython row");
     assert_eq!(nightly_only[0].version, "3.16");
-    assert!(in_channel(nightly_only[0], "nightly"));
+    assert!(nightly_only[0].in_channel("nightly"));
 
     // The stable set is the *packaging* selection over the same declaration.
     let stable: Vec<&str> = python
         .iter()
-        .filter(|row| in_channel(row, "stable"))
+        .filter(|row| row.in_channel("stable"))
         .map(|row| row.version.as_str())
         .collect();
     assert_eq!(stable, ["3.15", "3.14", "3.13"], "stable ships 3.13-3.15");

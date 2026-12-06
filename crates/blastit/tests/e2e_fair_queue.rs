@@ -22,6 +22,7 @@ mod ports;
 #[path = "common/project.rs"]
 mod project;
 
+use blastit_testkit::{child, wait};
 use ports::{boot_on_free_port, lost_the_port};
 
 use std::fs::{self, File};
@@ -96,7 +97,7 @@ fn serve_on(project: &Project, port: u16, extra: &[(&str, &str)]) -> Result<Stri
         std::thread::sleep(Duration::from_millis(25));
     }
     let _ = child.kill();
-    let _ = child.wait();
+    let _ = child::wait_or_kill(&mut child, wait::PATIENCE);
     Ok(format!("{}{}", read(&stdout), read(&stderr)))
 }
 

@@ -20,6 +20,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use blastit_testkit::{child, wait};
 use held_shim::hold_shim_open;
 use project::Project;
 
@@ -57,7 +58,7 @@ fn a_path_swapped_during_the_busy_retry_never_runs() {
     // Swap in the retry window, then release the holder so the retry can exec.
     std::fs::rename(&evil, &shim).expect("swap the path");
     drop(holder);
-    let output = child.wait_with_output().expect("wait for the binary");
+    let output = child::output(&mut child, wait::PATIENCE);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(retrying, "the handoff never retried; stderr: {stderr}");
     assert!(

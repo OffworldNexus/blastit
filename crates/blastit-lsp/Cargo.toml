@@ -26,3 +26,7 @@ test = false
 [dependencies]
 blastit-manifest = { version = "0.2.1", path = "../blastit-manifest" }
 serde_json = "1.0.154"
+
+[dev-dependencies]
+# The bounded child waits and the captured output the e2e suite reads (ADR-0019).
+blastit-testkit = { path = "../blastit-testkit" }

@@ -11,17 +11,15 @@
 mod common;
 
 use std::fs;
-use std::io::Read;
-use std::os::fd::AsFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use blastit_frame::{DoneOutcome, Frame, Limits, ReqHead, Scheme, WsMessage, WsOutput};
+use blastit_testkit::child;
 use blastit_view_node::{NodeError, NodeMode};
 use common::{Case, Host, Launched, Reply};
-use rustix::event::{PollFd, PollFlags, Timespec};
 
 const CASES: &[(&str, Case)] = &[
     (
@@ -723,34 +721,10 @@ const LINE_WAIT: Duration = Duration::from_secs(10);
 /// Reads the view's stderr until it names `needle`, [`LINE_WAIT`] passes, or the pipe
 /// closes, and returns what was read. The view writes its close line a moment after the
 /// reply that caused it, so one read after the view is killed can miss a line still in
-/// flight: the wait is on the line itself, bounded by a `poll` on the pipe.
+/// flight: the wait is on the line itself. `child::await_pipe_line` is thread-free, since
+/// this suite forks its views.
 fn stderr_until(stderr: &mut fs::File, needle: &str) -> String {
-    let deadline = Instant::now() + LINE_WAIT;
-    let mut text = Vec::new();
-    let mut buf = [0_u8; 4096];
-    while !String::from_utf8_lossy(&text).contains(needle) {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            break;
-        }
-        let mut pollfd = [PollFd::from_borrowed_fd(stderr.as_fd(), PollFlags::IN)];
-        let timeout = Timespec {
-            tv_sec: left.as_secs().min(i64::MAX as u64) as _,
-            tv_nsec: left.subsec_nanos() as _,
-        };
-        match rustix::event::poll(&mut pollfd, Some(&timeout)) {
-            Ok(0) => {}
-            Ok(_) => match stderr.read(&mut buf) {
-                Ok(0) => break,
-                Ok(read) => text.extend_from_slice(&buf[..read]),
-                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(_) => break,
-            },
-            Err(rustix::io::Errno::INTR) => {}
-            Err(_) => break,
-        }
-    }
-    String::from_utf8_lossy(&text).into_owned()
+    child::await_pipe_line(stderr, needle, LINE_WAIT)
 }
 
 /// Everything the view has written to stderr, read to the end of the pipe. Call it once

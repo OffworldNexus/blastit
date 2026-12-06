@@ -43,3 +43,5 @@ tokio = { version = "1.54.1", features = ["rt", "net", "io-util", "time", "macro
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "test-util"] }
+# The `/proc` state wait and the bounded wait constant the suites share (ADR-0019).
+blastit-testkit = { path = "../blastit-testkit" }

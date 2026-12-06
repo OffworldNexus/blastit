@@ -104,6 +104,7 @@ use ports::{boot_on_free_port, free_port, lost_the_port};
 use std::fs;
 #[cfg(any(feature = "python", feature = "php"))]
 use std::io::BufRead;
+#[cfg(any(feature = "python", feature = "php"))]
 use std::io::Read;
 #[cfg(any(feature = "python", feature = "php"))]
 use std::io::Write;
@@ -123,7 +124,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use blastit_testkit::scratch::Scratch;
+use blastit_testkit::{child, scratch::Scratch};
 
 /// How long a boot may take to bind, refuse, or answer.
 const BOOT: Duration = Duration::from_secs(20);
@@ -223,40 +224,16 @@ fn require_root(leg: &str) {
     );
 }
 
-/// Runs `blastit` with `args` in `dir` under `env`, bounded by `bound`.
+/// The binary under test.
+const BLASTIT: &str = env!("CARGO_BIN_EXE_blastit");
+
+/// Runs `program` with `args` in `dir` under `env`, bounded by `bound`. `program` is
+/// the binary under test, or the copy a deployment would run (the uid-0 legs run a
+/// staged copy with its shims beside it).
 ///
 /// A boot that refused exits; a boot that served would run for ever, so the
 /// bound is what turns "the gate never ran" into a failure instead of a hang.
 fn run_bounded(
-    dir: &Path,
-    args: &[&str],
-    env: &[(&str, &str)],
-    bound: Duration,
-) -> (Option<i32>, String, String) {
-    run_bounded_as(
-        Path::new(env!("CARGO_BIN_EXE_blastit")),
-        dir,
-        args,
-        env,
-        bound,
-    )
-}
-
-/// [`run_bounded`] for `blastit dev` on a port the shared helper reserves, never
-/// the default `8080`. A refusal exits before it binds; the retry covers only a
-/// run whose output says it lost the port.
-fn run_dev(dir: &Path, env: &[(&str, &str)], bound: Duration) -> (Option<i32>, String, String) {
-    boot_on_free_port(
-        |port| run_bounded(dir, &["dev", "--port", &port.to_string()], env, bound),
-        |(_, stdout, stderr): &(Option<i32>, String, String)| {
-            lost_the_port(stdout) || lost_the_port(stderr)
-        },
-    )
-}
-
-/// [`run_bounded`] for the `program` a deployment would run (the uid-0 legs run a
-/// staged copy with its shims beside it).
-fn run_bounded_as(
     program: &Path,
     dir: &Path,
     args: &[&str],
@@ -277,7 +254,34 @@ fn run_bounded_as(
     for (name, value) in env {
         command.env(name, value);
     }
-    run_spawned(command, bound)
+    let mut child = command.spawn().expect("the blastit binary starts");
+    let collected = child::collect(&mut child, bound);
+    (
+        collected.status.and_then(|status| status.code()),
+        String::from_utf8_lossy(&collected.stdout).into_owned(),
+        String::from_utf8_lossy(&collected.stderr).into_owned(),
+    )
+}
+
+/// [`run_bounded`] for `blastit dev` on a port the shared helper reserves, never
+/// the default `8080`. A refusal exits before it binds; the retry covers only a
+/// run whose output says it lost the port.
+fn run_dev(dir: &Path, env: &[(&str, &str)], bound: Duration) -> (Option<i32>, String, String) {
+    boot_on_free_port(
+        |port| {
+            let port = port.to_string();
+            run_bounded(
+                Path::new(BLASTIT),
+                dir,
+                &["dev", "--port", &port],
+                env,
+                bound,
+            )
+        },
+        |(_, stdout, stderr): &(Option<i32>, String, String)| {
+            lost_the_port(stdout) || lost_the_port(stderr)
+        },
+    )
 }
 
 /// The refusal a process printed, whichever stream its stage uses, with the
@@ -540,20 +544,8 @@ impl Boot {
     }
 
     fn stop(&mut self) {
-        if self.child.try_wait().expect("the boot's state").is_none() {
-            let _ = Command::new("kill")
-                .args(["-TERM", &self.pid().to_string()])
-                .status();
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while Instant::now() < deadline {
-                if self.child.try_wait().expect("the boot's state").is_some() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // `SIGTERM`, then 10 s for the boot to drain, then `SIGKILL`, reaped.
+        let _ = child::terminate(&mut self.child, Duration::from_secs(10));
         for reader in self.readers.drain(..) {
             let _ = reader.join();
         }
@@ -563,10 +555,8 @@ impl Boot {
 #[cfg(any(feature = "python", feature = "php"))]
 impl Drop for Boot {
     fn drop(&mut self) {
-        if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
+        // Zero: a boot still running is killed at once, and reaped either way.
+        let _ = child::wait_or_kill(&mut self.child, Duration::ZERO);
         for reader in self.readers.drain(..) {
             let _ = reader.join();
         }
@@ -631,7 +621,13 @@ fn production_never_serves_without_isolation_privileges() {
         "app \"app\"\nentrypoint python \"app:application\"\n\nview home regex '/.*' {}\n",
     );
 
-    let unknown = run_bounded(dir.path(), &["--preset", "compose-trafik"], &[], BOOT);
+    let unknown = run_bounded(
+        Path::new(BLASTIT),
+        dir.path(),
+        &["--preset", "compose-trafik"],
+        &[],
+        BOOT,
+    );
     assert_eq!(unknown.0, Some(2), "{unknown:?}");
     assert!(unknown.1.is_empty(), "stdout: {}", unknown.1);
     for expected in [
@@ -652,6 +648,7 @@ fn production_never_serves_without_isolation_privileges() {
     let port = free_port();
     let port_text = port.to_string();
     let known = run_bounded(
+        Path::new(BLASTIT),
         dir.path(),
         &["--preset", "digitalocean-paas"],
         &[("PORT", &port_text)],
@@ -754,16 +751,12 @@ fn production_answers_on(dir: &Path, env: &[(&str, &str)], port: u16) -> (bool, 
         std::thread::sleep(Duration::from_millis(25));
     }
     let _ = child.kill();
-    let _ = child.wait();
-    let mut stdout = String::new();
-    if let Some(mut pipe) = child.stdout.take() {
-        let _ = pipe.read_to_string(&mut stdout);
-    }
-    let mut stderr = String::new();
-    if let Some(mut pipe) = child.stderr.take() {
-        let _ = pipe.read_to_string(&mut stderr);
-    }
-    (answered, stdout, stderr)
+    let collected = child::collect(&mut child, BOOT);
+    (
+        answered,
+        String::from_utf8_lossy(&collected.stdout).into_owned(),
+        String::from_utf8_lossy(&collected.stderr).into_owned(),
+    )
 }
 
 /// `BLASTIT_TRUST_FORWARDED` in production (D5): refused before the listener
@@ -781,6 +774,7 @@ fn a_production_boot_that_sets_trust_forwarded_is_refused_before_it_binds() {
     let port = free_port();
     let port_text = port.to_string();
     let (code, stdout, stderr) = run_bounded(
+        Path::new(BLASTIT),
         dir.path(),
         &[],
         &[("PORT", &port_text), ("BLASTIT_TRUST_FORWARDED", "1")],
@@ -910,7 +904,7 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     let staged = deployment::StagedBinary::new("writable");
     let walk = |start: &Path, base: &str, mode: u32| {
         fs::set_permissions(start, fs::Permissions::from_mode(mode)).expect("a mode");
-        run_bounded_as(
+        run_bounded(
             &staged.path(),
             start,
             &[],
@@ -980,7 +974,7 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     let python_path = format!("{}:{}", dir.path().display(), shared.display());
     for mode in [0o777, 0o755] {
         fs::set_permissions(&shared, fs::Permissions::from_mode(mode)).expect("a mode");
-        let (code, stdout, stderr) = run_bounded_as(
+        let (code, stdout, stderr) = run_bounded(
             &staged.path(),
             dir.path(),
             &[],
@@ -1021,7 +1015,7 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     let base = 48_400;
     std::os::unix::fs::chown(dir.path(), Some(0), Some(base + 1000)).expect("a group");
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o750)).expect("a group mode");
-    let (code, stdout, stderr) = run_bounded_as(
+    let (code, stdout, stderr) = run_bounded(
         &staged.path(),
         dir.path(),
         &[],
@@ -1199,7 +1193,13 @@ fn a_port_that_is_not_a_port_is_a_refusal_that_names_the_value() {
     let dir = fixture("bad-port", "");
     // `PORT=70000` is refused by the CLI before anything binds, so this case
     // takes no `--port`: the refusal is the point, not a port.
-    let (code, stdout, stderr) = run_bounded(dir.path(), &["dev"], &[("PORT", "70000")], BOOT);
+    let (code, stdout, stderr) = run_bounded(
+        Path::new(BLASTIT),
+        dir.path(),
+        &["dev"],
+        &[("PORT", "70000")],
+        BOOT,
+    );
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     assert!(
         stdout.is_empty(),
@@ -1300,6 +1300,7 @@ def application(environ, start_response):
 ",
     );
     let (code, stdout, stderr) = run_bounded(
+        Path::new(BLASTIT),
         dir.path(),
         &[],
         &[
@@ -1339,6 +1340,7 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
         boot_on_free_port(
             |port| {
                 run_bounded(
+                    Path::new(BLASTIT),
                     dir.path(),
                     &["dev", "--no-reload", "--port", &port.to_string()],
                     &[("BLASTIT_PYTHON", value)],
@@ -1754,6 +1756,7 @@ fn a_dev_boot_on_an_occupied_port_names_the_bind_failure() {
         "def application(environ, start_response):\n    pass\n",
     );
     let (code, stdout, stderr) = run_bounded(
+        Path::new(BLASTIT),
         dir.path(),
         &["dev", "--port", &port.to_string(), "--no-reload"],
         &[],
@@ -2263,7 +2266,7 @@ fn production_node_boot(blastit: &Path, node: &Path, tag: &str) -> (Option<i32>,
     let manifest = dir.path().join("Blastfile").to_string_lossy().into_owned();
     let node = node.to_string_lossy().into_owned();
     let uid_base = DEPLOY_UID_BASE.to_string();
-    run_bounded_as(
+    run_bounded(
         blastit,
         dir.path(),
         &[],
@@ -2612,7 +2615,14 @@ fn a_production_ws_open_socket_closes_1001_on_sigterm_and_the_boot_exits_0() {
                     boot_text(&deployment)
                 )
             });
-        let status = deployment.await_exit(Duration::from_secs(30));
+        let waited = child::wait_or_kill(&mut deployment.child, Duration::from_secs(30));
+        deployment.drain_readers();
+        let status = waited.unwrap_or_else(|| {
+            panic!(
+                "{line}: the production boot did not exit within 30s\n{}",
+                boot_text(&deployment)
+            )
+        });
         assert!(
             status.success(),
             "{line}: the production boot exits 0 after a drain, got {status}\n{}",
@@ -3149,33 +3159,13 @@ fn php_stage_one_on(dir: &Path, limits: &ProbeLimits, bound: Duration, port: u16
     let mut child = command.spawn().expect("the blastit binary starts");
     drop(file);
     let pid = child.id();
-    let mut code = None;
-    while started.elapsed() < bound {
-        if let Some(status) = child.try_wait().expect("stage 1's exit status") {
-            code = status.code();
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let collected = child::collect(&mut child, bound);
     let elapsed = started.elapsed();
-    if code.is_none() {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
-    let read = |pipe: Option<&mut dyn Read>| {
-        let mut text = String::new();
-        if let Some(pipe) = pipe {
-            let _ = pipe.read_to_string(&mut text);
-        }
-        text
-    };
-    let stdout = read(child.stdout.as_mut().map(|pipe| pipe as &mut dyn Read));
-    let stderr = read(child.stderr.as_mut().map(|pipe| pipe as &mut dyn Read));
     PhpStageOne {
         pid,
-        code,
-        stdout,
-        stderr,
+        code: collected.status.and_then(|status| status.code()),
+        stdout: String::from_utf8_lossy(&collected.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&collected.stderr).into_owned(),
         elapsed,
     }
 }
@@ -3770,36 +3760,14 @@ fn stage_one(dir: &Path, document: &[u8]) -> (Option<i32>, String, String) {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     runtime_env(&mut command);
-    let result = run_spawned(command, BOOT);
-    drop(file);
-    result
-}
-
-/// Runs a prepared command with the same bound `run_bounded` applies.
-fn run_spawned(mut command: Command, bound: Duration) -> (Option<i32>, String, String) {
     let mut child = command.spawn().expect("the blastit binary starts");
-    let deadline = Instant::now() + bound;
-    let mut code = None;
-    while Instant::now() < deadline {
-        if let Some(status) = child.try_wait().expect("the child's exit status") {
-            code = status.code();
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    if code.is_none() {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
-    let mut stdout = String::new();
-    if let Some(mut pipe) = child.stdout.take() {
-        let _ = pipe.read_to_string(&mut stdout);
-    }
-    let mut stderr = String::new();
-    if let Some(mut pipe) = child.stderr.take() {
-        let _ = pipe.read_to_string(&mut stderr);
-    }
-    (code, stdout, stderr)
+    let collected = child::collect(&mut child, BOOT);
+    drop(file);
+    (
+        collected.status.and_then(|status| status.code()),
+        String::from_utf8_lossy(&collected.stdout).into_owned(),
+        String::from_utf8_lossy(&collected.stderr).into_owned(),
+    )
 }
 
 /// A raw-body manifest with the acknowledgement as the caller wrote it.

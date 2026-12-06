@@ -3,28 +3,20 @@
 //!
 //! `build.rs` emits `SUPPORTED_MINORS`, `DEFAULT_MINOR`, `PY_MINOR_<digits>`,
 //! `py_slug` and `SUPPORTED_MINORS_SENTENCE` from `packaging/languages.tsv`;
-//! this file parses the same file with the same include-only fragment and asserts
-//! the emitted values equal it. This is generator-output verification (the "one
-//! declaration" rule: no crate restates a version), not a user-facing surface
-//! story, so it cites no `TESTING_PLAN.md` section. A build script that emits a
-//! wrong minor turns this red (verified by hand once, see `RESULT.md`).
+//! this file reads the same rows through `blastit_testkit::languages` (the one
+//! test-side reader of that file) and asserts the emitted values equal them. This
+//! is generator-output verification (the "one declaration" rule: no crate restates
+//! a version), not a user-facing surface story, so it cites no `TESTING_PLAN.md`
+//! section. A build script that emits a wrong minor turns this red (verified by
+//! hand once, see `RESULT.md`).
 
-#![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
-
-include!("../../../packaging/languages.rs.inc");
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use blastit_py_sapi::{
     DEFAULT_MINOR, PREFERRED_MINORS, PY_MINOR_313, PY_MINOR_314, PY_MINOR_315, PY_MINOR_316,
     SUPPORTED_MINORS, default_minor, encode_py_minor, shim_file, supported_minors_sentence,
 };
-
-const TSV: &str = include_str!("../../../packaging/languages.tsv");
-
-/// The declared `python` rows, newest first, as the TSV states them.
-fn python() -> Vec<Row> {
-    let rows = parse(TSV).expect("packaging/languages.tsv parses");
-    rows_of(&rows, "python").into_iter().cloned().collect()
-}
+use blastit_testkit::languages::{declared_sentence, rows};
 
 /// The minor of `"3.13"` (`13`).
 fn minor_of(version: &str) -> u32 {
@@ -38,23 +30,27 @@ fn minor_of(version: &str) -> u32 {
 
 #[test]
 fn the_supported_minors_are_the_tsv_newest_first() {
-    let expected: Vec<u32> = python().iter().map(|row| minor_of(&row.version)).collect();
+    let expected: Vec<u32> = rows("python")
+        .iter()
+        .map(|row| minor_of(&row.version))
+        .collect();
     assert_eq!(SUPPORTED_MINORS.to_vec(), expected);
 }
 
 #[test]
 fn the_default_minor_is_the_newest_row() {
-    let rows = python();
-    assert_eq!(DEFAULT_MINOR, rows[0].version.as_str());
+    let python = rows("python");
+    assert_eq!(DEFAULT_MINOR, python[0].version.as_str());
     assert_eq!(default_minor(), DEFAULT_MINOR);
 }
 
 /// The preference order is the stable rows; acceptance is every row (`MB.75`).
 #[test]
 fn discovery_prefers_the_stable_minors_and_accepts_every_declared_one() {
-    let stable: Vec<u32> = python()
+    let python = rows("python");
+    let stable: Vec<u32> = python
         .iter()
-        .filter(|row| in_channel(row, "stable"))
+        .filter(|row| row.in_channel("stable"))
         .map(|row| minor_of(&row.version))
         .collect();
     assert_eq!(PREFERRED_MINORS.to_vec(), stable);
@@ -65,9 +61,9 @@ fn discovery_prefers_the_stable_minors_and_accepts_every_declared_one() {
             "{minor} is a stable row, so it is also declared"
         );
     }
-    let nightly_only: Vec<u32> = python()
+    let nightly_only: Vec<u32> = python
         .iter()
-        .filter(|row| !in_channel(row, "stable"))
+        .filter(|row| !row.in_channel("stable"))
         .map(|row| minor_of(&row.version))
         .collect();
     for minor in nightly_only {
@@ -94,11 +90,15 @@ fn the_py_minor_constants_are_the_rows() {
         ("3.15", PY_MINOR_315),
         ("3.16", PY_MINOR_316),
     ];
-    let rows = python();
-    assert_eq!(published.len(), rows.len(), "one constant per declared row");
+    let python = rows("python");
+    assert_eq!(
+        published.len(),
+        python.len(),
+        "one constant per declared row"
+    );
     for (version, value) in published {
         assert!(
-            rows.iter().any(|row| row.version == version),
+            python.iter().any(|row| row.version == version),
             "{version} is a declared row"
         );
         let (major, number) = version.split_once('.').expect("a major.minor row");
@@ -114,7 +114,7 @@ fn the_py_minor_constants_are_the_rows() {
 
 #[test]
 fn the_shim_name_uses_the_declared_slug() {
-    for row in python() {
+    for row in rows("python") {
         let name = shim_file(minor_of(&row.version));
         assert!(
             name.starts_with(&format!("libblastit_{}-", row.slug())),
@@ -125,10 +125,8 @@ fn the_shim_name_uses_the_declared_slug() {
 
 #[test]
 fn the_supported_sentence_names_the_declared_minors() {
-    let versions: Vec<String> = python().iter().map(|row| row.version.clone()).collect();
-    let versions: Vec<&str> = versions.iter().map(String::as_str).collect();
     assert_eq!(
         supported_minors_sentence(),
-        sentence("CPython", &ascending(&versions))
+        declared_sentence("CPython", "python")
     );
 }

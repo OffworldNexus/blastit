@@ -44,6 +44,7 @@ mod ports;
 #[path = "common/project.rs"]
 mod project;
 
+use blastit_testkit::child;
 use ports::{boot_on_free_port, lost_the_port};
 use project::Project;
 
@@ -58,7 +59,8 @@ const UPLOAD: &str = "/upload";
 const OCTETS: &str = "application/octet-stream";
 /// How long a boot may take to answer a request.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a boot may take to leave after `SIGTERM`.
+/// How long a boot may take to leave after `SIGTERM`. It is the cleanup grace of
+/// `Drop`: a boot still up after it is SIGKILLed, so a hung boot cannot hold the suite.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long one exchange may take once the socket is open.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -505,17 +507,7 @@ impl Boot {
 
 impl Drop for Boot {
     fn drop(&mut self) {
-        let pid = rustix::process::Pid::from_child(&self.child);
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-        let deadline = Instant::now() + STOP_TIMEOUT;
-        while self.child.try_wait().ok().flatten().is_none() {
-            if Instant::now() >= deadline {
-                let _ = self.child.kill();
-                let _ = self.child.wait();
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
+        let _ = child::terminate(&mut self.child, STOP_TIMEOUT);
     }
 }
 

@@ -42,6 +42,7 @@ mod ports;
 #[path = "common/project.rs"]
 mod project;
 
+use blastit_testkit::{child, wait};
 use ports::{PORT_ATTEMPTS, boot_on_ports, free_port, lost_the_port};
 use project::Project;
 
@@ -320,7 +321,7 @@ impl Boot {
     /// again on `port`.
     fn relaunch(&mut self, port: u16) {
         let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = child::wait_or_kill(&mut self.child, wait::PATIENCE);
         self.drain_readers();
         *self = Self::launch(self.dir.clone(), self.extra.clone(), port);
     }
@@ -437,7 +438,7 @@ impl Drop for Boot {
     fn drop(&mut self) {
         if self.child.try_wait().ok().flatten().is_none() {
             let _ = self.child.kill();
-            let _ = self.child.wait();
+            let _ = child::wait_or_kill(&mut self.child, wait::PATIENCE);
         }
     }
 }
