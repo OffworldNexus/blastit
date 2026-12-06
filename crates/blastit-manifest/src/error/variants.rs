@@ -5,6 +5,9 @@ use blastit_sqlpolicy::TemplateKind;
 use super::*;
 use crate::model::ProxyName;
 
+/// The `TooLarge` sentence renders the cap in whole mebibytes, so the cap must be one.
+const _: () = assert!(crate::blastfile::MAX_SOURCE_BYTES.is_multiple_of(1024 * 1024));
+
 /// One problem with a manifest.
 ///
 /// Reading a `Blastfile` reports the structural ones
@@ -567,8 +570,8 @@ pub enum ManifestError {
     /// Position-less: the caller prefixes the path exactly once, giving
     /// `<path>: the file is <n> bytes; …` (§18).
     #[error(
-        "the file is {bytes} bytes; Blastfile is limited to {} bytes — split the grants into a `trait`, or delete a generated block",
-        crate::blastfile::MAX_SOURCE_BYTES
+        "the file is {bytes} bytes; Blastfile is limited to {} MiB — split the grants into a `trait`, or delete a generated block",
+        crate::blastfile::MAX_SOURCE_BYTES / (1024 * 1024)
     )]
     TooLarge {
         /// The size that was refused: the metadata length, or the bytes read.

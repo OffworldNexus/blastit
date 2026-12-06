@@ -157,6 +157,7 @@ pub mod kernel;
 pub mod mem;
 pub mod node_binary;
 pub mod pin;
+pub mod xattr;
 
 pub use crate::caps::{Capabilities, Capability, Held, PrivilegeMode};
 pub use crate::child::set_env;
