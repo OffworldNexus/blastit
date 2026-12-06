@@ -24,6 +24,7 @@ mod ports;
 #[path = "common/project.rs"]
 mod project;
 
+use blastit_testkit::{child, wait};
 use ports::free_port;
 use project::Project;
 use std::io::{Read, Write};
@@ -31,8 +32,8 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 /// The universal binary, which plays the dbproxy role itself.
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
@@ -176,7 +177,7 @@ struct Dbproxy {
 ///
 /// The ready byte is written before the listeners are set up, so a boot that is
 /// refused afterwards still reports ready; callers that expect a refusal wait
-/// for the exit with [`exit_status`].
+/// for the exit with [`child::wait_or_kill`].
 fn start_dbproxy(plan: &Plan<'_>) -> Dbproxy {
     let (secrets_read, mut secrets_write) = std::io::pipe().expect("a secrets pipe");
     let (events_read, events_write) = std::io::pipe().expect("an events pipe");
@@ -249,21 +250,6 @@ fn start_dbproxy(plan: &Plan<'_>) -> Dbproxy {
     dbproxy
 }
 
-/// Waits for dbproxy to exit on its own, which a refused boot does.
-fn exit_status(child: &mut Child) -> ExitStatus {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        if let Some(status) = child.try_wait().expect("the child's state") {
-            return status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            panic!("dbproxy kept running after its boot should have been refused");
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-}
-
 /// A protocol 3.0 startup packet naming a user and a database, and nothing else.
 fn startup_packet() -> Vec<u8> {
     let mut body = 196_608u32.to_be_bytes().to_vec();
@@ -320,7 +306,7 @@ fn stop(dbproxy: Dbproxy) -> (String, String) {
         mut events,
     } = dbproxy;
     let _ = child.kill();
-    let _ = child.wait();
+    let _ = child::wait_or_kill(&mut child, wait::PATIENCE);
     let mut stderr = String::new();
     if let Some(mut pipe) = child.stderr.take() {
         let _ = pipe.read_to_string(&mut stderr);
@@ -367,7 +353,7 @@ fn refuses_the_connection_without_a_source(tag: &str, make_source: fn(&Path)) {
     let source = dir.join("urandom");
     make_source(&source);
     let tmp = dir.join("tmp");
-    std::fs::create_dir_all(&tmp).expect("a temporary directory");
+    blastit_testkit::fs::create_dirs(&tmp).expect("a temporary directory");
     let (listener, path) = bind_listener(dir);
     let plan = Plan {
         listener: &listener,
@@ -436,7 +422,7 @@ fn dbproxy_refuses_the_boot_when_the_ca_bundle_name_cannot_be_drawn() {
     let source = dir.join("urandom");
     socket_node(&source);
     let tmp = dir.join("tmp");
-    std::fs::create_dir_all(&tmp).expect("a temporary directory");
+    blastit_testkit::fs::create_dirs(&tmp).expect("a temporary directory");
     let (listener, _path) = bind_listener(dir);
     let plan = Plan {
         listener: &listener,
@@ -447,7 +433,10 @@ fn dbproxy_refuses_the_boot_when_the_ca_bundle_name_cannot_be_drawn() {
     };
 
     let mut dbproxy = start_dbproxy(&plan);
-    let status = exit_status(&mut dbproxy.child);
+    // Waits for dbproxy to exit on its own, which a refused boot does; a boot still
+    // running at the bound is killed and the case fails.
+    let status = child::wait_or_kill(&mut dbproxy.child, wait::PATIENCE)
+        .unwrap_or_else(|| panic!("dbproxy kept running after its boot should have been refused"));
     let (stderr, _log) = stop(dbproxy);
 
     assert_eq!(status.code(), Some(1), "a refused boot exits 1:\n{stderr}");
@@ -474,7 +463,7 @@ fn dbproxy_issues_its_key_from_a_readable_urandom() {
     let project = Project::new("readable");
     let dir = project.dir.as_path();
     let tmp = dir.join("tmp");
-    std::fs::create_dir_all(&tmp).expect("a temporary directory");
+    blastit_testkit::fs::create_dirs(&tmp).expect("a temporary directory");
     let (listener, path) = bind_listener(dir);
     let plan = Plan {
         listener: &listener,

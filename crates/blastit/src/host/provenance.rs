@@ -32,6 +32,9 @@ pub struct Claim {
     pub what: String,
     /// The path, resolved as the boot will open it.
     pub path: PathBuf,
+    /// Whether a group write is admitted when the group is root's (gid 0). Set
+    /// only for the `node` binary (`ADR-0018` §4); every other write is refused.
+    pub root_group_may_write: bool,
 }
 
 impl Claim {
@@ -41,7 +44,16 @@ impl Claim {
         Self {
             what: what.into(),
             path: path.into(),
+            root_group_may_write: false,
         }
+    }
+
+    /// Admits a group write when the group is root's, so a file only root can write
+    /// passes whatever its group is for root. Other writers are still refused.
+    #[must_use]
+    pub fn root_group_may_write(mut self) -> Self {
+        self.root_group_may_write = true;
+        self
     }
 }
 
@@ -143,7 +155,7 @@ impl Provenance {
     /// A symbolic link on the path is judged like the file it names: its owner
     /// by the same rule, and every directory it is reached through (#404).
     fn cannot_be_replaced(&self, claim: &Claim) -> Result<(), String> {
-        let facts = facts_of(&claim.path).map_err(|err| {
+        let mut facts = facts_of(&claim.path).map_err(|err| {
             format!(
                 "{} ({}): it cannot be inspected ({err}), so the boot cannot tell whether \
                  another uid could replace it",
@@ -151,6 +163,9 @@ impl Provenance {
                 claim.path.display()
             )
         })?;
+        if claim.root_group_may_write {
+            facts.writable_by_others = facts.writable_beyond_root_group;
+        }
         protected(&facts, self.init_uid).map_err(|wrong| {
             format!(
                 "{} ({}) could be replaced by another uid: {wrong}. chown it to root (or to \
@@ -239,28 +254,20 @@ impl Provenance {
 mod tests {
     use std::fs;
     use std::os::unix::fs::{MetadataExt, symlink};
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
+
+    use blastit_testkit::scratch::Scratch;
 
     use super::Provenance;
 
-    /// A directory under the workspace's `target/`, removed on drop.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Self {
-            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/tmp")
-                .join(format!("provenance-nearest-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).expect("create the scratch directory");
-            Self(path)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
+    /// A scratch directory under the workspace's `target/`: removed when the case
+    /// passes, kept for evidence when it fails (ADR-0019).
+    fn new_scratch(tag: &str) -> Scratch {
+        Scratch::shared(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp"),
+            "provenance-nearest",
+            tag,
+        )
     }
 
     /// The nearest-existing judgement needs no fixture of its own: the decision
@@ -275,10 +282,10 @@ mod tests {
 
     #[test]
     fn a_missing_directory_through_a_link_is_judged_at_the_real_directory_and_the_link() {
-        let scratch = Scratch::new("through-link");
-        let real = scratch.0.join("real");
-        fs::create_dir_all(&real).expect("the real directory");
-        let link = scratch.0.join("link");
+        let scratch = new_scratch("through-link");
+        let real = scratch.path().join("real");
+        blastit_testkit::fs::create_dirs(&real).expect("the real directory");
+        let link = scratch.path().join("link");
         symlink(&real, &link).expect("the link");
         let facts = provenance()
             .facts_of_nearest(&link.join("lib"))
@@ -286,15 +293,15 @@ mod tests {
         assert_eq!(facts.owner, fs::metadata(&real).expect("real").uid());
         assert_eq!(facts.links.len(), 1, "{facts:?}");
         // The walk resolves `..` in the manifest path, so compare canonically.
-        let canonical = fs::canonicalize(&scratch.0).expect("the scratch directory");
+        let canonical = fs::canonicalize(scratch.path()).expect("the scratch directory");
         assert_eq!(facts.links[0].path, canonical.join("link"));
     }
 
     #[test]
     fn a_dangling_link_on_the_way_is_an_error_not_an_admission() {
-        let scratch = Scratch::new("dangling");
-        let link = scratch.0.join("dangling");
-        symlink(scratch.0.join("nowhere"), &link).expect("the link");
+        let scratch = new_scratch("dangling");
+        let link = scratch.path().join("dangling");
+        symlink(scratch.path().join("nowhere"), &link).expect("the link");
         let err = provenance()
             .facts_of_nearest(&link.join("lib"))
             .expect_err("a link that names nothing cannot be judged");
@@ -303,14 +310,14 @@ mod tests {
 
     #[test]
     fn a_missing_plain_directory_is_judged_at_its_nearest_existing_ancestor() {
-        let scratch = Scratch::new("plain");
+        let scratch = new_scratch("plain");
         let facts = provenance()
-            .facts_of_nearest(&scratch.0.join("a/b"))
+            .facts_of_nearest(&scratch.path().join("a/b"))
             .expect("the nearest existing ancestor is judged");
         assert!(facts.links.is_empty(), "{facts:?}");
         assert_eq!(
             facts.owner,
-            fs::metadata(&scratch.0).expect("scratch").uid()
+            fs::metadata(scratch.path()).expect("scratch").uid()
         );
     }
 }

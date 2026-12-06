@@ -79,7 +79,7 @@ fn main() {
 /// A fresh boot directory under `root`. Each boot writes its own `bootstrap`.
 fn boot(root: &Path, name: &str) -> Result<PathBuf, String> {
     let dir = root.join(name);
-    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&dir).map_err(|err| err.to_string())?;
     Ok(dir)
 }
 
@@ -172,7 +172,7 @@ fn a_link_retargeted_after_boot_is_a_replacement_and_no_view_forks(
     common::write_file(&good, OK_ENTRY)?;
     common::write_file(&evil, &OK_ENTRY.replace("ok", "EVIL"))?;
     let link = root.join("app/entry.mjs");
-    fs::create_dir_all(root.join("app")).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
     symlink(&good, &link).map_err(|err| err.to_string())?;
     let runtime = common::prepare(host, &boot(&root, "boot")?, &link)?;
     runtime.verify_pins().map_err(|err| err.to_string())?;
@@ -202,7 +202,7 @@ fn a_link_replaced_by_a_copy_is_a_replacement(host: &Host) -> Result<(), String>
     let good = root.join("real/entry.mjs");
     common::write_file(&good, OK_ENTRY)?;
     let link = root.join("app/entry.mjs");
-    fs::create_dir_all(root.join("app")).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
     symlink(&good, &link).map_err(|err| err.to_string())?;
     let runtime = common::prepare(host, &boot(&root, "boot")?, &link)?;
 
@@ -241,7 +241,7 @@ fn a_directory_link_retargeted_after_boot_is_a_replacement(host: &Host) -> Resul
 fn a_dangling_link_is_an_io_error_that_names_the_path(host: &Host) -> Result<(), String> {
     let root = common::scratch("dangling")?;
     let link = root.join("app/entry.mjs");
-    fs::create_dir_all(root.join("app")).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
     symlink(root.join("nope.mjs"), &link).map_err(|err| err.to_string())?;
     let result = NodeRuntime::prepare(
         &boot(&root, "boot")?,
@@ -261,7 +261,7 @@ fn a_group_writable_target_behind_a_link_is_admitted_shared_and_refused_by_drop_
     common::write_file(&gw, OK_ENTRY)?;
     fs::set_permissions(&gw, fs::Permissions::from_mode(0o666)).map_err(|err| err.to_string())?;
     let link = root.join("app/entry.mjs");
-    fs::create_dir_all(root.join("app")).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
     symlink(&gw, &link).map_err(|err| err.to_string())?;
 
     let runtime = common::prepare(host, &boot(&root, "boot-shared")?, &link)?;
@@ -297,7 +297,7 @@ fn is_root() -> bool {
 fn a_link_the_view_uid_owns_is_refused_whatever_it_names(_host: &Host) -> Result<(), String> {
     let root = common::scratch("owned-link")?;
     let link = root.join("app/entry.mjs");
-    fs::create_dir_all(root.join("app")).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
     symlink("/proc/version", &link).map_err(|err| err.to_string())?;
     let view_uid = if is_root() {
         lchown(&link, Some(ROOT_VIEW_UID), None).map_err(|err| err.to_string())?;
@@ -334,7 +334,7 @@ fn a_link_owned_by_another_uid_is_refused_under_shared(host: &Host) -> Result<()
     let good = root.join("real/entry.mjs");
     common::write_file(&good, OK_ENTRY)?;
     let link = root.join("app/entry.mjs");
-    fs::create_dir_all(root.join("app")).map_err(|err| err.to_string())?;
+    blastit_testkit::fs::create_dirs(&root.join("app")).map_err(|err| err.to_string())?;
     symlink(&good, &link).map_err(|err| err.to_string())?;
     lchown(&link, Some(ROOT_VIEW_UID), None).map_err(|err| err.to_string())?;
     expect_refused(

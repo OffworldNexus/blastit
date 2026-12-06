@@ -7,12 +7,16 @@
 //! with a warning at boot.
 //!
 //! Each case boots a static-only project, waits until the boot announces
-//! `ready`, and reads what the boot wrote. The boot is a configuration check, so it is killed
-//! once it serves.
+//! `ready`, and reads what the boot wrote. The boot is a configuration check, so it is
+//! stopped once it serves.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(feature = "static")]
 
+/// The facade the boot is started with (`common/boot.rs`).
+#[path = "common/boot.rs"]
+#[expect(dead_code, reason = "this suite uses a subset of the boot facade")]
+mod boot;
 /// Handing a scrubbed spawn the variables the run needs.
 #[path = "common/exec.rs"]
 #[allow(dead_code)]
@@ -21,12 +25,17 @@ mod exec;
 mod ports;
 #[path = "common/project.rs"]
 mod project;
+/// The wire reader the facade's requests go through (`common/views.rs`).
+#[path = "common/views.rs"]
+#[expect(
+    dead_code,
+    reason = "this suite makes no requests; the facade's boot reads only the ready line"
+)]
+mod views;
 
 use ports::{boot_on_free_port, lost_the_port};
 
-use std::fs::{self, File};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use project::Project;
 
@@ -53,64 +62,25 @@ fn boot(tag: &str, extra: &[(&str, &str)]) -> String {
     served.unwrap_or_else(|text| panic!("{text}"))
 }
 
-/// One boot on `port`: `Ok` with what it wrote before it answered, or `Err` with
-/// what it wrote when it exited first.
+/// One boot on `port`: `Ok` with what it wrote before it announced `ready`, or `Err`
+/// with what it wrote when it exited first.
 fn serve_on(project: &Project, port: u16, extra: &[(&str, &str)]) -> Result<String, String> {
-    let stdout = project.path("stdout.txt");
-    let stderr = project.path("stderr.txt");
-
-    let mut command = Command::new(BINARY);
-    command
-        .arg("dev")
-        .arg("--no-reload")
-        .arg("--port")
-        .arg(port.to_string())
-        .current_dir(&project.dir)
-        .env_clear()
+    let mut command = boot::BootCommand::new(BINARY)
+        .dir(&project.dir)
+        .args(&["dev", "--no-reload", "--port", &port.to_string()])
+        .inherit(&["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"])
         .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .env("BLASTIT_FAIR_QUEUING", "on")
-        .stdin(Stdio::null())
-        .stdout(File::create(&stdout).expect("the stdout capture"))
-        .stderr(File::create(&stderr).expect("the stderr capture"));
-    exec::inherit(&mut command, &["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"]);
+        .env("BLASTIT_FAIR_QUEUING", "on");
     for (name, value) in extra {
-        command.env(name, value);
+        command = command.env(name, value);
     }
-    let mut child = command.spawn().expect("spawn `blastit dev`");
+    let mut running = command.spawn(port);
 
     // Ready is the child's own line, not a connect: a foreign listener on the
     // port would accept one while this boot exits on EADDRINUSE.
-    let deadline = Instant::now() + BOOT_TIMEOUT;
-    while !announced_ready(&stdout, &stderr) {
-        if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!(
-                "blastit dev exited before ready ({status}): {}{}",
-                read(&stdout),
-                read(&stderr)
-            ));
-        }
-        assert!(
-            Instant::now() < deadline,
-            "blastit dev was not ready on port {port}"
-        );
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    Ok(format!("{}{}", read(&stdout), read(&stderr)))
-}
-
-/// What a capture file holds, or nothing when it does not exist yet.
-fn read(path: &std::path::Path) -> String {
-    fs::read_to_string(path).unwrap_or_default()
-}
-
-/// Whether a boot has printed `ready` on either capture, in JSON or pretty form.
-fn announced_ready(stdout: &std::path::Path, stderr: &std::path::Path) -> bool {
-    [stdout, stderr].into_iter().any(|path| {
-        let text = read(path);
-        text.contains("\"event\":\"ready\"") || text.contains("INFO  ready")
-    })
+    running.wait_event("ready", BOOT_TIMEOUT)?;
+    running.terminate();
+    Ok(running.stdout_text() + &running.stderr_text())
 }
 
 #[test]

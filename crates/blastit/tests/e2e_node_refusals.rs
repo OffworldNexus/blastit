@@ -19,7 +19,9 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
+
+use blastit_testkit::{child, scratch::Scratch};
 
 /// The loopback ports every boot here takes: a reserved one, never `8080`.
 #[path = "common/ports.rs"]
@@ -35,25 +37,34 @@ const BLASTFILE: &str = "entrypoint node \"dist/server/handler.mjs\"\n\nview pag
 const CHECK: &str = "blastit check: ";
 const DEV: &str = "blastit dev: ";
 
-/// One fixture project under `CARGO_TARGET_TMPDIR`, removed on drop.
+/// One fixture project under `CARGO_TARGET_TMPDIR`: removed when the case passes,
+/// kept with its files when it panics.
 struct Fixture {
     dir: PathBuf,
+    _scratch: Scratch,
 }
 
 impl Fixture {
     fn new(name: &str) -> Self {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("node-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("empty")).expect("create the fixture");
+        let scratch = Scratch::private(
+            Path::new(env!("CARGO_TARGET_TMPDIR")),
+            "e2e-node-refusals",
+            name,
+        );
+        let dir = scratch.path().to_path_buf();
+        blastit_testkit::fs::create_private_dirs(&dir.join("empty")).expect("create the fixture");
         fs::write(dir.join("Blastfile"), BLASTFILE).expect("write the Blastfile");
-        Self { dir }
+        Self {
+            dir,
+            _scratch: scratch,
+        }
     }
 
     /// Writes `rel` with its modification time `age` seconds in the past.
     fn file(&self, rel: &str, body: &str, age: u64) {
         let path = self.dir.join(rel);
-        fs::create_dir_all(path.parent().expect("a parent directory")).expect("create directory");
+        blastit_testkit::fs::create_dirs(path.parent().expect("a parent directory"))
+            .expect("create directory");
         fs::write(&path, body).expect("write the file");
         let time = SystemTime::now() - Duration::from_secs(age);
         fs::File::options()
@@ -67,7 +78,8 @@ impl Fixture {
     /// A `node` that answers `--version` with `version`, in its own directory.
     fn stub(&self, dir: &str, version: &str) -> PathBuf {
         let path = self.dir.join(dir).join("node");
-        fs::create_dir_all(path.parent().expect("a parent directory")).expect("create directory");
+        blastit_testkit::fs::create_dirs(path.parent().expect("a parent directory"))
+            .expect("create directory");
         fs::write(&path, format!("#!/bin/sh\necho {version}\n")).expect("write the stub");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod the stub");
         path
@@ -76,7 +88,8 @@ impl Fixture {
     /// A symbolic link at `rel` that names `target` exactly as given.
     fn link(&self, rel: &str, target: &Path) -> PathBuf {
         let path = self.dir.join(rel);
-        fs::create_dir_all(path.parent().expect("a parent directory")).expect("create directory");
+        blastit_testkit::fs::create_dirs(path.parent().expect("a parent directory"))
+            .expect("create directory");
         symlink(target, &path).expect("link the node");
         path
     }
@@ -99,12 +112,6 @@ impl Fixture {
         }
         self.file("src/routes/+page.ts", "export {};\n", 120);
         self.file("dist/server/handler.mjs", "export const handler = 1;\n", 0);
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -178,22 +185,14 @@ fn assert_gate_passed(output: &Output) {
     );
 }
 
-/// Runs `blastit <args>` for at most `within`, then stops it. A boot that
-/// passes every gate serves until it is stopped, so the run is bounded and its
-/// output is what it printed up to that point.
+/// Runs `blastit <args>` and returns its output once it exits. A boot that
+/// passes every gate serves until it is stopped, so a run still going at `within`
+/// is killed, and this panics naming what it wrote.
 fn run_for(fixture: &Fixture, args: &[&str], env: &[(&str, &str)], within: Duration) -> Output {
     let mut process = command(fixture, args, env);
     process.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = process.spawn().expect("run blastit");
-    let deadline = std::time::Instant::now() + within;
-    while child.try_wait().expect("poll blastit").is_none() {
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    child.wait_with_output().expect("collect blastit's output")
+    child::output(&mut child, within)
 }
 
 /// `blastit dev` for at most `within` on a port the shared helper reserves. A
@@ -383,7 +382,7 @@ fn a_symlinked_source_is_followed_for_freshness() {
     fixture.file("package-lock.json", "lock\n", 120);
     fixture.file("dist/server/handler.mjs", "export {};\n", 60);
     fixture.file("elsewhere/new.ts", "export {};\n", 0);
-    fs::create_dir_all(fixture.dir.join("src")).expect("create src");
+    blastit_testkit::fs::create_dirs(&fixture.dir.join("src")).expect("create src");
     symlink("../elsewhere/new.ts", fixture.dir.join("src/link.ts")).expect("link the source");
     let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
     assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
@@ -422,7 +421,8 @@ fn an_unreadable_src_is_an_error_that_names_it() {
 #[test]
 fn an_entry_that_is_not_a_file_is_refused() {
     let fixture = Fixture::new("entry-dir");
-    fs::create_dir_all(fixture.dir.join("dist/server/handler.mjs")).expect("make a directory");
+    blastit_testkit::fs::create_dirs(&fixture.dir.join("dist/server/handler.mjs"))
+        .expect("make a directory");
     let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
     assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
     assert_line(
@@ -543,30 +543,24 @@ fn a_fresh_build_is_not_refused_by_the_build_check() {
 }
 
 #[test]
-fn check_says_once_that_a_group_writable_node_passes_and_names_the_fix() {
-    // `R7`: `check` runs the production gate, minus the refusal for the mode, so a
-    // node another uid could write passes with one advisory line naming the file.
-    let fixture = Fixture::new("group-writable");
+fn check_admits_a_node_another_uid_can_write_without_a_line_about_the_binary() {
+    // `R7`: the binary's rule is production's, and `check` boots no view, so a node
+    // another uid can write passes with no line that names it, whatever its mode.
+    // A writable shim or entry keeps its own advisory; this fixture has neither.
+    let fixture = Fixture::new("writable-node");
     fixture.built_project(Some("pnpm-lock.yaml"));
-    let node = fixture.stub("writable", "v22.1.0");
-    fs::set_permissions(&node, fs::Permissions::from_mode(0o775)).expect("chmod the stub");
-    let shown = node.display().to_string();
-    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &shown)]);
-    assert_gate_passed(&check);
-    let text = stderr(&check);
-    let advisories: Vec<&str> = text
-        .lines()
-        .filter(|line| line.contains("group- or other-writable"))
-        .collect();
-    assert_eq!(advisories.len(), 1, "one advisory: {text}");
-    let line = advisories[0];
-    assert!(line.starts_with("node: the binary "), "{line}");
-    assert!(line.contains(&shown), "names the file: {line}");
-    assert!(line.contains("mode 775"), "names the mode: {line}");
-    assert!(
-        line.contains(&format!("chmod go-w {shown}")),
-        "names the fix: {line}"
-    );
+    for mode in [0o775, 0o777, 0o757] {
+        let node = fixture.stub(&format!("writable-{mode:o}"), "v22.1.0");
+        fs::set_permissions(&node, fs::Permissions::from_mode(mode)).expect("chmod the stub");
+        let shown = node.display().to_string();
+        let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &shown)]);
+        assert_gate_passed(&check);
+        let text = stderr(&check);
+        assert!(
+            !text.lines().any(|line| line.contains(&shown)),
+            "mode {mode:o}: no line names the binary: {text}"
+        );
+    }
 }
 
 #[test]
@@ -585,23 +579,74 @@ fn dev_never_checks_the_prebuilt_entry_because_vite_builds_it() {
     );
 }
 
+/// Whether a stdout line is the `ready` event: `<time> INFO  ready …`.
+fn is_ready_event(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    words.get(1) == Some(&"INFO") && words.get(2) == Some(&"ready")
+}
+
 /// Asserts that a `blastit dev` run reached its `ready` event, so the gate and the
 /// pins passed for the `node` it was given (`ADR-0018` §4).
 fn assert_ready(dev: &Output, label: &str) {
     let out = String::from_utf8_lossy(&dev.stdout);
-    let ready = out.lines().any(|line| {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        words.get(1) == Some(&"INFO") && words.get(2) == Some(&"ready")
-    });
-    assert!(ready, "{label}: no `ready` event:\n{out}{}", stderr(dev));
+    assert!(
+        out.lines().any(is_ready_event),
+        "{label}: no `ready` event:\n{out}{}",
+        stderr(dev)
+    );
+}
+
+/// `blastit dev` on a port the shared helper reserves, run until its `ready` event
+/// and then stopped. A serving boot never exits by itself, so the wait is for the
+/// event, and the stop is `SIGTERM` with a `SIGKILL` after [`STOP_GRACE`]. A boot
+/// that never reaches `ready` returns what it wrote, so the caller's assertion names
+/// it; a lost port is retried on a fresh one.
+fn run_dev_until_ready(fixture: &Fixture, env: &[(&str, &str)], within: Duration) -> Output {
+    boot_on_free_port(
+        |port| {
+            let mut process = command(fixture, &["dev", "--port", &port.to_string()], env);
+            process.stdout(Stdio::piped()).stderr(Stdio::piped());
+            let mut child = process.spawn().expect("run blastit dev");
+            let out_lines = child::Lines::capture(child.stdout.take().expect("a piped stdout"));
+            let err_lines = child::Lines::capture(child.stderr.take().expect("a piped stderr"));
+            await_ready(&out_lines, within);
+            let status = child::terminate(&mut child, STOP_GRACE).expect("stop blastit dev");
+            out_lines.finish(STOP_GRACE);
+            err_lines.finish(STOP_GRACE);
+            Output {
+                status,
+                stdout: out_lines.bytes(),
+                stderr: err_lines.bytes(),
+            }
+        },
+        output_lost_the_port,
+    )
+}
+
+/// Polls `lines` until a `ready` event is in it or `within` has passed, and says
+/// whether it came. It never panics: the caller's assertion names a missing event.
+fn await_ready(lines: &child::Lines, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    loop {
+        if lines.text().lines().any(is_ready_event) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// The entry `dev` serves in the legs that run a real Node: the shape the quick
 /// start documents, which the view can import and call.
 const REAL_HANDLER: &str = "export default {\n  fetch: () => new Response(\"ready\", { headers: { \"content-type\": \"text/plain\" } }),\n};\n";
 
-/// How long a `dev` leg runs before it is stopped; the `ready` event lands well inside it.
+/// How long a `dev` leg may take to reach its `ready` event before it is stopped.
 const DEV_WITHIN: Duration = Duration::from_secs(20);
+
+/// How long a stopped `dev` boot may take to exit after `SIGTERM`, before it is killed.
+const STOP_GRACE: Duration = Duration::from_secs(15);
 
 /// The real Node the `dev` legs run, as the path the link forms point at: `BLASTIT_NODE`,
 /// else the newest nvm install of the lowest tested major that has one, else `node` on
@@ -687,7 +732,7 @@ fn node_links(fixture: &Fixture, under: &str, target: &Path) -> Vec<(&'static st
     let target = fs::canonicalize(target).expect("the node to link");
     let absolute = fixture.link(&format!("{under}/absolute/node"), &target);
     let relative_dir = fixture.dir.join(format!("{under}/relative"));
-    fs::create_dir_all(&relative_dir).expect("create the link directory");
+    blastit_testkit::fs::create_dirs(&relative_dir).expect("create the link directory");
     let relative_dir = fs::canonicalize(&relative_dir).expect("the link directory");
     let relative = fixture.link(
         &format!("{under}/relative/node"),
@@ -726,7 +771,7 @@ fn a_symlinked_node_on_path_boots_in_check_and_dev() {
     fixture.file("dist/server/handler.mjs", REAL_HANDLER, 0);
     let node = real_node();
     for (label, link) in node_links(&fixture, "node-path", &node) {
-        let dev = run_dev_for(&fixture, &[("PATH", &link_dir(&link))], DEV_WITHIN);
+        let dev = run_dev_until_ready(&fixture, &[("PATH", &link_dir(&link))], DEV_WITHIN);
         assert_gate_passed(&dev);
         assert_ready(&dev, label);
     }
@@ -746,34 +791,10 @@ fn a_symlinked_blastit_node_boots_in_check_and_dev() {
     let node = real_node();
     for (label, link) in node_links(&fixture, "node-env", &node) {
         let shown = link.to_string_lossy().into_owned();
-        let dev = run_dev_for(&fixture, &[("BLASTIT_NODE", &shown)], DEV_WITHIN);
+        let dev = run_dev_until_ready(&fixture, &[("BLASTIT_NODE", &shown)], DEV_WITHIN);
         assert_gate_passed(&dev);
         assert_ready(&dev, label);
     }
-}
-
-#[test]
-fn a_symlinked_node_is_judged_by_the_file_it_names() {
-    // `R7`: the advisory for a group-writable file names the file the boot judges,
-    // which is the target of the link, not the link.
-    let fixture = Fixture::new("symlink-mode");
-    fixture.built_project(Some("pnpm-lock.yaml"));
-    let real = fixture.stub("real", "v22.1.0");
-    fs::set_permissions(&real, fs::Permissions::from_mode(0o775)).expect("chmod the stub");
-    let link = fixture.link("link/node", &real);
-    let shown = link.to_string_lossy().into_owned();
-    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &shown)]);
-    assert_gate_passed(&check);
-    let target = fs::canonicalize(&real).expect("the real node");
-    let text = stderr(&check);
-    let line = text
-        .lines()
-        .find(|line| line.contains("group- or other-writable"))
-        .unwrap_or_else(|| panic!("no advisory: {text}"));
-    assert!(
-        line.contains(&format!("the binary {} (mode 775)", target.display())),
-        "names the target: {line}"
-    );
 }
 
 #[test]

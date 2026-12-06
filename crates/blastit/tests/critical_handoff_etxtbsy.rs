@@ -15,9 +15,6 @@
 
 #[path = "common/held_shim.rs"]
 mod held_shim;
-#[path = "common/mkdir.rs"]
-#[allow(clippy::duplicate_mod, dead_code)]
-mod mkdir;
 #[allow(dead_code)]
 #[path = "common/project.rs"]
 mod project;
@@ -26,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use blastit_testkit::{child, wait};
 use held_shim::hold_shim_open;
 use project::Project;
 
@@ -68,9 +66,7 @@ fn spawn_fmt(dir: &Path) -> Child {
 
 /// `blastit fmt` in `dir`, run to completion.
 fn run_fmt(dir: &Path) -> std::process::Output {
-    spawn_fmt(dir)
-        .wait_with_output()
-        .expect("wait for the blastit binary")
+    child::output(&mut spawn_fmt(dir), wait::PATIENCE)
 }
 
 /// Whether process `pid` is blocked in a sleep syscall right now, read from the
@@ -118,7 +114,7 @@ fn wait_for_retry(child: &mut Child) -> bool {
 fn project_with_shim(tag: &str) -> (Project, PathBuf, PathBuf) {
     let project = Project::new(tag);
     let shim = project.path(SHIM);
-    mkdir::create_dirs(shim.parent().expect("the shim's directory"))
+    blastit_testkit::fs::create_dirs(shim.parent().expect("the shim's directory"))
         .expect("the venv bin directory");
     let marker = project.path("ran.txt");
     (project, shim, marker)
@@ -136,7 +132,7 @@ fn busy_for_a_moment_is_still_run() {
     let mut child = spawn_fmt(&project.dir);
     let retrying = wait_for_retry(&mut child);
     drop(holder);
-    let output = child.wait_with_output().expect("wait for the binary");
+    let output = child::output(&mut child, wait::PATIENCE);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         retrying,

@@ -1,8 +1,11 @@
 //! The view's unowned CPU budget, `U` (ADR-0018 point 7): the CPU a view's process
 //! spent that no flow has been charged for. The kernel is authoritative for the
-//! total `K`, so `U = K − Σ charged` belongs to the view and never to a client
-//! flow. `K` is read at a close (see [`cost::kernel_closing_ns`]) and once when an
-//! idle view's debt TTL elapses, never on a timer.
+//! total `K`, so `U = K − paid` belongs to the view and never to a client flow. A
+//! close charges only what its own report adds ([`cost::kernel_closing_ns`]), so
+//! the rest of `K` stays here, and `U` only recycles the view. `K` is read at a
+//! close and once when an idle view's debt TTL elapses, never on a timer. Only a
+//! bailout, which retires its view right after, charges a flow the remainder; an
+//! unreadable `K` charges the wall-time ceiling instead.
 
 use super::*;
 

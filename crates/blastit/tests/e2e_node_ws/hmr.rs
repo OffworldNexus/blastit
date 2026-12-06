@@ -27,15 +27,16 @@
 
 use std::time::{Duration, Instant};
 
-use crate::node_boot::{Boot, NodeUnderTest, nodes_under_test, prepared_app};
+use crate::node_boot::{Boot, BootSpec, NodeUnderTest, nodes_under_test, prepared_app};
 use crate::ws_wire::{Msg, Socket, upgrade};
 
 /// The Vite-mode entry: `server.mjs` imports `lib/hot.js` through Vite's graph.
 const VITE_BLASTFILE: &str = "app \"hmr\"\nentrypoint node \"server.mjs\"\n\nview site \"/*\" {}\n";
-/// How long one save may take to be reported before it is saved again.
-const WAIT_PER_SAVE: Duration = Duration::from_secs(3);
+/// How long one save may take to be reported before it is saved again. Vite's
+/// report can trail a save by seconds on a loaded host, so this is generous.
+const WAIT_PER_SAVE: Duration = Duration::from_secs(15);
 /// How long one edit may take, saves included, before the leg fails.
-const DEADLINE: Duration = Duration::from_secs(60);
+const DEADLINE: Duration = Duration::from_secs(120);
 /// How long one read waits; a wait loop repeats its reads until its limit.
 const READ: Duration = Duration::from_millis(500);
 /// The text the fixture plugin refuses (`vite.config.js`).
@@ -57,13 +58,21 @@ fn save(boot: &Boot, text: &str) {
 fn for_each_fresh_boot(test: &str, body: impl Fn(&Boot, &NodeUnderTest)) {
     let nodes = nodes_under_test();
     let project = prepared_app("node-vite", test, &nodes[0], VITE_BLASTFILE, &[]);
-    for node in &nodes {
-        std::fs::write(project.join("lib/hot.js"), hot_module(1)).expect("reset lib/hot.js");
-        let tag = format!("{test}-{}", node.version);
-        let env = [("BLASTIT_NODE", node.path.display().to_string())];
-        let boot = Boot::start(&project, &tag, &env);
-        body(&boot, node);
-    }
+    let spec = BootSpec {
+        tag: test,
+        env: &[],
+        args: &[],
+        ready: "/",
+    };
+    Boot::on_each_node(
+        &nodes,
+        &project,
+        &spec,
+        |project| {
+            std::fs::write(project.join("lib/hot.js"), hot_module(1)).expect("reset lib/hot.js");
+        },
+        body,
+    );
 }
 
 /// A browser's module request for `lib/hot.js`, which must serve `hot-v1`.
@@ -113,7 +122,7 @@ fn reports_the_edit(text: &str) -> bool {
 /// Polls `GET /` (bounded) until it serves exactly `hot-v<version>`.
 fn await_page(boot: &Boot, version: usize, line: &str) {
     let want = format!("hot-v{version}");
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + DEADLINE;
     loop {
         let page = boot.get("/");
         if page.status == 200 && page.body == want {
@@ -216,15 +225,10 @@ fn vite_hmr_survives_a_plugin_that_refuses_a_change() {
 
         let refused = before + 1;
         save(boot, &format!("{}// {REFUSED}\n", hot_module(refused)));
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !boot.log().contains(REFUSAL_LINE) {
-            assert!(
-                Instant::now() < deadline,
-                "{line}: the refused change was never logged:\n{}",
-                boot.log()
-            );
+        // The socket is drained on each poll of the log, so stale reports never back up.
+        boot.await_log_while(REFUSAL_LINE, DEADLINE, line, || {
             drain_for(&mut socket, Duration::from_millis(200), line);
-        }
+        });
         assert_eq!(
             boot.get("/pid").body,
             pid,

@@ -23,9 +23,10 @@ use std::cell::Cell;
 use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, symlink};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use blastit_manifest::Manifest;
+use blastit_testkit::scratch::Scratch;
 use blastit_view_static::static_asset::{AnswerKind, Backend, StaticOutcome, StaticRoot};
 
 /// Both backends: every case is one behaviour, asserted on each.
@@ -37,38 +38,21 @@ const APP: &str = "console.log('blastit-app-7c1e');\n";
 /// The distinct content a swap plants. It must never be served.
 const SWAPPED: &str = "SWAPPED-SECRET-DO-NOT-SERVE\n";
 
-/// One scratch tree per (case, backend), removed on drop so a failing run does
-/// not leave a root behind for the next one. It lives under cargo's
-/// `CARGO_TARGET_TMPDIR`, which every test target in the package shares, so the
-/// directory name is `{case}-{backend}-{pid}`: case names must stay distinct
-/// within this file.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(case: &str, backend: Backend) -> Self {
-        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
-            "toctou-wall-{case}-{backend:?}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("a scratch directory");
-        Self(path)
-    }
-
-    fn root(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// One scratch tree per (case, backend), under cargo's `CARGO_TARGET_TMPDIR`, which
+/// every test target in the package shares: the directory is
+/// `toctou-wall-<pid>-<case>-<backend>`, so case names must stay distinct within
+/// this file.
+fn fixture_scratch(case: &str, backend: Backend) -> Scratch {
+    Scratch::private(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "toctou-wall",
+        &format!("{case}-{backend:?}"),
+    )
 }
 
 /// One fixture file, created with its parents.
 fn write(path: &Path, contents: &str) {
-    std::fs::create_dir_all(path.parent().expect("a fixture parent"))
+    blastit_testkit::fs::create_dirs(path.parent().expect("a fixture parent"))
         .expect("a fixture parent directory");
     std::fs::write(path, contents).expect("a fixture file");
 }
@@ -101,10 +85,10 @@ fn open_root(dir: &Path, backend: Backend) -> StaticRoot {
 /// deterministic.
 fn rename_swap_is_hidden(case: &str, segments: &[&str], leaf_rel: &str) {
     for backend in BACKENDS {
-        let scratch = Scratch::new(case, backend);
-        let root = open_root(scratch.root(), backend);
-        let leaf = scratch.root().join(leaf_rel);
-        let staged = scratch.root().join(format!("{leaf_rel}.swap"));
+        let scratch = fixture_scratch(case, backend);
+        let root = open_root(scratch.path(), backend);
+        let leaf = scratch.path().join(leaf_rel);
+        let staged = scratch.path().join(format!("{leaf_rel}.swap"));
         let probed_ino = ino(&leaf);
 
         let fired = Cell::new(false);
@@ -139,8 +123,8 @@ fn rename_swap_is_hidden(case: &str, segments: &[&str], leaf_rel: &str) {
 #[test]
 fn unswapped_leaf_is_served_with_its_bytes() {
     for backend in BACKENDS {
-        let scratch = Scratch::new("allowed", backend);
-        let root = open_root(scratch.root(), backend);
+        let scratch = fixture_scratch("allowed", backend);
+        let root = open_root(scratch.path(), backend);
         let noop = || {};
         let outcome = root.resolve_with(&["app.js"], Some(&noop));
         let served = match outcome {
@@ -192,11 +176,11 @@ fn directory_index_swapped_for_a_different_inode_is_hidden() {
 #[test]
 fn leaf_replaced_by_a_symlink_is_hidden() {
     for backend in BACKENDS {
-        let scratch = Scratch::new("symlink", backend);
-        let root = open_root(scratch.root(), backend);
-        let outside = scratch.root().join("outside.txt");
+        let scratch = fixture_scratch("symlink", backend);
+        let root = open_root(scratch.path(), backend);
+        let outside = scratch.path().join("outside.txt");
         write(&outside, SWAPPED);
-        let leaf = scratch.root().join("public/app.js");
+        let leaf = scratch.path().join("public/app.js");
         let probed_ino = ino(&leaf);
 
         let fired = Cell::new(false);

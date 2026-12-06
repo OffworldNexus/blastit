@@ -19,7 +19,6 @@ use crate::supervise::ComponentPipes;
 #[cfg(feature = "python")]
 use super::adopt::adopt_py_fds;
 use super::adopt::{BootConfig, read_config};
-#[cfg(feature = "python")]
 use super::adopt::{dev_root_from_cmdline, stage1_program};
 use super::serve::learn_routing_table;
 #[cfg(feature = "python")]
@@ -98,9 +97,24 @@ pub fn run(options: Options, colour: Colour) -> ! {
         );
     }
 
-    let source = match crate::config::read_manifest(&config.manifest) {
-        Ok(source) => source,
-        Err(error) => fail(&emitter, dev.as_ref(), &error.sentence(&config.manifest)),
+    // A replacement serves the Blastfile text its cycle validated, handed over
+    // on `--dev-manifest-fd`. Re-reading the path here would serve whatever a
+    // later save left there, under grants pushed for the validated text, and a
+    // half-written file would stop the replacement (§4.6 step 6, bug #467).
+    let source = match (adopted.is_some(), options.dev_manifest_fd) {
+        (true, Some(fd)) => match crate::supervise::receive_manifest(fd) {
+            Ok(source) => source,
+            Err(message) => fail(&emitter, dev.as_ref(), &message),
+        },
+        (true, None) => fail(
+            &emitter,
+            dev.as_ref(),
+            "reload: the replacement image was started without its Blastfile",
+        ),
+        (false, _) => match crate::config::read_manifest(&config.manifest) {
+            Ok(source) => source,
+            Err(error) => fail(&emitter, dev.as_ref(), &error.sentence(&config.manifest)),
+        },
     };
     let (manifest, _warnings) = match Manifest::parse_blastfile(&source, config.uid_base) {
         Ok(parsed) => parsed,
@@ -396,10 +410,10 @@ pub fn run(options: Options, colour: Colour) -> ! {
     }
 
     // What a reload cycle re-execs with (§4.6 step 6). Every other boot carries
-    // `None` and can never cycle: production, `check`, `--no-reload` and a build
-    // without an interpreter.
+    // `None` and can never cycle: production, `check` and `--no-reload`. A build
+    // without an interpreter cycles the same way (`serve_without_interpreter`
+    // hands this value on unchanged).
     let reload_source = match (dev.as_ref(), options.dev_reload) {
-        #[cfg(feature = "python")]
         (Some(dev), true) => {
             match stage1_program(restart.as_deref())
                 .and_then(|program| dev_root_from_cmdline().map(|dev_root| (program, dev_root)))

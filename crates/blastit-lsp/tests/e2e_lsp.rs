@@ -10,8 +10,13 @@ use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitSta
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+use blastit_testkit::child;
 use serde_json::{Value, json};
 
+/// How long a frame may take, and how long the server may take to exit after
+/// `exit`. The server leaves as soon as its stdin closes, so this only bounds a hung
+/// server: it is deliberately shorter than `wait::PATIENCE`, which is for real work
+/// on a busy host.
 const PATIENCE: Duration = Duration::from_secs(20);
 
 fn binary() -> Command {
@@ -213,7 +218,8 @@ impl Session {
         assert_eq!(reply["result"], Value::Null, "{reply}");
         self.notify("exit", Value::Null);
         self.stdin.take();
-        let status = wait_or_kill(&mut self.child);
+        let status = child::wait_or_kill(&mut self.child, PATIENCE)
+            .unwrap_or_else(|| panic!("the child did not exit within {PATIENCE:?}"));
         let mut stderr = String::new();
         if let Some(mut pipe) = self.stderr.take() {
             pipe.read_to_string(&mut stderr).expect("read stderr");
@@ -246,20 +252,6 @@ fn read_frame(reader: &mut impl BufRead) -> Option<Value> {
     reader.read_exact(&mut body).expect("the declared body");
     let text = String::from_utf8(body).expect("a UTF-8 body");
     Some(serde_json::from_str(&text).expect("a JSON body"))
-}
-
-fn wait_or_kill(child: &mut Child) -> ExitStatus {
-    let deadline = Instant::now() + PATIENCE;
-    loop {
-        if let Some(status) = child.try_wait().expect("poll the child") {
-            return status;
-        }
-        if Instant::now() > deadline {
-            child.kill().expect("kill a hung child");
-            panic!("the child did not exit within {PATIENCE:?}");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
 
 fn assert_capabilities(result: &Value) {
@@ -636,7 +628,8 @@ impl Session {
     /// and everything stderr holds.
     fn end_without_shutdown(mut self) -> (ExitStatus, String) {
         self.stdin.take();
-        let status = wait_or_kill(&mut self.child);
+        let status = child::wait_or_kill(&mut self.child, PATIENCE)
+            .unwrap_or_else(|| panic!("the child did not exit within {PATIENCE:?}"));
         let mut stderr = String::new();
         if let Some(mut pipe) = self.stderr.take() {
             pipe.read_to_string(&mut stderr).expect("read stderr");
@@ -733,7 +726,8 @@ fn the_error_table_is_what_an_editor_reads() {
     assert_eq!(session.recv_error(-32600), 10, "after `shutdown`");
     session.notify("exit", Value::Null);
     session.stdin.take();
-    let status = wait_or_kill(&mut session.child);
+    let status = child::wait_or_kill(&mut session.child, PATIENCE)
+        .unwrap_or_else(|| panic!("the child did not exit within {PATIENCE:?}"));
     assert_eq!(status.code(), Some(0), "shutdown then exit is 0");
 }
 
@@ -833,7 +827,8 @@ fn the_header_block_cap_is_eight_thousand_one_hundred_ninety_two() {
 /// no writer is answered at once, so the path was never opened.
 #[test]
 fn nothing_a_document_names_is_opened() {
-    let path = std::env::temp_dir().join(format!("blastit-lsp-e2e-fifo-{}", std::process::id()));
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("blastit-lsp-e2e-fifo-{}", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let created = std::process::Command::new("mkfifo")
         .args(["-m", "600"])

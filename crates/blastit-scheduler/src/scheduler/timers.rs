@@ -126,6 +126,7 @@ impl Scheduler {
         self.expire_spawns();
         self.expire_queue()?;
         self.expire_ws()?;
+        self.expire_http_debt()?;
         self.reject_unserved(false)?;
         self.pump_learn_fallback()?;
         self.dispatch_queued()?;

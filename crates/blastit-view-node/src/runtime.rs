@@ -18,7 +18,7 @@ use blastit_sys::child::Privileges;
 use blastit_sys::pin::open_pinned;
 
 use crate::error::NodeError;
-use crate::pin::Pin;
+use crate::pin::{Pin, WriteRule};
 
 /// The bootstrap module, embedded here: `blastit-view-node` owns it, and it is
 /// written `0444` into a `0555` directory at every spawn, never read from the
@@ -28,6 +28,10 @@ pub const BOOTSTRAP_SOURCE: &str = include_str!("../bootstrap/view.mjs");
 /// The websocket facade the bootstrap imports beside itself (ADR-0018 point 8). It
 /// is written and pinned with the bootstrap, in the same sealed directory.
 pub const UPGRADE_SOURCE: &str = include_str!("../bootstrap/upgrade.mjs");
+
+/// The per-flow CPU accounting the bootstrap imports beside itself (ADR-0018 point 7,
+/// #220). It is written and pinned with the bootstrap, in the same sealed directory.
+pub const ACCOUNTING_SOURCE: &str = include_str!("../bootstrap/accounting.mjs");
 
 /// The lowest `node` major a view may run on (ADR-0018 point 4). The tested lines
 /// are 22, 24 and 26; an older `node` is refused before a view is spawned.
@@ -60,6 +64,7 @@ impl NodeMode {
 const BOOTSTRAP_DIR: &str = "bootstrap";
 const BOOTSTRAP_FILE: &str = "view.mjs";
 const UPGRADE_FILE: &str = "upgrade.mjs";
+const ACCOUNTING_FILE: &str = "accounting.mjs";
 
 /// The major of a `node --version` line (`v22.23.5` gives `22`), or `None` for
 /// anything else.
@@ -81,6 +86,7 @@ pub struct NodeRuntime {
     shim_pin: Pin,
     bootstrap_pin: Pin,
     upgrade_pin: Pin,
+    accounting_pin: Pin,
     /// `None` in [`NodeMode::Vite`]: Vite loads the entry, and its edits are the
     /// developer's to make.
     entry_pin: Option<Pin>,
@@ -133,27 +139,44 @@ impl NodeRuntime {
         require_absolute("entry", entry)?;
         check_entry_name(entry)?;
 
-        let node_pin = Pin::record("node", node, privileges)?;
+        let node_pin = Pin::record("node", node, privileges, WriteRule::Binary)?;
         let node_object =
             open_pinned(node, Some(node_pin.identity())).map_err(|err| NodeError::Refused {
                 what: "node",
                 path: node.to_path_buf(),
                 reason: err.to_string(),
             })?;
-        let shim_pin = Pin::record("shim", shim, privileges)?;
+        let shim_pin = Pin::record("shim", shim, privileges, WriteRule::GroupAndOther)?;
         let entry_pin = match mode {
-            NodeMode::Serve => Some(Pin::record("entry", entry, privileges)?),
+            NodeMode::Serve => Some(Pin::record(
+                "entry",
+                entry,
+                privileges,
+                WriteRule::GroupAndOther,
+            )?),
             NodeMode::Vite => None,
         };
-        let (bootstrap, upgrade) = write_bootstrap(scratch)?;
-        let bootstrap_pin = Pin::record("bootstrap", &bootstrap, privileges)?;
-        let upgrade_pin = Pin::record("upgrade", &upgrade, privileges)?;
+        let (bootstrap, upgrade, accounting) = write_bootstrap(scratch)?;
+        let bootstrap_pin = Pin::record(
+            "bootstrap",
+            &bootstrap,
+            privileges,
+            WriteRule::GroupAndOther,
+        )?;
+        let upgrade_pin = Pin::record("upgrade", &upgrade, privileges, WriteRule::GroupAndOther)?;
+        let accounting_pin = Pin::record(
+            "accounting",
+            &accounting,
+            privileges,
+            WriteRule::GroupAndOther,
+        )?;
         Ok(Self {
             node: node_object,
             node_pin,
             shim_pin,
             bootstrap_pin,
             upgrade_pin,
+            accounting_pin,
             entry_pin,
             entry: entry.to_path_buf(),
             mode,
@@ -171,7 +194,12 @@ impl NodeRuntime {
     /// The refusal the entry's identity check gives, as for the boot's own pin.
     pub fn repin_entry(&mut self) -> Result<(), NodeError> {
         if let Some(pin) = self.entry_pin.as_mut() {
-            *pin = Pin::record("entry", &self.entry, self.privileges)?;
+            *pin = Pin::record(
+                "entry",
+                &self.entry,
+                self.privileges,
+                WriteRule::GroupAndOther,
+            )?;
         }
         Ok(())
     }
@@ -187,6 +215,7 @@ impl NodeRuntime {
         self.shim_pin.verify()?;
         self.bootstrap_pin.verify()?;
         self.upgrade_pin.verify()?;
+        self.accounting_pin.verify()?;
         match &self.entry_pin {
             Some(pin) => pin.verify(),
             None => Ok(()),
@@ -224,9 +253,13 @@ impl NodeRuntime {
     }
 }
 
-/// Writes `scratch/bootstrap/view.mjs` and `upgrade.mjs` as `0444`, seals the
-/// directory `0555`, and returns the two paths.
-fn write_bootstrap(scratch: &Path) -> Result<(PathBuf, PathBuf), NodeError> {
+/// Writes `scratch/bootstrap/view.mjs`, `upgrade.mjs` and `accounting.mjs` as `0444`,
+/// seals the directory `0555`, and returns the three paths.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "create_dir is the exclusive mkdir that refuses a reused scratch (AlreadyExists); the directory is sealed 0555 below, so the creation mode does not survive (ADR-0019)"
+)]
+fn write_bootstrap(scratch: &Path) -> Result<(PathBuf, PathBuf, PathBuf), NodeError> {
     let dir = scratch.join(BOOTSTRAP_DIR);
     let io_error = |what: &'static str, path: &Path| {
         let path = path.to_path_buf();
@@ -249,10 +282,12 @@ fn write_bootstrap(scratch: &Path) -> Result<(PathBuf, PathBuf), NodeError> {
     })?;
     let file = dir.join(BOOTSTRAP_FILE);
     let upgrade = dir.join(UPGRADE_FILE);
+    let accounting = dir.join(ACCOUNTING_FILE);
     write_readonly(&file, BOOTSTRAP_SOURCE)?;
     write_readonly(&upgrade, UPGRADE_SOURCE)?;
+    write_readonly(&accounting, ACCOUNTING_SOURCE)?;
     fs::set_permissions(&dir, Permissions::from_mode(0o555)).map_err(io_error("chmod", &dir))?;
-    Ok((file, upgrade))
+    Ok((file, upgrade, accounting))
 }
 
 /// Creates `path` as a new `0444` file holding `source`.

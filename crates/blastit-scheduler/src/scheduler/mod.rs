@@ -122,16 +122,21 @@
 //! module, ADR-0018). The end report (`RESP_END_COST`) closes the request with
 //! the rest: its total CPU, capped by the wall time the scheduler itself
 //! observed between dispatch and completion, less what `COST` already debited.
-//! The debit is CPU, read from the view's kernel floor at every close (ADR-0018
-//! point 7); a thread that waits on I/O spends no CPU, so it costs nothing.
-//! Wall time is a debit only when that floor cannot be trusted. Both
+//! The debit is CPU the view reports, and a close pays no more than that report
+//! (ADR-0018 point 7): the view's kernel total is read at every close, but what it
+//! exceeds the flows' payments by is the view's own unowned budget. A thread that
+//! waits on I/O spends no CPU, so it costs nothing. Wall time is a debit only when
+//! the kernel total cannot be trusted. Both
 //! numbers are untrusted, because a view is sandboxed and may be compromised, so
 //! a report cannot claim more time than the request took, and a request whose
 //! end frame carries no report (a timeout, a cancellation, a view that died)
-//! closes on the kernel floor alone. A request a view **bailed out of** — the handler
+//! closes with what its `COST` frames streamed, unless its view's process is gone
+//! (the kernel total is unreadable): then it is charged the wall time its request
+//! was in flight (`R19`). A request a view **bailed out of** — the handler
 //! answered a `5xx` and then `exit()`ed, `die()`d or hit a fatal the SAPI shim
 //! contained, so it never returned — its report is not
-//! believed, and it closes on the kernel floor alone, so a crash loop pays for
+//! believed, and it pays the kernel total its flows have not paid (its view is
+//! retired right after), so a crash loop pays for
 //! the CPU its process spent, never its wall time. That fact is not on
 //! `RESP_HEAD`; it is `DONE`'s `bailed`,
 //! so a `5xx` a view answered is labelled and charged at its
@@ -148,9 +153,15 @@
 //! still emitted when the scheduler learns the request ended — at `RESP_END`
 //! for a response, otherwise at the statement that concludes it (the
 //! scheduler's own answer, a cancellation, or release).
+//!
+//! Under contention a flow whose surplus sits at `-BLASTIT_FQ_MAX_DEBT` is cut
+//! (ADR-0018 point 7(3)). A stream that has begun gets `RESP_ABORT`, a pending
+//! head gets `503` with `Retry-After: 1`, and a websocket is closed `1013`. The
+//! flow is cut only while a request of another flow waits (see `debt_cap` and
+//! `websocket::expire`). No knob sets this: it follows from the debt floor.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 #[cfg(feature = "static")]
 use std::io;
 use std::os::fd::OwnedFd;
@@ -306,6 +317,7 @@ mod admission_queue;
 mod admit;
 mod charge;
 mod cost;
+mod debt_cap;
 mod dispatch;
 mod expiry;
 mod frames;
@@ -385,9 +397,9 @@ struct Scheduler {
     dispatch: HashMap<(ViewKey, u32), u32>,
     /// Every nanosecond of CPU debited to a view's flows so far, `COST` frames
     /// and closes alike (ADR-0018 point 7). A view's kernel total is authoritative
-    /// (see [`cost::kernel_closing_ns`]), so a close pays what the total exceeds
-    /// this by. Kept until the view is gone, because its last requests close
-    /// after its process has left the pool.
+    /// (see [`cost::kernel_closing_ns`]): what it exceeds this by is the view's
+    /// unowned budget, which no client pays. Kept until the view is gone, because
+    /// its last requests close after its process has left the pool.
     view_cpu: HashMap<ViewKey, cost::ViewCpu>,
     /// Worker slots in use: dispatched requests whose `DONE` has not arrived.
     slots: u32,
@@ -399,6 +411,11 @@ struct Scheduler {
     draining: bool,
     /// When draining gives up on the requests that are left.
     drain_deadline: Option<Instant>,
+    /// The websocket streams a drain ended, or found closing, whose http side has
+    /// not yet reported its `WS_DISCONNECT`. The scheduler does not return while
+    /// one is left, so a client still gets its close before the process exits
+    /// (ADR-0018 point 8, `SIGTERM` sends `1001`).
+    ws_closing: BTreeSet<u32>,
     /// When the fair queue's idle flows are collected next (D5). `None` while
     /// fair queuing is off, because a FIFO queue has no flows to collect.
     next_gc: Option<Instant>,

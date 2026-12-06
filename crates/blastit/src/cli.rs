@@ -168,6 +168,9 @@ struct Args {
     /// (§4.6 step 6). Internal: only a replacement stage-1 image is started
     /// with it, and only a `--stage=1 --dev-root` boot accepts it.
     dev_adopt_fd: Option<RawFd>,
+    /// `--dev-manifest-fd=N`: the validated Blastfile text a reload cycle hands
+    /// its replacement (§4.6 step 6). Internal, and only with `--dev-adopt-fd`.
+    dev_manifest_fd: Option<RawFd>,
     /// `--dev-policy-fd=N`: this image's end of the dev-only dbproxy policy
     /// socket. Internal, like the rest of the `--dev-*` family.
     dev_policy_fd: Option<RawFd>,
@@ -428,6 +431,7 @@ fn dispatch(args: Args, host: &Host, colour: Colour) -> u8 {
                     dev_ctl_fd: args.dev_ctl_fd,
                     dev_reload: args.dev_reload.unwrap_or(true),
                     dev_adopt_fd: args.dev_adopt_fd,
+                    dev_manifest_fd: args.dev_manifest_fd,
                     dev_policy_fd: args.dev_policy_fd,
                     dev_reload_since: args.dev_reload_since,
                     #[cfg(feature = "python")]

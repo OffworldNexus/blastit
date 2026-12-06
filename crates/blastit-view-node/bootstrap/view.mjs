@@ -8,7 +8,9 @@
 // It reads view.chan through net.Socket({ fd }) and hands the bytes to the
 // sans-IO shim. Each stream gets an IncomingMessage/ServerResponse pair (or a
 // fetch Request/Response bridge). A websocket gets the facade in upgrade.mjs
-// (ADR-0018 point 8). There is no per-flow accounting in this file (#220).
+// (ADR-0018 point 8). Per-flow CPU (ADR-0018 point 7) is `accounting.mjs`: each frame of
+// a stream runs as that stream's flow, and every frame the view sends a stream is
+// preceded by a COST for the CPU the stream spent since its last send.
 //
 // `--mode=vite` (blastit dev, ADR-0018 point 6) runs Vite in middleware mode in
 // this process: every request passes through `vite.middlewares` first, and the
@@ -23,6 +25,7 @@ import { existsSync, readdirSync, readFileSync, readSync, writeSync } from 'node
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Upgrades } from './upgrade.mjs';
+import { Accounting } from './accounting.mjs';
 
 // blastit-frame's INITIAL_WINDOW: the body credit each stream starts with.
 const INITIAL_WINDOW = 1024 * 1024;
@@ -77,6 +80,10 @@ if (!Number.isInteger(frameMax) || frameMax <= 0) fatal('--frame-max must be the
 const require = createRequire(import.meta.url);
 const shim = require(flags.shim);
 const { Codec, encodeReady, encodeRespHead, encodeRespBody, encodeRespEnd, encodeRespAbort, encodeDone, encodeWindow } = shim;
+// Per-flow CPU (ADR-0018 point 7). Started before the entry is imported, so the entry's
+// own startup work is unowned rather than unmeasured.
+const accounting = new Accounting(() => shim.threadCpuNs());
+accounting.start();
 
 // Vite's HMR socket rides this emitter (ADR-0018 point 6): the upgrade facade emits
 // `upgrade` for a `vite-hmr` request, and Vite's own WebSocketServer answers it.
@@ -109,10 +116,9 @@ const REPORT_MAX_PATH = 4096;
 const SVELTE_CONFIGS = ['svelte.config.js', 'svelte.config.ts', 'svelte.config.mjs'];
 const NOTICE_HOT = 0x48; // 'H'
 const NOTICE_BUFFER = Buffer.alloc(REPORT_MAX_PATHS * (REPORT_MAX_PATH + 2) + 4);
-// The notice poll: its timer, and whether the report end has died (see drainNotices).
-let noticeTimer = null;
+// Whether the report end has died (see drainNotices): no further wait is armed then.
 let noticesDead = false;
-// A Vite view reads the supervisor's notices on the event loop as well as before each
+// A Vite view reads the supervisor's notices as they arrive, as well as before each
 // request: an HMR client sends no request, so a save it waits on is read here.
 if (report !== null && vite !== null) watchNotices();
 const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
@@ -124,7 +130,6 @@ const codec = new Codec(frameMax);
 const upgrades = new Upgrades({
   shim,
   maxFrame: frameMax,
-  send: (bytes) => sock.write(bytes),
   fault: fatal,
   log: (message) => process.stderr.write(`blastit view: ${message}\n`),
   busy: (id) => streams.has(id),
@@ -133,6 +138,8 @@ const upgrades = new Upgrades({
     req.endBody();
     return req;
   },
+  emit: sendFrame,
+  finish: endStream,
   entryName: basename(flags.entry),
   hmr: vite === null ? null : hmrServer,
   loadModule: vite === null ? async () => entry : loadViteModule,
@@ -201,9 +208,11 @@ function onData(chunk) {
   }
   for (const frame of frames) {
     // A frame the facade or a handler cannot take ends the view with a plain line, not
-    // a stack trace: the scheduler recycles it as it does any fault.
+    // a stack trace: the scheduler recycles it as it does any fault. A stream's first
+    // frame opens its flow, and every frame runs as its stream's flow (ADR-0018 point 7(1)).
     try {
-      dispatch(frame);
+      if (frame.kind === 'REQ_HEAD' || frame.kind === 'WS_CONNECT') accounting.open(frame.id);
+      accounting.within(frame.id, () => dispatch(frame));
     } catch (err) {
       const what = frame.kind.startsWith('WS_') ? 'a websocket message' : 'a request message';
       fatal(`${what} failed: ${err?.name ?? 'error'}`);
@@ -235,12 +244,40 @@ function dispatch(frame) {
   }
 }
 
+// Takes stream `id` out of the open set and marks its response settled, so a late
+// callback of its handler (a writeHead or a write after CANCEL, say) sends nothing.
+// Returns the stream's entry, or undefined when it was not open.
+function retire(id) {
+  const stream = streams.get(id);
+  if (stream === undefined) return undefined;
+  streams.delete(id);
+  stream.res.settled = true;
+  return stream;
+}
+
 // Runs `send` once for a stream that is still open. A stream that already
 // finished or was cancelled gets nothing more.
 function settle(id, send) {
-  if (!streams.has(id)) return;
-  streams.delete(id);
+  if (retire(id) === undefined) return;
   send();
+}
+
+// Writes one frame of stream `id` to the scheduler, after a COST carrying the CPU the
+// stream spent since its last send (ADR-0018 point 7(2)). A stream that spent none sends
+// no COST. This is the only write of a frame the client receives.
+function sendFrame(id, bytes) {
+  const ns = accounting.take(id);
+  if (ns > 0) sock.write(shim.encodeCost(id, ns));
+  sock.write(bytes);
+}
+
+// Ends stream `id` with DONE. The CPU since its last send goes first, as a COST, so no
+// COST ever follows DONE (F9), and the flow is closed: CPU its callbacks spend from now
+// on is unowned, never charged to the finished stream.
+function endStream(id, outcome) {
+  const ns = accounting.close(id);
+  if (ns > 0) sock.write(shim.encodeCost(id, ns));
+  sock.write(encodeDone(id, outcome));
 }
 
 // ---- HTTP -----------------------------------------------------------------
@@ -466,20 +503,37 @@ function afterRequest() {
 }
 
 // The report end is a datagram socket (one notice per datagram), which Node's `net`
-// cannot adopt from a descriptor, so the end is polled: a 25 ms timer runs
-// `drainNotices`, and each request runs it too, so a save the supervisor has already
-// announced is what that request renders. The timer is unref'd, so it never keeps the
-// view alive.
+// cannot adopt from a descriptor. The shim waits for it to become readable on a thread
+// of its own (`watchReadable`, `poll(2)`), so an idle view wakes for no notice and makes
+// no periodic call. Each wake drains the notices, then arms the next wait. Each request
+// drains them too, so a save the supervisor has already announced is what that request
+// renders.
 function watchNotices() {
-  noticeTimer = setInterval(drainNotices, 25);
-  noticeTimer.unref();
+  if (noticesDead) return;
+  try {
+    shim.watchReadable(report.fd, onNoticeReady);
+  } catch (err) {
+    stopNotices(err?.code ?? 'no wait thread');
+  }
+}
+
+// The wait's callback: `readable` is 1 when the report end has input (the shim sends a
+// plain number, so the comparison is strict). A peer close is not reported: a datagram
+// socket whose peer closed with nothing queued stays quiet, so the wait sleeps on, and
+// the view exits through view.chan when the supervisor closes it. The shim sends 0 only
+// when the end cannot be waited on at all (POLLERR, POLLNVAL); no further wait is armed.
+function onNoticeReady(readable) {
+  if (readable !== 1) return stopNotices('the report end cannot be waited on');
+  drainNotices();
+  watchNotices();
 }
 
 // Drains the supervisor's notices: each read takes one datagram. A read that finds
 // nothing queued (EAGAIN, the descriptor being non-blocking) ends the drain. A
 // zero-length datagram also ends it (`readSync` returns 0): no notice is empty, so the
-// rest of the queue waits for the next drain. Any other read error means the report
-// end is gone: it is logged once, by name, and the poll stops for good.
+// rest of the queue is read by the next wait, which returns at once while it is queued.
+// Any other read error means the report end is gone: it is logged once, by name, and
+// no more waits are armed.
 function drainNotices() {
   if (report === null || vite === null || noticesDead) return;
   for (;;) {
@@ -487,7 +541,7 @@ function drainNotices() {
     try {
       read = readSync(report.fd, NOTICE_BUFFER, 0, NOTICE_BUFFER.length, null);
     } catch (err) {
-      if (err?.code !== 'EAGAIN') stopNotices(err);
+      if (err?.code !== 'EAGAIN') stopNotices(err?.code ?? err?.name ?? 'error');
       return;
     }
     if (read === 0) return;
@@ -495,11 +549,10 @@ function drainNotices() {
   }
 }
 
-function stopNotices(err) {
+function stopNotices(reason) {
+  if (noticesDead) return;
   noticesDead = true;
-  if (noticeTimer !== null) clearInterval(noticeTimer);
-  noticeTimer = null;
-  process.stderr.write(`blastit view: notices: ${err?.code ?? err?.name ?? 'error'}; no more supervisor notices are read\n`);
+  process.stderr.write(`blastit view: notices: ${reason}; no more supervisor notices are read\n`);
 }
 
 // One supervisor notice: `u8 version, u8 'H', u16 count, count * { u16 len, bytes }`.
@@ -589,14 +642,14 @@ function onRequest(frame) {
   streams.set(frame.id, { req, res });
   res.on('finish', () =>
     settle(frame.id, () => {
-      sock.write(encodeRespEnd(frame.id));
-      sock.write(encodeDone(frame.id, OUTCOME.completed));
+      sendFrame(frame.id, encodeRespEnd(frame.id));
+      endStream(frame.id, OUTCOME.completed);
     }),
   );
   res.on('close', () =>
     settle(frame.id, () => {
-      if (res.headersSent) sock.write(encodeRespAbort(frame.id));
-      sock.write(encodeDone(frame.id, OUTCOME.aborted));
+      if (res.headersSent) sendFrame(frame.id, encodeRespAbort(frame.id));
+      endStream(frame.id, OUTCOME.aborted);
     }),
   );
   res.on('error', (err) => failStream(frame.id, err));
@@ -670,8 +723,8 @@ function failStream(id, err) {
     return;
   }
   settle(id, () => {
-    sock.write(encodeRespAbort(id));
-    sock.write(encodeDone(id, OUTCOME.errored));
+    sendFrame(id, encodeRespAbort(id));
+    endStream(id, OUTCOME.errored);
   });
   res.destroy();
 }
@@ -679,12 +732,11 @@ function failStream(id, err) {
 // CANCEL from the scheduler: the client is gone. The scheduler already knows, so
 // nothing goes back but DONE.
 function cancel(id) {
-  const stream = streams.get(id);
+  const stream = retire(id);
   if (stream === undefined) return;
-  streams.delete(id);
   stream.req.destroy();
   stream.res.destroy();
-  sock.write(encodeDone(id, OUTCOME.aborted));
+  endStream(id, OUTCOME.aborted);
 }
 
 // blastit-http de-chunks a chunked request and drops `Transfer-Encoding` as
@@ -818,6 +870,9 @@ class OutgoingResponse extends Writable {
     this.headerList = [];
     this.credit = INITIAL_WINDOW;
     this.held = null;
+    // Set once the stream is over (finished, failed or cancelled): nothing the handler
+    // writes after that sends a frame (see `retire`).
+    this.settled = false;
   }
 
   setHeader(name, value) {
@@ -867,9 +922,9 @@ class OutgoingResponse extends Writable {
   }
 
   flushHead() {
-    if (this.headersSent) return;
+    if (this.headersSent || this.settled) return;
     this.headersSent = true;
-    sock.write(encodeRespHead(this.id, this.statusCode, this.statusMessage, this.headerList.flat()));
+    sendFrame(this.id, encodeRespHead(this.id, this.statusCode, this.statusMessage, this.headerList.flat()));
   }
 
   flushHeaders() {
@@ -882,6 +937,10 @@ class OutgoingResponse extends Writable {
   }
 
   sendBody(chunk, offset, callback) {
+    if (this.settled) {
+      callback();
+      return;
+    }
     let at = offset;
     while (at < chunk.length) {
       if (this.credit <= 0) {
@@ -889,7 +948,7 @@ class OutgoingResponse extends Writable {
         return;
       }
       const n = Math.min(CHUNK, this.credit, chunk.length - at);
-      sock.write(encodeRespBody(this.id, chunk.subarray(at, at + n)));
+      sendFrame(this.id, encodeRespBody(this.id, chunk.subarray(at, at + n)));
       this.credit -= n;
       at += n;
     }

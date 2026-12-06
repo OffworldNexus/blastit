@@ -1,0 +1,15 @@
+# ADR-0019 point 6: the umask-dependent directory calls, the scratch-tree removal and the
+# unbounded child waits are banned workspace-wide. A production call that keeps one carries
+# `#[expect(clippy::disallowed_methods, reason = "...")]` on its statement or item.
+# A test uses `blastit_testkit::fs::{create_dirs, create_private_dirs}` for a directory,
+# `blastit_testkit::scratch::{Scratch, release}` for a tree it removes, and
+# `blastit_testkit::child::{collect, output, wait_or_kill, terminate}` to wait for a child.
+# `Command::output` and `Command::status` stay allowed: they run short local tools.
+disallowed-methods = [
+    { path = "std::fs::create_dir_all", reason = "takes its mode from the umask: use blastit_testkit::fs::create_dirs in a test, or justify the production call with #[expect]" },
+    { path = "std::fs::create_dir", reason = "takes its mode from the umask: use blastit_testkit::fs::create_dirs in a test, or justify the production call with #[expect]" },
+    { path = "std::fs::DirBuilder::create", reason = "takes its mode from the umask: use blastit_testkit::fs in a test, or justify the production call with #[expect]" },
+    { path = "std::fs::remove_dir_all", reason = "removes a tree a test may be keeping as evidence: use blastit_testkit::scratch::Scratch in a test (release for a fixture that is not a Scratch), or justify the production call with #[expect]" },
+    { path = "std::process::Child::wait", reason = "waits without a deadline: use blastit_testkit::child::{wait_or_kill, terminate, collect, output} in a test, or justify a production reap with #[expect]" },
+    { path = "std::process::Child::wait_with_output", reason = "waits without a deadline: use blastit_testkit::child::{collect, output} in a test, or justify the production call with #[expect]" },
+]

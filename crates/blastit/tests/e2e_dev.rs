@@ -19,16 +19,15 @@
 // of a dead-code shell that `--no-default-features --all-targets` refuses.
 #![cfg(any(feature = "python", feature = "php", feature = "static"))]
 
-use std::io::Read;
-#[cfg(feature = "static")]
-use std::io::Write;
 #[cfg(feature = "static")]
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
+use std::process::{Command, ExitStatus};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+use blastit_testkit::{child, wait};
 
 #[cfg(any(feature = "python", feature = "php"))]
 #[path = "common/pg_upstream.rs"]
@@ -40,7 +39,10 @@ mod pg_upstream;
 mod php_host;
 
 /// The HTTP client, request burst and calibration both concurrency legs read.
+// `views.rs` is shared with the Node legs, whose chunked request framing this crate does
+// not build; cfg cannot say "unused in this one test crate", so the module allow stays.
 #[path = "common/views.rs"]
+#[allow(dead_code)]
 mod views;
 
 #[cfg(any(feature = "python", feature = "php"))]
@@ -56,6 +58,10 @@ mod static_assets;
 #[path = "common/ports.rs"]
 mod ports;
 
+#[cfg(feature = "python")]
+#[path = "common/dev_roots.rs"]
+mod dev_roots;
+
 /// The temporary project root every fixture lives in.
 #[path = "common/project.rs"]
 mod project;
@@ -68,6 +74,12 @@ mod proc;
 #[path = "common/exec.rs"]
 #[allow(dead_code)]
 mod exec;
+
+/// The boot facade every `blastit dev` launch goes through (`common/boot.rs`).
+#[path = "common/boot.rs"]
+#[expect(dead_code, reason = "this suite uses a subset of the boot facade")]
+mod boot;
+use boot::{BootCommand, Running};
 
 /// The two-view live-reload project and its app.
 #[cfg(feature = "python")]
@@ -110,7 +122,8 @@ const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 /// How long a boot may take to answer, or to be refused.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How long a boot may take to leave after `SIGTERM`/`SIGINT`.
+/// How long a boot may take to leave after `SIGTERM`/`SIGINT`. A promptness assertion,
+/// so it is not the busy-host bound: a drained boot still up after this has hung.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the port and the exit may take past [`STOP_TIMEOUT`].
@@ -162,34 +175,30 @@ fn wait_for_denial(dev: &Dev, needle: &str, route: &str) -> String {
 /// `env_clear` is what a developer's shell is not, so nothing ambient can make a
 /// probe and the boot disagree. `BLASTIT_MEM_HIGH_WATERMARK=100` keeps a loaded
 /// host from turning a story about WSGI into the documented memory refusal.
-fn dev_command(dir: &Path, port: u16, extra: &[(&str, &str)], flags: &[&str]) -> Command {
-    let mut command = scrubbed_command(BINARY, dir);
-    command
-        .arg("dev")
+fn dev_boot(dir: &Path, port: u16, extra: &[(&str, &str)], flags: &[&str]) -> BootCommand {
+    let mut boot = BootCommand::new(BINARY)
+        .dir(dir)
+        .args(&["dev"])
         .args(flags)
-        .arg("--port")
-        .arg(port.to_string());
-    for (name, value) in extra {
-        command.env(name, value);
+        .args(&["--port", &port.to_string()])
+        .inherit(&["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"])
+        .env("BLASTIT_MEM_HIGH_WATERMARK", "100");
+    if let Some(shim) = python_shim_dir() {
+        boot = boot.env("BLASTIT_PY_SHIM_DIR", shim);
     }
-    command
+    for (name, value) in extra {
+        boot = boot.env(name, value);
+    }
+    boot
 }
 
-/// `program` in `dir`, with the scrubbed environment every case runs under.
-fn scrubbed_command(program: &str, dir: &Path) -> Command {
-    let mut command = Command::new(program);
-    command
-        .current_dir(dir)
-        .env_clear()
-        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    exec::inherit(&mut command, &["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"]);
-    if let Some(shim) = python_shim_dir() {
-        command.env("BLASTIT_PY_SHIM_DIR", shim);
+/// What a finished run wrote, as the cases read it.
+fn outcome_of(collected: child::Collected) -> Outcome {
+    Outcome {
+        status: collected.status,
+        stdout: String::from_utf8_lossy(&collected.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&collected.stderr).into_owned(),
     }
-    command
 }
 
 /// A boot that ran to an end — a refusal, or a serving boot the deadline killed.
@@ -238,13 +247,9 @@ fn run_dev_with(project: &Project, extra: &[(&str, &str)], flags: &[&str]) -> Ou
     let _serial = boot_lock();
     // A refusal never binds, so `EADDRINUSE` in its output means the boot *tried*
     // to serve and another process held the port: a fresh port is taken.
+    // Killed and reaped at the bound, with both pipes read to their end.
     boot_on_free_port(
-        |port| {
-            let child = dev_command(&project.dir, port, extra, flags)
-                .spawn()
-                .expect("spawn `blastit dev`");
-            run_to_end(child)
-        },
+        |port| outcome_of(dev_boot(&project.dir, port, extra, flags).run(wait::PATIENCE)),
         lost_port,
     )
 }
@@ -252,36 +257,6 @@ fn run_dev_with(project: &Project, extra: &[(&str, &str)], flags: &[&str]) -> Ou
 /// Whether a boot's transcript says it lost its port to another process.
 fn lost_port(outcome: &Outcome) -> bool {
     lost_the_port(&outcome.stdout) || lost_the_port(&outcome.stderr)
-}
-
-/// Everything left in `pipe`, read to end of file.
-fn drain<R: Read>(pipe: Option<R>) -> String {
-    let mut text = String::new();
-    if let Some(mut pipe) = pipe {
-        let _ = pipe.read_to_string(&mut text);
-    }
-    text
-}
-
-/// Waits for `child` to end, or kills it at [`BOOT_TIMEOUT`], and collects what it
-/// wrote on both descriptors.
-fn run_to_end(mut child: Child) -> Outcome {
-    let deadline = Instant::now() + BOOT_TIMEOUT;
-    let status = loop {
-        match child.try_wait().expect("the boot's state") {
-            Some(status) => break Some(status),
-            None if Instant::now() >= deadline => {
-                let _ = child.kill();
-                break child.wait().ok();
-            }
-            None => std::thread::sleep(Duration::from_millis(25)),
-        }
-    };
-    Outcome {
-        status,
-        stdout: drain(child.stdout.take()),
-        stderr: drain(child.stderr.take()),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -299,7 +274,7 @@ mod runtime_root {
     /// A `0700` directory at `path`, created if it is missing.
     fn private_dir(path: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::create_dir_all(path).expect("a runtime base directory");
+        blastit_testkit::fs::create_private_dirs(path).expect("a runtime base directory");
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
             .expect("a 0700 runtime base directory");
         path.to_path_buf()
@@ -326,25 +301,20 @@ mod runtime_root {
         tmp: &Path,
     ) -> Outcome {
         let _serial = boot_lock();
+        // Killed and reaped at the bound, with both pipes read to their end.
         boot_on_free_port(
             |port| {
-                let child = dev_command(
-                    &project.dir,
-                    port,
-                    &[
-                        (
-                            "XDG_RUNTIME_DIR",
-                            runtime.to_str().expect("a UTF-8 runtime path"),
-                        ),
-                        ("TMPDIR", tmp.to_str().expect("a UTF-8 temporary path")),
-                    ],
-                    NO_RELOAD,
-                )
-                .arg("--random-source")
-                .arg(source)
-                .spawn()
-                .expect("spawn `blastit dev`");
-                run_to_end(child)
+                let extra = [
+                    (
+                        "XDG_RUNTIME_DIR",
+                        runtime.to_str().expect("a UTF-8 runtime path"),
+                    ),
+                    ("TMPDIR", tmp.to_str().expect("a UTF-8 temporary path")),
+                ];
+                let source = source.to_str().expect("a UTF-8 random source path");
+                let boot = dev_boot(&project.dir, port, &extra, NO_RELOAD)
+                    .args(&["--random-source", source]);
+                outcome_of(boot.run(wait::PATIENCE))
             },
             lost_port,
         )
@@ -475,22 +445,8 @@ mod runtime_root {
 /// 250 ms rather than [`views::REQUEST_TIMEOUT`].
 #[cfg(feature = "static")]
 fn probe_root(port: u16) -> bool {
-    use std::io::{Read, Write};
-
-    let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
-        return false;
-    };
-    if stream
-        .set_read_timeout(Some(Duration::from_millis(250)))
-        .is_err()
-        || stream
-            .write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-            .is_err()
-    {
-        return false;
-    }
-    let mut status_line = [0u8; 9];
-    stream.read_exact(&mut status_line).is_ok() && status_line.starts_with(b"HTTP/1.")
+    let wire = views::frame("127.0.0.1", "GET", "/", &[], views::Body::Empty);
+    views::round_trip(port, &wire, Duration::from_millis(250)).is_some()
 }
 
 /// One `blastit dev` on `port` against `project`: `Ok` with the port once `GET /`
@@ -498,12 +454,16 @@ fn probe_root(port: u16) -> bool {
 /// first.
 #[cfg(feature = "static")]
 fn serve_once(project: &Project, port: u16) -> Result<u16, String> {
-    let mut child = dev_command(&project.dir, port, &[], NO_RELOAD)
-        .spawn()
-        .expect("spawn `blastit dev`");
+    let mut running = dev_boot(&project.dir, port, &[], NO_RELOAD).spawn(port);
     let deadline = Instant::now() + BOOT_TIMEOUT;
     let answered = loop {
-        if child.try_wait().expect("the boot's state").is_some() || Instant::now() >= deadline {
+        if running
+            .child
+            .try_wait()
+            .expect("the boot's state")
+            .is_some()
+            || Instant::now() >= deadline
+        {
             break false;
         }
         if probe_root(port) {
@@ -511,16 +471,11 @@ fn serve_once(project: &Project, port: u16) -> Result<u16, String> {
         }
         std::thread::sleep(Duration::from_millis(25));
     };
-    let _ = child.kill();
-    let output = child.wait_with_output().expect("collect the boot's output");
+    running.kill();
     if answered {
         return Ok(port);
     }
-    Err(format!(
-        "stdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    ))
+    Err(running.transcript())
 }
 
 /// A boot whose first port another process holds, before the boot binds it,
@@ -574,70 +529,91 @@ enum Poll {
     Exited(ExitStatus),
 }
 
-/// One parsed response with its head (`ETag`, `Cache-Control`, `Content-Length`).
-#[cfg(feature = "static")]
-struct Raw {
-    status: u16,
-    head: String,
-    body: Vec<u8>,
+/// How every launch of one boot is confined, relaunches included: the `errno` a
+/// seccomp filter answers `fanotify_init` with, and the umask the boot runs under
+/// (an `execve` keeps it, so every image the boot execs inherits it).
+#[derive(Clone, Copy, Default)]
+struct Launch {
+    deny: Option<i32>,
+    umask: Option<libc::mode_t>,
 }
 
-#[cfg(feature = "static")]
-impl Raw {
-    fn header(&self, name: &str) -> Option<&str> {
-        self.head.lines().skip(1).find_map(|line| {
-            let (key, value) = line.split_once(':')?;
-            (key.trim().eq_ignore_ascii_case(name)).then(|| value.trim())
+/// Sets `umask` in the child between `fork` and `exec`, so the test process keeps
+/// its own mask and no parallel test sees this one.
+fn set_umask(command: &mut Command, umask: Option<libc::mode_t>) {
+    use std::os::unix::process::CommandExt;
+
+    let Some(mask) = umask else { return };
+    // SAFETY: `umask(2)` takes an integer, touches no memory and is
+    // async-signal-safe, which the `pre_exec` hook must be.
+    unsafe {
+        command.pre_exec(move || {
+            libc::umask(mask);
+            Ok(())
+        })
+    };
+}
+
+/// What every launch of one boot shares: the project, the environment and flags, and
+/// how the process is confined. A relaunch on another port is the same spec.
+struct Spec {
+    dir: PathBuf,
+    extra: Vec<(String, String)>,
+    flags: Vec<String>,
+    /// How every launch of this boot is confined, relaunches included.
+    launch: Launch,
+}
+
+impl Spec {
+    fn new(project: &Project, extra: &[(&str, &str)], flags: &[&str], launch: Launch) -> Self {
+        Self {
+            dir: project.dir.clone(),
+            extra: extra
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            flags: flags.iter().map(|flag| (*flag).to_owned()).collect(),
+            launch,
+        }
+    }
+
+    /// The command for one launch on `port`, confined as the spec says.
+    fn boot(&self, port: u16) -> BootCommand {
+        let pairs: Vec<(&str, &str)> = self
+            .extra
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let flags: Vec<&str> = self.flags.iter().map(String::as_str).collect();
+        let launch = self.launch;
+        dev_boot(&self.dir, port, &pairs, &flags).configure(move |command| {
+            confine(command, launch.deny);
+            set_umask(command, launch.umask);
         })
     }
 }
 
-/// One `GET`/`HEAD` with `headers`, or `None` while the boot does not answer.
-#[cfg(feature = "static")]
-fn raw_request(port: u16, method: &str, target: &str, headers: &[(&str, &str)]) -> Option<Raw> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(views::REQUEST_TIMEOUT)).ok()?;
-    let mut head = format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n");
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
-    head.push_str("Connection: close\r\n\r\n");
-    stream.write_all(head.as_bytes()).ok()?;
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).ok()?;
-    let split = raw.windows(4).position(|window| window == b"\r\n\r\n")?;
-    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
-    let status = head
-        .lines()
-        .next()?
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()?;
-    Some(Raw {
-        status,
-        head,
-        body: raw[split + 4..].to_vec(),
-    })
+/// A running `blastit dev`: the facade's [`Running`] (every method and field of it is
+/// reachable through `Deref`), the spec its relaunches use, and the one-boot lock.
+struct Dev {
+    spec: Spec,
+    running: Running,
+    /// Released by [`Dev::stop`], so the next boot in this file may start.
+    serial: Option<MutexGuard<'static, ()>>,
 }
 
-/// A running `blastit dev`, with both streams collected line by line.
-struct Dev {
-    dir: PathBuf,
-    extra: Vec<(String, String)>,
-    flags: Vec<String>,
-    /// The `errno` a seccomp filter answers `fanotify_init` with in every launch
-    /// of this boot, relaunches included, or `None` for a plain boot.
-    deny: Option<i32>,
-    /// The boot's own process (it `execve`s into stage 1 in place, so the pid is
-    /// stable).
-    child: Child,
-    port: u16,
-    stdout: Arc<Mutex<Vec<String>>>,
-    stderr: Arc<Mutex<Vec<String>>>,
-    readers: Vec<JoinHandle<()>>,
-    /// Released by [`Dev::stop`], so the next boot in this file may start.
-    serial: Option<std::sync::MutexGuard<'static, ()>>,
+impl Deref for Dev {
+    type Target = Running;
+
+    fn deref(&self) -> &Running {
+        &self.running
+    }
+}
+
+impl DerefMut for Dev {
+    fn deref_mut(&mut self) -> &mut Running {
+        &mut self.running
+    }
 }
 
 impl Dev {
@@ -649,17 +625,8 @@ impl Dev {
 
     /// [`Dev::start`] with `flags` on the command line (live reload, `--learn`).
     fn start_with(project: &Project, extra: &[(&str, &str)], flags: &[&str]) -> Self {
-        Self::spawn(
-            project.dir.clone(),
-            extra
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-                .collect(),
-            flags.iter().map(|flag| (*flag).to_owned()).collect(),
-            None,
-            free_port(),
-            boot_lock(),
-        )
+        let spec = Spec::new(project, extra, flags, Launch::default());
+        Self::launch(spec, free_port(), boot_lock())
     }
 
     /// [`Dev::start`] with live reload on, under a seccomp filter that answers
@@ -685,72 +652,35 @@ impl Dev {
         errno: i32,
         port: u16,
     ) -> Self {
-        Self::spawn(
-            project.dir.clone(),
-            extra
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-                .collect(),
-            Vec::new(),
-            Some(errno),
-            port,
+        let launch = Launch {
+            deny: Some(errno),
+            ..Launch::default()
+        };
+        Self::launch(Spec::new(project, extra, &[], launch), port, boot_lock())
+    }
+
+    /// [`Dev::start_with`] under `umask`, with live reload on: the boot and every
+    /// image it execs run with that mask, as a shell's `umask` would leave them.
+    #[cfg(feature = "python")]
+    fn start_under_umask(project: &Project, extra: &[(&str, &str)], umask: libc::mode_t) -> Self {
+        let launch = Launch {
+            umask: Some(umask),
+            ..Launch::default()
+        };
+        Self::launch(
+            Spec::new(project, extra, &[], launch),
+            free_port(),
             boot_lock(),
         )
     }
 
-    /// One launch at `port`: the process, under `deny`'s filter when there is
-    /// one, its two streams collected, and the one-boot lock. The one place a
-    /// boot's process, its readers and its lock come into being, so a relaunch
-    /// is the same launch as the first.
-    fn spawn(
-        dir: PathBuf,
-        extra: Vec<(String, String)>,
-        flags: Vec<String>,
-        deny: Option<i32>,
-        port: u16,
-        serial: std::sync::MutexGuard<'static, ()>,
-    ) -> Self {
-        let mut command = {
-            let pairs: Vec<(&str, &str)> = extra
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_str()))
-                .collect();
-            let names: Vec<&str> = flags.iter().map(String::as_str).collect();
-            dev_command(&dir, port, &pairs, &names)
-        };
-        confine(&mut command, deny);
-        let mut child = command.spawn().expect("spawn `blastit dev`");
-        let stdout = Arc::new(Mutex::new(Vec::new()));
-        let stderr = Arc::new(Mutex::new(Vec::new()));
-        let mut readers = Vec::with_capacity(2);
-        let stdout_pipe = child.stdout.take().expect("the boot's stdout");
-        let collected = Arc::clone(&stdout);
-        readers.push(std::thread::spawn(move || {
-            use std::io::BufRead;
-            for line in std::io::BufReader::new(stdout_pipe).lines() {
-                let Ok(line) = line else { break };
-                collected.lock().expect("a stream buffer").push(line);
-            }
-        }));
-        let stderr_pipe = child.stderr.take().expect("the boot's stderr");
-        let collected = Arc::clone(&stderr);
-        readers.push(std::thread::spawn(move || {
-            use std::io::BufRead;
-            for line in std::io::BufReader::new(stderr_pipe).lines() {
-                let Ok(line) = line else { break };
-                collected.lock().expect("a stream buffer").push(line);
-            }
-        }));
+    /// One launch of `spec` on `port`, under the one-boot lock. The one place a
+    /// boot's process comes into being, so a relaunch is the same launch as the first.
+    fn launch(spec: Spec, port: u16, serial: MutexGuard<'static, ()>) -> Self {
+        let running = spec.boot(port).spawn(port);
         Self {
-            dir,
-            extra,
-            flags,
-            deny,
-            child,
-            port,
-            stdout,
-            stderr,
-            readers,
+            spec,
+            running,
             serial: Some(serial),
         }
     }
@@ -835,7 +765,7 @@ impl Dev {
             Ok(Some(status)) => {
                 // Reaping the child does not drain its pipes: the transcript is
                 // only complete once the readers reach end of file.
-                self.join_readers();
+                self.drain_readers();
                 if lost_the_port(&self.text()) {
                     Poll::LostThePort
                 } else {
@@ -848,16 +778,8 @@ impl Dev {
 
     /// Stops a dead or wedged launch and starts a fresh one on `port`.
     fn relaunch(&mut self, port: u16) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        for reader in std::mem::take(&mut self.readers) {
-            let _ = reader.join();
-        }
-        let serial = self.serial.take().unwrap_or_else(boot_lock);
-        let dir = self.dir.clone();
-        let extra = std::mem::take(&mut self.extra);
-        let flags = std::mem::take(&mut self.flags);
-        *self = Self::spawn(dir, extra, flags, self.deny, port, serial);
+        self.running.kill();
+        self.running = self.spec.boot(port).spawn(port);
     }
 
     /// One request, or `None` while the boot does not answer.
@@ -880,10 +802,10 @@ impl Dev {
     fn get(&self, path: &str) -> Response {
         self.request("GET", path)
     }
-    /// One raw request whose head must be read (`ETag`, `304`, `HEAD`).
+    /// One request with its own headers, whose head must be read (`ETag`, `304`, `HEAD`).
     #[cfg(feature = "static")]
-    fn raw(&self, method: &str, target: &str, headers: &[(&str, &str)]) -> Raw {
-        raw_request(self.port, method, target, headers).unwrap_or_else(|| {
+    fn raw(&self, method: &str, target: &str, headers: &[(&str, &str)]) -> Response {
+        views::request_with(self.port, method, target, headers, None).unwrap_or_else(|| {
             panic!(
                 "no answer to {method} {target} on 127.0.0.1:{}:\n{}",
                 self.port,
@@ -913,9 +835,7 @@ impl Dev {
     /// Every stdout line parsed as an event.
     #[cfg(any(feature = "python", feature = "php"))]
     fn events(&self) -> Vec<serde_json::Value> {
-        self.stdout
-            .lock()
-            .expect("the stdout buffer")
+        self.stdout_lines()
             .iter()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .collect()
@@ -1015,9 +935,7 @@ impl Dev {
 
     /// The boot's whole transcript: stdout events then stderr, one per line.
     fn text(&self) -> String {
-        let stdout = self.stdout.lock().expect("the stdout buffer").join("\n");
-        let stderr = self.stderr.lock().expect("the stderr buffer").join("\n");
-        format!("{stdout}\n{stderr}")
+        format!("{}\n{}", self.stdout_text(), self.stderr_text())
     }
 
     /// The child's command line, from `/proc` (stage 1's, after the `execve`).
@@ -1038,44 +956,9 @@ impl Dev {
         proc::descendants(self.child.id())
     }
 
-    /// `signal` to the pid this test started — init, after the `execve`.
-    fn signal(&self, signal: i32) {
-        // SAFETY: the pid came from `spawn`, so it is this test's own child.
-        let killed = unsafe { libc::kill(self.child.id() as i32, signal) };
-        assert_eq!(killed, 0, "signalling pid {}", self.child.id());
-    }
-
-    /// Waits the readers to end of file (the process is gone).
-    fn join_readers(&mut self) {
-        for reader in std::mem::take(&mut self.readers) {
-            let _ = reader.join();
-        }
-    }
-
-    /// Waits bounded for the boot to exit and reaps it.
-    fn wait_exit(&mut self, deadline: Instant) -> Option<ExitStatus> {
-        loop {
-            if let Some(status) = self.child.try_wait().expect("the boot's state") {
-                return Some(status);
-            }
-            if Instant::now() >= deadline {
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
     /// `SIGTERM`, a bounded wait for exit `0`, then `SIGKILL`; returns the status.
     fn terminate(&mut self) -> Option<ExitStatus> {
-        if self.child.try_wait().expect("the boot's state").is_none() {
-            self.signal(libc::SIGTERM);
-            if self.wait_exit(Instant::now() + STOP_TIMEOUT).is_none() {
-                let _ = self.child.kill();
-                let _ = self.child.wait();
-            }
-        }
-        let status = self.child.wait().ok();
-        self.join_readers();
+        let status = self.running.terminate_within(STOP_TIMEOUT);
         self.serial = None;
         status
     }
@@ -1083,15 +966,6 @@ impl Dev {
     /// Stops the boot, leaving a fresh one possible in this file.
     fn stop(&mut self) {
         let _ = self.terminate();
-    }
-}
-
-impl Drop for Dev {
-    fn drop(&mut self) {
-        if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
     }
 }
 
@@ -1404,21 +1278,9 @@ fn a_long_tmpdir_does_not_break_the_dev_postgres_socket() {
     while rustix::net::SocketAddrUnix::new(tmp.join(".s.PGSQL.65535").as_path()).is_ok() {
         tmp = tmp.join("a-deliberately-long-directory-name");
     }
-    std::fs::create_dir_all(&tmp).expect("the long TMPDIR");
+    blastit_testkit::fs::create_dirs(&tmp).expect("the long TMPDIR");
     let interpreter = python_for("3.13");
-    // `/tmp` is shared: boots that were killed leave roots behind, and the kernel
-    // reuses a pid after it wraps, so a root of this boot's pid can predate it.
-    // Only a root that did not exist before the boot is this boot's.
-    let own = format!("blastit-dev-{}-", rustix::process::geteuid().as_raw());
-    let roots_in_tmp = || -> std::collections::BTreeSet<String> {
-        std::fs::read_dir("/tmp")
-            .expect("/tmp")
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.starts_with(&own))
-            .collect()
-    };
-    let before = roots_in_tmp();
+    let before = dev_roots::snapshot();
     let mut dev = Dev::start(
         &project,
         &[
@@ -1435,25 +1297,18 @@ fn a_long_tmpdir_does_not_break_the_dev_postgres_socket() {
     assert_eq!(dev.0.get("/a/read").status, 200, "{}", dev.0.text());
 
     // The pid after the wait: a launch that lost its port was relaunched.
-    let prefix = format!("{own}{}-", dev.0.child.id());
-    let new_roots = || -> Vec<String> {
-        roots_in_tmp()
-            .difference(&before)
-            .filter(|name| name.starts_with(&prefix))
-            .cloned()
-            .collect()
-    };
-    assert_eq!(new_roots().len(), 1, "one short root under /tmp");
+    let pid = dev.0.child.id();
+    dev_roots::created_by(&before, pid);
     assert!(
         std::fs::read_dir(&tmp).expect("the long TMPDIR").count() == 0,
         "the long TMPDIR must stay untouched"
     );
 
     dev.0.stop();
+    let leftover = dev_roots::created_since(&before, pid);
     assert!(
-        new_roots().is_empty(),
-        "the runtime root outlived the boot: {:?}",
-        new_roots()
+        leftover.is_empty(),
+        "the runtime root outlived the boot: {leftover:?}"
     );
 }
 
@@ -2492,9 +2347,9 @@ fn a_standalone_spa_serves_immutable_assets_and_confines_every_refusal() {
         let answer = dev.0.raw("GET", deep, &[]);
         assert_eq!(answer.status, 200, "deep link {deep}: {}", dev.0.text());
         assert!(
-            String::from_utf8_lossy(&answer.body).contains("blastit-spa-shell"),
+            answer.body.contains("blastit-spa-shell"),
             "deep link {deep} answers the SPA shell: {:?}",
-            String::from_utf8_lossy(&answer.body)
+            answer.body
         );
         assert_eq!(
             answer.header("cache-control"),
@@ -2561,7 +2416,7 @@ fn a_standalone_spa_serves_immutable_assets_and_confines_every_refusal() {
         dev.0.text()
     );
     assert!(
-        String::from_utf8_lossy(&published.body).contains("ops@example.test"),
+        published.body.contains("ops@example.test"),
         "the published document is its own bytes"
     );
 
@@ -2581,7 +2436,7 @@ fn a_standalone_spa_serves_immutable_assets_and_confines_every_refusal() {
         ("/console.php", 404, "a `.php` source"),
     ] {
         let refused = dev.0.raw("GET", target, &[]);
-        let body = String::from_utf8_lossy(&refused.body).into_owned();
+        let body = refused.body.clone();
         assert_eq!(
             refused.status,
             status,
@@ -2998,6 +2853,222 @@ fn a_denying_boot_that_loses_its_port_is_relaunched_under_the_same_filter() {
     );
     assert_eq!(unavailable[0]["errno"], "EPERM");
     assert_eq!(unavailable[0]["cause"], "seccomp");
+}
+
+/// The reload project's manifest plus one route, `third`, that the reload adds.
+#[cfg(feature = "python")]
+const RELOAD_WITH_THIRD_ROUTE: &str = "\
+app \"app\"
+entrypoint python \"app:app\" {
+    preload \"models\"
+}
+
+view app regex '.*' {}
+
+view other GET \"/other/*\" {}
+
+view third GET \"/third/*\" {}
+";
+
+/// The `--dev-root` of the boot at `pid`, from its command line: stage 1's after
+/// the `execve`, and the replacement image's after a reload.
+#[cfg(feature = "python")]
+fn dev_root_of(pid: u32) -> PathBuf {
+    let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).expect("the boot's command line");
+    bytes
+        .split(|byte| *byte == 0)
+        .filter_map(|arg| std::str::from_utf8(arg).ok())
+        .find_map(|arg| arg.strip_prefix("--dev-root="))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("no --dev-root in the command line of pid {pid}"))
+}
+
+/// Checks that the root, `views/` and `views/<n>` for each of the first `slots`
+/// routes are all directories, owned by the caller, `0700`. Each entry is read
+/// with `symlink_metadata`, so a symlink at a name is a failure, not a followed
+/// directory. Prints the listing, so a run shows the modes it found.
+#[cfg(feature = "python")]
+fn assert_private_view_tree(root: &Path, slots: usize) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let uid = rustix::process::geteuid().as_raw();
+    let views = root.join("views");
+    let mut paths = vec![root.to_path_buf(), views.clone()];
+    paths.extend((0..slots).map(|index| views.join(index.to_string())));
+    let mut listing = String::new();
+    let mut bad = Vec::new();
+    for path in &paths {
+        let line = match std::fs::symlink_metadata(path) {
+            Ok(meta) => {
+                let mode = meta.permissions().mode() & 0o777;
+                if !(meta.is_dir() && meta.uid() == uid && mode == 0o700) {
+                    bad.push(path.display().to_string());
+                }
+                format!(
+                    "{mode:04o} uid={} dir={} {}",
+                    meta.uid(),
+                    meta.is_dir(),
+                    path.display()
+                )
+            }
+            Err(err) => {
+                bad.push(path.display().to_string());
+                format!("missing ({err}) {}", path.display())
+            }
+        };
+        listing.push_str(&line);
+        listing.push('\n');
+    }
+    eprintln!("{listing}");
+    assert!(
+        bad.is_empty(),
+        "not every directory of the view tree is a private 0700 directory owned by the caller \
+         ({bad:?}):\n{listing}"
+    );
+}
+
+/// `R20`: a reload that adds a route creates that route's private directory, and
+/// stage 1 leaves every directory of the tree `0700` and owned by the caller,
+/// whatever umask the boot runs under.
+#[cfg(feature = "python")]
+#[test]
+fn a_reload_that_adds_a_route_leaves_every_view_directory_private_under_any_umask() {
+    for umask in [0o002, 0o077] {
+        let project = Project::new(&format!("views-umask-{umask:03o}"));
+        project.write("Blastfile", RELOAD_MANIFEST);
+        project.write("app.py", RELOAD_APP);
+        project.write("models.py", "VERSION = 1\n");
+        let runtime = project.path("run");
+        blastit_testkit::fs::create_private_dirs(&runtime).expect("a private runtime base");
+        let runtime_text = runtime.to_str().expect("a UTF-8 runtime base");
+        let mut dev = Dev::start_under_umask(
+            &project,
+            &[
+                ("BLASTIT_LOG_FORMAT", "json"),
+                ("XDG_RUNTIME_DIR", runtime_text),
+            ],
+            umask,
+        );
+        let dev = StopOnDrop(&mut dev);
+        dev.0.wait_ready("/");
+        dev.0.wait_event("ready");
+        require_live_reload(dev.0, "a reload that adds a route");
+        let root = dev_root_of(dev.0.child.id());
+        assert_private_view_tree(&root, 2);
+
+        std::fs::write(project.path("Blastfile"), RELOAD_WITH_THIRD_ROUTE)
+            .expect("the manifest with a third route");
+        std::fs::write(project.path("models.py"), "VERSION = 2\n").expect("the fixed module");
+        dev.0.wait_event_mentioning("dev.reload", "models.py");
+        // The replacement image serves only after it has made the new route's
+        // directory, so a `reload:2` body is the proof that the tree is final.
+        let deadline = Instant::now() + BOOT_TIMEOUT;
+        loop {
+            if dev
+                .0
+                .try_request("GET", "/")
+                .is_some_and(|response| response.body.contains("reload:2"))
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the replacement image never served the new module:\n{}",
+                dev.0.text()
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_private_view_tree(&root, 3);
+    }
+}
+
+/// `R20`: a view directory that already exists is verified, never chmodded
+/// through. A symlink planted at the new route's slot is refused by stage 1, and
+/// the directory it points at keeps its mode.
+#[cfg(feature = "python")]
+#[test]
+fn a_planted_view_directory_is_refused_and_never_chmodded_through() {
+    let project = Project::new("views-planted");
+    project.write("Blastfile", RELOAD_MANIFEST);
+    project.write("app.py", RELOAD_APP);
+    project.write("models.py", "VERSION = 1\n");
+    let runtime = project.path("run");
+    blastit_testkit::fs::create_private_dirs(&runtime).expect("a private runtime base");
+    let runtime_text = runtime.to_str().expect("a UTF-8 runtime base");
+    let outside = project.path("outside");
+    blastit_testkit::fs::create_dirs(&outside).expect("a directory outside the runtime root");
+    // `create_dirs` is `0755` minus this test process's umask, so pin the mode
+    // explicitly: under a `077` umask it would read `0700` before the boot runs.
+    std::fs::set_permissions(
+        &outside,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("a 0755 directory outside the runtime root");
+    let mut dev = Dev::start_under_umask(
+        &project,
+        &[
+            ("BLASTIT_LOG_FORMAT", "json"),
+            ("XDG_RUNTIME_DIR", runtime_text),
+        ],
+        0o002,
+    );
+    let dev = StopOnDrop(&mut dev);
+    dev.0.wait_ready("/");
+    dev.0.wait_event("ready");
+    require_live_reload(dev.0, "a planted view directory");
+    let root = dev_root_of(dev.0.child.id());
+    std::os::unix::fs::symlink(&outside, root.join("views").join("2"))
+        .expect("the planted link at the new route's slot");
+
+    std::fs::write(project.path("Blastfile"), RELOAD_WITH_THIRD_ROUTE)
+        .expect("the manifest with a third route");
+    std::fs::write(project.path("models.py"), "VERSION = 2\n").expect("the fixed module");
+    // Either stage 1 refuses and the boot exits, or it serves the new module.
+    let deadline = Instant::now() + BOOT_TIMEOUT;
+    let refused = loop {
+        if dev.0.child.try_wait().expect("the boot's state").is_some() {
+            break true;
+        }
+        if dev
+            .0
+            .try_request("GET", "/")
+            .is_some_and(|response| response.body.contains("reload:2"))
+        {
+            break false;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the boot neither refused nor served the reload:\n{}",
+            dev.0.text()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let mode = std::fs::metadata(&outside)
+        .expect("the directory outside the runtime root")
+        .permissions()
+        .mode()
+        & 0o777;
+    eprintln!(
+        "outside {mode:04o} uid={}",
+        std::fs::metadata(&outside).map_or(0, |m| m.uid())
+    );
+    assert_eq!(
+        mode,
+        0o755,
+        "stage 1 chmodded the directory a planted view link points at:\n{}",
+        dev.0.text()
+    );
+    assert!(
+        refused,
+        "stage 1 served a reload whose view directory is a planted symlink:\n{}",
+        dev.0.text()
+    );
+    assert!(
+        dev.0.text().contains("view directory:"),
+        "the refusal names the view directory:\n{}",
+        dev.0.text()
+    );
 }
 
 /// §4: a `Blastfile` or preloaded module that does not parse prints the
@@ -3464,7 +3535,7 @@ fn learn_refuses_a_literal_and_never_writes_it() {
         "a refused statement is exit 1:\n{}",
         dev.0.text()
     );
-    let stderr = dev.0.stderr.lock().expect("the stderr buffer").join("\n");
+    let stderr = dev.0.stderr_text();
     assert!(
         stderr.contains("learn: refused"),
         "the refusal is reported: {stderr}"
@@ -3629,7 +3700,7 @@ fn learn_attributes_queries_per_route_across_concurrent_live_views() {
         Some(0),
         "stdout:\n{}\nstderr:\n{}",
         dev.0.text(),
-        dev.0.stderr.lock().expect("the stderr buffer").join("\n")
+        dev.0.stderr_text()
     );
 
     let learned = std::fs::read_to_string(&manifest).expect("the manifest is readable");
@@ -3698,7 +3769,7 @@ fn first_declared_route_keeps_all_queries_when_unrouted_requests_exist() {
         Some(0),
         "stdout:\n{}\nstderr:\n{}",
         dev.0.text(),
-        dev.0.stderr.lock().expect("the stderr buffer").join("\n")
+        dev.0.stderr_text()
     );
 
     let learned = std::fs::read_to_string(&manifest).expect("the manifest is readable");
@@ -3881,7 +3952,7 @@ fn a_no_reload_boot_watches_nothing_and_a_cache_write_never_reloads() {
         dev.0.text()
     );
     std::fs::write(project.path("models.py"), "VERSION = 2\n").expect("the save");
-    std::fs::create_dir_all(project.path("__pycache__")).expect("a cache directory");
+    blastit_testkit::fs::create_dirs(&project.path("__pycache__")).expect("a cache directory");
     std::fs::write(project.path("__pycache__/app.cpython-314.pyc"), b"cache")
         .expect("a cache write");
     std::thread::sleep(Duration::from_millis(1200));
@@ -3932,14 +4003,13 @@ fn sigterm_and_sigint_reap_the_tree_close_the_port_and_remove_the_root() {
         let port = dev.port;
 
         dev.signal(signal);
-        let status = dev
-            .wait_exit(Instant::now() + STOP_TIMEOUT + STOP_SLACK)
-            .unwrap_or_else(|| {
-                panic!(
-                    "blastit dev did not exit within {STOP_TIMEOUT:?} + {STOP_SLACK:?}\n{}",
-                    dev.text()
-                )
-            });
+        let within = STOP_TIMEOUT + STOP_SLACK;
+        let status = child::wait_exit(&mut dev.child, within).unwrap_or_else(|| {
+            panic!(
+                "blastit dev did not exit within {STOP_TIMEOUT:?} + {STOP_SLACK:?}\n{}",
+                dev.text()
+            )
+        });
         assert_eq!(
             status.code(),
             Some(0),
@@ -3968,7 +4038,7 @@ fn sigterm_and_sigint_reap_the_tree_close_the_port_and_remove_the_root() {
             "the --dev-root survived the exit: {root:?}\n{}",
             dev.text()
         );
-        dev.join_readers();
+        dev.drain_readers();
         dev.serial = None;
     }
 }
@@ -4055,33 +4125,24 @@ fn a_raw_route_without_the_acknowledgement_is_refused_on_the_production_path() {
                 rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::empty())
                     .expect("clear FD_CLOEXEC");
                 let fd = file.as_raw_fd();
-                let mut command = Command::new(BINARY);
-                command
-                    .arg("--stage=1")
-                    .arg(format!("--config-fd={fd}"))
-                    .env_clear()
-                    .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped());
-                exec::inherit(&mut command, &["LD_LIBRARY_PATH", "PYTHONHOME"]);
-                let mut child = command.spawn().expect("the blastit binary starts");
-                drop(file);
-                let deadline = Instant::now() + BOOT_TIMEOUT;
-                let status = loop {
-                    match child.try_wait().expect("the boot's state") {
-                        Some(status) => break status,
-                        None if Instant::now() >= deadline => {
-                            let _ = child.kill();
-                            break child.wait().expect("the killed stage 1");
-                        }
-                        None => std::thread::sleep(Duration::from_millis(20)),
-                    }
+                let boot = BootCommand::new(BINARY)
+                    .args(&["--stage=1", &format!("--config-fd={fd}")])
+                    .inherit(&["LD_LIBRARY_PATH", "PYTHONHOME"])
+                    .env("BLASTIT_MEM_HIGH_WATERMARK", "100");
+                // Killed and reaped at the bound, then the run panics naming both streams.
+                let collected = boot.run(wait::PATIENCE);
+                let Some(status) = collected.status else {
+                    panic!(
+                        "the child did not exit within {:?}\n--- stdout\n{}\n--- stderr\n{}",
+                        wait::PATIENCE,
+                        String::from_utf8_lossy(&collected.stdout),
+                        String::from_utf8_lossy(&collected.stderr)
+                    )
                 };
                 (
                     status,
-                    drain(child.stdout.take()),
-                    drain(child.stderr.take()),
+                    String::from_utf8_lossy(&collected.stdout).into_owned(),
+                    String::from_utf8_lossy(&collected.stderr).into_owned(),
                 )
             },
             |(_, stdout, stderr): &(ExitStatus, String, String)| {

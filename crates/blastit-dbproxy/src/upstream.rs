@@ -148,6 +148,10 @@ impl CaBundles {
 /// `mkdir` with mode `0700` never widens an existing directory's permissions,
 /// and a colliding path (a leftover from a recycled pid) is retried with
 /// another nonce rather than reused.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the mode is named (0700) and a umask can only clear its bits, so the directory is never wider; create is the exclusive mkdir the retry loop needs"
+)]
 fn create_private_directory() -> Result<PathBuf, DbproxyError> {
     use std::os::unix::fs::DirBuilderExt;
 

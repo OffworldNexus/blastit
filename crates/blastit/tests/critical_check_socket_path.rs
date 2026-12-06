@@ -20,6 +20,7 @@
 
 use std::path::Path;
 
+use blastit_testkit::{child, wait};
 use serde_json::json;
 
 #[path = "common/check_cli.rs"]
@@ -59,7 +60,7 @@ fn long_tmpdir(project: &project::Project) -> std::path::PathBuf {
     while dir.as_os_str().len() <= SUN_PATH_MAX + 8 {
         dir = dir.join("a-deliberately-long-directory-name");
     }
-    std::fs::create_dir_all(&dir).expect("the long TMPDIR");
+    blastit_testkit::fs::create_dirs(&dir).expect("the long TMPDIR");
     dir
 }
 
@@ -84,13 +85,11 @@ fn a_long_tmpdir_does_not_break_the_postgres_socket() {
     assert!(tmp.as_os_str().len() > SUN_PATH_MAX, "{}", tmp.display());
     let env = env_pg(&shim, &tmp, &url);
 
-    let child = command(Path::new(BINARY), &project.dir, &["check"], &env)
+    let mut child = command(Path::new(BINARY), &project.dir, &["check"], &env)
         .spawn()
         .expect("spawn the blastit binary");
     let pid = child.id();
-    let output = child
-        .wait_with_output()
-        .expect("collect the blastit output");
+    let output = child::output(&mut child, wait::PATIENCE);
 
     assert_eq!(
         output.status.code(),

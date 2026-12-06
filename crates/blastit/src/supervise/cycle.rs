@@ -2,19 +2,18 @@
 //! view is left, then `execve` a fresh stage 1 that adopts `:8080`.
 
 use std::ffi::CString;
-use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 #[cfg(feature = "python")]
 use std::os::unix::ffi::OsStrExt;
-use std::time::{Duration, SystemTime};
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use blastit_events::Component;
 use blastit_frame::Ctl;
 use blastit_sys::{Pid, Signal, kill, pipe};
 
 use crate::child::Deadline;
-#[cfg(feature = "python")]
 use crate::dev_reload;
-#[cfg(feature = "python")]
 use blastit_manifest::Manifest;
 
 use super::{Adoption, ComponentFds, Supervisor};
@@ -30,10 +29,15 @@ pub(super) struct Cycle {
     /// A bound on the wait, so a wedged scheduler is `SIGKILL`ed instead of
     /// keeping the listener up forever.
     pub(super) deadline: Deadline,
+    /// The validated Blastfile text, in a sealed memory file: the replacement
+    /// parses these bytes instead of re-reading the path (§4.6 step 6).
+    handoff: OwnedFd,
+    /// The unix-nanosecond instant the replacement's one-shot reconcile counts
+    /// from: taken before the validated read, so a later save is a change.
+    since: u128,
 }
 
 /// The two states of a cycle that can be observed between wakeups.
-#[cfg_attr(not(feature = "python"), allow(dead_code))]
 enum CycleStage {
     /// `Ctl::Reload` is out; wait for every view to be reaped.
     Draining,
@@ -43,6 +47,19 @@ enum CycleStage {
 
 /// How long a cycle waits for the views to drain, and then for the scheduler.
 const CYCLE_GRACE: Duration = Duration::from_secs(10);
+
+/// Clock allowance for the replacement's reconcile. The kernel stamps a write
+/// with its coarse clock, which can trail the wall clock by a tick, so a save
+/// made just after the validated read may carry an mtime a few milliseconds
+/// before the instant taken there. Counting from that instant less this margin
+/// keeps such a save a change (a tick is 1 to 10 ms).
+///
+/// The price is one-sided: a save made within this margin **before** the
+/// validated read is seen again by the replacement, so one extra cycle runs and
+/// applies the same bytes. That cycle is benign and rare (it needs a save just
+/// before a validation that itself follows the debounce), and it is never a
+/// lost save.
+const SINCE_MARGIN: Duration = Duration::from_millis(25);
 
 impl<'a> Supervisor<'a> {
     /// Starts the reload **cycle** for a change to a file every view's heap
@@ -57,8 +74,17 @@ impl<'a> Supervisor<'a> {
     ///
     /// Under `--learn` the manifest cycle does not run at all: the one-pass
     /// tally lives in this image and a re-exec would discard it (§4.6 step 0).
-    #[cfg(feature = "python")]
+    ///
+    /// Feature-independent: a `blastit dev` build without `python` runs the same
+    /// cycle. Only the compile check of a changed Python source is `python`-only
+    /// ([`Self::changed_sources_compile`]).
     pub(super) fn begin_cycle(&mut self, fire: &dev_reload::Fire) {
+        // One cycle at a time (§4.6). A save that lands while this cycle drains
+        // is neither re-emitted nor restarted here: the replacement's reconcile
+        // sees its mtime after `since`, and the cycle that follows applies it.
+        if self.cycle.is_some() {
+            return;
+        }
         if self.learn.is_some() {
             self.warn(
                 "the Blastfile changed; restart `blastit dev --learn` to apply it".to_string(),
@@ -69,25 +95,74 @@ impl<'a> Supervisor<'a> {
             self.reload_all(fire);
             return;
         }
-        let manifest = match crate::config::read_manifest(&self.cfg.manifest) {
-            Ok(text) => match Manifest::parse_blastfile(&text, self.cfg.uid_base) {
-                Ok((manifest, _warnings)) => manifest,
-                Err(errors) => {
-                    self.warn(manifest_sentence(
-                        &self.cfg.manifest,
-                        errors.errors().first(),
-                    ));
-                    return;
-                }
-            },
+        // Taken before the read: a write after the read is stamped no earlier
+        // than this, less the clock allowance.
+        let since = unix_nanos(SystemTime::now()).saturating_sub(SINCE_MARGIN.as_nanos());
+        let text = match crate::config::read_manifest(&self.cfg.manifest) {
+            Ok(text) => text,
             Err(error) => {
                 self.warn(error.sentence(&self.cfg.manifest));
                 return;
             }
         };
+        let manifest = match Manifest::parse_blastfile(&text, self.cfg.uid_base) {
+            Ok((manifest, _warnings)) => manifest,
+            Err(errors) => {
+                self.warn(manifest_sentence(
+                    &self.cfg.manifest,
+                    errors.errors().first(),
+                ));
+                return;
+            }
+        };
+        if !self.changed_sources_compile(&fire.files) {
+            return;
+        }
+        // The validated text is handed over before anything is emitted or
+        // drained, so a refusal here (oversize, a full pipe) keeps the previous
+        // topology serving and has cost nothing.
+        let handoff = match super::handoff::send(&text) {
+            Ok(handoff) => handoff,
+            Err(message) => {
+                self.warn(message);
+                return;
+            }
+        };
+        // One `dev.reload` naming "every route serving after the reload" — the
+        // new manifest's view routes, in order.
+        let routes: Vec<String> = manifest
+            .routes()
+            .iter()
+            .map(|route| route.name().to_string())
+            .collect();
+        self.emit_reload(&routes, &fire.files, fire.reason);
+        // §4.6 step 2, before `Ctl::Reload`: dbproxy's allowlist is refreshed
+        // from the new manifest's own pairs, so the first query a replacement
+        // view runs is decided by the new grants. A refusal or a timeout keeps
+        // the previous grants and warns once; the retirement below continues
+        // either way, because a dev save never fails and never blocks.
+        self.refresh_policy(&manifest);
+        self.send_ctl(&Ctl::Reload);
+        self.reloading = true;
+        self.cycle = Some(Cycle {
+            stage: CycleStage::Draining,
+            deadline: Deadline::after(CYCLE_GRACE),
+            handoff,
+            since,
+        });
+    }
+
+    /// Refuses a save whose changed `preload` Python source does not compile
+    /// (§4.6 step 1), and returns `false` after the one warning that names it.
+    ///
+    /// A deleted file or a non-`.py` file is not checked; the manifest itself is
+    /// never a source. A save this boot cannot preflight (no interpreter) warns
+    /// and is let through, so the reload is never abandoned silently.
+    #[cfg(feature = "python")]
+    fn changed_sources_compile(&self, files: &[PathBuf]) -> bool {
         // A `preload` module mid-write is the same story one import later: the
         // old preload keeps serving until every changed module compiles.
-        for path in &fire.files {
+        for path in files {
             if path == &self.cfg.manifest {
                 continue;
             }
@@ -116,29 +191,17 @@ impl<'a> Supervisor<'a> {
             };
             if let Err(err) = runtime.check_syntax(&bytes, path.as_os_str().as_bytes()) {
                 self.warn(crate::py::refusal_message(&err));
-                return;
+                return false;
             }
         }
-        // One `dev.reload` naming "every route serving after the reload" — the
-        // new manifest's view routes, in order.
-        let routes: Vec<String> = manifest
-            .routes()
-            .iter()
-            .map(|route| route.name().to_string())
-            .collect();
-        self.emit_reload(&routes, &fire.files, fire.reason);
-        // §4.6 step 2, before `Ctl::Reload`: dbproxy's allowlist is refreshed
-        // from the new manifest's own pairs, so the first query a replacement
-        // view runs is decided by the new grants. A refusal or a timeout keeps
-        // the previous grants and warns once; the retirement below continues
-        // either way, because a dev save never fails and never blocks.
-        self.refresh_policy(&manifest);
-        self.send_ctl(&Ctl::Reload);
-        self.reloading = true;
-        self.cycle = Some(Cycle {
-            stage: CycleStage::Draining,
-            deadline: Deadline::after(CYCLE_GRACE),
-        });
+        true
+    }
+
+    /// A build without `python` has no interpreter to compile a changed source
+    /// with, so there is no syntax check to run and nothing to refuse here.
+    #[cfg(not(feature = "python"))]
+    fn changed_sources_compile(&self, _files: &[PathBuf]) -> bool {
+        true
     }
 
     /// Moves a cycle along: stop the scheduler once no view is left, then
@@ -158,10 +221,10 @@ impl<'a> Supervisor<'a> {
                     // its own, so no queued request is dropped unanswered (§4.6
                     // step 5, bug #318).
                     self.send_ctl(&Ctl::Drain);
-                    self.cycle = Some(Cycle {
-                        stage: CycleStage::Stopping,
-                        deadline: Deadline::after(CYCLE_GRACE),
-                    });
+                    if let Some(cycle) = self.cycle.as_mut() {
+                        cycle.stage = CycleStage::Stopping;
+                        cycle.deadline = Deadline::after(CYCLE_GRACE);
+                    }
                 } else if expired {
                     // Never `kill_all`: that would signal `http` and dbproxy
                     // too, and their exits are fatal — one request stuck in a
@@ -175,9 +238,11 @@ impl<'a> Supervisor<'a> {
             }
             CycleStage::Stopping => {
                 if self.scheduler_pid().is_none() {
-                    self.cycle = None;
+                    let Some(cycle) = self.cycle.take() else {
+                        return;
+                    };
                     self.reloading = false;
-                    self.exec_cycle();
+                    self.exec_cycle(cycle);
                 } else if expired && let Some(pid) = self.scheduler_pid() {
                     let _ = kill(pid, Signal::KILL);
                 }
@@ -224,17 +289,14 @@ impl<'a> Supervisor<'a> {
     ///
     /// An `execve` that returns is fatal: there is no event loop left to rebuild,
     /// and a half-started reload must never keep serving.
-    fn exec_cycle(&mut self) -> ! {
+    fn exec_cycle(&mut self, cycle: Cycle) -> ! {
+        let Cycle { handoff, since, .. } = cycle;
         let Some(source) = self.reload_source.as_ref() else {
             self.fail("reload: there is no stage-1 program to re-exec");
         };
         let Some(adoption) = self.adoption.take() else {
             self.fail("reload: this boot forked no components to adopt");
         };
-        let since = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_nanos())
-            .unwrap_or(0);
         let document = match adoption_document(&adoption) {
             Ok(document) => document,
             Err(message) => self.fail(&message),
@@ -270,6 +332,7 @@ impl<'a> Supervisor<'a> {
             "--dev-reload=on".to_string(),
             format!("--dev-reload-since={since}"),
             format!("--dev-adopt-fd={}", adopt_read.as_raw_fd()),
+            format!("--dev-manifest-fd={}", handoff.as_raw_fd()),
         ] {
             match CString::new(token) {
                 Ok(token) => argv.push(token),
@@ -279,6 +342,7 @@ impl<'a> Supervisor<'a> {
         let mut keep = vec![
             config_read.as_raw_fd(),
             adopt_read.as_raw_fd(),
+            handoff.as_raw_fd(),
             adoption.chan.as_raw_fd(),
             adoption.http.stdout,
             adoption.http.stderr,
@@ -332,7 +396,6 @@ impl<'a> Supervisor<'a> {
 /// The cycle reports the **first** problem only: one event, one sentence, and
 /// the previous topology keeps serving (§4.6 step 1). A refusal with no
 /// position (a structural read error) still carries the path.
-#[cfg(feature = "python")]
 fn manifest_sentence(
     path: &std::path::Path,
     error: Option<&blastit_manifest::ManifestError>,
@@ -382,6 +445,13 @@ fn adoption_document(adoption: &Adoption) -> Result<Vec<u8>, String> {
         document["py_shim"] = serde_json::json!(shim.as_raw_fd());
     }
     serde_json::to_vec(&document).map_err(|err| format!("reload: the adoption document: {err}"))
+}
+
+/// `at` as unix nanoseconds, the form `--dev-reload-since` carries. A clock
+/// before the epoch reads as 0.
+fn unix_nanos(at: SystemTime) -> u128 {
+    at.duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos())
 }
 
 /// The one sentence a cycle owes when it is abandoned (§4.6 step 4).

@@ -17,6 +17,42 @@ permissions:
   - action: shell
     resource: "gh pr comment*"
     effect: allow
+  - action: shell
+    resource: "doctl compute droplet create*"
+    effect: allow
+  - action: shell
+    resource: "doctl compute droplet delete*"
+    effect: allow
+  - action: shell
+    resource: "doctl compute droplet list*"
+    effect: allow
+  - action: shell
+    resource: "doctl compute droplet get*"
+    effect: allow
+  - action: shell
+    resource: "doctl compute ssh-key import*"
+    effect: allow
+  - action: shell
+    resource: "doctl compute ssh-key delete*"
+    effect: allow
+  - action: shell
+    resource: "doctl compute ssh-key list*"
+    effect: allow
+  - action: shell
+    resource: "doctl compute ssh-key get*"
+    effect: allow
+  - action: shell
+    resource: "doctl compute size list*"
+    effect: allow
+  - action: shell
+    resource: "ssh *"
+    effect: allow
+  - action: shell
+    resource: "scp *"
+    effect: allow
+  - action: shell
+    resource: "ssh-keygen *"
+    effect: allow
   - action: subagent
     resource: "*"
     effect: deny
@@ -71,6 +107,14 @@ yourself. Load skills `issue-tracker`, `dispatch` and `git-workflow` first.
    background and its result is lost. After any check moved to the background, confirm with
    `pgrep -a -f '(^|/)(cargo|rustc|make)( |$)'` that nothing is still running in your worktree before you rerun
    anything: one writer only.
+5. **Load and flake proofs run on the rig, never on this host.** CPU burners, `yes`, busy loops and
+   100-run proof loops go through `make load-rig BRANCH=<b> CMD='…' [BURNERS=N] [CAP=min]`
+   (`tools/load_rig.py`: one droplet, deleted by its recorded id afterwards). Locally run at most one
+   cargo job at a time. Stop your own burners; the rig stops its own. Conductor boot runs
+   `uv run --no-project tools/load_rig.py reap`, which removes stale rig droplets. Your `doctl` and
+   `ssh` rules exist to inspect or clean up a rig droplet by id; never delete anything else in the account. Droplets are created only by `make load-rig`, never with `doctl` by hand.
+   `make` serialises every cargo command of a worktree through `scripts/cargo-job.sh` (tests included). It does not cover a build followed by a later recipe that reads `target/debug/blastit` (`rs-no-python`, `universal-smoke`, `test-critical`); a bare `cargo` bypasses it.
+   A `TRIPWIRE: target/debug` or `target/debug/blastit vanished` line, or `.cargo-job.log`, is the evidence to post on #489.
 
 ## Start
 

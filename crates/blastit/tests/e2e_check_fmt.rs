@@ -18,6 +18,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -37,21 +38,29 @@ mod ports;
 #[path = "common/project.rs"]
 mod project;
 
-use ports::{boot_on_free_port, output_lost_the_port};
+use ports::{boot_on_free_port, lost_the_port, output_lost_the_port};
 
 use pg_upstream::PgUpstream;
 use project::Project;
 
+/// The facade a `blastit dev` boot is started with (`common/boot.rs`).
+#[path = "common/boot.rs"]
+#[expect(dead_code, reason = "this suite uses one boot of the facade")]
+mod boot;
 #[path = "common/check_cli.rs"]
 mod check_cli;
 /// Running and writing the fixture files (`ETXTBSY`-safe exec).
 #[path = "common/exec.rs"]
 #[allow(dead_code)]
 mod exec;
+/// The wire reader the facade's requests go through (`common/views.rs`).
+#[path = "common/views.rs"]
+#[expect(dead_code, reason = "this suite makes one request, through the facade")]
+mod views;
 
 use check_cli::{
-    BINARY, DEV_ENV, dev_serves, document, env_of, env_pg, pg_url, project, run, run_bounded,
-    stderr, suite, text, write_static_root,
+    BINARY, DEV_ENV, document, env_of, env_pg, pg_url, project, run, run_bounded, stderr, suite,
+    text, write_static_root,
 };
 
 /// `blastit dev` on a port the shared helper reserves, never the default `8080`.
@@ -62,6 +71,41 @@ fn dev_run(dir: &Path, env: &[(&str, &str)]) -> std::process::Output {
         |port| run(dir, &["dev", "--port", &port.to_string()], env),
         output_lost_the_port,
     )
+}
+
+/// Starts `blastit dev` in `dir` on `port`, waits for `GET /` to answer `200`, and
+/// stops it. `Err` is the boot's output, when it exits or the deadline ends it first.
+fn serve_dev_on(dir: &Path, tmp: &Path, port: u16) -> Result<(), String> {
+    let mut command = boot::BootCommand::new(BINARY)
+        .dir(dir)
+        .args(&["dev", "--no-reload", "--port", &port.to_string()])
+        .inherit(&["LD_LIBRARY_PATH", "PYTHONHOME"])
+        .env("TMPDIR", tmp);
+    for (name, value) in DEV_ENV {
+        command = command.env(name, value);
+    }
+    let mut running = command.spawn(port);
+    let served = running.wait_answer("/", Duration::from_secs(20), |reply| reply.status == 200);
+    running.terminate();
+    served.map(|_| ())
+}
+
+/// Starts `blastit dev` in `dir`, waits for `GET /` to answer `200`, and stops
+/// it. Only a port another process took between the choice and the child's bind
+/// is retried on a fresh one; any other failure panics at once.
+fn dev_serves(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = dir.join("tmp");
+    let _ = blastit_testkit::fs::create_dirs(&tmp);
+    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+    let served = boot_on_free_port(
+        |port| serve_dev_on(dir, &tmp, port),
+        |run: &Result<(), String>| run.as_ref().is_err_and(|text| lost_the_port(text)),
+    );
+    if let Err(transcript) = served {
+        panic!("blastit dev never served `GET /` in {dir:?}\n{transcript}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -635,13 +679,15 @@ fn a_dry_run_learn_prints_the_proposal_and_writes_nothing() {
 
     // A short scratch `TMPDIR`: the check socket lives under it, and a
     // fixture-named directory would push the Unix socket path past `SUN_LEN`.
-    let scratch = std::env::temp_dir().join(format!("mb5633-dry-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
-    std::fs::create_dir_all(&scratch).expect("the dry-run TMPDIR");
+    let scratch =
+        blastit_testkit::scratch::Scratch::private(&std::env::temp_dir(), "mb5633-dry", "tmpdir");
     let env = [
         ("BLASTIT_PYTHON", shim.to_str().expect("a UTF-8 shim path")),
         ("DATABASE_URL", url.as_str()),
-        ("TMPDIR", scratch.to_str().expect("a UTF-8 scratch path")),
+        (
+            "TMPDIR",
+            scratch.path().to_str().expect("a UTF-8 scratch path"),
+        ),
     ];
     let output = run(&project.dir, &["check", "--learn", "--dry-run"], &env);
     let stdout = text(&output.stdout);
@@ -674,7 +720,7 @@ fn a_dry_run_learn_prints_the_proposal_and_writes_nothing() {
         "a dry run must leave the file byte-identical"
     );
     assert_eq!(
-        std::fs::read_dir(&scratch)
+        std::fs::read_dir(scratch.path())
             .expect("the dry-run TMPDIR")
             .count(),
         0,
@@ -697,13 +743,12 @@ fn a_dry_run_learn_prints_the_proposal_and_writes_nothing() {
         before
     );
     assert_eq!(
-        std::fs::read_dir(&scratch)
+        std::fs::read_dir(scratch.path())
             .expect("the dry-run TMPDIR")
             .count(),
         0,
         "the JSON dry run left its runtime directory behind"
     );
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// `--learn --json` writes a grant into the view that lacks it, never widens a
@@ -839,11 +884,11 @@ fn the_installed_bundle_carries_the_gate_and_the_venv_wins() {
         }),
     );
     let caller = project.path("caller");
-    std::fs::create_dir_all(&caller).expect("the caller PYTHONPATH entry");
+    blastit_testkit::fs::create_dirs(&caller).expect("the caller PYTHONPATH entry");
     let venv = project.path(".venv/bin");
-    std::fs::create_dir_all(&venv).expect(".venv/bin");
+    blastit_testkit::fs::create_dirs(&venv).expect(".venv/bin");
     let path_dir = project.path("bin");
-    std::fs::create_dir_all(&path_dir).expect("a PATH directory");
+    blastit_testkit::fs::create_dirs(&path_dir).expect("a PATH directory");
     let python = check_suite::host_python();
     check_suite::write_shim(
         &venv.join("python3"),
@@ -927,11 +972,11 @@ fn the_installed_bundle_carries_the_gate_and_the_venv_wins() {
 /// and returns the copy a user would type.
 fn installed_binary(project: &Project) -> PathBuf {
     let lib = project.path("install/share/blastit/lib");
-    std::fs::create_dir_all(&lib).expect("the installed lib directory");
+    blastit_testkit::fs::create_dirs(&lib).expect("the installed lib directory");
     let exe = lib.join("blastit");
     exec::copy_executable(Path::new(BINARY), &exe);
     let package = project.path("install/share/blastit/python/blastit");
-    std::fs::create_dir_all(&package).expect("the staged package");
+    blastit_testkit::fs::create_dirs(&package).expect("the staged package");
     std::fs::write(package.join("_check_pytest.py"), "").expect("the gate marker");
     std::fs::write(package.join("__main__.py"), "").expect("the package marker");
     exe
@@ -1116,7 +1161,7 @@ fn a_readable_root_under_an_owned_0700_ancestor_is_accepted() {
     let project = project("static-owned");
     let home = project.path("home");
     let app = home.join("app");
-    std::fs::create_dir_all(&app).expect("the project");
+    blastit_testkit::fs::create_dirs(&app).expect("the project");
     std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700))
         .expect("chmod the owned ancestor");
     std::fs::write(
@@ -1184,6 +1229,10 @@ fn an_unlistable_root_and_a_root_that_is_a_file_are_refused() {
     );
 
     // The same rule for a path that is not a directory.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this test removes its own static root on purpose: the refusal is for a root that is gone or not a directory"
+    )]
     std::fs::remove_dir_all(&public).expect("remove the root");
     std::fs::write(&public, "not a directory\n").expect("a file at the root");
     let check = run(&project.dir, &["check", "--json"], &[]);
@@ -1249,6 +1298,10 @@ fn an_all_static_check_refuses_learn_and_names_a_missing_root() {
         stderr(&output)
     );
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this test removes the static root on purpose: a missing root is the refusal under test"
+    )]
     std::fs::remove_dir_all(project.path("public")).expect("remove the root");
     for arguments in [&["check"][..], &["check", "--json"][..]] {
         let output = run(&project.dir, arguments, &[]);
@@ -1701,7 +1754,7 @@ fn manifest_discovery_is_one_file_and_never_walks_up() {
 
     // A parent's file is never read.
     let child = project.path("app");
-    std::fs::create_dir_all(&child).expect("the child directory");
+    blastit_testkit::fs::create_dirs(&child).expect("the child directory");
     project.write("Blastfile", "static \"/\" {\n    root \"public\"\n}\n");
     for arguments in [&["check"][..], &["check", "--json"][..]] {
         let output = run(&child, arguments, &[]);

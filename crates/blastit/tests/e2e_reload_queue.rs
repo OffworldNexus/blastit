@@ -22,13 +22,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(feature = "python")]
 
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::ExitStatus;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
-use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -41,6 +40,20 @@ mod ports;
 
 #[path = "common/project.rs"]
 mod project;
+
+/// The boot facade every `blastit dev` launch goes through (`common/boot.rs`).
+#[path = "common/boot.rs"]
+#[expect(dead_code, reason = "this suite uses a subset of the boot facade")]
+mod boot;
+/// The wire reader: one request, and its parsed answer (`common/views.rs`).
+#[path = "common/views.rs"]
+#[expect(
+    dead_code,
+    reason = "this suite uses the request and the answer of the views reader"
+)]
+mod views;
+use boot::{BootCommand, Running};
+use views::Response;
 
 use ports::{PORT_ATTEMPTS, boot_on_ports, free_port, lost_the_port};
 use project::Project;
@@ -56,7 +69,7 @@ const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 const ANSWER_BOUND: Duration = Duration::from_secs(10);
 
 /// The client's own read timeout: the wait the bug used to end in.
-const READ_TIMEOUT: Duration = Duration::from_secs(20);
+const READ_TIMEOUT: Duration = views::REQUEST_TIMEOUT;
 
 /// How many clients keep asking across the exec window, so a request accepted
 /// while the scheduler is replaced cannot hide behind a later one.
@@ -103,56 +116,17 @@ def app(environ, start_response):
     )
 }
 
-/// One parsed response with its head, so `Retry-After` can be read.
-struct Raw {
-    status: u16,
-    head: String,
-    body: String,
-}
-
-impl Raw {
-    fn header(&self, name: &str) -> Option<&str> {
-        self.head.lines().skip(1).find_map(|line| {
-            let (key, value) = line.split_once(':')?;
-            key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
-        })
-    }
-}
-
-/// One request on its own connection, or `None` when no answer arrives: a
-/// refused connection, a reset, or a read that outlives [`READ_TIMEOUT`].
-fn fetch(port: u16, method: &str, path: &str) -> Option<Raw> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(READ_TIMEOUT)).ok()?;
-    let request =
-        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).ok()?;
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).ok()?;
-    let split = raw.windows(4).position(|window| window == b"\r\n\r\n")?;
-    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
-    let status = head
-        .lines()
-        .next()?
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()?;
-    let body = String::from_utf8_lossy(&raw[split + 4..]).into_owned();
-    Some(Raw { status, head, body })
-}
-
 /// One request across the exec window: when it was sent, how long its answer
 /// took, and the answer (`None`: nothing came back within the client timeout).
 struct Probe {
     sent: Duration,
     took: Duration,
-    answer: Option<Raw>,
+    answer: Option<Response>,
 }
 
 /// Whether an answer is one a reload may owe a request: the replacement
 /// image's own `200`, or a `503` that names when to retry.
-fn is_reload_answer(answer: &Raw) -> bool {
+fn is_reload_answer(answer: &Response) -> bool {
     match answer.status {
         200 => answer.body.contains("reload:2"),
         503 => answer
@@ -170,7 +144,7 @@ fn probe_until(port: u16, origin: Instant, served: &AtomicBool, deadline: Instan
     let mut probes = Vec::new();
     while !served.load(Ordering::Acquire) && Instant::now() < deadline {
         let sent = Instant::now();
-        let answer = fetch(port, "GET", "/app/after");
+        let answer = views::request(port, "GET", "/app/after");
         let took = sent.elapsed();
         let replaced = answer
             .as_ref()
@@ -208,46 +182,25 @@ fn timeline(probes: &[Probe]) -> String {
 
 /// The environment every boot runs under: empty, plus the loader variables the
 /// embedded CPython needs, as the other `blastit dev` suites set them.
-fn dev_command(dir: &Path, port: u16, extra: &[(String, String)]) -> Command {
-    let mut command = Command::new(BINARY);
-    command
-        .arg("dev")
-        .arg("--port")
-        .arg(port.to_string())
-        .current_dir(dir)
-        .env_clear()
-        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    exec::inherit(&mut command, &["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"]);
+fn dev_boot(dir: &Path, port: u16, extra: &[(String, String)]) -> BootCommand {
+    let mut boot = BootCommand::new(BINARY)
+        .dir(dir)
+        .args(&["dev", "--port", &port.to_string()])
+        .inherit(&["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"])
+        .env("BLASTIT_MEM_HIGH_WATERMARK", "100");
     if let Some(shim) = python_shim_dir() {
-        command.env("BLASTIT_PY_SHIM_DIR", shim);
+        boot = boot.env("BLASTIT_PY_SHIM_DIR", shim);
     }
     for (name, value) in extra {
-        command.env(name, value);
+        boot = boot.env(name, value);
     }
-    command
+    boot
 }
 
 /// `target/py-sapi`, where `make py-sapi` writes the per-minor CPython shims.
 fn python_shim_dir() -> Option<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/py-sapi");
     dir.is_dir().then_some(dir)
-}
-
-/// Copies every line of `pipe` into `into`, until the pipe ends.
-fn collect(
-    pipe: impl std::io::Read + Send + 'static,
-    into: Arc<Mutex<Vec<String>>>,
-) -> JoinHandle<()> {
-    std::thread::spawn(move || {
-        use std::io::BufRead;
-        for line in std::io::BufReader::new(pipe).lines() {
-            let Ok(line) = line else { break };
-            into.lock().expect("a stream buffer").push(line);
-        }
-    })
 }
 
 /// How one launch's wait for `ready` ended.
@@ -259,15 +212,26 @@ enum Settled {
     Waiting,
 }
 
-/// A running `blastit dev` with both of its streams collected line by line.
+/// A running `blastit dev`: the facade's [`Running`] (reached through `Deref`, with its
+/// streams collected line by line), and the project and environment a relaunch uses.
 struct Boot {
     dir: PathBuf,
     extra: Vec<(String, String)>,
-    child: Child,
-    port: u16,
-    stdout: Arc<Mutex<Vec<String>>>,
-    stderr: Arc<Mutex<Vec<String>>>,
-    readers: Vec<JoinHandle<()>>,
+    running: Running,
+}
+
+impl Deref for Boot {
+    type Target = Running;
+
+    fn deref(&self) -> &Running {
+        &self.running
+    }
+}
+
+impl DerefMut for Boot {
+    fn deref_mut(&mut self) -> &mut Running {
+        &mut self.running
+    }
 }
 
 impl Boot {
@@ -280,49 +244,19 @@ impl Boot {
     }
 
     fn launch(dir: PathBuf, extra: Vec<(String, String)>, port: u16) -> Self {
-        let mut child = dev_command(&dir, port, &extra)
-            .spawn()
-            .expect("spawn `blastit dev`");
-        let stdout = Arc::new(Mutex::new(Vec::new()));
-        let stderr = Arc::new(Mutex::new(Vec::new()));
-        let readers = vec![
-            collect(
-                child.stdout.take().expect("the boot's stdout"),
-                Arc::clone(&stdout),
-            ),
-            collect(
-                child.stderr.take().expect("the boot's stderr"),
-                Arc::clone(&stderr),
-            ),
-        ];
+        let running = dev_boot(&dir, port, &extra).spawn(port);
         Self {
             dir,
             extra,
-            child,
-            port,
-            stdout,
-            stderr,
-            readers,
-        }
-    }
-
-    /// Waits for the readers of a reaped child to reach end of file, so the
-    /// transcript is complete. Bounded, so a grandchild that still holds a pipe
-    /// cannot wedge the wait.
-    fn drain_readers(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while Instant::now() < deadline && !self.readers.iter().all(JoinHandle::is_finished) {
-            std::thread::sleep(Duration::from_millis(10));
+            running,
         }
     }
 
     /// Stops a launch that lost its port to another process, and starts it
     /// again on `port`.
     fn relaunch(&mut self, port: u16) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        self.drain_readers();
-        *self = Self::launch(self.dir.clone(), self.extra.clone(), port);
+        self.running.kill();
+        self.running = dev_boot(&self.dir, port, &self.extra).spawn(port);
     }
 
     /// Waits until `ready` holds, or the child exits, or [`BOOT_TIMEOUT`] passes.
@@ -384,18 +318,22 @@ impl Boot {
 
     /// The boot's whole transcript: stdout, then stderr.
     fn text(&self) -> String {
-        let stdout = self.stdout.lock().expect("the stdout buffer").join("\n");
-        let stderr = self.stderr.lock().expect("the stderr buffer").join("\n");
-        format!("{stdout}\n{stderr}")
+        format!("{}\n{}", self.stdout_text(), self.stderr_text())
     }
 
     /// Every stdout line that parses as a JSON event.
     fn events(&self) -> Vec<serde_json::Value> {
-        self.stdout
-            .lock()
-            .expect("the stdout buffer")
+        self.stdout_lines()
             .iter()
             .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    }
+
+    /// Every event named `name`, in the order the boot printed them.
+    fn events_named(&self, name: &str) -> Vec<serde_json::Value> {
+        self.events()
+            .into_iter()
+            .filter(|event| event["event"] == name)
             .collect()
     }
 
@@ -408,29 +346,15 @@ impl Boot {
         });
     }
 
-    /// One request on the boot's port, or `None` while it does not answer.
-    fn fetch(&self, method: &str, path: &str) -> Option<Raw> {
-        fetch(self.port, method, path)
-    }
-
     /// One `GET` that must be answered.
-    fn get(&self, path: &str) -> Raw {
-        self.fetch("GET", path).unwrap_or_else(|| {
+    fn get(&self, path: &str) -> Response {
+        views::request(self.port, "GET", path).unwrap_or_else(|| {
             panic!(
                 "no answer to GET {path} on 127.0.0.1:{}:\n{}",
                 self.port,
                 self.text()
             )
         })
-    }
-}
-
-impl Drop for Boot {
-    fn drop(&mut self) {
-        if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
     }
 }
 
@@ -450,7 +374,7 @@ fn a_request_queued_when_a_reload_stops_the_scheduler_is_answered() {
     );
 
     boot.wait_until("answer /other/warm", |boot| {
-        boot.fetch("GET", "/other/warm").is_some()
+        views::request(boot.port, "GET", "/other/warm").is_some()
     });
     boot.wait_until("announce ready", |boot| {
         boot.events().iter().any(|event| event["event"] == "ready")
@@ -462,13 +386,13 @@ fn a_request_queued_when_a_reload_stops_the_scheduler_is_answered() {
 
     // A takes the only worker slot and stays in the app until released.
     let port = boot.port;
-    let holder = std::thread::spawn(move || fetch(port, "GET", "/app/block"));
+    let holder = std::thread::spawn(move || views::request(port, "GET", "/app/block"));
     boot.wait_until("start the blocking request", |_| entered.exists());
 
     // B is admitted while A holds the slot, so it waits behind it.
     let (answers, queued) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = answers.send(fetch(port, "GET", "/app/queued"));
+        let _ = answers.send(views::request(port, "GET", "/app/queued"));
     });
 
     // The save: a module change starts the reload cycle while A is in flight.
@@ -586,6 +510,228 @@ fn a_request_queued_when_a_reload_stops_the_scheduler_is_answered() {
     assert!(
         !boot.text().contains("-died"),
         "the reload's stop of the scheduler is expected, not a death:\n{}",
+        boot.text()
+    );
+}
+
+/// The manifest with one extra `view` per name: the whole file a save writes.
+fn manifest_with(extra: &[&str]) -> String {
+    let mut text = MANIFEST.to_string();
+    for name in extra {
+        text.push_str(&format!("\nview {name} GET \"/{name}/*\" {{}}\n"));
+    }
+    text
+}
+
+/// A save a reader cannot parse: the file stops inside the entrypoint block.
+const HALF_WRITTEN: &str = "app \"app\"\nentrypoint python \"app:app\" {\n    pre";
+
+/// How long a save made during a drain is given to reach the old image's
+/// watcher before the test reads what that image did not do. The watcher
+/// reports a change at most `MAX_WAIT` (250 ms) after it, so this is generous.
+/// It is the one bounded observation here: a negative check cannot wait on an
+/// event that must not come.
+const WATCH_WINDOW: Duration = Duration::from_secs(2);
+
+/// Whether `boot` answers `path` with a `200`.
+fn serves(boot: &Boot, path: &str) -> bool {
+    views::request(boot.port, "GET", path).is_some_and(|answer| answer.status == 200)
+}
+
+/// Fails if `name` reaches more than `count` events during [`WATCH_WINDOW`].
+fn watch_quiet(boot: &Boot, name: &str, count: usize) {
+    let deadline = Instant::now() + WATCH_WINDOW;
+    while Instant::now() < deadline {
+        let seen = boot.events_named(name).len();
+        assert!(
+            seen <= count,
+            "a save made during the drain re-emitted `{name}` ({seen} events, {count} expected):\n{}",
+            boot.text()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// Boots `blastit dev` on the two-route project, with request A holding the
+/// `app` view inside the app. The drain of any cycle now waits for A.
+fn boot_with_a_held_view(project: &Project) -> (Boot, PathBuf, JoinHandle<Option<Response>>) {
+    let entered = project.path("entered");
+    let release = project.path("release");
+    project.write("Blastfile", MANIFEST);
+    project.write("app.py", app_source(&entered, &release));
+    project.write("models.py", "VERSION = 1\n");
+    let mut boot = Boot::start(&project.dir, &[("BLASTIT_LOG_FORMAT", "json")]);
+    boot.wait_until("announce ready", |boot| {
+        boot.events().iter().any(|event| event["event"] == "ready")
+    });
+    let port = boot.port;
+    let holder = std::thread::spawn(move || views::request(port, "GET", "/app/block"));
+    boot.wait_until("start the blocking request", |_| entered.exists());
+    (boot, release, holder)
+}
+
+/// A Blastfile saved half-written while the first save's cycle drains is
+/// refused by the replacement, and the first save keeps serving. The
+/// replacement used to re-read the path at its boot and exit on the parse
+/// error, which killed the dev tree (bug #467).
+#[test]
+fn a_half_written_blastfile_saved_during_the_drain_keeps_the_first_save_serving() {
+    let project = Project::new("reload-half-save");
+    let (mut boot, release, holder) = boot_with_a_held_view(&project);
+
+    // Save 1 is valid and starts the cycle; the drain now waits for A.
+    std::fs::write(project.path("Blastfile"), manifest_with(&["first"])).expect("the first save");
+    boot.wait_event_mentioning("dev.reload", "Blastfile");
+
+    // Save 2 lands during the drain, half written.
+    std::fs::write(project.path("Blastfile"), HALF_WRITTEN).expect("the half-written save");
+
+    std::fs::write(&release, b"released\n").expect("the release");
+    let held = holder
+        .join()
+        .expect("request A's thread")
+        .expect("request A is answered");
+    assert_eq!(
+        held.status, 200,
+        "A is answered by its own view: {}",
+        held.body
+    );
+
+    // The replacement boots from save 1: its new route answers, and the
+    // half-written file is never what it serves.
+    boot.wait_until("serve the first save from the replacement", |boot| {
+        serves(boot, "/first/after")
+    });
+    boot.wait_event_mentioning("manifest.warning", "Blastfile");
+    assert_eq!(
+        boot.events_named("dev.reload").len(),
+        1,
+        "the half-written save starts no cycle:\n{}",
+        boot.text()
+    );
+    assert!(
+        serves(&boot, "/other/after"),
+        "the other route still answers:\n{}",
+        boot.text()
+    );
+    assert!(
+        boot.child.try_wait().expect("the boot's state").is_none(),
+        "the dev tree died on a half-written save:\n{}",
+        boot.text()
+    );
+}
+
+/// A valid second save made during a drain re-emits nothing while the drain
+/// runs. When the first cycle lands, the replacement sees the second save as a
+/// change, and exactly one more cycle applies it (bug #467).
+#[test]
+fn a_valid_second_save_during_the_drain_is_applied_by_exactly_one_more_cycle() {
+    let project = Project::new("reload-second-save");
+    let (mut boot, release, holder) = boot_with_a_held_view(&project);
+
+    std::fs::write(project.path("Blastfile"), manifest_with(&["first"])).expect("the first save");
+    boot.wait_event_mentioning("dev.reload", "Blastfile");
+
+    std::fs::write(
+        project.path("Blastfile"),
+        manifest_with(&["first", "second"]),
+    )
+    .expect("the second save");
+    watch_quiet(&boot, "dev.reload", 1);
+
+    std::fs::write(&release, b"released\n").expect("the release");
+    let held = holder
+        .join()
+        .expect("request A's thread")
+        .expect("request A is answered");
+    assert_eq!(
+        held.status, 200,
+        "A is answered by its own view: {}",
+        held.body
+    );
+
+    boot.wait_until("serve the second save from the replacement", |boot| {
+        serves(boot, "/second/after")
+    });
+    let reloads = boot.events_named("dev.reload");
+    assert_eq!(
+        reloads.len(),
+        2,
+        "the second save is exactly one more cycle:\n{}",
+        boot.text()
+    );
+    assert!(
+        reloads[1].to_string().contains("Blastfile"),
+        "the second cycle names the Blastfile: {}",
+        reloads[1]
+    );
+    assert!(
+        serves(&boot, "/first/after"),
+        "the first save's route still answers:\n{}",
+        boot.text()
+    );
+    assert!(
+        boot.child.try_wait().expect("the boot's state").is_none(),
+        "the boot exited after the reloads:\n{}",
+        boot.text()
+    );
+}
+
+/// `text` padded with comment lines to at least `bytes` bytes: a valid
+/// Blastfile of any size the reader accepts.
+fn padded(bytes: usize, text: &str) -> String {
+    let line = "# padding: a comment the replacement must carry whole, not truncate\n";
+    let mut padded = String::with_capacity(bytes + text.len());
+    while padded.len() < bytes {
+        padded.push_str(line);
+    }
+    padded.push_str(text);
+    padded
+}
+
+/// A valid Blastfile of about 100 KiB, saved during a drain, is applied by the
+/// replacement whole: the handoff carries the complete text, not a prefix.
+/// A handoff capped at a pipe's 64 KiB refused this save, and the dev tree kept
+/// the old topology (bug #467).
+#[test]
+fn a_large_valid_blastfile_saved_during_the_drain_is_applied_by_the_replacement() {
+    let project = Project::new("reload-large-save");
+    let (mut boot, release, holder) = boot_with_a_held_view(&project);
+
+    std::fs::write(project.path("Blastfile"), manifest_with(&["first"])).expect("the first save");
+    boot.wait_event_mentioning("dev.reload", "Blastfile");
+
+    let large = padded(100 * 1024, &manifest_with(&["first", "second"]));
+    assert!(
+        large.len() > 64 * 1024,
+        "the save is over the old 64 KiB handoff: {} bytes",
+        large.len()
+    );
+    std::fs::write(project.path("Blastfile"), &large).expect("the large save");
+
+    std::fs::write(&release, b"released\n").expect("the release");
+    let held = holder
+        .join()
+        .expect("request A's thread")
+        .expect("request A is answered");
+    assert_eq!(
+        held.status, 200,
+        "A is answered by its own view: {}",
+        held.body
+    );
+
+    boot.wait_until("serve the large save from the replacement", |boot| {
+        serves(boot, "/second/after")
+    });
+    assert_eq!(
+        boot.events_named("dev.reload").len(),
+        2,
+        "the large save is exactly one more cycle:\n{}",
+        boot.text()
+    );
+    assert!(
+        boot.child.try_wait().expect("the boot's state").is_none(),
+        "the boot exited after the large save:\n{}",
         boot.text()
     );
 }

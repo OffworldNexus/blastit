@@ -24,6 +24,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use blastit::host::{Claim, Provenance, facts_of, plain_is_protected};
+use blastit_testkit::scratch::Scratch;
 
 /// The uid this process runs as: the owner of every fixture, and the init uid
 /// the decision is made for, so the owner clause admits the fixtures.
@@ -32,9 +33,10 @@ fn euid() -> u32 {
 }
 
 /// A directory that `protected` admits for this uid, with every fixture under
-/// it. Removed on drop.
+/// it. The scratch root is removed when a case passes and kept for evidence when
+/// it fails (ADR-0019).
 struct Root {
-    path: PathBuf,
+    scratch: Scratch,
 }
 
 impl Root {
@@ -46,28 +48,25 @@ impl Root {
             Some(PathBuf::from(env!("CARGO_TARGET_TMPDIR"))),
         ];
         bases.into_iter().flatten().find_map(|base| {
-            let root = Self {
-                path: base.join(format!("blastit-links-{}-{tag}", std::process::id())),
-            };
-            let _ = fs::remove_dir_all(&root.path);
-            fs::create_dir_all(&root.path).ok()?;
-            fs::set_permissions(&root.path, fs::Permissions::from_mode(0o755)).ok()?;
-            let admitted = facts_of(&root.path)
+            blastit_testkit::fs::create_dirs(&base).ok()?;
+            let scratch = Scratch::shared(&base, "blastit-links", tag);
+            fs::set_permissions(scratch.path(), fs::Permissions::from_mode(0o755)).ok()?;
+            let admitted = facts_of(scratch.path())
                 .is_ok_and(|facts| blastit::host::protected(&facts, euid()).is_ok());
-            admitted.then_some(root)
+            admitted.then_some(Self { scratch })
         })
     }
 
     /// The absolute path of `relative` under the root.
     fn at(&self, relative: &str) -> PathBuf {
-        self.path.join(relative)
+        self.scratch.path().join(relative)
     }
 
     /// A directory with exactly `mode` (the umask does not apply to `chmod`).
     /// Its parents must be created first, with the modes they need.
     fn dir(&self, relative: &str, mode: u32) -> PathBuf {
         let path = self.at(relative);
-        fs::create_dir_all(&path).expect("a fixture directory");
+        blastit_testkit::fs::create_dirs(&path).expect("a fixture directory");
         fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("a fixture mode");
         path
     }
@@ -85,12 +84,6 @@ impl Root {
         let path = self.at(relative);
         symlink(target, &path).expect("a fixture link");
         path
-    }
-}
-
-impl Drop for Root {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
     }
 }
 

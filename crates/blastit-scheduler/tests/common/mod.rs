@@ -26,6 +26,7 @@ use blastit_manifest::{Manifest, RoutingTable, UidLayout};
 use blastit_scheduler::{
     CtlChannel, Emit, FairConfig, SchedulerConfig, SchedulerError, routes_from_manifest, run,
 };
+use blastit_testkit::{child, wait};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -79,6 +80,15 @@ pub enum Script {
     /// it at that moment, and ends with a `RESP_END_COST` reporting the same total:
     /// a burning view that streams its whole kernel total (ADR-0018 point 7).
     StreamsKernelTotal { gate: Arc<Semaphore> },
+    /// A streaming view (ADR-0018 point 7(3)): each request is held until `gate`
+    /// grants a permit. The view then sends `cost_ns` of CPU as a `COST`, opens a
+    /// response, and keeps it open. When the scheduler cancels it, the view sends
+    /// `late_cost_ns` more CPU as a `COST` and then `DONE { Aborted }`.
+    Stream {
+        cost_ns: u64,
+        late_cost_ns: u64,
+        gate: Arc<Semaphore>,
+    },
     /// A websocket view (ADR-0018 point 8): on `WS_CONNECT` it sends
     /// `on_connect`, on each `WS_RECV` it sends `on_recv`, and on `WS_DISCONNECT`
     /// it sends `on_disconnect` and then `DONE`.
@@ -101,6 +111,10 @@ pub enum Script {
         /// Frames sent when the gate opens.
         on_gate: Vec<Frame>,
     },
+    /// A view that holds each request until `gate` grants a permit, then answers
+    /// `500` and bails out of it (`DONE { Bailed }`), the shape a contained
+    /// `exit()` leaves (ADR-0018, `R19`).
+    BailOut { gate: Arc<Semaphore> },
     /// A websocket view that also answers plain requests (ADR-0018 points 6 and
     /// 8): it accepts each upgrade, sends `on_recv` for each `WS_RECV`, answers
     /// `DONE` to `WS_DISCONNECT`, and answers every request with `200` and `body`.
@@ -173,7 +187,7 @@ pub enum ViewProcess {
     /// Sleeps: a quiet view that spends no CPU.
     Idle,
     /// Spends CPU and exits, like a view that burned its request's time before
-    /// it bailed out. Its CPU total is what the kernel floor charges.
+    /// it bailed out. Its CPU total is what the view's unowned budget holds.
     Burn,
     /// Sleeps until a line arrives on its stdin, then spends CPU and exits: a
     /// view that burns while idle, after its last request closed (ADR-0018
@@ -202,6 +216,8 @@ pub struct Http {
     inbox: VecDeque<(u32, Frame)>,
     /// Request-body bytes this client may still send per stream.
     upload: HashMap<u32, u32>,
+    /// Every `WINDOW` the scheduler sent, as `(stream, bytes)`, in arrival order.
+    pub grants: Vec<(u32, u32)>,
 }
 
 /// What the test client queues for [`writer_task`].
@@ -239,6 +255,7 @@ impl Http {
             decoder: Decoder::new(Limits::default()),
             inbox: VecDeque::new(),
             upload: HashMap::new(),
+            grants: Vec::new(),
         }
     }
 
@@ -250,6 +267,7 @@ impl Http {
         self.decoder.push(bytes);
         while let Ok(Some((id, frame))) = self.decoder.next_frame() {
             if let Frame::Window { bytes } = frame {
+                self.grants.push((id, bytes));
                 let credit = self.upload.entry(id).or_insert(INITIAL_WINDOW);
                 *credit = credit.saturating_add(bytes);
                 continue;
@@ -877,6 +895,17 @@ async fn view_task(
                     for frame in on_gate.clone() {
                         send_frame(&mut write, *id, &frame).await;
                     }
+                } else if let Script::Stream { cost_ns, .. } = &script {
+                    // A streaming view opens its response on the grant, and keeps it open.
+                    if let Some((id, _)) = pending.pop_front() {
+                        permit.forget();
+                        open_stream(&mut write, id, *cost_ns).await;
+                    }
+                } else if let Script::BailOut { .. } = &script {
+                    if let Some((id, _)) = pending.pop_front() {
+                        permit.forget();
+                        bail_out(&mut write, id).await;
+                    }
                 } else if let Some((id, since)) = pending.pop_front() {
                     permit.forget();
                     let body = script.hold_body();
@@ -906,29 +935,6 @@ fn close_view(log: &Arc<Mutex<Log>>, route: usize, pid: u32) {
     log.closed_by_process.push((route, pid));
 }
 
-/// Whether `pid` has exited and is not yet reaped: a zombie keeps its counters
-/// in `/proc`, and nothing else changes them.
-fn is_zombie(pid: u32) -> bool {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return false;
-    };
-    let Some(end) = stat.rfind(')') else {
-        return false;
-    };
-    stat[end + 1..].trim_start().starts_with('Z')
-}
-
-/// Waits in real time until the process `pid` has finished spending CPU.
-pub fn wait_until_finished(pid: u32) {
-    for _ in 0..4_000 {
-        if is_zombie(pid) {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    panic!("process {pid} never finished");
-}
-
 /// Stops the fake view task of `pid`, which drops its end of `view.chan` — the
 /// ordered close a real killed process produces.
 fn stop_view(log: &Arc<Mutex<Log>>, pid: u32) {
@@ -941,7 +947,7 @@ fn stop_view(log: &Arc<Mutex<Log>>, pid: u32) {
     if let Some(index) = log.processes.iter().position(|(seen, _)| *seen == pid) {
         let (_, mut child) = log.processes.swap_remove(index);
         let _ = child.kill();
-        let _ = child.wait();
+        let _ = child::wait_or_kill(&mut child, wait::PATIENCE);
     }
 }
 
@@ -950,7 +956,7 @@ impl Drop for World {
         let processes = std::mem::take(&mut self.log.lock().expect("log lock").processes);
         for (_, mut child) in processes {
             let _ = child.kill();
-            let _ = child.wait();
+            let _ = child::wait_or_kill(&mut child, wait::PATIENCE);
         }
     }
 }
@@ -1081,6 +1087,26 @@ impl Script {
                 }
                 _ => {}
             },
+            Script::Stream { late_cost_ns, .. } => {
+                if head {
+                    return Step::Hold(id);
+                }
+                if matches!(frame, Frame::Cancel) {
+                    let late = *late_cost_ns;
+                    if late > 0 {
+                        send_frame(write, id, &Frame::Cost { cpu_ns: late }).await;
+                    }
+                    let done = Frame::Done {
+                        outcome: DoneOutcome::Aborted,
+                    };
+                    send_frame(write, id, &done).await;
+                }
+            }
+            Script::BailOut { .. } => {
+                if head {
+                    return Step::Hold(id);
+                }
+            }
             Script::Raw { frames } => {
                 if head {
                     for frame in frames.clone() {
@@ -1127,7 +1153,9 @@ impl Script {
             Script::Hold { gate, .. }
             | Script::Spin { gate, .. }
             | Script::CostThenEnd { gate, .. }
-            | Script::StreamsKernelTotal { gate } => gate.clone().acquire_owned().await.ok(),
+            | Script::Stream { gate, .. }
+            | Script::StreamsKernelTotal { gate }
+            | Script::BailOut { gate } => gate.clone().acquire_owned().await.ok(),
             Script::Ws {
                 gate: Some((gate, _)),
                 ..
@@ -1171,6 +1199,29 @@ impl Script {
             _ => None,
         }
     }
+}
+
+/// Answers `500` and bails out of it: a head, then `DONE { Bailed }`, the shape a
+/// contained `exit()` leaves (ADR-0018, `R19`).
+async fn bail_out(write: &mut tokio::net::unix::OwnedWriteHalf, id: u32) {
+    send_frame(write, id, &resp_head(500, 0)).await;
+    let done = Frame::Done {
+        outcome: DoneOutcome::Bailed,
+    };
+    send_frame(write, id, &done).await;
+}
+
+/// Opens a streamed response for `id`: its CPU as a `COST`, a head with no length
+/// and one body chunk. Nothing ends it: the scheduler does (see [`Script::Stream`]).
+async fn open_stream(write: &mut tokio::net::unix::OwnedWriteHalf, id: u32, cost_ns: u64) {
+    send_frame(write, id, &Frame::Cost { cpu_ns: cost_ns }).await;
+    let head = RespHead {
+        status: 200,
+        reason: Vec::new(),
+        headers: Vec::new(),
+    };
+    send_frame(write, id, &Frame::RespHead(head)).await;
+    send_frame(write, id, &Frame::RespBody(b"part\n".to_vec())).await;
 }
 
 /// Writes a head, body and a cost-reporting end, plus `DONE` when asked (D5).

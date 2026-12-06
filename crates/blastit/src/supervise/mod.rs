@@ -30,6 +30,7 @@ mod children;
 mod ctl;
 mod cycle;
 mod dispatch;
+mod handoff;
 mod policy;
 mod reload;
 mod shutdown;
@@ -37,6 +38,7 @@ mod spawn;
 
 use children::ChildTable;
 use cycle::Cycle;
+pub(crate) use handoff::receive_manifest;
 pub(crate) use policy::policy_pairs;
 #[cfg(feature = "python")]
 pub use reload::open_preload_report;
@@ -289,11 +291,9 @@ pub struct Supervisor<'a> {
     /// the next ack byte on the socket cannot be attributed to the next
     /// document. Every later save then emits the one warning and sends nothing,
     /// which is why the sentence ends "restart blastit dev".
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
     policy_out_of_step: AtomicBool,
     /// The `(route, proxy)` pairs dbproxy's listeners were bound for at boot
     /// (§4.8), read by [`Supervisor::changed_pairs`].
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
     boot_pairs: BTreeSet<(String, String)>,
     /// Whether this image is stopping its scheduler on purpose as part of a
     /// cycle (§4.6 step 5).

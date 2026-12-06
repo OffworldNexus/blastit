@@ -239,6 +239,9 @@ pub(super) fn parse(arguments: &[String]) -> Result<Args, Refusal> {
             "--dev-adopt-fd" => {
                 args.dev_adopt_fd = Some(descriptor(value, key).map_err(Refusal::usage)?);
             }
+            "--dev-manifest-fd" => {
+                args.dev_manifest_fd = Some(descriptor(value, key).map_err(Refusal::usage)?);
+            }
             "--dev-policy-fd" => {
                 args.dev_policy_fd = Some(descriptor(value, key).map_err(Refusal::usage)?);
             }
@@ -286,6 +289,7 @@ pub(super) fn parse(arguments: &[String]) -> Result<Args, Refusal> {
         || args.dev_ctl_fd.is_some()
         || args.dev_reload.is_some()
         || args.dev_adopt_fd.is_some()
+        || args.dev_manifest_fd.is_some()
         || args.dev_policy_fd.is_some()
         || args.dev_reload_since.is_some();
     if any_dev && (args.stage != Some(1) || args.role.is_some()) {
@@ -295,6 +299,14 @@ pub(super) fn parse(arguments: &[String]) -> Result<Args, Refusal> {
     }
     if any_dev && args.dev_root.is_none() {
         return Err(refuse("`--dev-*` arguments need `--dev-root`".to_string()));
+    }
+    // The handed Blastfile belongs to the replacement it is adopted with: a
+    // replacement without it would re-read the path, and the text without a
+    // replacement has nothing to serve it.
+    if args.dev_manifest_fd.is_some() != args.dev_adopt_fd.is_some() {
+        return Err(refuse(
+            "`--dev-manifest-fd` and `--dev-adopt-fd` come together".to_string(),
+        ));
     }
     // Design §2.4: the pinned Python pair is stage-1 grammar, and a boot that
     // names one descriptor without the other has nothing to verify.

@@ -21,13 +21,15 @@ impl Scheduler {
     /// `exit()`/`die()`/fatal answered, reported by `DONE`): its report is not
     /// believed at all, and a crash must not be able to shorten its own bill.
     ///
-    /// Every close also pays the view's **kernel floor** (ADR-0018 point 7): the
-    /// view process's CPU total, read from `/proc` now, less what its flows have
-    /// already been debited ([`cost::kernel_closing_ns`]). So a request that
-    /// streams nothing and never reports still pays for the CPU its process
-    /// spent. When the total cannot be read (the process is gone, or `/proc`
-    /// hides it), the close fails closed to the wall time the request was in
-    /// flight, which is `R19`'s ceiling.
+    /// The close pays what its own report adds, and nothing for the rest of the
+    /// view's **kernel total** (ADR-0018 point 7): the process's CPU, read from
+    /// `/proc` now, that its flows have not paid stays in the view's unowned
+    /// budget ([`cost::kernel_closing_ns`]). A request that streams nothing and
+    /// never reports therefore pays nothing, and its process's start-up CPU is
+    /// not billed to it. Two closes pay that remainder instead, because the
+    /// unowned budget cannot hold it: a bailed-out request, whose view is retired
+    /// right after, and a close whose total cannot be read, which fails closed to
+    /// the wall time the request was in flight (`R19`'s ceiling).
     ///
     /// It is idempotent, and every path that concludes a request charges before
     /// it emits that request's `request` event: the response end, the scheduler's
@@ -51,27 +53,26 @@ impl Scheduler {
             return;
         }
         let now = Instant::now();
-        let observed = in_flight_ns(request, now);
-        let report = closing_cpu_ns(&Closing {
+        let facts = Closing {
             reported: request.report.and_then(|report| report.cpu_ns),
-            observed,
+            observed: in_flight_ns(request, now),
             streamed: request.streamed_cpu_ns,
             failed: answered_a_bailout(request.view_answered, request.status, request.bailed),
-        });
+        };
         let streamed = request.streamed_cpu_ns;
         let flow = request.flow;
         let view = request.view.map(|(key, _)| key);
         let closing = match view {
             Some(key) => {
-                // The kernel floor, read now: a process that is gone, or that the pid
+                // The kernel total, read now: a process that is gone, or that the pid
                 // no longer names, yields `None`, and the close fails closed.
                 let kernel = self.kernel_total(key);
                 let cpu = self.view_cpu.entry(key).or_default();
-                let closing = kernel_closing_ns(report, observed, streamed, cpu.paid, kernel);
+                let closing = kernel_closing_ns(&facts, cpu.paid, kernel);
                 cpu.paid = cpu.paid.saturating_add(closing);
                 closing
             }
-            None => report,
+            None => closing_cpu_ns(&facts),
         };
         let charged = streamed.saturating_add(closing);
         if let Some(request) = self.requests.get_mut(&stream_id) {

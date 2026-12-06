@@ -290,7 +290,7 @@ and its channel to the scheduler.
   status line, headers and body chunks; they never write raw bytes to the
   client.
 * Turns a client disconnect into `CANCEL` towards the scheduler.
-* Terminates WebSockets for Node views. It validates the RFC 6455 §4.2.1 handshake and computes `Sec-WebSocket-Accept`, and its framing runs through `blastit-ws`, a sans-IO RFC 6455 codec. The view sees whole messages only, as `WS_CONNECT`, `WS_ACCEPT`, `WS_RECV`, `WS_SEND` and `WS_DISCONNECT` (`0x0E`–`0x12`) on `view.chan`, with credit per message through `WINDOW`. Masks, opcodes, RSV bits, fragments, pings and UTF-8 checks never reach the view, `permessage-deflate` is never negotiated, and a socket over the debt cap (§2.4) is closed `1013`.
+* Terminates WebSockets for Node views. It validates the RFC 6455 §4.2.1 handshake and computes `Sec-WebSocket-Accept`, and its framing runs through `blastit-ws`, a sans-IO RFC 6455 codec. The view sees whole messages only, as `WS_CONNECT`, `WS_ACCEPT`, `WS_RECV`, `WS_SEND` and `WS_DISCONNECT` (`0x0E`–`0x12`) on `view.chan`, with credit per message through `WINDOW`, and a socket keeps at most four admitted messages unacknowledged inside its view (ADR-0018 points 7(3) and 8). Masks, opcodes, RSV bits, fragments, pings and UTF-8 checks never reach the view, `permessage-deflate` is never negotiated, and a socket over its flow's debt cap (§2.4) is closed `1013`, as a plain request over it is cut (`503` before its head, `RESP_ABORT` after).
 
 ### 2.4 scheduler
 
@@ -388,27 +388,22 @@ http.
   a candidate, so it never holds up another route. A knob that is out of range
   is *clamped*, not refused — a prefix cannot be longer than the address it
   masks and a table cannot hold zero flows — and the `boot` stage says so.
-* **What a request costs: CPU, from the kernel floor (ADR-0018).** A flow is charged
-  the CPU its view spent on its request. **The kernel floor** is the view
-  process's CPU total, `utime + stime + cutime + cstime` from
-  `/proc/<pid>/stat`: its threads, and the children it has already reaped. A
-  live child nobody has reaped is not counted yet (a follow-up), so the floor is
-  the process's, not its process group's. It is read at every close. Wall time
-  is a debit only when that floor cannot be trusted, so a
-  request that waits on I/O costs nothing. The view streams that CPU as `COST`
+* **What a request costs: CPU, from the view's report (ADR-0018).** A flow is
+  charged the CPU its view spent on its request, and a request that waits on I/O
+  costs nothing. The view streams that CPU as `COST`
   frames, one before each send (`RESP_HEAD`, `RESP_BODY`, `RESP_END`), and the
   scheduler debits the flow at that moment. The end report (`RESP_END_COST`)
   carries the request's total CPU, and the close debits what the `COST` frames
-  did not already: the total, **clamped** by the wall time the scheduler
-  observed between dispatch and the end of the response. A `COST` is capped the
+  did not already: that report, **clamped** by the wall time the scheduler
+  observed between dispatch and the end of the response. The rest of the view's
+  kernel total is not the flow's (see the kernel total below). A `COST` is capped the
   same way when it arrives, by the wall time its stream has taken less what it
   already debited. It is never forwarded to the client, and it is ignored once
   the response has ended. A request with no end report (a `504`, a cancellation,
   a client that went away, a view that died), and a view with no thread clock,
-  report no CPU, so they close on the kernel floor alone. When that floor cannot
-  be trusted (the process is gone, or its start time changed since the view became
-  ready, so the pid names another process), the close falls back to the wall time
-  its request was in flight (`R19`). A `503` that never reached a view is charged
+  close with what their `COST` frames streamed, unless their view's process is gone
+  (its kernel total is unreadable): then they are charged the wall time their
+  request was in flight (`R19`). A `503` that never reached a view is charged
   nothing. The `request` event keeps both numbers: `cost_ns`
   (what was charged: the streamed CPU plus the close) and `cpu_ns` (what the
   worker reported, `null` when it reported nothing).
@@ -423,15 +418,27 @@ http.
     keeps the clamp above, exactly as a `200` does;
   * a **contained bailout** answers its `5xx` without returning: `outcome:
     "bailed"`. Its end report is not believed, so it adds nothing to the close, and the
-    kernel floor is what it pays: a crash loop pays for the CPU its process spent,
+    kernel total its flows have not paid is what it pays (its view is retired right
+     after it): a crash loop pays for the CPU its process spent,
     and never for the wall time its client waited, unless `/proc` cannot confirm
     its process;
   * a `5xx` the **scheduler** wrote itself (the `502` of a view that never
     answered, the `504` of `BLASTIT_REQUEST_TIMEOUT`, a `503` refusal) keeps its
     own outcome (`view_died`, `timeout`, `queue_full`/`queue_timeout`). No view
-    reported CPU for it, so it closes on the kernel floor, like any other close, and its wall time is not a
-    debit. `view_died` therefore still means only "the view process died
+    reported CPU for it, so it closes like any other close: it pays its `COST` frames, and the rest of
+    its process's kernel total stays in the view's unowned budget. `view_died` therefore still means only "the view process died
     mid-request".
+  * **The kernel total is the view's, not the flow's.** The view's kernel total `K`
+    is its process's CPU, `utime + stime + cutime + cstime` from `/proc/<pid>/stat`:
+    its threads, and the children it has already reaped (a live child nobody has
+    reaped is not counted yet, a follow-up). Every close reads it, but a close does
+    not pay it. What `K` exceeds the view's flows' payments by is its unowned budget
+    `U`, which recycles the view and is never charged to a client, so a first
+    request on a cold view is not billed its process's start-up CPU. The exceptions
+    are a bailout, which pays `K` less what its flows have paid (the view is retired
+    right after it), and a `K` that cannot be trusted (the process is gone, or its
+    start time changed since the view became ready), which falls back to the wall
+    time its request was in flight (`R19`).
 
 #### The static responder
 
@@ -470,18 +477,21 @@ year-long `Cache-Control` is keyed on the **answering** file's path: a directory
   *appends* to a header the client already sent — App Platform does — the leftmost
   entry is the client's own invention, so blastit takes the rightmost: what the
   closest hop added is the one thing that hop cannot be lying about.
-* **A lying view is bounded by its kernel floor, or by wall time when `/proc`
-  cannot be read.** Its reports are not the authority. Every close reads the
-  kernel floor and charges what it exceeds what the view's flows have already
-  paid, never less than the report. A `COST` frame is capped by the wall time its
-  stream has taken, less what it already debited, so a single-threaded view
-  cannot debit more CPU than its request was in flight for. A view that
-  under-reports pays its floor anyway, and exactly once. When the floor cannot be
-  trusted (the process is gone, `/proc` cannot be read, or its start time differs
-  from the one recorded when the view became ready), the close falls back to the
-  wall time its request was in flight (`R19`). A view that **bails out** of a
-  `5xx` it had answered (`DONE`'s `bailed`) has its end report disregarded and
-  pays its floor like any other close.
+* **A lying view is charged only what it reports.** Its reports are not the
+  authority. A close charges what the view
+  reports for its request, capped by the wall time it was in flight and less what
+  its `COST` frames already debited, so a single-threaded view cannot debit more
+  CPU than its request was in flight for. A view that under-reports pays only what
+  it reports: the rest of its kernel total is its own unowned budget `U`. `U` is
+  checked only while the view has no stream open: once the view is idle past
+  `BLASTIT_FQ_DEBT_TTL` and `U` holds more than `BLASTIT_FQ_MAX_DEBT`, the view is
+  recycled (`process.unowned`), and quiet routes on other views keep answering.
+  While it stays busy, `U` is not acted on. When the kernel total cannot be trusted
+  (the process is gone, `/proc` cannot be read, or its start time differs from the
+  one recorded when the view became ready), the close falls back to the wall time
+  its request was in flight (`R19`). A view that **bails out** of a `5xx` it had
+  answered (`DONE`'s `bailed`) has its end report disregarded, and pays the kernel
+  total its flows have not paid, since it is retired right after.
 * **One lane per route, and one worker budget across routes.** The queue only
   ever serves the route a queued request belongs to, so the lanes are the routes;
   the best flow is compared across them because they all compete for
@@ -1747,17 +1757,19 @@ bare IP, never `ip:port` (§2.5). A port is never a log field at all — it is a
 key of `environ`, not of an event, and it reaches the app and nothing else.
 
 `cost_ns` is the CPU charged to the request's flow for fair queuing: the `COST`
-frames it streamed plus the close. The close pays the view's **kernel floor**:
-the CPU its process spent beyond what its flows have already paid, or its end
-report if that is larger. Wall time is charged only when the floor cannot be
-trusted (`R19`), and `cost_ns` is always a number. A `503` refused before any
+frames it streamed plus the close. The close pays what the view reported for the
+request; the rest of the view's **kernel total** stays in that view's unowned
+budget (`process.unowned`), never a client's bill. Wall time is charged only when
+the kernel total cannot be trusted (`R19`), and `cost_ns` is always a number. A `503` refused before any
 view is charged nothing. Three shapes are decided by the outcome, not the status
-alone. A `5xx` a view **bails out of** (`outcome: "bailed"`) is charged its
-kernel floor, since its end report is not believed: a crash loop pays for the CPU
-its process spent, and not for the wall time its client waited. A `5xx` an app
+alone. A `5xx` a view **bails out of** (`outcome: "bailed"`) pays the kernel
+total its flows have not paid, since its end report is not believed and its view
+is retired right after: a crash loop pays for the CPU its process spent, and not
+for the wall time its client waited. A `5xx` an app
 **answers** itself (`outcome: "ok"` with that status) is charged like any other
 answer. A `5xx` the scheduler wrote itself (`502`/`504`, `outcome:
-"view_died"`/`"timeout"`) is charged its kernel floor, like any other close.
+"view_died"`/`"timeout"`) is charged like any other close: what its `COST` frames streamed, or the
+wall-time fallback when its process is gone (`R19`).
 `cpu_ns` is the thread CPU time the view measured over the
 same span, and `null` when the view had none to report — no `RESP_END_COST`, or
 no thread clock on its interpreter — so a reader never has to guess which

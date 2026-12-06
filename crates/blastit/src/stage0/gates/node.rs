@@ -12,11 +12,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use blastit_manifest::Manifest;
+use blastit_sys::node_binary::binary_refusal;
 use blastit_view_node::group_or_other_writable;
 
 use super::provenance::{object_is_protected, tree_is_protected};
 use super::{NodeGate, NodeScope};
 use crate::config::{Config, NodeHandoff};
+use crate::host::{Claim, Provenance};
 use crate::stage0::current_uid;
 
 mod build;
@@ -55,28 +57,26 @@ pub(crate) fn node_refusal(
     if scope != NodeScope::Development {
         build::check(&config.manifest_dir, &node.entry)?;
     }
-    let advisory = advisory(
-        scope,
-        &config.manifest_dir.join(&node.entry),
-        &binary,
-        &shim,
-    );
+    let advisory = advisory(scope, &config.manifest_dir.join(&node.entry), &shim);
     Ok(NodeGate {
         handoff: Some(NodeHandoff { binary, shim }),
         advisory,
     })
 }
 
-/// The advisory `dev` and `check` print for each pinned file production would
-/// refuse on its mode alone (`R7`): one `node:` line, in the style of the other
-/// dev warnings, naming every such file, its mode and the `chmod go-w` that fixes
-/// it. `None` in a deployment, which refuses them, and when no pinned file is
+/// The advisory `dev` and `check` print for each pinned shim or entry production
+/// would refuse on its mode alone (`R7`): one `node:` line, in the style of the
+/// other dev warnings, naming every such file, its mode and the `chmod go-w` that
+/// fixes it. `None` in a deployment, which refuses them, and when no such file is
 /// group- or other-writable.
-fn advisory(scope: NodeScope, entry: &Path, binary: &Path, shim: &Path) -> Option<String> {
+///
+/// The `node` binary is not listed: its rule is root's alone (`ADR-0018` §4), and
+/// production enforces it while `dev` and `check` admit it silently.
+fn advisory(scope: NodeScope, entry: &Path, shim: &Path) -> Option<String> {
     if scope == NodeScope::Deployment {
         return None;
     }
-    let mut pinned = vec![("binary", binary), ("shim", shim)];
+    let mut pinned = vec![("shim", shim)];
     if entry.is_file() {
         pinned.push(("entry", entry));
     }
@@ -159,13 +159,37 @@ fn locate_shim(scope: NodeScope) -> Result<PathBuf, String> {
 /// the build to run; inspecting it here would print a less useful refusal.
 fn provenance(config: &Config, binary: &Path, entry: &str) -> Result<(), String> {
     let init_uid = current_uid();
-    object_is_protected(init_uid, "the node binary", binary)?;
+    binary_is_protected(init_uid, binary)?;
     tree_is_protected(init_uid, &config.manifest_dir)?;
     let entry_path = config.manifest_dir.join(entry);
     if entry_path.exists() {
         tree_is_protected(init_uid, &entry_path)?;
     }
     Ok(())
+}
+
+/// `ADR-0018` §4: the write rule of the `node` binary is `blastit_sys::node_binary`'s,
+/// the one the view pin asks too, so both refuse the same file with the same reason.
+/// Owner, directories, file capabilities and search paths are the shared object
+/// decision, with the root-group admission the rule gives.
+fn binary_is_protected(init_uid: u32, binary: &Path) -> Result<(), String> {
+    match binary_refusal(binary) {
+        Ok(None) => {}
+        Ok(Some(reason)) => return Err(format!("the node binary ({}) {reason}", binary.display())),
+        Err(err) => {
+            return Err(format!(
+                "the node binary ({}) cannot be inspected ({err}), so the boot cannot tell whether \
+                 another uid could replace it",
+                binary.display()
+            ));
+        }
+    }
+    Provenance {
+        init_uid,
+        objects: vec![Claim::new("the node binary", binary).root_group_may_write()],
+        trees: Vec::new(),
+    }
+    .check_objects()
 }
 
 /// The Node binary to probe: `BLASTIT_NODE` when set (the only candidate then),
@@ -301,26 +325,19 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
 
+    use blastit_testkit::scratch::Scratch;
+
     use super::{NodeScope, object_is_protected, resolve};
+    use crate::host::{Facts, protected};
 
-    /// A directory under the workspace's `target/`, removed on drop.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Self {
-            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/tmp")
-                .join(format!("node-gate-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).expect("create the scratch directory");
-            Self(path)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
+    /// A scratch directory under the workspace's `target/`: removed when the case
+    /// passes, kept for evidence when it fails (ADR-0019).
+    fn new_scratch(tag: &str) -> Scratch {
+        Scratch::shared(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp"),
+            "node-gate",
+            tag,
+        )
     }
 
     /// The uid the stubs belong to: this process's own, or `nobody` when the
@@ -334,7 +351,8 @@ mod tests {
 
     /// A `node` stub with `mode`, owned by [`owner`].
     fn stub(path: &Path, mode: u32) -> PathBuf {
-        fs::create_dir_all(path.parent().expect("a parent directory")).expect("create directory");
+        blastit_testkit::fs::create_dirs(path.parent().expect("a parent directory"))
+            .expect("create directory");
         fs::write(path, "#!/bin/sh\necho v22.1.0\n").expect("write the stub");
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod the stub");
         std::os::unix::fs::chown(path, Some(owner()), None).expect("chown the stub");
@@ -344,25 +362,26 @@ mod tests {
     /// A link at `<root>/link/node` naming `real`.
     fn link_to(root: &Path, real: &Path) -> PathBuf {
         let link = root.join("link/node");
-        fs::create_dir_all(link.parent().expect("a parent directory")).expect("create directory");
+        blastit_testkit::fs::create_dirs(link.parent().expect("a parent directory"))
+            .expect("create directory");
         symlink(real, &link).expect("link the node");
         link
     }
 
     #[test]
     fn a_link_resolves_to_the_file_it_names() {
-        let scratch = Scratch::new("resolve");
-        let real = stub(&scratch.0.join("real/node"), 0o755);
-        let link = link_to(&scratch.0, &real);
+        let scratch = new_scratch("resolve");
+        let real = stub(&scratch.path().join("real/node"), 0o755);
+        let link = link_to(scratch.path(), &real);
         let resolved = resolve(Some(&link), NodeScope::Deployment).expect("a good node resolves");
         assert_eq!(resolved, fs::canonicalize(&real).expect("the real node"));
     }
 
     #[test]
     fn production_refuses_a_link_whose_target_another_uid_owns_and_names_the_target() {
-        let scratch = Scratch::new("owner");
-        let real = stub(&scratch.0.join("real/node"), 0o755);
-        let link = link_to(&scratch.0, &real);
+        let scratch = new_scratch("owner");
+        let real = stub(&scratch.path().join("real/node"), 0o755);
+        let link = link_to(scratch.path(), &real);
         let resolved = resolve(Some(&link), NodeScope::Deployment).expect("resolves");
         let err = object_is_protected(0, "the node binary", &resolved).expect_err("refused");
         assert!(err.contains(&resolved.display().to_string()), "{err}");
@@ -371,9 +390,9 @@ mod tests {
 
     #[test]
     fn production_refuses_a_link_whose_target_is_group_writable() {
-        let scratch = Scratch::new("group");
-        let real = stub(&scratch.0.join("real/node"), 0o775);
-        let link = link_to(&scratch.0, &real);
+        let scratch = new_scratch("group");
+        let real = stub(&scratch.path().join("real/node"), 0o775);
+        let link = link_to(scratch.path(), &real);
         let resolved = resolve(Some(&link), NodeScope::Deployment).expect("resolves");
         let err = object_is_protected(owner(), "the node binary", &resolved).expect_err("refused");
         assert!(err.contains("group- or other-writable"), "{err}");
@@ -382,9 +401,9 @@ mod tests {
 
     #[test]
     fn production_admits_a_link_to_a_root_owned_system_executable() {
-        let scratch = Scratch::new("admitted");
+        let scratch = new_scratch("admitted");
         let system = fs::canonicalize("/bin/sh").expect("the system shell");
-        let link = link_to(&scratch.0, &system);
+        let link = link_to(scratch.path(), &system);
         let resolved = resolve(Some(&link), NodeScope::Deployment).expect("resolves");
         assert_eq!(resolved, system);
         // The host decides whether its shell is protected: a root-owned file in a
@@ -399,5 +418,40 @@ mod tests {
         }
         object_is_protected(0, "the node binary", &resolved)
             .expect("a root-owned, protected target is admitted in production");
+    }
+
+    /// `#476`: a `node` only root can write, group included (mode `0775`, gid `0`),
+    /// is admitted in production. A group write is refused unless its group is
+    /// root's, and the claim's root-group flag clears that bit for the decision.
+    /// A file with gid `0` cannot be made unprivileged, so this decides the two
+    /// halves on their own: the mode rule for the mode and gid, and `protected` for
+    /// the facts the claim leaves behind. No real file is needed for either.
+    #[test]
+    fn production_admits_a_root_group_writable_node_by_its_mode_and_gid() {
+        assert!(
+            blastit_sys::node_binary::binary_write_refusal(0o100775, 0).is_none(),
+            "a group write by root's group is not refused"
+        );
+        assert!(
+            blastit_sys::node_binary::binary_write_refusal(0o100775, 1000).is_some(),
+            "a group write by another group is refused"
+        );
+        // A root-owned node: the claim clears the group bit, so `writable_by_others`
+        // is what `writable_beyond_root_group` says, and the decision admits it.
+        let admitted = Facts {
+            owner: 0,
+            writable_by_others: false,
+            writable_beyond_root_group: false,
+            directory_writable_by_others: false,
+            links: Vec::new(),
+        };
+        protected(&admitted, 0).expect("a root-owned node that root's group may write is admitted");
+        // The same file with another group's write: the claim keeps the bit, and it is refused.
+        let refused = Facts {
+            writable_by_others: true,
+            writable_beyond_root_group: true,
+            ..admitted
+        };
+        protected(&refused, 0).expect_err("another group's write is refused");
     }
 }

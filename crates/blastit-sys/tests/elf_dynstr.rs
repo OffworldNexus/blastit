@@ -1,23 +1,26 @@
-//! The dynamic walks read one name at a time, never a whole `.dynstr`.
+//! The dynamic walks read one name at a time, never a whole string table.
 //!
 //! The boot's `DT_RPATH`/`DT_RUNPATH` scan used to read the whole string table
 //! under a 4 MiB cap, so a stock Node 22 (its `.dynstr` is 7.8 MB) was refused
 //! before a single search path was looked at. These tests build real little-endian
-//! ELF64 bytes, the shape a linker writes (a null section, `.dynstr`, and a
-//! `SHT_DYNAMIC` that links it), and read them through the public reader.
+//! ELF64 bytes with [`common::Object`]: a `PT_LOAD` mapping the body, a `PT_DYNAMIC`
+//! naming the array the loader reads, the `DT_STRTAB` the array names, and a section
+//! table a linker would write. They read the objects through the public reader.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(dead_code)]
+mod common;
 
 use std::io::Cursor;
 
 use blastit_sys::elf::{
-    Elf, ElfError, MAX_DYNAMIC_STRING_BYTES, MAX_DYNAMIC_STRING_TOTAL_BYTES, SHT_DYNAMIC,
-    SHT_STRTAB,
+    Class, Elf, ElfError, MAX_DYNAMIC_STRING_BYTES, MAX_DYNAMIC_STRING_TOTAL_BYTES,
+};
+use common::{
+    BODY, DT_RPATH, DT_RUNPATH, Object, SHT_DYNAMIC, SHT_STRTAB, Section, Segment, dynamic_array,
 };
 
 const DT_NEEDED: u64 = 1;
-const DT_RPATH: u64 = 15;
-const DT_RUNPATH: u64 = 29;
 
 /// How many full `.dynstr` windows one walk may spend (16 with the shipped budget).
 const WINDOWS: u64 = MAX_DYNAMIC_STRING_TOTAL_BYTES / MAX_DYNAMIC_STRING_BYTES;
@@ -25,67 +28,52 @@ const WINDOWS: u64 = MAX_DYNAMIC_STRING_TOTAL_BYTES / MAX_DYNAMIC_STRING_BYTES;
 /// Well past the old 4 MiB cap, so a whole-table read cannot be what passes.
 const STRTAB_LEN: usize = 5 * 1024 * 1024;
 
-/// The bound on the `SHT_DYNAMIC` array the tests pass (a real one is a few hundred bytes).
+/// The bound on the dynamic array the tests pass (a real one is a few hundred bytes).
 const LIMIT: u64 = 64 * 1024;
 
-/// Where the section header table starts: straight after the 64-byte header.
-const SHOFF: usize = 64;
+/// Where the `PT_DYNAMIC` array starts: the body's first byte, after the headers.
+const DYNAMIC_AT: usize = BODY;
 
-/// Where the `SHT_DYNAMIC` array starts: after the three 64-byte section headers.
-const DYNAMIC_AT: usize = SHOFF + 3 * 64;
-
-/// An ELF64 object of three sections (null, `.dynstr` holding `strtab`, and a
-/// `SHT_DYNAMIC` linking `.dynstr`) whose dynamic array is `entries` then `DT_NULL`.
+/// An ELF64 object whose `PT_DYNAMIC` array is `entries`, then a `DT_STRTAB` at
+/// the string table, then `DT_NULL`, with `strtab` as its string table.
 fn object(entries: &[(u64, u64)], strtab: &[u8]) -> Vec<u8> {
     object_with_entsize(entries, strtab, 16)
 }
 
 /// [`object`] with the `SHT_DYNAMIC` section header's `sh_entsize` set to `entsize`.
 fn object_with_entsize(entries: &[(u64, u64)], strtab: &[u8], entsize: u64) -> Vec<u8> {
-    let strtab_at = DYNAMIC_AT + (entries.len() + 1) * 16;
-    let mut file = vec![0_u8; strtab_at + strtab.len()];
-    file[..4].copy_from_slice(b"\x7fELF");
-    file[4] = 2; // ELFCLASS64
-    file[5] = 1; // ELFDATA2LSB
-    file[6] = 1; // EV_CURRENT
-    file[0x28..0x30].copy_from_slice(&u64::try_from(SHOFF).unwrap().to_le_bytes());
-    file[0x3a..0x3c].copy_from_slice(&64_u16.to_le_bytes());
-    file[0x3c..0x3e].copy_from_slice(&3_u16.to_le_bytes());
-    section_header(&mut file, 1, SHT_STRTAB, strtab_at, strtab.len(), 0, 0);
-    section_header(
-        &mut file,
-        2,
-        SHT_DYNAMIC,
-        DYNAMIC_AT,
-        (entries.len() + 1) * 16,
-        1,
-        entsize,
-    );
-    for (i, (tag, value)) in entries.iter().enumerate() {
-        let at = DYNAMIC_AT + i * 16;
-        file[at..at + 8].copy_from_slice(&tag.to_le_bytes());
-        file[at + 8..at + 16].copy_from_slice(&value.to_le_bytes());
-    }
-    file[strtab_at..].copy_from_slice(strtab);
-    file
-}
-
-/// Writes one ELF64 section header at index `index` of the table.
-fn section_header(
-    file: &mut [u8],
-    index: usize,
-    kind: u32,
-    offset: usize,
-    size: usize,
-    link: u32,
-    entsize: u64,
-) {
-    let at = SHOFF + index * 64;
-    file[at + 0x04..at + 0x08].copy_from_slice(&kind.to_le_bytes());
-    file[at + 0x18..at + 0x20].copy_from_slice(&u64::try_from(offset).unwrap().to_le_bytes());
-    file[at + 0x20..at + 0x28].copy_from_slice(&u64::try_from(size).unwrap().to_le_bytes());
-    file[at + 0x28..at + 0x2c].copy_from_slice(&link.to_le_bytes());
-    file[at + 0x38..at + 0x40].copy_from_slice(&entsize.to_le_bytes());
+    // The array holds the entries, the `DT_STRTAB` and the terminating `DT_NULL`.
+    let array_len = (entries.len() + 2) * 16;
+    let strtab_at = DYNAMIC_AT + array_len;
+    let mut array = entries.to_vec();
+    array.push((common::DT_STRTAB, strtab_at as u64));
+    let mut object = Object::new(Class::Elf64);
+    object
+        .put(DYNAMIC_AT, &dynamic_array(Class::Elf64, &array))
+        .put(strtab_at, strtab);
+    let len = object.body_len();
+    object
+        .segment(Segment::load(0, 0, len, len))
+        .segment(Segment::dynamic(
+            DYNAMIC_AT as u64,
+            DYNAMIC_AT as u64,
+            array_len as u64,
+        ))
+        .section(Section {
+            kind: SHT_STRTAB,
+            offset: strtab_at as u64,
+            size: strtab.len() as u64,
+            link: 0,
+            entsize: 0,
+        })
+        .section(Section {
+            kind: SHT_DYNAMIC,
+            offset: DYNAMIC_AT as u64,
+            size: array_len as u64,
+            link: 1,
+            entsize,
+        });
+    object.build()
 }
 
 /// A `.dynstr` of `len` NUL bytes with each `(offset, name)` written into it.
@@ -163,23 +151,28 @@ fn a_name_that_is_not_utf8_is_refused() {
 
 #[test]
 fn a_string_table_that_runs_past_the_end_of_the_file_is_refused() {
-    // One entry: `.dynstr` starts after the 32-byte array, and claims 5 MiB of
-    // which only 100 bytes are in the file.
+    // One entry, then `DT_STRTAB` and `DT_NULL`: the array is three 16-byte entries
+    // and `.dynstr` starts after it. The table claims 5 MiB of which only 100 bytes
+    // are in the file.
     let mut file = object(&[(DT_RUNPATH, 1)], &vec![0_u8; STRTAB_LEN]);
-    file.truncate(DYNAMIC_AT + 2 * 16 + 100);
+    file.truncate(DYNAMIC_AT + 3 * 16 + 100);
+    // The section table went with the cut, so `e_shnum` is zeroed: a stripped
+    // object, whose walk is the loader's and reaches the string table.
+    file[0x3c..0x3e].copy_from_slice(&0_u16.to_le_bytes());
     let err = read(file, &[DT_RUNPATH]).expect_err("a .dynstr cut short");
     assert!(matches!(err, ElfError::SectionPastEnd), "{err}");
 }
 
 #[test]
 fn a_dynamic_array_over_the_callers_limit_is_still_refused() {
+    // A `DT_RUNPATH`, the `DT_STRTAB` the builder adds and the `DT_NULL`: 48 bytes.
     let file = object(&[(DT_RUNPATH, 1)], b"\0/x\0");
     let mut elf = Elf::parse(Cursor::new(file)).expect("a well-formed ELF64 header");
     let err = elf
         .dynamic_strings_any(&[DT_RUNPATH], 16)
-        .expect_err("a 32-byte array under a 16-byte limit");
+        .expect_err("a 48-byte array under a 16-byte limit");
     assert!(
-        matches!(err, ElfError::SectionTooLarge { size: 32 }),
+        matches!(err, ElfError::SectionTooLarge { size: 48 }),
         "{err}"
     );
 }

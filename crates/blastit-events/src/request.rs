@@ -32,7 +32,9 @@ pub enum Outcome {
     /// The client went away before the response was complete.
     ClientGone,
     /// The flow spent its debt cap (`BLASTIT_FQ_MAX_DEBT`) while another request
-    /// waited, so its websocket was closed `1013` (ADR-0018 point 8).
+    /// waited: a websocket is closed `1013` (ADR-0018 point 8), and a plain request
+    /// is answered `503` with `Retry-After: 1` before its head, or cut with
+    /// `RESP_ABORT` after it.
     DebtCap,
     /// The socket sent more messages than `WS_INBOUND_MESSAGES` while its view
     /// could not take them, so it was closed `1013`.

@@ -2,28 +2,20 @@
 //! parse of `packaging/languages.tsv`.
 //!
 //! `build.rs` emits `Minor`, `SUPPORTED_MINORS`, `NEWEST_MINOR`, `CONFIG_NAMES`
-//! and `SUPPORTED_MINORS_SENTENCE` from `packaging/languages.tsv`; this file
-//! parses the same file with the same include-only fragment and asserts the
-//! emitted values equal it. This is generator-output verification (the "one
-//! declaration" rule: no crate restates a version), not a user-facing surface
-//! story, so it cites no `TESTING_PLAN.md` section. A build script that emits a
-//! wrong minor turns this red (verified by hand once, see `RESULT.md`).
+//! and `SUPPORTED_MINORS_SENTENCE` from `packaging/languages.tsv`; this file reads
+//! the same rows through `blastit_testkit::languages` (the one test-side reader of
+//! that file) and asserts the emitted values equal them. This is generator-output
+//! verification (the "one declaration" rule: no crate restates a version), not a
+//! user-facing surface story, so it cites no `TESTING_PLAN.md` section. A build
+//! script that emits a wrong minor turns this red (verified by hand once, see
+//! `RESULT.md`).
 
-#![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
-
-include!("../../../packaging/languages.rs.inc");
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use blastit_php_sapi::{
     CONFIG_NAMES, Minor, NEWEST_MINOR, SUPPORTED_MINORS, supported_minors_sentence,
 };
-
-const TSV: &str = include_str!("../../../packaging/languages.tsv");
-
-/// The declared `php` rows, newest first, as the TSV states them.
-fn php() -> Vec<Row> {
-    let rows = parse(TSV).expect("packaging/languages.tsv parses");
-    rows_of(&rows, "php").into_iter().cloned().collect()
-}
+use blastit_testkit::languages::{declared_sentence, rows};
 
 /// The `Minor` the TSV's `version` states.
 fn minor_of(version: &str) -> Minor {
@@ -32,7 +24,10 @@ fn minor_of(version: &str) -> Minor {
 
 #[test]
 fn the_minors_are_the_tsv_newest_first() {
-    let expected: Vec<Minor> = php().iter().map(|row| minor_of(&row.version)).collect();
+    let expected: Vec<Minor> = rows("php")
+        .iter()
+        .map(|row| minor_of(&row.version))
+        .collect();
     assert_eq!(SUPPORTED_MINORS.to_vec(), expected);
     assert_eq!(NEWEST_MINOR, expected[0]);
 }
@@ -40,14 +35,18 @@ fn the_minors_are_the_tsv_newest_first() {
 #[test]
 fn the_config_names_are_the_tsv_newest_first() {
     let mut expected: Vec<String> = vec!["php-config".to_string()];
-    expected.extend(php().iter().map(|row| format!("php-config{}", row.version)));
+    expected.extend(
+        rows("php")
+            .iter()
+            .map(|row| format!("php-config{}", row.version)),
+    );
     let actual: Vec<String> = CONFIG_NAMES.iter().map(|name| (*name).to_owned()).collect();
     assert_eq!(actual, expected);
 }
 
 #[test]
 fn each_minor_carries_its_own_code_digits_and_names() {
-    for row in php() {
+    for row in rows("php") {
         let minor = minor_of(&row.version);
         let (major, number) = row.version.split_once('.').expect("a major.minor row");
         let major: u32 = major.parse().expect("a numeric major");
@@ -76,12 +75,7 @@ fn each_minor_carries_its_own_code_digits_and_names() {
 
 #[test]
 fn the_supported_sentence_names_the_declared_minors() {
-    let versions: Vec<String> = php().iter().map(|row| row.version.clone()).collect();
-    let versions: Vec<&str> = versions.iter().map(String::as_str).collect();
-    assert_eq!(
-        supported_minors_sentence(),
-        sentence("PHP", &ascending(&versions))
-    );
+    assert_eq!(supported_minors_sentence(), declared_sentence("PHP", "php"));
 }
 
 #[test]

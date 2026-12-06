@@ -3,12 +3,16 @@
 //! are one file, and whether another uid could replace a path (D6).
 
 use std::collections::VecDeque;
-use std::ffi::{CString, OsString};
+use std::ffi::OsString;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
+use blastit_sys::xattr::value_len_path;
+
 use super::EXEC;
+
+/// The extended attribute that holds a file's capabilities.
+const CAPS_ATTR: &str = "security.capability";
 
 /// Whether `path` carries file capabilities (`security.capability`, D6).
 ///
@@ -20,52 +24,15 @@ use super::EXEC;
 ///
 /// # Errors
 ///
-/// Only the errnos that are *not* an answer. `ENODATA` is the ordinary "no
-/// attribute"; `ENOTSUP` means this filesystem has no extended attributes at
-/// all (`/proc`, a bare tmpfs), so nothing on it can carry file capabilities and
-/// that is an answer too. Anything else — `EACCES` on a file we may not read,
-/// `ENOENT` on one that is not there — is returned: a capability check that
-/// cannot be made must not be read as "no capabilities".
+/// Whatever [`blastit_sys::xattr::value_len_path`] cannot answer: `EACCES` on a
+/// file we may not reach, `ENOENT` on one that is not there. "No such attribute"
+/// and "no attributes on this filesystem" are answers (`false`), and an error is
+/// never read as "no capabilities".
 pub fn has_file_caps(path: &Path) -> io::Result<bool> {
-    let path = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::other("a path cannot contain a NUL byte"))?;
-    // SAFETY: `getxattr` takes a NUL-terminated path, a NUL-terminated name, a
-    // buffer and its length; a null buffer of length zero asks for the size, and
-    // it reads no memory we do not own.
-    let size = unsafe {
-        libc::getxattr(
-            path.as_ptr(),
-            c"security.capability".as_ptr(),
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if size >= 0 {
-        return Ok(size > 0);
-    }
-    let err = io::Error::last_os_error();
-    match caps_from_errno(err.raw_os_error()) {
-        Some(caps) => Ok(caps),
-        None => Err(io::Error::new(
-            err.kind(),
-            format!("{}: {err}", path.to_string_lossy()),
-        )),
-    }
-}
-
-/// What an `errno` from `getxattr` means for a capability check (D6).
-///
-/// `Some(false)` for the two that are an *answer* — `ENODATA` ("there is no
-/// such attribute") and `ENOTSUP` ("this filesystem has no extended attributes
-/// at all", so nothing on it can carry file capabilities) — and `None` for
-/// everything else, which the caller surfaces as an error: an `EACCES` on a file
-/// this process may not read, or an `ENOENT` on one that is not there, must not
-/// be mistaken for "no capabilities".
-pub fn caps_from_errno(errno: Option<i32>) -> Option<bool> {
-    match errno {
-        Some(libc::ENODATA) | Some(libc::ENOTSUP) => Some(false),
-        _ => None,
-    }
+    let len = value_len_path(path, CAPS_ATTR)
+        .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.to_string_lossy())))?;
+    // An empty `security.capability` value grants nothing, so it is not a capability.
+    Ok(len.is_some_and(|len| len > 0))
 }
 
 /// Whether two paths are the same file, symlinks followed (D6/B1).
@@ -91,6 +58,11 @@ pub struct Facts {
     pub owner: u32,
     /// Whether that file is group- or other-writable.
     pub writable_by_others: bool,
+    /// Whether a uid other than root could write it through a bit root's group
+    /// does not grant: the other-write bit, or a group-write bit on a group other
+    /// than root's (gid 0). A claim that admits a root-group write (the `node`
+    /// binary, `ADR-0018` §4) is judged by this instead of [`Self::writable_by_others`].
+    pub writable_beyond_root_group: bool,
     /// Whether any directory the path is reached through is group- or
     /// other-writable: the directories above the path as written, and the real
     /// directories above the file it names, which a link can lead through.
@@ -135,6 +107,9 @@ pub fn facts_of(path: &Path) -> io::Result<Facts> {
     // `S_IWGRP | S_IWOTH`: anybody but the owner may write it, so anybody but
     // the owner may replace the binary the children `execve`.
     let writable_by_others = mode & (0o020 | 0o002) != 0;
+    // The `node` binary's mode rule, asked rather than restated (`ADR-0018` §4).
+    let writable_beyond_root_group =
+        blastit_sys::node_binary::binary_write_refusal(mode, metadata.gid()).is_some();
     let mut directory_writable_by_others = found.directory_writable_by_others;
     let mut directory = path.parent();
     while let Some(current) = directory {
@@ -147,6 +122,7 @@ pub fn facts_of(path: &Path) -> io::Result<Facts> {
     Ok(Facts {
         owner: metadata.uid(),
         writable_by_others,
+        writable_beyond_root_group,
         directory_writable_by_others,
         links: found.links,
     })
@@ -405,6 +381,7 @@ mod tests {
         Facts {
             owner,
             writable_by_others: false,
+            writable_beyond_root_group: false,
             directory_writable_by_others: false,
             links: Vec::new(),
         }

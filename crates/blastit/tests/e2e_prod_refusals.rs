@@ -41,7 +41,15 @@ mod exec_stop;
 #[allow(dead_code)] // `port` is read by the database legs, not by this suite
 mod pg_upstream;
 
-/// A **deployment** boot (root, real uid isolation) for the §6 serving legs.
+/// The boot facade (`common/boot.rs`): `BootCommand` describes a boot, and `Running`
+/// is the started one, with its streams and its requests.
+#[path = "common/boot.rs"]
+#[expect(dead_code, reason = "this suite uses a subset of the boot facade")]
+mod boot;
+use boot::BootCommand;
+#[cfg(any(feature = "python", feature = "php"))]
+use boot::Running;
+
 #[cfg(feature = "python")]
 #[path = "common/deployment.rs"]
 mod deployment;
@@ -56,11 +64,9 @@ mod burn;
 /// `~/.nvm` installs, else `PATH`, shared with the dev suites.
 #[cfg(all(feature = "python", feature = "node"))]
 #[path = "common/node_boot.rs"]
-#[allow(dead_code)]
 mod node_boot;
 
-/// The HTTP client `node_boot` reads its boot's counters with.
-#[cfg(all(feature = "python", feature = "node"))]
+/// The HTTP client `node_boot` reads its boot's counters with, and the boot facade's.
 #[path = "common/views.rs"]
 #[allow(dead_code)]
 mod views;
@@ -95,27 +101,32 @@ mod exec;
 #[allow(dead_code)]
 mod retired;
 
+#[cfg(feature = "python")]
+#[path = "common/dev_roots.rs"]
+mod dev_roots;
+
+#[cfg(all(feature = "python", feature = "node"))]
+use blastit_sys::node_binary::ACCESS_ACL;
 use ports::{boot_on_free_port, free_port, lost_the_port};
 use std::fs;
-#[cfg(any(feature = "python", feature = "php"))]
-use std::io::BufRead;
-use std::io::Read;
-#[cfg(any(feature = "python", feature = "php"))]
-use std::io::Write;
 #[cfg(feature = "python")]
 use std::net::TcpListener;
 use std::net::TcpStream;
+#[cfg(any(feature = "python", feature = "php"))]
+use std::ops::{Deref, DerefMut};
 #[cfg(feature = "php")]
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 #[cfg(any(feature = "python", feature = "php"))]
-use std::process::Child;
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-#[cfg(any(feature = "python", feature = "php"))]
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+#[cfg(feature = "php")]
+use std::process::Command;
 use std::time::{Duration, Instant};
+
+#[cfg(all(feature = "python", feature = "node"))]
+use blastit_testkit::child;
+use blastit_testkit::scratch::Scratch;
 
 /// How long a boot may take to bind, refuse, or answer.
 const BOOT: Duration = Duration::from_secs(20);
@@ -125,12 +136,6 @@ const NO_HANG: Duration = Duration::from_secs(15);
 /// How long a killed probe may linger in `/proc` before the reap is the failure.
 #[cfg(feature = "php")]
 const REAPED: Duration = Duration::from_secs(2);
-/// One request's whole exchange.
-#[cfg(any(feature = "python", feature = "php"))]
-const REQUEST: Duration = Duration::from_secs(20);
-
-/// A counter for unique fixture directories.
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 /// The route every fixture declares.
 #[cfg(feature = "php")]
@@ -149,57 +154,31 @@ const RAW_REFUSAL: &str = "view \"upload\": body raw hands the request body to t
 
 // ------------------------------------------------------------------ fixtures
 
-/// A `0755` fixture directory holding its `Blastfile`, removed on drop.
-struct Scratch {
-    dir: PathBuf,
+/// A `0755` fixture directory holding `manifest` as its `Blastfile`, removed when
+/// the case passes and kept with its files when it panics. It is rooted at
+/// `temp_dir()` on purpose: `make e2e-root` runs these legs with `TMPDIR=/tmp/ev`,
+/// and CI's `root-only` upload collects the `blastit-*` trees under that root.
+fn fixture(tag: &str, manifest: &str) -> Scratch {
+    fixture_in(&std::env::temp_dir(), tag, manifest)
 }
 
-impl Scratch {
-    fn new(tag: &str, manifest: &str) -> Self {
-        Self::new_in(&std::env::temp_dir(), tag, manifest)
-    }
-
-    /// [`Scratch::new`] under `base` (a deployment leg needs one no other uid can write).
-    fn new_in(base: &Path, tag: &str, manifest: &str) -> Self {
-        let dir = base.join(format!(
-            "blastit-prod-{}-{tag}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("a fixture directory");
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).expect("a readable fixture");
-        fs::write(dir.join("Blastfile"), manifest).expect("write Blastfile");
-        fs::set_permissions(dir.join("Blastfile"), fs::Permissions::from_mode(0o644))
-            .expect("a readable Blastfile");
-        Self { dir }
-    }
-
-    fn path(&self) -> &Path {
-        &self.dir
-    }
-
-    /// Writes `rel` under the fixture and returns its path.
-    fn write(&self, rel: &str, text: &str) -> PathBuf {
-        let path = self.dir.join(rel);
-        exec::create_parent(&path);
-        fs::write(&path, text).expect("write a fixture file");
-        path
-    }
-
-    /// Writes a `0755` stand-in executable, as a WSGI host probe expects.
-    #[cfg(feature = "python")]
-    fn stand_in(&self, rel: &str) -> PathBuf {
-        let path = self.dir.join(rel);
-        exec::write_executable(&path, "#!/bin/sh\nexit 0\n");
-        path
-    }
+/// [`fixture`] under `base` (a deployment leg needs one no other uid can write).
+fn fixture_in(base: &Path, tag: &str, manifest: &str) -> Scratch {
+    let scratch = Scratch::shared(base, "blastit-prod", tag);
+    fs::set_permissions(scratch.path(), fs::Permissions::from_mode(0o755))
+        .expect("a readable fixture");
+    let blastfile = scratch.write("Blastfile", manifest);
+    fs::set_permissions(blastfile, fs::Permissions::from_mode(0o644))
+        .expect("a readable Blastfile");
+    scratch
 }
 
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
-    }
+/// Writes a `0755` stand-in executable at `rel` under `dir`, as a WSGI host probe expects.
+#[cfg(feature = "python")]
+fn stand_in(dir: &Scratch, rel: &str) -> PathBuf {
+    let path = dir.path().join(rel);
+    exec::write_executable(&path, "#!/bin/sh\nexit 0\n");
+    path
 }
 
 /// A `Blastfile` whose one view is a WSGI route, for the Python discovery legs.
@@ -214,9 +193,7 @@ view app regex '.*' {}
 /// The loader and interpreter variables the embedded CPython needs, exactly as
 /// `make check` sets them; the children get `env_clear` so no ambient
 /// `BLASTIT_*` can reach a case that is about the environment.
-fn runtime_env(command: &mut Command) {
-    exec::inherit(command, &["LD_LIBRARY_PATH", "PYTHONHOME"]);
-}
+const RUNTIME_ENV: &[&str] = &["LD_LIBRARY_PATH", "PYTHONHOME"];
 
 /// This process's effective uid.
 fn effective_uid() -> u32 {
@@ -244,23 +221,43 @@ fn require_root(leg: &str) {
     );
 }
 
-/// Runs `blastit` with `args` in `dir` under `env`, bounded by `bound`.
+/// The binary under test.
+const BLASTIT: &str = env!("CARGO_BIN_EXE_blastit");
+
+/// Runs `program` with `args` in `dir` under `env`, bounded by `bound`. `program` is
+/// the binary under test, or the copy a deployment would run (the uid-0 legs run a
+/// staged copy with its shims beside it).
 ///
 /// A boot that refused exits; a boot that served would run for ever, so the
 /// bound is what turns "the gate never ran" into a failure instead of a hang.
 fn run_bounded(
+    program: &Path,
     dir: &Path,
     args: &[&str],
     env: &[(&str, &str)],
     bound: Duration,
 ) -> (Option<i32>, String, String) {
-    run_bounded_as(
-        Path::new(env!("CARGO_BIN_EXE_blastit")),
-        dir,
-        args,
-        env,
-        bound,
+    let collected = one_shot(program, dir, args, env).run(bound);
+    (
+        collected.status.and_then(|status| status.code()),
+        String::from_utf8_lossy(&collected.stdout).into_owned(),
+        String::from_utf8_lossy(&collected.stderr).into_owned(),
     )
+}
+
+/// The command every one-shot case runs: `env_clear`, the runtime variables, the
+/// watermark (a loaded host must not turn a refusal case into the watermark one), and
+/// `env` on top.
+fn one_shot(program: &Path, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> BootCommand {
+    let mut boot = BootCommand::new(program)
+        .dir(dir)
+        .args(args)
+        .inherit(RUNTIME_ENV)
+        .env("BLASTIT_MEM_HIGH_WATERMARK", "100");
+    for (name, value) in env {
+        boot = boot.env(name, value);
+    }
+    boot
 }
 
 /// [`run_bounded`] for `blastit dev` on a port the shared helper reserves, never
@@ -268,37 +265,20 @@ fn run_bounded(
 /// run whose output says it lost the port.
 fn run_dev(dir: &Path, env: &[(&str, &str)], bound: Duration) -> (Option<i32>, String, String) {
     boot_on_free_port(
-        |port| run_bounded(dir, &["dev", "--port", &port.to_string()], env, bound),
+        |port| {
+            let port = port.to_string();
+            run_bounded(
+                Path::new(BLASTIT),
+                dir,
+                &["dev", "--port", &port],
+                env,
+                bound,
+            )
+        },
         |(_, stdout, stderr): &(Option<i32>, String, String)| {
             lost_the_port(stdout) || lost_the_port(stderr)
         },
     )
-}
-
-/// [`run_bounded`] for the `program` a deployment would run (the uid-0 legs run a
-/// staged copy with its shims beside it).
-fn run_bounded_as(
-    program: &Path,
-    dir: &Path,
-    args: &[&str],
-    env: &[(&str, &str)],
-    bound: Duration,
-) -> (Option<i32>, String, String) {
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .env_clear()
-        // A loaded host must not turn a refusal case into the watermark one.
-        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    runtime_env(&mut command);
-    for (name, value) in env {
-        command.env(name, value);
-    }
-    run_spawned(command, bound)
 }
 
 /// The refusal a process printed, whichever stream its stage uses, with the
@@ -343,16 +323,29 @@ struct Swap {
     to: PathBuf,
 }
 
-/// A running `blastit dev`, with both streams collected as they arrive.
+/// A running `blastit dev`: the facade's [`Running`], reached through `Deref`, and
+/// whether a PHP leg's rename ran inside the boot's stage-1 `execve`.
 #[cfg(any(feature = "python", feature = "php"))]
 struct Boot {
-    child: Child,
-    port: u16,
-    stdout: Arc<Mutex<Vec<String>>>,
-    stderr: Arc<Mutex<Vec<String>>>,
-    readers: Vec<std::thread::JoinHandle<()>>,
+    running: Running,
     #[cfg(feature = "php")]
     swapped: bool,
+}
+
+#[cfg(any(feature = "python", feature = "php"))]
+impl Deref for Boot {
+    type Target = Running;
+
+    fn deref(&self) -> &Running {
+        &self.running
+    }
+}
+
+#[cfg(any(feature = "python", feature = "php"))]
+impl DerefMut for Boot {
+    fn deref_mut(&mut self) -> &mut Running {
+        &mut self.running
+    }
 }
 
 #[cfg(any(feature = "python", feature = "php"))]
@@ -367,7 +360,7 @@ impl Boot {
                     Some(_) => {
                         // An exit is seen before its output is read: the lost-port
                         // line is only in the buffers once the readers have drained.
-                        boot.join_readers();
+                        boot.drain_readers();
                         lost_the_port(&boot.all_text())
                     }
                     None => false,
@@ -381,49 +374,27 @@ impl Boot {
 
     /// Spawns `blastit dev` on `port` in `dir` and returns without waiting.
     fn spawn_on(dir: &Path, env: &[(&str, &str)], port: u16) -> Self {
-        let child = Self::command(dir, env, port)
-            .spawn()
-            .expect("spawning `blastit dev`");
-        Self::attach(child, port)
+        Self::wrap(Self::command(dir, env, port).spawn(port))
     }
 
     /// The `blastit dev` command on `port` in `dir`, with `env` applied.
-    fn command(dir: &Path, env: &[(&str, &str)], port: u16) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
-        command
-            .args(["dev", "--port", &port.to_string(), "--no-reload"])
-            .env_clear()
+    fn command(dir: &Path, env: &[(&str, &str)], port: u16) -> BootCommand {
+        let mut boot = BootCommand::new(BLASTIT)
+            .dir(dir)
+            .args(&["dev", "--port", &port.to_string(), "--no-reload"])
+            .inherit(RUNTIME_ENV)
             .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-            .env("BLASTIT_LOG_FORMAT", "json")
-            .current_dir(dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        runtime_env(&mut command);
+            .env("BLASTIT_LOG_FORMAT", "json");
         for (name, value) in env {
-            command.env(name, value);
+            boot = boot.env(name, value);
         }
-        command
+        boot
     }
 
-    /// Takes a spawned boot's pipes: one reader thread per stream, into the
-    /// buffers the accessors read.
-    fn attach(mut child: Child, port: u16) -> Self {
-        let stdout = Arc::new(Mutex::new(Vec::new()));
-        let stderr = Arc::new(Mutex::new(Vec::new()));
-        let mut readers = Vec::new();
-        if let Some(pipe) = child.stdout.take() {
-            readers.push(spawn_reader(pipe, Arc::clone(&stdout)));
-        }
-        if let Some(pipe) = child.stderr.take() {
-            readers.push(spawn_reader(pipe, Arc::clone(&stderr)));
-        }
+    /// Wraps a started boot. No PHP leg's rename has run yet.
+    fn wrap(running: Running) -> Self {
         Self {
-            child,
-            port,
-            stdout,
-            stderr,
-            readers,
+            running,
             #[cfg(feature = "php")]
             swapped: false,
         }
@@ -440,16 +411,17 @@ impl Boot {
     /// lost the pin. [`Self::swapped`] says whether the rename ran.
     #[cfg(feature = "php")]
     fn start_swapped_at_stage1(dir: &Path, env: &[(&str, &str)], swap: &Swap, port: u16) -> Self {
-        let mut command = Self::command(dir, env, port);
-        exec_stop::traced(&mut command);
-        let child = command.spawn().unwrap_or_else(|err| {
-            panic!(
-                "spawning `blastit dev` traced to hold it at its stage-1 `execve` needs ptrace \
-                 of the test's own child (kernel.yama.ptrace_scope <= 2; at 2 the test also \
-                 needs CAP_SYS_PTRACE): {err}"
-            )
-        });
-        let mut boot = Self::attach(child, port);
+        let running = Self::command(dir, env, port)
+            .configure(exec_stop::traced)
+            .try_spawn(port)
+            .unwrap_or_else(|err| {
+                panic!(
+                    "spawning `blastit dev` traced to hold it at its stage-1 `execve` needs ptrace \
+                     of the test's own child (kernel.yama.ptrace_scope <= 2; at 2 the test also \
+                     needs CAP_SYS_PTRACE): {err}"
+                )
+            });
+        let mut boot = Self::wrap(running);
         boot.swapped = exec_stop::at_exec(
             boot.pid(),
             BOOT,
@@ -487,27 +459,9 @@ impl Boot {
         }
     }
 
-    /// `GET <path>` over a fresh connection, as the raw response.
-    fn get(&self, path: &str) -> String {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).expect("connecting");
-        stream
-            .set_read_timeout(Some(REQUEST))
-            .expect("a read timeout");
-        write!(
-            stream,
-            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
-        )
-        .expect("writing the request");
-        let mut response = Vec::new();
-        let _ = stream.read_to_end(&mut response);
-        String::from_utf8_lossy(&response).into_owned()
-    }
-
     #[cfg(feature = "php")]
     fn events(&self) -> Vec<serde_json::Value> {
-        self.stdout
-            .lock()
-            .expect("the stdout buffer")
+        self.stdout_lines()
             .iter()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .collect()
@@ -539,73 +493,15 @@ impl Boot {
         self.swapped
     }
 
-    fn stdout_text(&self) -> String {
-        self.stdout.lock().expect("the stdout buffer").join("\n")
-    }
-
-    fn stderr_text(&self) -> String {
-        self.stderr.lock().expect("the stderr buffer").join("\n")
-    }
-
     /// Everything a refusal case reads, either stream.
     fn all_text(&self) -> String {
         format!("{}\n{}", self.stdout_text(), self.stderr_text())
     }
 
-    /// Waits for both reader threads to reach end of file, so the buffers hold
-    /// everything the boot wrote.
-    fn join_readers(&mut self) {
-        for reader in self.readers.drain(..) {
-            let _ = reader.join();
-        }
-    }
-
     fn stop(&mut self) {
-        if self.child.try_wait().expect("the boot's state").is_none() {
-            let _ = Command::new("kill")
-                .args(["-TERM", &self.pid().to_string()])
-                .status();
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while Instant::now() < deadline {
-                if self.child.try_wait().expect("the boot's state").is_some() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        for reader in self.readers.drain(..) {
-            let _ = reader.join();
-        }
+        // `SIGTERM`, then 10 s for the boot to drain, then `SIGKILL`, reaped.
+        let _ = self.terminate_within(Duration::from_secs(10));
     }
-}
-
-#[cfg(any(feature = "python", feature = "php"))]
-impl Drop for Boot {
-    fn drop(&mut self) {
-        if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-        for reader in self.readers.drain(..) {
-            let _ = reader.join();
-        }
-    }
-}
-
-/// Reads a child's pipe into `sink`, line by line.
-#[cfg(any(feature = "python", feature = "php"))]
-fn spawn_reader(
-    pipe: impl Read + Send + 'static,
-    sink: Arc<Mutex<Vec<String>>>,
-) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
-        for line in std::io::BufReader::new(pipe).lines() {
-            let Ok(line) = line else { break };
-            sink.lock().expect("the line buffer").push(line);
-        }
-    })
 }
 
 /// A boot that must never have served: no `ready`, nothing on the port.
@@ -647,12 +543,18 @@ fn assert_port_closed(port: u16, what: &str) {
 /// grammar can smuggle a boot past the isolation check.
 #[test]
 fn production_never_serves_without_isolation_privileges() {
-    let dir = Scratch::new(
+    let dir = fixture(
         "caps",
         "app \"app\"\nentrypoint python \"app:application\"\n\nview home regex '/.*' {}\n",
     );
 
-    let unknown = run_bounded(dir.path(), &["--preset", "compose-trafik"], &[], BOOT);
+    let unknown = run_bounded(
+        Path::new(BLASTIT),
+        dir.path(),
+        &["--preset", "compose-trafik"],
+        &[],
+        BOOT,
+    );
     assert_eq!(unknown.0, Some(2), "{unknown:?}");
     assert!(unknown.1.is_empty(), "stdout: {}", unknown.1);
     for expected in [
@@ -673,6 +575,7 @@ fn production_never_serves_without_isolation_privileges() {
     let port = free_port();
     let port_text = port.to_string();
     let known = run_bounded(
+        Path::new(BLASTIT),
         dir.path(),
         &["--preset", "digitalocean-paas"],
         &[("PORT", &port_text)],
@@ -747,21 +650,9 @@ fn production_answers(dir: &Path, env: &[(&str, &str)]) -> (bool, String, String
 /// One [`production_answers`] boot on `port`.
 #[cfg(feature = "python")]
 fn production_answers_on(dir: &Path, env: &[(&str, &str)], port: u16) -> (bool, String, String) {
-    let port_text = port.to_string();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
-    command
-        .env_clear()
-        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .env("PORT", &port_text)
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    runtime_env(&mut command);
-    for (name, value) in env {
-        command.env(name, value);
-    }
-    let mut child = command.spawn().expect("the blastit binary starts");
+    let mut running = one_shot(Path::new(BLASTIT), dir, &[], env)
+        .env("PORT", port.to_string())
+        .spawn(port);
     let deadline = Instant::now() + BOOT;
     let mut answered = false;
     while Instant::now() < deadline {
@@ -769,22 +660,18 @@ fn production_answers_on(dir: &Path, env: &[(&str, &str)], port: u16) -> (bool, 
             answered = true;
             break;
         }
-        if child.try_wait().expect("the child's state").is_some() {
+        if running
+            .child
+            .try_wait()
+            .expect("the child's state")
+            .is_some()
+        {
             break;
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    let _ = child.kill();
-    let _ = child.wait();
-    let mut stdout = String::new();
-    if let Some(mut pipe) = child.stdout.take() {
-        let _ = pipe.read_to_string(&mut stdout);
-    }
-    let mut stderr = String::new();
-    if let Some(mut pipe) = child.stderr.take() {
-        let _ = pipe.read_to_string(&mut stderr);
-    }
-    (answered, stdout, stderr)
+    running.kill();
+    (answered, running.stdout_text(), running.stderr_text())
 }
 
 /// `BLASTIT_TRUST_FORWARDED` in production (D5): refused before the listener
@@ -798,10 +685,11 @@ fn a_production_boot_that_sets_trust_forwarded_is_refused_before_it_binds() {
         0,
         "this leg runs a production boot as root: run it with `{ROOT_RUNNER}`"
     );
-    let dir = Scratch::new_in(&deployment::fixture_root(), "trust-forwarded", STATIC_ONLY);
+    let dir = fixture_in(&deployment::fixture_root(), "trust-forwarded", STATIC_ONLY);
     let port = free_port();
     let port_text = port.to_string();
     let (code, stdout, stderr) = run_bounded(
+        Path::new(BLASTIT),
         dir.path(),
         &[],
         &[("PORT", &port_text), ("BLASTIT_TRUST_FORWARDED", "1")],
@@ -828,7 +716,7 @@ fn a_relative_php_shim_dir_does_not_stop_a_production_boot() {
         0,
         "this leg runs a production boot as root: run it with `{ROOT_RUNNER}`"
     );
-    let dir = Scratch::new_in(&deployment::fixture_root(), "shim-relative", STATIC_ONLY);
+    let dir = fixture_in(&deployment::fixture_root(), "shim-relative", STATIC_ONLY);
     dir.write("public/index.html", "ok\n");
     let (answered, stdout, stderr) =
         production_answers(dir.path(), &[("BLASTIT_PHP_SHIM_DIR", "shims")]);
@@ -851,7 +739,7 @@ fn the_retired_fq_knobs_do_not_stop_a_production_boot() {
         0,
         "this leg runs a production boot as root: run it with `{ROOT_RUNNER}`"
     );
-    let dir = Scratch::new_in(&deployment::fixture_root(), "fq-retired", STATIC_ONLY);
+    let dir = fixture_in(&deployment::fixture_root(), "fq-retired", STATIC_ONLY);
     dir.write("public/index.html", "ok\n");
     let mut env = vec![("BLASTIT_FAIR_QUEUING", "on")];
     env.extend_from_slice(retired::RETIRED_FQ);
@@ -869,7 +757,7 @@ fn the_retired_fq_knobs_do_not_stop_a_production_boot() {
 /// this leg's bound is the assertion that the refusal never waits.
 #[test]
 fn a_blastfile_that_is_a_fifo_is_refused_without_reading_it() {
-    let dir = Scratch::new("fifo", "");
+    let dir = fixture("fifo", "");
     let fifo = dir.path().join("Blastfile");
     fs::remove_file(&fifo).expect("remove the fixture file");
     let path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).expect("a path");
@@ -918,7 +806,7 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     require_root("a_tree_another_uid_can_write_is_refused_before_serving");
     // Under a directory only root can write: a `/tmp` parent would itself be the
     // refused ancestor, and the leg is about the entries below it.
-    let dir = Scratch::new_in(
+    let dir = fixture_in(
         &deployment::fixture_root(),
         "writable",
         "app \"app\"\nentrypoint python \"app:application\"\n\nview home regex '/.*' {}\n",
@@ -931,7 +819,7 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     let staged = deployment::StagedBinary::new("writable");
     let walk = |start: &Path, base: &str, mode: u32| {
         fs::set_permissions(start, fs::Permissions::from_mode(mode)).expect("a mode");
-        run_bounded_as(
+        run_bounded(
             &staged.path(),
             start,
             &[],
@@ -949,7 +837,7 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     // The working directory itself, 0777 and 1777 (the sticky bit is answered,
     // not obeyed: its owner can still rename the entry below it).
     let cwd = dir.path().join("cwd");
-    fs::create_dir_all(&cwd).expect("a cwd");
+    blastit_testkit::fs::create_dirs(&cwd).expect("a cwd");
     for mode in [0o777, 0o1777] {
         let (code, stdout, stderr) = walk(&cwd, "48300", mode);
         let refusal = refusal_of(&stdout, &stderr);
@@ -979,7 +867,7 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     // about `sub` is wrong, but a view uid can replace it.
     let parent = dir.path().join("parent");
     let started_in = parent.join("sub");
-    fs::create_dir_all(&started_in).expect("the started-in directory");
+    blastit_testkit::fs::create_dirs(&started_in).expect("the started-in directory");
     fs::set_permissions(&parent, fs::Permissions::from_mode(0o777)).expect("a writable parent");
     fs::set_permissions(&started_in, fs::Permissions::from_mode(0o755)).expect("a plain subdir");
     let (code, stdout, stderr) = walk(&started_in, "48700", 0o755);
@@ -996,12 +884,12 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     // `0777` directory there is a hole even when the working directory is fine,
     // and the refusal says where the entry comes from.
     let shared = dir.path().join("shared");
-    fs::create_dir(&shared).expect("a shared directory");
+    blastit_testkit::fs::create_dirs(&shared).expect("a shared directory");
     fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).expect("a writable shared");
     let python_path = format!("{}:{}", dir.path().display(), shared.display());
     for mode in [0o777, 0o755] {
         fs::set_permissions(&shared, fs::Permissions::from_mode(mode)).expect("a mode");
-        let (code, stdout, stderr) = run_bounded_as(
+        let (code, stdout, stderr) = run_bounded(
             &staged.path(),
             dir.path(),
             &[],
@@ -1042,7 +930,7 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
     let base = 48_400;
     std::os::unix::fs::chown(dir.path(), Some(0), Some(base + 1000)).expect("a group");
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o750)).expect("a group mode");
-    let (code, stdout, stderr) = run_bounded_as(
+    let (code, stdout, stderr) = run_bounded(
         &staged.path(),
         dir.path(),
         &[],
@@ -1075,7 +963,7 @@ fn a_tree_another_uid_can_write_is_refused_before_serving() {
 #[test]
 fn one_boot_reports_every_environment_refusal_by_name_only() {
     const SECRET: &str = "S3NT1NEL-d0-not-log-me";
-    let dir = Scratch::new(
+    let dir = fixture(
         "env-refusals",
         "\
 postgres $DATABASE_URL
@@ -1152,7 +1040,7 @@ def application(environ, start_response):
                               ("Content-Length", str(len(body)))])
     return [body]
 "#;
-    let dir = Scratch::new(
+    let dir = fixture(
         "worker-env",
         "\
 app \"app\"
@@ -1183,11 +1071,7 @@ view home regex '.*' {}
         "the boot must serve: {}",
         boot.stderr_text()
     );
-    let response = boot.get("/");
-    let body = response
-        .split_once("\r\n\r\n")
-        .map(|(_, body)| body.to_owned())
-        .unwrap_or_default();
+    let body = boot.get("/").body;
     let value: serde_json::Value = serde_json::from_str(&body).expect("the app's JSON body");
     let env = value["env"].as_object().expect("the worker's environment");
     assert!(
@@ -1217,10 +1101,16 @@ view home regex '.*' {}
 /// silently picks another one.
 #[test]
 fn a_port_that_is_not_a_port_is_a_refusal_that_names_the_value() {
-    let dir = Scratch::new("bad-port", "");
+    let dir = fixture("bad-port", "");
     // `PORT=70000` is refused by the CLI before anything binds, so this case
     // takes no `--port`: the refusal is the point, not a port.
-    let (code, stdout, stderr) = run_bounded(dir.path(), &["dev"], &[("PORT", "70000")], BOOT);
+    let (code, stdout, stderr) = run_bounded(
+        Path::new(BLASTIT),
+        dir.path(),
+        &["dev"],
+        &[("PORT", "70000")],
+        BOOT,
+    );
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     assert!(
         stdout.is_empty(),
@@ -1248,7 +1138,7 @@ def application(environ, start_response):
     start_response(\"200 OK\", [(\"Content-Length\", \"0\")])
     return [b\"\"]
 ";
-    let dir = Scratch::new("dev-preset", WSGI_MANIFEST);
+    let dir = fixture("dev-preset", WSGI_MANIFEST);
     dir.write("app.py", APP);
 
     for (label, preset) in [
@@ -1265,7 +1155,7 @@ def application(environ, start_response):
             boot.all_text()
         );
         assert!(
-            boot.get("/").contains("200 OK"),
+            boot.get("/").status == 200,
             "{label}: it answers: {}",
             boot.stdout_text()
         );
@@ -1279,7 +1169,7 @@ def application(environ, start_response):
 #[cfg(feature = "python")]
 #[test]
 fn an_empty_directory_names_the_missing_manifest_before_the_app() {
-    let dir = Scratch::new("no-manifest", "");
+    let dir = fixture("no-manifest", "");
     fs::remove_file(dir.path().join("Blastfile")).expect("the empty fixture has no manifest");
 
     let (code, stdout, stderr) = run_dev(dir.path(), &[], BOOT);
@@ -1311,7 +1201,7 @@ fn an_empty_directory_names_the_missing_manifest_before_the_app() {
 #[cfg(feature = "python")]
 #[test]
 fn an_environment_driven_abort_is_a_real_exit_code_and_names_its_cause() {
-    let dir = Scratch::new("seccomp", WSGI_MANIFEST);
+    let dir = fixture("seccomp", WSGI_MANIFEST);
     dir.write(
         "app.py",
         "
@@ -1321,6 +1211,7 @@ def application(environ, start_response):
 ",
     );
     let (code, stdout, stderr) = run_bounded(
+        Path::new(BLASTIT),
         dir.path(),
         &[],
         &[
@@ -1351,7 +1242,7 @@ def application(environ, start_response):
 #[cfg(feature = "python")]
 #[test]
 fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
-    let dir = Scratch::new("py-refusals", WSGI_MANIFEST);
+    let dir = fixture("py-refusals", WSGI_MANIFEST);
     dir.write(
         "app.py",
         "def application(environ, start_response):\n    pass\n",
@@ -1360,6 +1251,7 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
         boot_on_free_port(
             |port| {
                 run_bounded(
+                    Path::new(BLASTIT),
                     dir.path(),
                     &["dev", "--no-reload", "--port", &port.to_string()],
                     &[("BLASTIT_PYTHON", value)],
@@ -1372,7 +1264,7 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
         )
     };
 
-    let old = dir.stand_in("py312/bin/python3.12");
+    let old = stand_in(&dir, "py312/bin/python3.12");
     let (code, stdout, stderr) = run(&old.to_string_lossy());
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     for expected in [
@@ -1387,7 +1279,7 @@ fn an_unusable_cpython_is_refused_with_its_documented_sentences() {
         );
     }
 
-    let free = dir.stand_in("pyt/bin/python3.14t");
+    let free = stand_in(&dir, "pyt/bin/python3.14t");
     let (_, _, stderr) = run(&free.to_string_lossy());
     for expected in [
         "CPython 3.14t at",
@@ -1520,29 +1412,8 @@ fn database_url(server: &pg_upstream::PgUpstream) -> String {
 
 /// The JSON body of a served response.
 #[cfg(feature = "python")]
-fn json_body(response: &str) -> serde_json::Value {
-    let body = response
-        .split_once("\r\n\r\n")
-        .map(|(_, body)| body.to_owned())
-        .unwrap_or_default();
-    serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"))
-}
-
-/// The ephemeral root a `dev` boot created, from `/tmp`.
-#[cfg(feature = "python")]
-fn dev_root(pid: u32) -> PathBuf {
-    let prefix = format!("blastit-dev-{}-{pid}-", effective_uid());
-    fs::read_dir(std::env::temp_dir())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(&prefix))
-        })
-        .unwrap_or_else(|| panic!("no ephemeral root for pid {pid}"))
+fn json_body(response: &views::Response) -> serde_json::Value {
+    serde_json::from_str(&response.body).unwrap_or_else(|err| panic!("{err}: {}", response.body))
 }
 
 /// §6: only a route with a grant gets a PostgreSQL socket; the ungranted route
@@ -1551,9 +1422,10 @@ fn dev_root(pid: u32) -> PathBuf {
 #[cfg(feature = "python")]
 #[test]
 fn only_a_granted_route_gets_a_pg_socket() {
+    let before = dev_roots::snapshot();
     let server = pg_upstream::PgUpstream::start();
     let url = database_url(&server);
-    let dir = Scratch::new(
+    let dir = fixture(
         "pg-sockets",
         &pg_manifest(
             "\
@@ -1600,7 +1472,7 @@ view ungranted regex '/ungranted/.*' {}
         boot.all_text()
     );
 
-    let root = dev_root(boot.pid());
+    let root = dev_roots::created_by(&before, boot.pid());
     let granted = root.join("views/0/.s.PGSQL.5432");
     let ungranted = root.join("views/1/.s.PGSQL.5432");
     assert_eq!(
@@ -1635,9 +1507,10 @@ view ungranted regex '/ungranted/.*' {}
 #[cfg(feature = "python")]
 #[test]
 fn an_empty_grant_gets_a_denying_listener() {
+    let before = dev_roots::snapshot();
     let server = pg_upstream::PgUpstream::start();
     let url = database_url(&server);
-    let dir = Scratch::new(
+    let dir = fixture(
         "pg-denying",
         &pg_manifest(
             "\
@@ -1675,7 +1548,7 @@ view open regex '/open/.*' {
         boot.all_text()
     );
     assert_eq!(
-        fs::metadata(dev_root(boot.pid()).join("views/0/.s.PGSQL.5432"))
+        fs::metadata(dev_roots::created_by(&before, boot.pid()).join("views/0/.s.PGSQL.5432"))
             .expect("the empty grant's socket exists")
             .permissions()
             .mode()
@@ -1693,7 +1566,7 @@ view open regex '/open/.*' {
 fn an_egress_false_view_cannot_open_inet() {
     let server = pg_upstream::PgUpstream::start();
     let url = database_url(&server);
-    let dir = Scratch::new(
+    let dir = fixture(
         "egress",
         &pg_manifest(
             "\
@@ -1753,7 +1626,7 @@ fn json_events_never_carry_a_port_key() {
         }
     }
 
-    let dir = Scratch::new("no-port", WSGI_MANIFEST);
+    let dir = fixture("no-port", WSGI_MANIFEST);
     dir.write(
         "app.py",
         "def application(environ, start_response):\n    pass\n",
@@ -1784,12 +1657,13 @@ fn json_events_never_carry_a_port_key() {
 fn a_dev_boot_on_an_occupied_port_names_the_bind_failure() {
     let held = TcpListener::bind(("127.0.0.1", 0)).expect("an occupied port");
     let port = held.local_addr().expect("the address").port();
-    let dir = Scratch::new("occupied-port", WSGI_MANIFEST);
+    let dir = fixture("occupied-port", WSGI_MANIFEST);
     dir.write(
         "app.py",
         "def application(environ, start_response):\n    pass\n",
     );
     let (code, stdout, stderr) = run_bounded(
+        Path::new(BLASTIT),
         dir.path(),
         &["dev", "--port", &port.to_string(), "--no-reload"],
         &[],
@@ -1860,7 +1734,7 @@ fn deployed(tag: &str, args: &[&str], env: &[(&str, &str)]) -> deployment::Deplo
 
 /// The JSON body a deployment view answered with.
 #[cfg(feature = "python")]
-fn deployed_body(response: &deployment::Response) -> serde_json::Value {
+fn deployed_body(response: &views::Response) -> serde_json::Value {
     assert_eq!(response.status, 200, "{}", response.body);
     serde_json::from_str(&response.body).expect("the view's JSON body")
 }
@@ -1981,7 +1855,8 @@ fn a_deployment_preset_is_reported_and_decides_which_forwarded_header_is_trusted
             "the harness's own format won over the preset's: {preset}: {overridden:?}"
         );
 
-        let trusted = deployed_body(&deployment.request_with(
+        let trusted = deployed_body(&deployment.request(
+            "GET",
             "/one",
             &[(believed, "198.51.100.7"), (ignored, "203.0.113.9")],
         ));
@@ -1992,7 +1867,7 @@ fn a_deployment_preset_is_reported_and_decides_which_forwarded_header_is_trusted
 
         // The untrusted header alone is ignored: the peer's own address wins.
         let untrusted =
-            deployed_body(&deployment.request_with("/one", &[(ignored, "203.0.113.9")]));
+            deployed_body(&deployment.request("GET", "/one", &[(ignored, "203.0.113.9")]));
         assert_eq!(
             untrusted["remote_addr"], "127.0.0.1",
             "{preset} must ignore {ignored}: {untrusted}"
@@ -2114,21 +1989,27 @@ const WS_PACKAGE: &str =
 const WS_LOCK: &str =
     include_str!("../../blastit-view-node/tests/fixtures/node-ws/package-lock.json");
 
-/// A production boot of the heartbeat app on the Node at `candidate`, as root, and the
-/// version line the legs name. The Node is staged (a root-owned copy) before anything
-/// runs it, and that copy is what reports the version: the caller's own binary never
-/// runs as uid 0.
+/// A production boot of a Node entry under `blastfile`, as root, on the Node at
+/// `candidate`, and the version line the legs name. `module` is the entry's name and
+/// source, written last so it is never older than the sources `check` reads. The `ws`
+/// install is the `node-ws` fixture's own lock. The Node is staged (a root-owned copy)
+/// before anything runs it, and that copy is what reports the version: the caller's own
+/// binary never runs as uid 0.
 #[cfg(all(feature = "python", feature = "node"))]
-fn heartbeat_deployment(tag: &str, candidate: &Path) -> (deployment::Deployment, String) {
+fn node_deployment(
+    tag: &str,
+    blastfile: &str,
+    module: (&str, &str),
+    candidate: &Path,
+) -> (deployment::Deployment, String) {
     let deployment = deployment::Deployment::start_node(
         tag,
         DEPLOY_UID_BASE,
-        heartbeat_app::BLASTFILE,
+        blastfile,
         &[
             ("package.json", WS_PACKAGE),
             ("package-lock.json", WS_LOCK),
-            // Written last, so the entry is never older than the sources `check` reads.
-            ("heartbeat.mjs", heartbeat_app::HEARTBEAT),
+            module,
         ],
         &[],
         candidate,
@@ -2140,10 +2021,22 @@ fn heartbeat_deployment(tag: &str, candidate: &Path) -> (deployment::Deployment,
     (deployment, version)
 }
 
-/// The upgrade of `/` on a heartbeat boot, which must be accepted.
+/// A production boot of the heartbeat app on the Node at `candidate` (see
+/// [`node_deployment`]).
 #[cfg(all(feature = "python", feature = "node"))]
-fn heartbeat_connect(deployment: &deployment::Deployment, line: &str) -> ws_wire::Socket {
-    ws_wire::open_accepted(deployment.port(), "/", &[])
+fn heartbeat_deployment(tag: &str, candidate: &Path) -> (deployment::Deployment, String) {
+    node_deployment(
+        tag,
+        heartbeat_app::BLASTFILE,
+        ("heartbeat.mjs", heartbeat_app::HEARTBEAT),
+        candidate,
+    )
+}
+
+/// The upgrade of `/` on a production Node boot, which must be accepted.
+#[cfg(all(feature = "python", feature = "node"))]
+fn production_upgrade(deployment: &deployment::Deployment, line: &str) -> ws_wire::Socket {
+    ws_wire::open_accepted(deployment.port, "/", &[])
         .unwrap_or_else(|err| panic!("{line}: upgrade /: {err}\n{}", boot_text(deployment)))
 }
 
@@ -2157,6 +2050,164 @@ fn boot_text(deployment: &deployment::Deployment) -> String {
     )
 }
 
+/// `ADR-0018` §4, `R7`: in production only root may write the `node` binary. The boot
+/// is real, as root, on a root-owned copy of the candidate Node whose mode and group
+/// this leg sets. `0755` is admitted for any group, and so is `0775` whose group is
+/// root's (gid 0): stage 0 gets past the binary and stops at the missing build, which
+/// names `is missing`. `0775` with another group, `0777` and `0757` are refused by name
+/// before anything runs. Needs root: the copy's owner and group are root's to set, and
+/// an unprivileged process never reaches the production gate.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_node_another_uid_can_write_is_refused_by_name_and_a_root_group_is_admitted() {
+    require_root(
+        "a_production_node_another_uid_can_write_is_refused_by_name_and_a_root_group_is_admitted",
+    );
+    const NON_ROOT_GROUP: u32 = 4_321;
+    let candidates = node_boot::node_candidates();
+    let (candidate, _) = candidates
+        .first()
+        .expect("a Node 22+ to copy: set BLASTIT_NODE to one");
+    let staged_node = deployment::StagedNode::new("node-mode", candidate);
+    let blastit = deployment::StagedBinary::new("node-mode");
+    let cases: [(u32, u32, Option<String>); 6] = [
+        (0o755, 0, None),
+        (0o755, NON_ROOT_GROUP, None),
+        (0o775, 0, None),
+        (
+            0o775,
+            NON_ROOT_GROUP,
+            Some(format!(
+                "is writable by group {NON_ROOT_GROUP} (mode 775); run chmod g-w"
+            )),
+        ),
+        (
+            0o777,
+            0,
+            Some("is other-writable (mode 777); run chmod go-w".to_owned()),
+        ),
+        (
+            0o757,
+            0,
+            Some("is other-writable (mode 757); run chmod go-w".to_owned()),
+        ),
+    ];
+    for (mode, gid, refused) in cases {
+        std::os::unix::fs::chown(staged_node.path(), None, Some(gid)).expect("the copy's group");
+        fs::set_permissions(staged_node.path(), fs::Permissions::from_mode(mode))
+            .expect("the copy's mode");
+        let (code, stdout, stderr) = production_node_boot(
+            &blastit.path(),
+            &staged_node.path(),
+            &format!("node-{mode:o}-{gid}"),
+        );
+        let refusal = refusal_of(&stdout, &stderr);
+        let case = format!("mode {mode:o}, group {gid}");
+        match refused {
+            Some(needle) => {
+                assert_eq!(code, Some(1), "{case}: {refusal}");
+                assert!(
+                    refusal.contains("the node binary") && refusal.contains(&needle),
+                    "{case}: the refusal names the file and the fix: {refusal}"
+                );
+            }
+            None => {
+                assert!(
+                    !refusal.contains("the node binary"),
+                    "{case}: admitted, so the binary is not named: {refusal}"
+                );
+                assert!(
+                    refusal.contains("is missing"),
+                    "{case}: the gate went past the binary to the build check: {refusal}"
+                );
+            }
+        }
+        assert!(!announced_ready(&stdout), "{case}: {stdout}");
+    }
+
+    // An access ACL that grants a uid write. The kernel sets the group class of the mode
+    // to the ACL mask, so the root-owned copy reads `0775` with gid 0: the shape the
+    // root-group admission would take. It is refused by name, and admitted once the
+    // attribute is removed (`setfacl -b`).
+    std::os::unix::fs::chown(staged_node.path(), None, Some(0)).expect("the copy's group");
+    fs::set_permissions(staged_node.path(), fs::Permissions::from_mode(0o755))
+        .expect("the copy's mode");
+    rustix::fs::setxattr(
+        staged_node.path(),
+        ACCESS_ACL,
+        &access_acl_naming(NON_ROOT_GROUP),
+        rustix::fs::XattrFlags::empty(),
+    )
+    .expect("an access ACL on the copy");
+    let (code, stdout, stderr) =
+        production_node_boot(&blastit.path(), &staged_node.path(), "node-acl");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert_eq!(code, Some(1), "{refusal}");
+    assert!(
+        refusal.contains("the node binary")
+            && refusal.contains("has an access ACL that can grant write; run setfacl -b"),
+        "the ACL refusal names the file and the fix: {refusal}"
+    );
+    rustix::fs::removexattr(staged_node.path(), ACCESS_ACL).expect("setfacl -b on the copy");
+    let (_, stdout, stderr) =
+        production_node_boot(&blastit.path(), &staged_node.path(), "node-acl-removed");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert!(
+        !refusal.contains("the node binary"),
+        "without the ACL the binary is admitted: {refusal}"
+    );
+    assert!(
+        refusal.contains("is missing"),
+        "the gate went past the binary to the build check: {refusal}"
+    );
+}
+
+/// The production boot the node-binary legs make: the staged `blastit` under
+/// `BLASTIT_NODE=node`, in a fresh root-owned fixture whose Blastfile declares one Node
+/// entry that is not built. Stage 0 judges the binary before anything else can refuse.
+#[cfg(all(feature = "python", feature = "node"))]
+fn production_node_boot(blastit: &Path, node: &Path, tag: &str) -> (Option<i32>, String, String) {
+    const BLASTFILE: &str =
+        "entrypoint node \"dist/server/handler.mjs\"\n\nview page GET \"/*\" {}\n";
+    let dir = fixture_in(&deployment::fixture_root(), tag, BLASTFILE);
+    let manifest = dir.path().join("Blastfile").to_string_lossy().into_owned();
+    let node = node.to_string_lossy().into_owned();
+    let uid_base = DEPLOY_UID_BASE.to_string();
+    run_bounded(
+        blastit,
+        dir.path(),
+        &[],
+        &[
+            ("BLASTIT_NODE", node.as_str()),
+            ("BLASTIT_MANIFEST", manifest.as_str()),
+            ("BLASTIT_UID_BASE", uid_base.as_str()),
+            ("BLASTIT_LOG_FORMAT", "json"),
+        ],
+        BOOT,
+    )
+}
+
+/// The `posix_acl_xattr` value `setfacl -m u:<uid>:rwx` stores: version 2, then the
+/// owner, the named user, the group, the mask and the other entry in kernel order.
+#[cfg(all(feature = "python", feature = "node"))]
+fn access_acl_naming(uid: u32) -> Vec<u8> {
+    const UNDEFINED: u32 = u32::MAX;
+    fn entry(tag: u16, perm: u16, id: u32) -> Vec<u8> {
+        let mut bytes = tag.to_le_bytes().to_vec();
+        bytes.extend(perm.to_le_bytes());
+        bytes.extend(id.to_le_bytes());
+        bytes
+    }
+    let mut value = 2_u32.to_le_bytes().to_vec();
+    value.extend(entry(0x01, 6, UNDEFINED));
+    value.extend(entry(0x02, 7, uid));
+    value.extend(entry(0x04, 4, UNDEFINED));
+    value.extend(entry(0x10, 7, UNDEFINED));
+    value.extend(entry(0x20, 4, UNDEFINED));
+    value
+}
+
 /// The heartbeat keeps a client that answers its pings: in production, the view stays
 /// connected past several intervals, and the socket still serves afterwards.
 #[cfg(all(feature = "python", feature = "node"))]
@@ -2167,7 +2218,7 @@ fn a_production_ws_heartbeat_keeps_a_client_that_answers_its_pings() {
     for (candidate, _) in node_boot::node_candidates() {
         let (deployment, version) = heartbeat_deployment("heartbeat-answers", &candidate);
         let line = version.as_str();
-        let mut socket = heartbeat_connect(&deployment, line);
+        let mut socket = production_upgrade(&deployment, line);
         socket
             .answer_pings_for(Duration::from_millis(2500))
             .unwrap_or_else(|err| {
@@ -2200,7 +2251,7 @@ fn a_production_ws_heartbeat_closes_a_silent_client_with_1001() {
     for (candidate, _) in node_boot::node_candidates() {
         let (deployment, version) = heartbeat_deployment("heartbeat-silent", &candidate);
         let line = version.as_str();
-        let mut socket = heartbeat_connect(&deployment, line);
+        let mut socket = production_upgrade(&deployment, line);
         socket
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
@@ -2241,7 +2292,7 @@ fn a_production_ws_oversize_ping_closes_1011_and_the_view_is_recycled() {
     for (candidate, _) in node_boot::node_candidates() {
         let (deployment, version) = heartbeat_deployment("heartbeat-oversize", &candidate);
         let line = version.as_str();
-        let mut socket = heartbeat_connect(&deployment, line);
+        let mut socket = production_upgrade(&deployment, line);
         socket
             .set_read_timeout(Some(Duration::from_secs(15)))
             .unwrap();
@@ -2254,7 +2305,7 @@ fn a_production_ws_oversize_ping_closes_1011_and_the_view_is_recycled() {
             ),
         }
         // The view is recycled: a fresh connection is served.
-        let mut fresh = heartbeat_connect(&deployment, line);
+        let mut fresh = production_upgrade(&deployment, line);
         fresh
             .set_read_timeout(Some(Duration::from_secs(15)))
             .unwrap();
@@ -2263,6 +2314,226 @@ fn a_production_ws_oversize_ping_closes_1011_and_the_view_is_recycled() {
             fresh.next_answering().unwrap(),
             ws_wire::Msg::Text("again".into()),
             "{line}: the next connection is served\n{}",
+            boot_text(&deployment)
+        );
+    }
+}
+
+// ------------------------------------- websocket echo, refusals and SIGTERM, production
+// The dev suites' websocket legs (`e2e_node_ws/{echo,refusals,sigterm}.rs`) on the
+// production deployment: the real binary, as root, forks each Node view under its own
+// uid. Each Node leg runs on every candidate the heartbeat legs use.
+
+/// The `ws` echo the production legs serve: the `node-ws` fixture, read from disk so the
+/// dev suite and this leg run the same bytes.
+#[cfg(all(feature = "python", feature = "node"))]
+const WS_ECHO: &str = include_str!("../../blastit-view-node/tests/fixtures/node-ws/ws-echo.mjs");
+/// The `node-ws` Node route with no `upgrade` export.
+#[cfg(all(feature = "python", feature = "node"))]
+const WS_PLAIN: &str = include_str!("../../blastit-view-node/tests/fixtures/node-ws/plain.mjs");
+/// The echo's Blastfile: its one entry serves every path.
+#[cfg(all(feature = "python", feature = "node"))]
+const ECHO_BLASTFILE: &str =
+    "app \"echo\"\n\nentrypoint node \"ws-echo.mjs\"\n\nview site \"/*\" {}\n";
+/// The refusal's Blastfile: a Node entry with no `upgrade` export.
+#[cfg(all(feature = "python", feature = "node"))]
+const PLAIN_BLASTFILE: &str =
+    "app \"plain\"\n\nentrypoint node \"plain.mjs\"\n\nview site \"/*\" {}\n";
+/// A WSGI view for the upgrade refusal: the callable comes from `BLASTIT_APP`, as
+/// `TWO_VIEWS` does for a deployment.
+#[cfg(all(feature = "python", feature = "node"))]
+const WSGI_APP: &str = r#"def application(environ, start_response):
+    start_response("200 OK", [("Content-Type", "text/plain")])
+    return [b"wsgi"]
+"#;
+/// The WSGI leg's Blastfile.
+#[cfg(all(feature = "python", feature = "node"))]
+const WSGI_BLASTFILE: &str = "view site \"/*\" {}\n";
+
+/// The echo: text and binary both ways over a production upgrade, and the app received
+/// each kind (the `ws` echo, the dev suite's fixture, on the real binary as root).
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_ws_echo_answers_text_and_binary_and_the_app_sees_both() {
+    require_root("a_production_ws_echo_answers_text_and_binary_and_the_app_sees_both");
+    for (candidate, _) in node_boot::node_candidates() {
+        let (deployment, version) =
+            node_deployment("echo", ECHO_BLASTFILE, ("ws-echo.mjs", WS_ECHO), &candidate);
+        let line = version.as_str();
+        let mut socket = production_upgrade(&deployment, line);
+        socket
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        socket.send_text("hello").unwrap();
+        assert_eq!(
+            socket.next_answering().unwrap(),
+            ws_wire::Msg::Text("hello".into()),
+            "{line}: the text message echoes\n{}",
+            boot_text(&deployment)
+        );
+        let bytes: Vec<u8> = (0..=255).collect();
+        socket.send_binary(&bytes).unwrap();
+        assert_eq!(
+            socket.next_answering().unwrap(),
+            ws_wire::Msg::Binary(bytes),
+            "{line}: the binary message echoes\n{}",
+            boot_text(&deployment)
+        );
+        let received = deployment.get("/received");
+        assert_eq!(
+            received.status,
+            200,
+            "{line}: GET /received, raw body {:?}\n{}",
+            received.body,
+            boot_text(&deployment)
+        );
+        let counted: serde_json::Value =
+            serde_json::from_str(&received.body).unwrap_or_else(|err| {
+                panic!(
+                    "{line}: /received is not JSON ({err}); raw body {:?}\n{}",
+                    received.body,
+                    boot_text(&deployment)
+                )
+            });
+        assert_eq!(
+            counted,
+            serde_json::json!(["text", "binary"]),
+            "{line}: the app received text and binary; raw body {:?}\n{}",
+            received.body,
+            boot_text(&deployment)
+        );
+    }
+}
+
+/// A Node module with no `upgrade` export is refused the websocket `403`, and the view
+/// keeps serving: the refusal leaves nothing behind (ADR-0018 point 8).
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_node_without_an_upgrade_export_refuses_the_websocket_403_and_keeps_serving() {
+    require_root(
+        "a_production_node_without_an_upgrade_export_refuses_the_websocket_403_and_keeps_serving",
+    );
+    for (candidate, _) in node_boot::node_candidates() {
+        let (deployment, version) = node_deployment(
+            "refuse-node",
+            PLAIN_BLASTFILE,
+            ("plain.mjs", WS_PLAIN),
+            &candidate,
+        );
+        let line = version.as_str();
+        let (answer, socket) = ws_wire::upgrade(deployment.port, "/", &[])
+            .unwrap_or_else(|err| panic!("{line}: upgrade /: {err}\n{}", boot_text(&deployment)));
+        assert!(
+            socket.is_none(),
+            "{line}: a refused upgrade opens no socket"
+        );
+        assert_eq!(
+            answer.status,
+            403,
+            "{line}: no upgrade export is 403:\n{}\n{}",
+            answer.head,
+            boot_text(&deployment)
+        );
+        // The view's refusal line. A production view's stderr reaches stdout as an
+        // `app.output` event (seen in a production boot's stdout), so the wait is on stdout
+        // and on the line itself, as the dev leg's `await_log` is.
+        assert!(
+            deployment.wait_for_event("so this websocket is refused with 403"),
+            "{line}: the boot never logged the 403 refusal:\n{}",
+            boot_text(&deployment)
+        );
+        assert_eq!(
+            deployment.get("/").body,
+            "plain",
+            "{line}: the view keeps serving\n{}",
+            boot_text(&deployment)
+        );
+    }
+}
+
+/// A WSGI view answers an upgrade `501`, and keeps serving: no runtime but Node takes a
+/// websocket. Runs as root on the production discovery's own interpreter, never a SKIP.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_wsgi_view_answers_an_upgrade_501_and_keeps_serving() {
+    require_root("a_production_wsgi_view_answers_an_upgrade_501_and_keeps_serving");
+    // The interpreter is the production discovery's own pick, as every root WSGI leg
+    // (`deployed`) takes it: no `BLASTIT_PYTHON`, so the leg never depends on a lookup.
+    let deployment = deployment::Deployment::start(
+        "wsgi-upgrade",
+        DEPLOY_UID_BASE,
+        WSGI_BLASTFILE,
+        &[("app.py", WSGI_APP)],
+        &[],
+        &[],
+    );
+    let (answer, socket) = ws_wire::upgrade(deployment.port, "/", &[])
+        .unwrap_or_else(|err| panic!("upgrade /: {err}\n{}", boot_text(&deployment)));
+    assert!(socket.is_none(), "a refused upgrade opens no socket");
+    assert_eq!(
+        answer.status,
+        501,
+        "a WSGI view has no websockets:\n{}\n{}",
+        answer.head,
+        boot_text(&deployment)
+    );
+    assert_eq!(
+        deployment.get("/").body,
+        "wsgi",
+        "the view keeps serving\n{}",
+        boot_text(&deployment)
+    );
+}
+
+/// `SIGTERM` to a production boot with a websocket open: the client is closed `1001`,
+/// it answers the close, and the boot exits `0` (ADR-0018 point 8, as the dev leg does).
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_ws_open_socket_closes_1001_on_sigterm_and_the_boot_exits_0() {
+    require_root("a_production_ws_open_socket_closes_1001_on_sigterm_and_the_boot_exits_0");
+    for (candidate, _) in node_boot::node_candidates() {
+        let (mut deployment, version) = node_deployment(
+            "sigterm",
+            ECHO_BLASTFILE,
+            ("ws-echo.mjs", WS_ECHO),
+            &candidate,
+        );
+        let line = version.as_str();
+        let mut socket = production_upgrade(&deployment, line);
+        socket
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        deployment.sigterm();
+        match socket.next_answering() {
+            Ok(ws_wire::Msg::Close(1001, _)) => {}
+            other => panic!(
+                "{line}: after SIGTERM the open socket must close 1001 (going away), got {other:?}\n{}",
+                boot_text(&deployment)
+            ),
+        }
+        socket
+            .send(ws_wire::OP_CLOSE, &1001_u16.to_be_bytes())
+            .unwrap_or_else(|err| {
+                panic!(
+                    "{line}: answer the close: {err}\n{}",
+                    boot_text(&deployment)
+                )
+            });
+        let waited = child::wait_or_kill(&mut deployment.child, Duration::from_secs(30));
+        deployment.drain_readers();
+        let status = waited.unwrap_or_else(|| {
+            panic!(
+                "{line}: the production boot did not exit within 30s\n{}",
+                boot_text(&deployment)
+            )
+        });
+        assert!(
+            status.success(),
+            "{line}: the production boot exits 0 after a drain, got {status}\n{}",
             boot_text(&deployment)
         );
     }
@@ -2496,7 +2767,7 @@ fn assert_stage0_refusal(code: Option<i32>, stdout: &str, stderr: &str, what: &s
 #[cfg(feature = "php")]
 #[test]
 fn a_libphp_that_is_not_a_shared_object_names_the_package() {
-    let dir = Scratch::new("php-not-elf", PHP_MANIFEST);
+    let dir = fixture("php-not-elf", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let text = dir.write("libphp8.4.so", "this is not an ELF shared object");
     let (code, stdout, stderr) = run_dev(
@@ -2517,7 +2788,7 @@ fn a_libphp_that_is_not_a_shared_object_names_the_package() {
 #[cfg(feature = "php")]
 #[test]
 fn a_zts_libphp_is_refused_from_dynsym_without_a_dlopen() {
-    let dir = Scratch::new("php-zts", PHP_MANIFEST);
+    let dir = fixture("php-zts", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let canary = dir.path().join("zts.canary");
     let source = format!(
@@ -2554,7 +2825,7 @@ fn a_zts_libphp_is_refused_from_dynsym_without_a_dlopen() {
 #[cfg(feature = "php")]
 #[test]
 fn an_unsupported_php_minor_names_the_supported_set() {
-    let dir = Scratch::new("php-minor", PHP_MANIFEST);
+    let dir = fixture("php-minor", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let canary = dir.path().join("libphp82.canary");
     let source = format!(
@@ -2591,7 +2862,7 @@ fn an_unsupported_php_minor_names_the_supported_set() {
 #[cfg(feature = "php")]
 #[test]
 fn a_shim_for_another_minor_refuses_before_the_listener() {
-    let dir = Scratch::new("php-shim", PHP_MANIFEST);
+    let dir = fixture("php-shim", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let libphp_canary = dir.path().join("libphp.canary");
     let shim_canary = dir.path().join("shim.canary");
@@ -2671,7 +2942,7 @@ fn a_shim_for_another_minor_refuses_before_the_listener() {
 #[cfg(feature = "php")]
 #[test]
 fn a_relative_blastit_libphp_is_refused() {
-    let dir = Scratch::new("php-relative", PHP_MANIFEST);
+    let dir = fixture("php-relative", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     dir.write("libphp8.4.so", "not an ELF object");
     let (code, stdout, stderr) = run_dev(dir.path(), &[("BLASTIT_LIBPHP", "./libphp8.4.so")], BOOT);
@@ -2741,7 +3012,7 @@ fn php_stage_one_on(dir: &Path, limits: &ProbeLimits, bound: Duration, port: u16
 
     let root = dir.join("devroot");
     for private in [root.clone(), root.join("views"), root.join("views/0")] {
-        fs::create_dir_all(&private).expect("the dev root");
+        blastit_testkit::fs::create_private_dirs(&private).expect("the dev root");
         fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).expect("0700");
     }
     let libphp = dir.join("libphp8.4.so");
@@ -2780,49 +3051,22 @@ fn php_stage_one_on(dir: &Path, limits: &ProbeLimits, bound: Duration, port: u16
     fs::write(&path, serde_json::to_vec(&document).expect("the document")).expect("write it");
     let file = fs::File::open(&path).expect("open the configuration document");
     rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::empty()).expect("clear FD_CLOEXEC");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
-    command
-        .arg("--stage=1")
-        .arg(format!("--config-fd={}", file.as_raw_fd()))
-        .arg(format!("--dev-root={}", root.display()))
-        .env_clear()
-        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    runtime_env(&mut command);
+    let config = format!("--config-fd={}", file.as_raw_fd());
+    let dev_root = format!("--dev-root={}", root.display());
     let started = Instant::now();
-    let mut child = command.spawn().expect("the blastit binary starts");
-    drop(file);
-    let pid = child.id();
-    let mut code = None;
-    while started.elapsed() < bound {
-        if let Some(status) = child.try_wait().expect("stage 1's exit status") {
-            code = status.code();
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let (pid, collected) = one_shot(
+        Path::new(BLASTIT),
+        dir,
+        &["--stage=1", &config, &dev_root],
+        &[],
+    )
+    .run_with_pid(bound);
     let elapsed = started.elapsed();
-    if code.is_none() {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
-    let read = |pipe: Option<&mut dyn Read>| {
-        let mut text = String::new();
-        if let Some(pipe) = pipe {
-            let _ = pipe.read_to_string(&mut text);
-        }
-        text
-    };
-    let stdout = read(child.stdout.as_mut().map(|pipe| pipe as &mut dyn Read));
-    let stderr = read(child.stderr.as_mut().map(|pipe| pipe as &mut dyn Read));
     PhpStageOne {
         pid,
-        code,
-        stdout,
-        stderr,
+        code: collected.status.and_then(|status| status.code()),
+        stdout: String::from_utf8_lossy(&collected.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&collected.stderr).into_owned(),
         elapsed,
     }
 }
@@ -2877,7 +3121,7 @@ fn php_pair(dir: &Path, shim_source: &str) -> PathBuf {
 #[test]
 fn a_probe_that_spins_is_refused_by_its_cpu_budget() {
     const CPU_MS: u64 = 400;
-    let dir = Scratch::new("php-spin", PHP_MANIFEST);
+    let dir = fixture("php-spin", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     php_pair(dir.path(), SPIN_SHIM_STUB_C);
 
@@ -2916,7 +3160,7 @@ fn a_probe_that_spins_is_refused_by_its_cpu_budget() {
 #[cfg(feature = "php")]
 #[test]
 fn a_healthy_pair_is_accepted_within_its_cpu_budget() {
-    let dir = Scratch::new("php-healthy", PHP_MANIFEST);
+    let dir = fixture("php-healthy", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let shim_source = format!(
         "#define BT_CANARY {}\n{}",
@@ -2951,7 +3195,7 @@ fn a_healthy_pair_is_accepted_within_its_cpu_budget() {
 #[test]
 fn a_probe_that_sleeps_forever_is_killed_by_the_wall_backstop_and_reaped() {
     const WALL_MS: u64 = 1_500;
-    let dir = Scratch::new("php-hang", PHP_MANIFEST);
+    let dir = fixture("php-hang", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let shape = dir.path().join("shape");
     let shim_source = format!(
@@ -3072,7 +3316,7 @@ fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
     let shim_source = format!("#define BT_CANARY {}\n{}", quote(""), SHIM_STUB_C);
 
     for what in ["libphp", "shim"] {
-        let dir = Scratch::new(&format!("php-swap-{what}"), PHP_MANIFEST);
+        let dir = fixture(&format!("php-swap-{what}"), PHP_MANIFEST);
         dir.write("public/index.php", NORMAL_PHP);
         let libphp = compile(dir.path(), "libphp8.4.so", &source, &[]);
         let shim = compile(
@@ -3105,7 +3349,7 @@ fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
             free_port(),
         );
         let code = boot.await_boot();
-        // `stop` also joins the readers, so the refusal is in the buffers below.
+        // `stop` also drains the readers, so the refusal is in the buffers below.
         boot.stop();
         let all = boot.all_text();
         assert!(
@@ -3150,7 +3394,7 @@ fn a_libphp_or_shim_replaced_between_the_stages_is_refused() {
 #[test]
 fn no_libphp_is_mapped_above_the_view_worker() {
     let host = php_host::require_host_php("no libphp is mapped above the view worker");
-    let dir = Scratch::new("php-maps", PHP_MANIFEST);
+    let dir = fixture("php-maps", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let mut boot = Boot::start(
         dir.path(),
@@ -3175,8 +3419,10 @@ fn no_libphp_is_mapped_above_the_view_worker() {
     );
     let response = boot.get("/");
     assert!(
-        response.starts_with("HTTP/1.1 200") && response.contains("blastit-php-ok"),
-        "the embedded worker did not answer: {response}"
+        response.status == 200 && response.body.contains("blastit-php-ok"),
+        "the embedded worker did not answer: {}{}",
+        response.head,
+        response.body
     );
     let init = boot.pid();
     let maps = fs::read_to_string(format!("/proc/{init}/maps")).expect("init's maps");
@@ -3234,7 +3480,7 @@ fn no_libphp_is_mapped_above_the_view_worker() {
 fn no_php_server_stands_between_blastit_and_the_library() {
     require_root("no_php_server_stands_between_blastit_and_the_library");
     let host = php_host::require_host_php("no PHP server stands between blastit and the library");
-    let dir = Scratch::new("php-beside", PHP_MANIFEST);
+    let dir = fixture("php-beside", PHP_MANIFEST);
     dir.write("public/index.php", NORMAL_PHP);
     let mut boot = Boot::start(
         dir.path(),
@@ -3255,10 +3501,7 @@ fn no_php_server_stands_between_blastit_and_the_library() {
         "the route must be served: {}",
         boot.all_text()
     );
-    assert!(
-        boot.get("/").starts_with("HTTP/1.1 200"),
-        "the worker answers"
-    );
+    assert!(boot.get("/").status == 200, "the worker answers");
 
     // The real socket tables of the forked tree: every socket descriptor the
     // tree holds is matched, by inode, against the network namespace's TCP and
@@ -3406,47 +3649,14 @@ fn stage_one(dir: &Path, document: &[u8]) -> (Option<i32>, String, String) {
     // The child inherits this descriptor at this number, exactly as stage 0
     // hands stage 1 its pipe.
     rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::empty()).expect("clear FD_CLOEXEC");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_blastit"));
-    command
-        .arg("--stage=1")
-        .arg(format!("--config-fd={fd}"))
-        .env_clear()
-        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    runtime_env(&mut command);
-    let result = run_spawned(command, BOOT);
+    let config = format!("--config-fd={fd}");
+    let collected = one_shot(Path::new(BLASTIT), dir, &["--stage=1", &config], &[]).run(BOOT);
     drop(file);
-    result
-}
-
-/// Runs a prepared command with the same bound `run_bounded` applies.
-fn run_spawned(mut command: Command, bound: Duration) -> (Option<i32>, String, String) {
-    let mut child = command.spawn().expect("the blastit binary starts");
-    let deadline = Instant::now() + bound;
-    let mut code = None;
-    while Instant::now() < deadline {
-        if let Some(status) = child.try_wait().expect("the child's exit status") {
-            code = status.code();
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    if code.is_none() {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
-    let mut stdout = String::new();
-    if let Some(mut pipe) = child.stdout.take() {
-        let _ = pipe.read_to_string(&mut stdout);
-    }
-    let mut stderr = String::new();
-    if let Some(mut pipe) = child.stderr.take() {
-        let _ = pipe.read_to_string(&mut stderr);
-    }
-    (code, stdout, stderr)
+    (
+        collected.status.and_then(|status| status.code()),
+        String::from_utf8_lossy(&collected.stdout).into_owned(),
+        String::from_utf8_lossy(&collected.stderr).into_owned(),
+    )
 }
 
 /// A raw-body manifest with the acknowledgement as the caller wrote it.
@@ -3467,7 +3677,7 @@ fn production_refuses_a_raw_route_without_the_acknowledgement() {
         blastit::config::LogFormat::Json,
         blastit::config::LogFormat::Pretty,
     ] {
-        let dir = Scratch::new("raw", &raw_manifest(""));
+        let dir = fixture("raw", &raw_manifest(""));
         let port = free_port();
         let config = blastit::config::Config {
             manifest: dir.path().join("Blastfile"),
@@ -3503,7 +3713,7 @@ fn production_refuses_a_raw_route_without_the_acknowledgement() {
 #[cfg(feature = "python")]
 #[test]
 fn a_manifest_edited_after_stage_zero_approved_it_is_still_refused() {
-    let dir = Scratch::new("toctou", &raw_manifest(" unvalidated\n"));
+    let dir = fixture("toctou", &raw_manifest(" unvalidated\n"));
     let port = free_port();
     let document = config_document(dir.path(), port);
     let text = String::from_utf8_lossy(&document).into_owned();
@@ -3542,7 +3752,7 @@ fn a_manifest_edited_after_stage_zero_approved_it_is_still_refused() {
 #[cfg(feature = "python")]
 #[test]
 fn stage_one_refuses_a_document_without_the_production_member() {
-    let dir = Scratch::new("no-production", "view all regex '.*' {}\n");
+    let dir = fixture("no-production", "view all regex '.*' {}\n");
     let port = free_port();
     let mut value: serde_json::Value =
         serde_json::from_slice(&config_document(dir.path(), port)).expect("the document");
@@ -3576,7 +3786,7 @@ fn stage_one_refuses_a_document_without_the_production_member() {
 #[cfg(feature = "python")]
 #[test]
 fn stage_one_refuses_a_document_with_a_non_boolean_production_member() {
-    let dir = Scratch::new("bad-production", "view all regex '.*' {}\n");
+    let dir = fixture("bad-production", "view all regex '.*' {}\n");
     let port = free_port();
     let mut value: serde_json::Value =
         serde_json::from_slice(&config_document(dir.path(), port)).expect("the document");
@@ -3615,7 +3825,7 @@ fn a_wsgi_manifest_is_refused_by_the_capability_gate() {
     let install = "install the Python package: uv add blastit";
     let app_rule = "BLASTIT_APP: the WSGI callable (`module:attribute`) is required";
 
-    let dir = Scratch::new("no-python", "view web regex '.*' {}\n");
+    let dir = fixture("no-python", "view web regex '.*' {}\n");
     let (code, stdout, stderr) = run_dev(dir.path(), &[], BOOT);
     assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
     assert_eq!(stdout, "", "a startup error writes nothing on stdout");
@@ -3643,7 +3853,7 @@ fn a_php_only_manifest_is_refused_by_the_php_discovery_gate() {
     let capability = "this build has no Python support (built without feature \"python\")";
     let install = "install the Python package: uv add blastit";
     let app_rule = "BLASTIT_APP: the WSGI callable (`module:attribute`) is required";
-    let php = Scratch::new(
+    let php = fixture(
         "php-only",
         "entrypoint php \"public/index.php\"\n\nview app regex '.*' {}\n",
     );

@@ -21,11 +21,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(any(feature = "python", feature = "php"))]
 
-use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+#[cfg(feature = "python")]
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -44,6 +45,16 @@ mod ports;
 #[path = "common/project.rs"]
 mod project;
 
+/// The boot facade every `blastit dev` launch goes through (`common/boot.rs`).
+#[path = "common/boot.rs"]
+#[expect(dead_code, reason = "this suite uses a subset of the boot facade")]
+mod boot;
+/// The wire reader the facade's requests go through (`common/views.rs`).
+#[path = "common/views.rs"]
+#[expect(dead_code, reason = "this suite reads its answers with its own client")]
+mod views;
+use boot::{BootCommand, Running};
+
 use ports::{boot_on_free_port, lost_the_port};
 use project::Project;
 
@@ -58,7 +69,8 @@ const UPLOAD: &str = "/upload";
 const OCTETS: &str = "application/octet-stream";
 /// How long a boot may take to answer a request.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a boot may take to leave after `SIGTERM`.
+/// How long a boot may take to leave after `SIGTERM`. It is the cleanup grace of
+/// `Drop`: a boot still up after it is SIGKILLed, so a hung boot cannot hold the suite.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long one exchange may take once the socket is open.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -386,13 +398,24 @@ fn framework_python(module: &str) -> Option<PathBuf> {
     importable.then_some(path)
 }
 
-/// A running `blastit dev` on loopback. Its streams go to files in the project,
-/// and it is stopped (`SIGTERM`, then `SIGKILL` past [`STOP_TIMEOUT`]) on drop.
+/// A running `blastit dev` on loopback, its streams collected by the facade. It is
+/// stopped (`SIGTERM`, then `SIGKILL` past [`STOP_TIMEOUT`]) on drop.
 struct Boot {
-    child: Child,
-    port: u16,
-    stdout: PathBuf,
-    stderr: PathBuf,
+    running: Running,
+}
+
+impl Deref for Boot {
+    type Target = Running;
+
+    fn deref(&self) -> &Running {
+        &self.running
+    }
+}
+
+impl DerefMut for Boot {
+    fn deref_mut(&mut self) -> &mut Running {
+        &mut self.running
+    }
 }
 
 impl Boot {
@@ -411,62 +434,22 @@ impl Boot {
     /// One boot on `port`: `Ok` once it announces `ready`, `Err` with its output
     /// when it exited first or was not ready within [`BOOT_TIMEOUT`].
     fn try_start(project: &Project, extra: &[(&str, String)], port: u16) -> Result<Self, String> {
-        let stdout = project.path("dev.stdout.log");
-        let stderr = project.path("dev.stderr.log");
-        let mut command = Command::new(BINARY);
-        command
-            .current_dir(&project.dir)
-            .env_clear()
-            .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-            .arg("dev")
-            .arg("--no-reload")
-            .arg("--port")
-            .arg(port.to_string())
-            .stdin(Stdio::null())
-            .stdout(File::create(&stdout).expect("the boot's stdout log"))
-            .stderr(File::create(&stderr).expect("the boot's stderr log"));
-        exec::inherit(&mut command, &["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"]);
+        let mut boot = BootCommand::new(BINARY)
+            .dir(&project.dir)
+            .args(&["dev", "--no-reload", "--port", &port.to_string()])
+            .inherit(&["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"])
+            .env("BLASTIT_MEM_HIGH_WATERMARK", "100");
         if let Some(shim) = python_shim_dir() {
-            command.env("BLASTIT_PY_SHIM_DIR", shim);
+            boot = boot.env("BLASTIT_PY_SHIM_DIR", shim);
         }
         for (name, value) in extra {
-            command.env(name, value);
+            boot = boot.env(name, value);
         }
-        let child = exec::spawn(&mut command).expect("spawn `blastit dev`");
-        let mut boot = Self {
-            child,
-            port,
-            stdout,
-            stderr,
-        };
-        let deadline = Instant::now() + BOOT_TIMEOUT;
         // Ready is the child's own line, not a connect: a foreign listener on the
         // port would accept one while this boot exits on EADDRINUSE.
-        while !boot.announced_ready() {
-            if let Ok(Some(status)) = boot.child.try_wait() {
-                return Err(format!(
-                    "`blastit dev` exited ({status}) before `ready`:\n{}",
-                    boot.log()
-                ));
-            }
-            if Instant::now() >= deadline {
-                return Err(format!(
-                    "`blastit dev` was not ready within {BOOT_TIMEOUT:?}:\n{}",
-                    boot.log()
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        Ok(boot)
-    }
-
-    /// Whether the boot has printed `ready` on either stream, in JSON or pretty
-    /// form.
-    fn announced_ready(&self) -> bool {
-        [&self.stdout, &self.stderr].into_iter().any(|path| {
-            let text = fs::read_to_string(path).unwrap_or_default();
-            text.contains("\"event\":\"ready\"") || text.contains("INFO  ready")
-        })
+        let mut running = boot.spawn(port);
+        running.wait_event("ready", BOOT_TIMEOUT)?;
+        Ok(Self { running })
     }
 
     /// The answer to `request` once the boot serves it. Panics with the boot's own
@@ -494,28 +477,13 @@ impl Boot {
 
     /// Everything the boot wrote on either stream.
     fn log(&self) -> String {
-        let read = |path: &PathBuf| std::fs::read_to_string(path).unwrap_or_default();
-        format!(
-            "stdout:\n{}\nstderr:\n{}",
-            read(&self.stdout),
-            read(&self.stderr)
-        )
+        self.transcript()
     }
 }
 
 impl Drop for Boot {
     fn drop(&mut self) {
-        let pid = rustix::process::Pid::from_child(&self.child);
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-        let deadline = Instant::now() + STOP_TIMEOUT;
-        while self.child.try_wait().ok().flatten().is_none() {
-            if Instant::now() >= deadline {
-                let _ = self.child.kill();
-                let _ = self.child.wait();
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
+        let _ = self.running.terminate_within(STOP_TIMEOUT);
     }
 }
 

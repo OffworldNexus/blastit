@@ -358,7 +358,8 @@ impl FairQueue {
     }
 
     /// Whether `flow`'s surplus sits at the `-BLASTIT_FQ_MAX_DEBT` floor: it has
-    /// spent its whole debt cap, the most a flow can owe.
+    /// spent its whole debt cap, the most a flow can owe. The scheduler cuts such
+    /// a flow's requests under contention (ADR-0018 point 7(3)).
     pub(crate) fn at_debt_floor(&self, flow: &FlowRef) -> bool {
         let floor = -self.cfg.max_debt_ns();
         self.outers

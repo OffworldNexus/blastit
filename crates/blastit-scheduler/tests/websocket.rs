@@ -187,28 +187,41 @@ async fn an_accept_header_with_a_control_byte_faults_before_the_accept_reaches_h
 
 #[tokio::test(start_paused = true)]
 async fn a_flood_of_empty_messages_is_admitted_and_the_scheduler_stays_up() {
-    let mut world = World::start(node(connecting(vec![accept("")])));
+    // The view acknowledges each message as it takes it (an empty message's credit is
+    // one byte), so the flood is admitted at the view's pace. This test sends one
+    // message per ack, so it proves the flood keeps flowing through acks; the burst
+    // the view can hold before the first ack is websocket_inflight.rs's.
+    let script = Script::Ws {
+        on_connect: vec![accept("")],
+        raw_on_connect: Vec::new(),
+        on_recv: vec![Frame::Window { bytes: 1 }],
+        on_disconnect: Vec::new(),
+        done_on_disconnect: true,
+        gate: None,
+        on_gate: Vec::new(),
+    };
+    let mut world = World::start(node(script));
     connect(&mut world, 1, &[]).await;
     assert_eq!(world.http.next_frame(1).await, accept(""));
-    // An empty message costs one byte of credit, so a flood runs out like any other.
-    for _ in 0..300 {
+    for sent in 1..=300usize {
         world
             .http
             .send(1, &Frame::WsRecv(WsMessage::Bytes(Vec::new())))
             .await;
+        // The next message is sent once the view has taken this one.
+        world
+            .until(move |w| {
+                w.log
+                    .lock()
+                    .expect("log lock")
+                    .received
+                    .iter()
+                    .filter(|(_, _, frame)| matches!(frame, Frame::WsRecv(_)))
+                    .count()
+                    == sent
+            })
+            .await;
     }
-    world
-        .until(|w| {
-            w.log
-                .lock()
-                .expect("log lock")
-                .received
-                .iter()
-                .filter(|(_, _, frame)| matches!(frame, Frame::WsRecv(_)))
-                .count()
-                == 300
-        })
-        .await;
     world
         .http
         .send(1, &Frame::WsDisconnect { code: 1000 })

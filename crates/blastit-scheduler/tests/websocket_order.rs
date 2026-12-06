@@ -466,6 +466,39 @@ async fn a_disconnect_before_the_accept_is_a_502() {
     assert_eq!(status_of(&frames), Some(502), "{frames:?}");
 }
 
+/// A client that cancels while the view's refusal is in flight: the view gets `CANCEL`,
+/// which it takes for a stream it has forgotten, and never the `WS_DISCONNECT` a fault is.
+#[tokio::test(start_paused = true)]
+async fn a_client_cancel_during_a_refusal_sends_cancel_not_ws_disconnect() {
+    let mut world = World::start(node(ws(vec![resp_head(401, 0)])));
+    connect(&mut world, 1, &[]).await;
+    assert_eq!(status_of(&[world.http.next_frame(1).await]), Some(401));
+    world.http.send(1, &Frame::Cancel).await;
+    world.until(|w| view_got(w, 0, &Frame::Cancel)).await;
+    settle().await;
+    assert!(
+        !view_got(&world, 0, &Frame::WsDisconnect { code: 1013 }),
+        "a refusal in flight got WS_DISCONNECT on a client cancel"
+    );
+}
+
+/// The control: a client cancel on an accepted socket still ends it with `WS_DISCONNECT 1013`.
+#[tokio::test(start_paused = true)]
+async fn a_client_cancel_on_an_accepted_socket_still_sends_ws_disconnect_1013() {
+    let mut world = World::start(node(ws(vec![accept("")])));
+    connect(&mut world, 1, &[]).await;
+    assert_eq!(world.http.next_frame(1).await, accept(""));
+    world.http.send(1, &Frame::Cancel).await;
+    world
+        .until(|w| view_got(w, 0, &Frame::WsDisconnect { code: 1013 }))
+        .await;
+    settle().await;
+    assert!(
+        !view_got(&world, 0, &Frame::Cancel),
+        "an accepted socket got CANCEL on a client cancel"
+    );
+}
+
 /// A `Blastfile` with one Node view that takes every path.
 fn node(script: Script) -> Options {
     Options::new().blastfile(NODE).script(0, script)

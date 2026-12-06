@@ -13,26 +13,26 @@
 /// One language row: the six tab-separated fields of one non-comment line.
 #[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Row {
-    language: String,
-    version: String,
-    slug: String,
-    deb_runtime: String,
-    rpm_runtime: String,
+pub struct Row {
+    pub language: String,
+    pub version: String,
+    pub slug: String,
+    pub deb_runtime: String,
+    pub rpm_runtime: String,
     /// The `channels` column, verbatim: `stable`, `nightly` or `stable nightly`.
-    channels: String,
+    pub channels: String,
 }
 
 /// The `slug` column: the shim's file-name infix (`php84`, `py314`).
 #[allow(dead_code)]
 impl Row {
     /// The `slug` column, exactly as the TSV spells it.
-    fn slug(&self) -> &str {
+    pub fn slug(&self) -> &str {
         &self.slug
     }
 
     /// The digits of the `version` column: `"3.13"` -> `"313"`, `"8.4"` -> `"84"`.
-    fn digits(&self) -> String {
+    pub fn digits(&self) -> String {
         digits(&self.version)
     }
 
@@ -41,7 +41,7 @@ impl Row {
     /// This is the one *selection* rule, used by packaging/docs generators. The
     /// Rust runtime never calls it: the same binary serves every channel, so its
     /// tables are all-row (see `rows_of`/`versions`).
-    fn in_channel(&self, channel: &str) -> bool {
+    pub fn in_channel(&self, channel: &str) -> bool {
         self.channels.split(' ').any(|declared| declared == channel)
     }
 }

@@ -7,17 +7,19 @@
 //! 20 ms of its own event loop (`ws-echo.mjs`), so the flood is about three seconds of
 //! the view's CPU. Two legs:
 //!
-//! * the active leg, which holds today: every flooded message is echoed, in order and
-//!   whole, while quiet `GET`s on the same view keep returning `200`, and the view
-//!   keeps its process, with no close on the flooding socket;
-//! * the ignored leg, [`a_quiet_get_finishes_while_the_flood_is_still_being_echoed`],
-//!   the starvation oracle. It fails on the real binary today, and its `#[ignore]`
-//!   reason says what is measured. Run it with `--ignored` to see the failure.
+//! * the echo leg: every flooded message is echoed, in order and whole, while quiet
+//!   `GET`s on the same view keep returning `200`, and the view keeps its process,
+//!   with no close on the flooding socket;
+//! * the starvation oracle, [`a_quiet_get_finishes_while_the_flood_is_still_being_echoed`]:
+//!   a quiet `GET` made during the flood must finish within [`QUIET_BOUND`], before the
+//!   flood has been echoed in full. It holds because the scheduler admits at most
+//!   `WS_VIEW_INFLIGHT` of the socket's messages into the view at once, and the view
+//!   acknowledges each one only after `ws` has taken it: the quiet `GET` waits behind a
+//!   few `burn`s, not behind the whole flood.
 //!
 //! What neither leg can prove: the production scheduler closing the socket `1013`
-//! once its flow reaches the debt cap. That needs the view to report the CPU it
-//! spends (`COST`, issue #220, not yet emitted by the Node view), so the cap is
-//! proven only by `crates/blastit-scheduler/tests/websocket_budget.rs`.
+//! once its flow reaches the debt cap. That needs a flow that spends CPU past the cap,
+//! so the cap is proven by `crates/blastit-scheduler/tests/websocket_budget.rs`.
 
 use std::time::{Duration, Instant};
 
@@ -63,7 +65,7 @@ fn flooded(boot: &Boot, line: &str) -> Socket {
 
 /// Every flooded message is echoed, in order and whole, while quiet `GET`s on the
 /// same view keep answering `200`; the view keeps its process and the socket stays
-/// open (no `1013`: the debt cap needs `COST`, which the Node view does not send yet).
+/// open (no `1013`: the debt cap is proven in `websocket_budget.rs`, not here).
 #[test]
 fn a_flooding_socket_is_echoed_whole_while_quiet_gets_are_still_answered() {
     for_each_node("node-ws", "ws-flood", WS_BLASTFILE, &[], |boot, node| {
@@ -113,15 +115,14 @@ fn a_flooding_socket_is_echoed_whole_while_quiet_gets_are_still_answered() {
 /// while a flood is queued finishes before the flood has been echoed in full, and
 /// within [`QUIET_BOUND`].
 ///
-/// Ignored, because it fails on the real binary: the Node view handles frames in
-/// arrival order and the scheduler has no per-flow CPU cost to interleave by until the
-/// view reports `COST` (issue #220). Measured on Node 22, 24 and 26: the first quiet
-/// `GET` took about 3.0 s, and all 150 echoes had arrived when it returned; the later
-/// quiet `GET`s took 1.3–3.7 ms, once the flood had drained.
+/// It holds on every Node under test with the default settings (`blastit dev`, where
+/// `BLASTIT_FAIR_QUEUING` is off). The scheduler admits at most `WS_VIEW_INFLIGHT` (4)
+/// of the flooding socket's messages into the view at once and keeps the rest in the
+/// socket. The view acknowledges each admitted message with a `WINDOW` once `ws` has
+/// taken it, and that admits the next one. So the view holds a few `burn`s ahead of the
+/// quiet `GET`, not all of them, and the `GET` is answered while the echoes are still
+/// being produced.
 #[test]
-#[ignore = "starvation on the real binary: the quiet GET waits behind the whole queued flood \
-            (about 3.0 s, all 150 echoes buffered when it returns) because the Node view is \
-            FIFO and sends no COST until issue #220"]
 fn a_quiet_get_finishes_while_the_flood_is_still_being_echoed() {
     /// The bound a quiet GET must meet under a flood: well under the flood's 3 s of CPU.
     const QUIET_BOUND: Duration = Duration::from_millis(1500);

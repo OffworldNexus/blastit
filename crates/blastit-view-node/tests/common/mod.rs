@@ -11,6 +11,8 @@
 
 #![allow(dead_code)]
 
+pub mod cost;
+
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::OwnedFd;
@@ -23,6 +25,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use blastit_frame::{Decoder, DoneOutcome, Frame, Limits, ReqHead, Scheme};
 use blastit_sys::child::{Filter, Privileges};
 use blastit_sys::{ExitStatus, Pid, Rlimits, SeccompRole, current_signal_mask, fork};
+use blastit_testkit::wait;
 use blastit_view::spawn::{ForkProtocol, SpawnContext};
 use blastit_view_node::{
     MIN_NODE_MAJOR, NodeMode, NodeRuntime, NodeViewSpawn, fork_node_view, node_major,
@@ -37,12 +40,18 @@ pub struct Host {
     pub node: PathBuf,
     /// The napi-rs addon the bootstrap loads.
     pub shim: PathBuf,
-    /// The scratch directory holding [`Host::node`], removed when the run ends.
+    /// The scratch directory holding [`Host::node`]: removed when the run passes,
+    /// kept for evidence when a case fails.
     sealed_dir: PathBuf,
 }
 
 /// One case: a name for the report and the function that runs it.
 pub type Case = fn(&Host) -> Result<(), String>;
+
+/// How long a frame from the view, or a view's exit, may take. A Node view under
+/// a loaded host can take far longer to start and answer than on an idle one, so
+/// this bound is generous and every wait on it ends on the real event.
+pub const WAIT_LIMIT: Duration = Duration::from_secs(120);
 
 /// The host's `node` and shim. A host with no `node` 22 or newer is an error, not a
 /// skip: these suites are the Node view's only proof, and a silent pass would be
@@ -77,8 +86,9 @@ pub fn sealed_node(host_node: &Path) -> Result<(PathBuf, PathBuf), String> {
     Ok((node, dir))
 }
 
-/// Runs `cases` in order on this thread, removes the run's `node` copy, and exits
-/// non-zero if any case fails.
+/// Runs `cases` in order on this thread, ends the run's `node` copy (removed when
+/// every case passes, kept for evidence otherwise), and exits non-zero if any case
+/// fails.
 pub fn run(cases: &[(&str, Case)], host: &Host) {
     let mut failed = 0_usize;
     for (name, case) in cases {
@@ -90,7 +100,9 @@ pub fn run(cases: &[(&str, Case)], host: &Host) {
             }
         }
     }
-    let _ = fs::remove_dir_all(&host.sealed_dir);
+    // The cases return their verdict instead of panicking, and this runs on the
+    // main thread, so the verdict is passed rather than read from `panicking()`.
+    blastit_testkit::scratch::finish(&host.sealed_dir, "node-view", failed == 0);
     if failed > 0 {
         std::process::exit(1);
     }
@@ -167,14 +179,16 @@ pub fn scratch(name: &str) -> Result<PathBuf, String> {
         .map_or(0, |elapsed| elapsed.as_nanos());
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("node-view-{name}-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
+    blastit_testkit::fs::create_dirs(&dir)
+        .map_err(|err| format!("create {}: {err}", dir.display()))?;
     Ok(dir)
 }
 
 /// Writes `source` to `path`, creating its parent directories.
 pub fn write_file(path: &Path, source: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
+        blastit_testkit::fs::create_dirs(parent)
+            .map_err(|err| format!("create {}: {err}", parent.display()))?;
     }
     fs::write(path, source).map_err(|err| format!("write {}: {err}", path.display()))
 }
@@ -193,7 +207,8 @@ pub fn prepare_in(
     entry: &Path,
     mode: NodeMode,
 ) -> Result<NodeRuntime, String> {
-    fs::create_dir_all(root).map_err(|err| format!("create {}: {err}", root.display()))?;
+    blastit_testkit::fs::create_dirs(root)
+        .map_err(|err| format!("create {}: {err}", root.display()))?;
     NodeRuntime::prepare_in_mode(
         root,
         &host.node,
@@ -236,7 +251,8 @@ pub fn launch(
     work: &Path,
     env: Vec<(String, String)>,
 ) -> Result<Launched, String> {
-    fs::create_dir_all(work).map_err(|err| format!("create {}: {err}", work.display()))?;
+    blastit_testkit::fs::create_dirs(work)
+        .map_err(|err| format!("create {}: {err}", work.display()))?;
     let ctx = SpawnContext {
         route: "app".to_owned(),
         uid: rustix::process::getuid().as_raw(),
@@ -276,20 +292,28 @@ pub fn wait_exit(pid: Pid, timeout: Duration) -> Result<ExitStatus, String> {
     let raw = rustix::process::Pid::from_raw(pid.as_raw())
         .ok_or_else(|| "the view pid is not positive".to_owned())?;
     let deadline = Instant::now() + timeout;
-    loop {
-        match rustix::process::waitpid(Some(raw), rustix::process::WaitOptions::NOHANG) {
-            Ok(Some((_, status))) => {
-                return ExitStatus::from_raw(status.as_raw())
-                    .ok_or_else(|| "the view stopped instead of exiting".to_owned());
+    // `until` gets one step more than `timeout`, so its own panic cannot fire before the
+    // probe reports the deadline as an `Err`.
+    wait::until(
+        timeout + Duration::from_millis(10),
+        "the view's exit",
+        || {
+            match rustix::process::waitpid(Some(raw), rustix::process::WaitOptions::NOHANG) {
+                Ok(Some((_, status))) => {
+                    return Ok(ExitStatus::from_raw(status.as_raw())
+                        .ok_or_else(|| "the view stopped instead of exiting".to_owned()));
+                }
+                Ok(None) => {}
+                // `WNOHANG` does not block, but a signal may still interrupt the call.
+                Err(rustix::io::Errno::INTR) => {}
+                Err(err) => return Ok(Err(format!("waitpid {pid}: {err}"))),
             }
-            Ok(None) => {}
-            Err(err) => return Err(format!("waitpid {pid}: {err}")),
-        }
-        if Instant::now() > deadline {
-            return Err(format!("view {pid} did not exit within {timeout:?}"));
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+            if Instant::now() > deadline {
+                return Ok(Err(format!("view {pid} did not exit within {timeout:?}")));
+            }
+            Err("still running".to_owned())
+        },
+    )
 }
 
 /// Kills the view and reaps it. A view that already exited is not an error.
@@ -330,6 +354,10 @@ pub struct Reply {
     pub aborted: bool,
     /// The `DONE` outcome that closed the stream.
     pub done: Option<DoneOutcome>,
+    /// The CPU of every `COST` the stream carried, summed (ADR-0018 point 7).
+    pub cost: u64,
+    /// Every frame of the stream in the order the view sent it, `COST` frames included.
+    pub steps: Vec<cost::Step>,
 }
 
 /// The parent's end of `view.chan`: real frames over a real socket.
@@ -342,7 +370,7 @@ impl Wire {
     fn new(fd: OwnedFd) -> Result<Self, String> {
         let stream = UnixStream::from(fd);
         stream
-            .set_read_timeout(Some(Duration::from_secs(20)))
+            .set_read_timeout(Some(WAIT_LIMIT))
             .map_err(|err| err.to_string())?;
         Ok(Self {
             stream,
@@ -376,10 +404,18 @@ impl Wire {
                 return Ok(next);
             }
             let mut buf = vec![0_u8; 64 * 1024];
-            let read = self
-                .stream
-                .read(&mut buf)
-                .map_err(|err| format!("view.chan read: {err}"))?;
+            let read = loop {
+                match self.stream.read(&mut buf) {
+                    Ok(read) => break read,
+                    Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                    Err(err)
+                        if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+                    {
+                        return Err(format!("no frame from the view within {WAIT_LIMIT:?}"));
+                    }
+                    Err(err) => return Err(format!("view.chan read: {err}")),
+                }
+            };
             if read == 0 {
                 return Err("view.chan closed before the expected frame".to_owned());
             }
@@ -389,32 +425,44 @@ impl Wire {
 
     /// Asserts the view sends nothing for `within`. A frame that arrives in that time is
     /// the error, so a test can see a message the view sent before its credit allowed.
+    /// A signal's `EINTR` is retried with the time that is left, so the window stays
+    /// `within` long.
     pub fn quiet_for(&mut self, within: Duration) -> Result<(), String> {
         if let Some((id, frame)) = self.decoder.next_frame().map_err(|err| err.to_string())? {
             return Err(format!(
                 "the view sent on stream {id} while quiet: {frame:?}"
             ));
         }
-        self.stream
-            .set_read_timeout(Some(within))
-            .map_err(|err| err.to_string())?;
+        let deadline = Instant::now() + within;
         let mut buf = vec![0_u8; 64 * 1024];
-        let outcome = match self.stream.read(&mut buf) {
-            Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(()),
-            Ok(0) => Err("view.chan closed while the view was quiet".to_owned()),
-            Ok(read) => {
-                self.decoder.push(&buf[..read]);
-                match self.decoder.next_frame() {
-                    Ok(Some((id, frame))) => Err(format!(
-                        "the view sent on stream {id} while quiet: {frame:?}"
-                    )),
-                    _ => Err("the view sent bytes while quiet".to_owned()),
-                }
+        let outcome = loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break Ok(());
             }
-            Err(err) => Err(format!("view.chan read: {err}")),
+            self.stream
+                .set_read_timeout(Some(left))
+                .map_err(|err| err.to_string())?;
+            match self.stream.read(&mut buf) {
+                Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    break Ok(());
+                }
+                Ok(0) => break Err("view.chan closed while the view was quiet".to_owned()),
+                Ok(read) => {
+                    self.decoder.push(&buf[..read]);
+                    break match self.decoder.next_frame() {
+                        Ok(Some((id, frame))) => Err(format!(
+                            "the view sent on stream {id} while quiet: {frame:?}"
+                        )),
+                        _ => Err("the view sent bytes while quiet".to_owned()),
+                    };
+                }
+                Err(err) => break Err(format!("view.chan read: {err}")),
+            }
         };
         self.stream
-            .set_read_timeout(Some(Duration::from_secs(20)))
+            .set_read_timeout(Some(WAIT_LIMIT))
             .map_err(|err| err.to_string())?;
         outcome
     }
@@ -427,28 +475,8 @@ impl Wire {
             if frame_id != id {
                 continue;
             }
-            match frame {
-                Frame::RespHead(head) => {
-                    reply.status = head.status;
-                    reply.headers = head
-                        .headers
-                        .iter()
-                        .map(|(name, value)| {
-                            (
-                                String::from_utf8_lossy(name).into_owned(),
-                                String::from_utf8_lossy(value).into_owned(),
-                            )
-                        })
-                        .collect();
-                }
-                Frame::RespBody(bytes) => reply.body.extend_from_slice(&bytes),
-                Frame::RespAbort { .. } => reply.aborted = true,
-                Frame::Done { outcome } => {
-                    reply.done = Some(outcome);
-                    return Ok(reply);
-                }
-                Frame::RespEnd | Frame::Window { .. } => {}
-                other => return Err(format!("stream {id}: unexpected {other:?}")),
+            if cost::apply(&mut reply, id, frame)? {
+                return Ok(reply);
             }
         }
     }

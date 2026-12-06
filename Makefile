@@ -27,7 +27,15 @@
 
 UV ?= uv
 UVX ?= uvx --offline
-CARGO ?= cargo
+# Every `$(CARGO)` command of this worktree, tests included, runs through
+# scripts/cargo-job.sh: one at a time (flock), and a TRIPWIRE when target/debug or
+# target/debug/blastit vanishes during the job (#489). Scope, stated plainly: it does NOT
+# cover the gap between a build line and a later recipe line that reads
+# target/debug/blastit (rs-no-python, universal-smoke, test-critical), nor the
+# scripts/build-*.sh and coverage runs, which run their own cargo on release or cov dirs.
+# A bare `cargo` bypasses it. `=` (not `?=`) so an exported CARGO cannot bypass it;
+# `make CARGO=cargo` on the command line still overrides.
+CARGO = $(CURDIR)/scripts/cargo-job.sh cargo
 
 # `make install`: one self-contained bundle under PREFIX (`MB.40.8`).
 # `$PREFIX/bin/{blastit,blastit-lsp}` are symlinks into `$PREFIX/share/blastit`,
@@ -110,7 +118,7 @@ CRITICAL_SKIP_PATTERN := \#\[[[:space:]]*ignore|\bneeds_root[[:space:]]*\(|pytes
         docs-serve docs-serve-stage docs-serve-check install uninstall php-sapi php-sapi-e2e py-sapi node-shim \
         rs-test-php rs-test-php-image php-suites python-runtime standalone standalone-glibc \
         zed-check \
-        packages packages-test
+        packages packages-test load-rig cargo-job-test
 
 help: ## Show available Make targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -147,6 +155,10 @@ rs-lint: ## Clippy workspace with warnings denied (python feature enabled)
 	$(RUST_ENV) $(CARGO) clippy --workspace --all-targets --locked --features python -- -D warnings
 	@# Mirrors .github/workflows/py-sapi.yml's "lint: the shim crates" job: the shim's extension-module shape.
 	$(RUST_ENV) $(CARGO) clippy -p blastit-py-shim --features extension-module --all-targets --locked -- -D warnings
+	@# ADR-0019 point 6: the testkit is a dev-only leaf. Cargo always prints the queried root, so the
+	@# dependents query counts one line (the root itself) and the graph query one path package (itself).
+	@test "$$($(CARGO) tree --workspace --locked --target all --all-features -e normal,build -i blastit-testkit --prefix none | wc -l)" -eq 1 || { echo "error: blastit-testkit has a production or build dependent" >&2; exit 1; }
+	@test "$$($(CARGO) tree --locked -p blastit-testkit -e normal,build --prefix none | grep -c '(/')" -eq 1 || { echo "error: blastit-testkit depends on a workspace crate" >&2; exit 1; }
 
 rs-doc: ## Check rustdoc across workspace with warnings denied
 	$(RUST_ENV) RUSTDOCFLAGS="-D warnings" $(CARGO) doc --workspace --no-deps --locked --features python
@@ -162,9 +174,14 @@ python-runtime: ## Build both CPython shims for the test gate (fails closed)
 # `libphp` with the shim this target builds first (`php-sapi` skips any minor with no
 # `php-config`). A host without that pair fails those legs with the install command
 # instead of passing them without a witness.
+#
+# Both `cargo test` suites (`--all-targets`, then `--doc`) always run, even when the
+# first one fails, so every failure is listed; the recipe exits with the first non-zero status.
 rs-test: python-runtime php-sapi node-shim ## Run all unprivileged Rust unit, integration (including critical_*), and doc tests
-	$(RUST_ENV) $(CARGO) test --workspace --all-targets --locked --features python
-	$(RUST_ENV) $(CARGO) test --workspace --doc --locked --features python
+	rc=; \
+	$(RUST_ENV) $(CARGO) test --no-fail-fast --workspace --all-targets --locked --features python || rc=$${rc:-$$?}; \
+	$(RUST_ENV) $(CARGO) test --no-fail-fast --workspace --doc --locked --features python || rc=$${rc:-$$?}; \
+	exit $${rc:-0}
 
 # Reviewer-owned coverage audit (`MB.55`): rebuilds only the requested test
 # target into `target/cov` (never `target/debug`), runs it, and prints per-file
@@ -219,9 +236,13 @@ rs-no-python: python-runtime php-sapi ## Build + inspect the universal binary: z
 		exit 1; \
 	fi; \
 	echo "blastit-view: 0 pyo3 / blastit-php-sapi lines"
-	$(CARGO) test -p blastit-view --locked
-	$(STANDALONE_ENV) $(CARGO) test -p blastit --locked --lib
-	$(STANDALONE_ENV) $(CARGO) test -p blastit --locked --test e2e_prod_refusals -- --nocapture
+	@# The three suites run in one shell so a failing one does not hide the next: each runs,
+	@# and the line exits with the first non-zero status (a failure still stops make before clippy).
+	rc=; \
+	$(CARGO) test --no-fail-fast -p blastit-view --locked || rc=$${rc:-$$?}; \
+	$(STANDALONE_ENV) $(CARGO) test --no-fail-fast -p blastit --locked --lib || rc=$${rc:-$$?}; \
+	$(STANDALONE_ENV) $(CARGO) test --no-fail-fast -p blastit --locked --test e2e_prod_refusals -- --nocapture || rc=$${rc:-$$?}; \
+	exit $${rc:-0}
 	$(STANDALONE_ENV) $(CARGO) clippy -p blastit --all-targets --locked -- -D warnings
 	$(CARGO) clippy -p blastit-view --lib --locked -- -D warnings
 	@set -e; tree=$$($(CARGO) tree -p blastit --locked -e normal --prefix none); \
@@ -331,15 +352,19 @@ packages-test: ## The deb/rpm legs of `make e2e-packaging` for the packages unde
 	if [ -n "$$rpm" ]; then set -- "$$@" --leg rpm --rpm "$$rpm"; fi; \
 	$(UV) run --no-project e2e/run_packaging.py --require-legs "$$@"
 
+# Every suite runs even when an earlier one fails, so the log names each failing
+# binary; the recipe exits with the first non-zero status.
 rs-test-critical: ## Run every crates/*/tests/critical_*.rs suite standalone
-	@set -e; found=0; for file in crates/*/tests/critical_*.rs; do \
+	@rc=; found=0; for file in crates/*/tests/critical_*.rs; do \
 		[ -e "$$file" ] || continue; found=1; \
 		crate=$$(basename $$(dirname $$(dirname "$$file"))); \
 		name=$$(basename "$$file" .rs); \
 		features=""; if [ "$$crate" = "blastit" ]; then features="--features python"; fi; \
 		echo "cargo test -p $$crate $$features --test $$name"; \
-		$(RUST_ENV) $(CARGO) test -p "$$crate" $$features --test "$$name" --locked; \
-	done; [ "$$found" -eq 1 ] || echo "no Rust critical tests yet (crates/*/tests/critical_*.rs)"
+		$(RUST_ENV) $(CARGO) test --no-fail-fast -p "$$crate" $$features --test "$$name" --locked || rc=$${rc:-$$?}; \
+	done; \
+	[ "$$found" -eq 1 ] || echo "no Rust critical tests yet (crates/*/tests/critical_*.rs)"; \
+	exit $${rc:-0}
 
 py-format: ## Format Python harness tools and published package
 	$(UVX) ruff check --fix --select I python tools
@@ -348,6 +373,14 @@ py-format: ## Format Python harness tools and published package
 py-lint: ## Lint and format-check Python package and harness tools
 	$(UVX) ruff check python tools
 	$(UVX) ruff format --check python tools
+
+# Load and flake proofs never run on this host (CPU burners, `yes`, 100-run loops): one
+# short-lived droplet runs CMD and is deleted by its recorded id (tools/load_rig.py).
+# CMD is passed as ONE argument, which the droplet runs as shell text (`sh -c`); make expands
+# it, so write `$$` for a `$`.
+load-rig: ## Run CMD on a short-lived droplet, never here (BRANCH=<b> CMD='<cmd>' [BURNERS=N] [CAP=min] [REGION=nyc1])
+	@test -n '$(subst ','\'',$(BRANCH))' && test -n '$(subst ','\'',$(CMD))' || { echo "usage: make load-rig BRANCH=<branch> CMD='<command>' [BURNERS=N] [CAP=minutes] [REGION=nyc1]" >&2; exit 2; }
+	$(UV) run --no-project tools/load_rig.py run --branch '$(subst ','\'',$(BRANCH))' $(if $(BURNERS),--burners '$(subst ','\'',$(BURNERS))') $(if $(CAP),--cap-minutes '$(subst ','\'',$(CAP))') $(if $(REGION),--region '$(subst ','\'',$(REGION))') -- '$(subst ','\'',$(CMD))'
 
 # A comment is prose, not a construct: the guard strips `//` lines from the Rust
 # files and `#` lines from the Python ones *before* matching, so it cannot be
@@ -397,7 +430,8 @@ docs-blocks-check: ## Assert the generated language blocks match packaging/langu
 docs-unit: ## Run the package's offline Python suites (no wheel build)
 	UV_OFFLINE=1 PYTHONPATH="$(CURDIR)/python" $(UV) run --no-project python -m unittest \
 		python/tests/test_check_pytest_gate.py python/tests/test_launcher.py \
-		python/tests/test_packaging_matrix.py python/tests/test_rerun_unstarted.py python/tests/test_vendor_git_deps.py
+		python/tests/test_packaging_matrix.py python/tests/test_rerun_unstarted.py python/tests/test_vendor_git_deps.py \
+		tools/tests/test_load_rig.py
 
 # Stage Zensical `site/` + minimal static `Blastfile` and verify portable standalone `blastit`.
 # #218: pin the staged modes, not the caller's umask (production refuses group/other-writable shims).
@@ -599,14 +633,18 @@ endif
 # The test's exit status is kept (`|| status=$$?`), and the readability fix runs
 # either way; a failed fix turns a green run red, because the upload would be empty.
 e2e-root: python-runtime php-sapi node-shim ## The uid-0 legs (per-view uids, writable-tree refusal, socket table) under sudo
-	@# The `sudo chmod -R` below follows a symlink planted at the scratch root on a shared
-	@# host, so refuse anything that is not a directory this caller owns.
+	@# The readability fix below follows a symlink planted at the scratch root on a shared
+	@# host, so refuse anything that is not a directory this caller owns. Below the root it
+	@# follows no link: `find` does not descend into one, and `! -type l` never hands one to
+	@# `chmod`, so a link a test planted in the kept tree cannot widen its target. `-xdev`
+	@# keeps it on the root's filesystem. A link swapped in after `find` reads it is a race
+	@# this recipe does not close: it is safe on the single-tenant runner it is for.
 	if [ -L "$(E2E_ROOT_TMPDIR)" ] || { [ -e "$(E2E_ROOT_TMPDIR)" ] && { [ ! -d "$(E2E_ROOT_TMPDIR)" ] || [ ! -O "$(E2E_ROOT_TMPDIR)" ]; }; }; then echo "e2e-root: $(E2E_ROOT_TMPDIR) must be a directory you own, not a symlink" >&2; exit 1; fi
 	install -d -m 0755 "$(E2E_ROOT_TMPDIR)"; \
 	status=0; \
 	$(RUST_ENV) $(E2E_ROOT_RUNNER_VAR)="sudo --non-interactive env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin TMPDIR=$(E2E_ROOT_TMPDIR) PYO3_PYTHON=$(PYO3_BIN) PYTHONHOME=$(PYO3_PREFIX) LD_LIBRARY_PATH=$(PYO3_LIBDIR) $(E2E_ROOT_NODE_ENV)" \
 		$(CARGO) test -p blastit --locked --features python --test e2e_prod_refusals -- --ignored --test-threads=1 --nocapture || status=$$?; \
-	sudo --non-interactive chmod -R a+rX "$(E2E_ROOT_TMPDIR)" || { echo "e2e-root: cannot make $(E2E_ROOT_TMPDIR) readable by the runner" >&2; [ "$$status" -ne 0 ] || status=1; }; \
+	sudo --non-interactive find "$(E2E_ROOT_TMPDIR)" -xdev ! -type l -exec chmod a+rX {} + || { echo "e2e-root: cannot make $(E2E_ROOT_TMPDIR) readable by the runner" >&2; [ "$$status" -ne 0 ] || status=1; }; \
 	exit "$$status"
 
 # `TESTING_PLAN.md` §3 (`MB.56.4.3`): one leg per install story, and each leg
@@ -922,7 +960,7 @@ PHP_SAPI_IMAGE_SHIM_DIR ?= /src/target/php-sapi
 rs-test-php: php-sapi ## Real-pair PHP legs of every PHP_SUITES target (grants, faults, php2shell, pin, body framing)
 	@echo "BLASTIT_PHP_SHIM_DIR=$(PHP_SAPI_OUT) cargo test -p blastit $(PHP_SUITE_ARGS) -- --nocapture"
 	BLASTIT_PHP_SHIM_DIR="$(PHP_SAPI_OUT)" \
-		$(RUST_ENV) $(CARGO) test -p blastit --locked $(PHP_SUITE_ARGS) -- --nocapture
+		$(RUST_ENV) $(CARGO) test --no-fail-fast -p blastit --locked $(PHP_SUITE_ARGS) -- --nocapture
 
 # Print the one list of PHP-leg test targets (workflows read it from here).
 php-suites:
@@ -944,6 +982,7 @@ rs-test-php-image: ## Docker: run the image-built PHP legs of every PHP_SUITES t
 # with EPERM, and `blastit dev`'s reload needs it; `seccomp=unconfined` on the outer container leaves
 # blastit's own inner `seccomp(SECCOMP_SET_MODE_FILTER)` enforcing every view/probe sandbox inside.
 	@set -eu; \
+	fail=0; \
 	for run in "root:" "unprivileged:--user $$(id -u):$$(id -g)"; do \
 		label=$${run%%:*}; userarg=$${run#*:}; \
 		echo "docker run $$userarg $(PHP_SAPI_IMAGE)  # PHP legs: $(PHP_SUITES) ($$label)"; \
@@ -976,20 +1015,21 @@ rs-test-php-image: ## Docker: run the image-built PHP legs of every PHP_SUITES t
 				done; \
 				exit "$$status"' 2>&1) && rc=0 || rc=$$?; \
 		printf '%s\n' "$$out"; \
-		[ "$$rc" -eq 0 ] || { echo "rs-test-php-image: the $$label run failed (exit $$rc)" >&2; exit 1; }; \
+		[ "$$rc" -eq 0 ] || { echo "rs-test-php-image: the $$label run failed (exit $$rc)" >&2; fail=1; continue; }; \
 		if skipped=$$(printf '%s\n' "$$out" | grep '^SKIP '); then \
 			echo "rs-test-php-image: a PHP leg skipped instead of serving, so nothing was proved:" >&2; \
 			printf '%s\n' "$$skipped" >&2; \
-			exit 1; \
+			fail=1; continue; \
 		fi; \
 		for evidence in 'served: HTTP/1\.1 200 OK' 'retired pid .* respawned pid'; do \
 			printf '%s\n' "$$out" | grep -qE "$$evidence" || { \
 				echo "rs-test-php-image: the $$label run printed no '$$evidence' line" >&2; \
-				exit 1; \
+				fail=1; continue 2; \
 			}; \
 		done; \
 		echo "rs-test-php-image: $$label run served, crashed and recovered, no leg skipped"; \
-	done
+	done; \
+	exit "$$fail"
 
 fast-check: guard workflow-syntax rs-fmt rs-lint rs-doc rs-test py-lint universal-smoke ## Fast per-slice Rust + Python check
 
@@ -1107,3 +1147,12 @@ fast-check: umask-test
 
 umask-test: ## Build the shims under umask 0002 and 0022 and require identical modes (#218)
 	$(UV) run --no-project e2e/umask_modes.py
+
+# The cargo lock and the target/debug tripwire of `scripts/cargo-job.sh` (#489): real
+# subprocesses against the real script in a scratch worktree root, no cargo inside.
+.PHONY: cargo-job-test
+
+fast-check: cargo-job-test
+
+cargo-job-test: ## Prove scripts/cargo-job.sh serialises jobs and reports a vanished target/debug (#489)
+	$(UV) run --no-project e2e/cargo_job_lock.py

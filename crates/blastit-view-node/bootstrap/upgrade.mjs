@@ -14,7 +14,17 @@
 //   - what the scheduler sends: WS_RECV becomes one masked RFC 6455 frame, WS_PONG
 //     a masked pong (`ws` emits 'pong'), and WS_DISCONNECT a close frame carrying
 //     its code, then the end of the stream, so `ws` finishes with that code (a
-//     dropped client's 1001 is a clean close for `ws`, never 1006).
+//     dropped client's 1001 is a clean close for `ws`, never 1006);
+//   - what the view acknowledges: each WS_RECV and WS_PONG is answered with a
+//     WINDOW once it is pushed into the readable side for `ws` to read, its credit
+//     the message's length (at least 1), so the scheduler keeps only a few of a
+//     flood's messages in this view. A frame still held in the view's queue is not
+//     acknowledged.
+// A refusal body (what `ws` writes after a non-101 head) is paid from the download
+// credit http grants by WINDOW, which starts at the initial window (1 MiB). The bytes
+// that fit that credit go out; a chunk past it cuts the answer off once: RESP_ABORT,
+// then DONE errored, and the socket is destroyed. The view keeps serving, and nothing
+// the app writes after that reaches the scheduler.
 // An unsolicited pong is dropped; a continuation or a fragment closes 1003; a
 // malformed control frame closes 1002 (shim ws.rs). Nothing here parses a client's
 // bytes.
@@ -40,6 +50,7 @@ const CLOSE_INTERNAL = 1011;
 // The DONE outcomes the facade answers with (blastit-frame's DoneOutcome codes).
 const DONE_COMPLETED = 0;
 const DONE_ABORTED = 1;
+const DONE_ERRORED = 2;
 // The headers `http` writes on a 101 itself, and drops from a WS_ACCEPT: the
 // `Sec-WebSocket-*` family, and the message framing of a response.
 const HTTP_OWNED = new Set(['upgrade', 'connection', 'content-length', 'transfer-encoding', 'trailer', 'keep-alive', 'te', 'proxy-connection']);
@@ -74,6 +85,8 @@ export class UpgradeSocket extends Duplex {
   #queue = [];
   #refusalCredit = INITIAL_WINDOW;
   #wanted = false;
+  // Scheduler frames waiting for `ws` to read: `{ frame, credit }` for a message or a
+  // pong (acknowledged when handed over), `{ end: true }` after the close.
 
   constructor(id, { shim, maxFrame, link }) {
     super();
@@ -100,19 +113,21 @@ export class UpgradeSocket extends Duplex {
 
   /** WINDOW: the scheduler granted `bytes` more of download credit. */
   grant(bytes) {
-    this.#credit += bytes;
+    // http grants a refusal's body its window the same way, so the grant pays for it.
+    if (this.#state === 'refusing') this.#refusalCredit += bytes;
+    else this.#credit += bytes;
     this.#flush();
   }
 
   /** WS_RECV: one message, as one frame for `ws` to read once it reads. */
   receive(binary, data) {
-    this.#queue.push({ frame: this.#shim.wsFrame(binary ? OP_BINARY : OP_TEXT, data, randomMask()) });
+    this.#queue.push({ frame: this.#shim.wsFrame(binary ? OP_BINARY : OP_TEXT, data, randomMask()), credit: creditOf(data) });
     this.#drain();
   }
 
   /** WS_PONG: the client's pong answers a ping the view sent. `ws` reads it as a masked pong and emits 'pong'. */
   receivePong(data) {
-    this.#queue.push({ frame: this.#shim.wsFrame(OP_PONG, data, randomMask()) });
+    this.#queue.push({ frame: this.#shim.wsFrame(OP_PONG, data, randomMask()), credit: creditOf(data) });
     this.#drain();
   }
 
@@ -287,7 +302,7 @@ export class UpgradeSocket extends Duplex {
       if (item.kind === 'message' || item.kind === 'ping') {
         // What the scheduler spends for the same frame: its length, never less than one
         // byte, so an empty ping cannot leave this credit a byte above the scheduler's.
-        const cost = Math.max(1, item.data.length);
+        const cost = creditOf(item.data);
         if (cost > this.#credit) break;
         this.#credit -= cost;
         this.#outbox.shift();
@@ -326,12 +341,25 @@ export class UpgradeSocket extends Duplex {
     this.#link.send(this.#shim.encodeRespHead(this.#id, status, reason, headers.flat()));
   }
 
+  // A refusal body goes out within the credit granted so far: the bytes that fit are
+  // sent, in CHUNK pieces, and a chunk past them cuts the answer off. The head is out
+  // already, so the cut is RESP_ABORT then DONE errored, as view.mjs's failStream does
+  // after a head. The socket is destroyed, so the app sees it end, and its later writes
+  // are dropped by `_write` in state `done`.
   #refusalBody(chunk) {
-    if (chunk.length > this.#refusalCredit) throw new Error('a refusal body is over the initial window');
-    this.#refusalCredit -= chunk.length;
-    for (let at = 0; at < chunk.length; at += CHUNK) {
-      this.#link.send(this.#shim.encodeRespBody(this.#id, chunk.subarray(at, at + CHUNK)));
+    const fits = Math.min(chunk.length, this.#refusalCredit);
+    for (let at = 0; at < fits; at += CHUNK) {
+      this.#link.send(this.#shim.encodeRespBody(this.#id, chunk.subarray(at, Math.min(at + CHUNK, fits))));
     }
+    this.#refusalCredit -= fits;
+    if (fits < chunk.length) this.#cutRefusal();
+  }
+
+  #cutRefusal() {
+    this.#link.log(`the refusal body of this websocket is over the ${INITIAL_WINDOW}-byte window, so it is cut off`);
+    this.#link.send(this.#shim.encodeRespAbort(this.#id, 'the refusal body is over the initial window'));
+    this.#finish(DONE_ERRORED);
+    this.destroy();
   }
 
   #finishRefusal() {
@@ -355,6 +383,8 @@ export class UpgradeSocket extends Duplex {
         return;
       }
       this.#wanted = this.push(entry.frame);
+      // The message has left this view's queue for `ws`: acknowledge it (one WINDOW per item).
+      if (entry.credit !== undefined) this.#link.send(this.#shim.encodeWindow(this.#id, entry.credit));
     }
   }
 }
@@ -362,10 +392,11 @@ export class UpgradeSocket extends Duplex {
 /**
  * The websocket streams of one view: the scheduler's WS_* frames, the app's
  * `upgrade` export (or Vite's HMR socket), and each stream's answer.
- * `deps`: shim, frameMax, send(bytes), fault(message), log(message), busy(id) (a
- * stream id a plain request holds), makeRequest(frame), entryName, hmr (the
- * emitter Vite's HMR socket runs on, or null outside `dev`), loadModule()
- * (the entry's module, for its `upgrade` export).
+ * `deps`: shim, frameMax, emit(id, bytes) (one frame of stream `id` to the scheduler,
+ * preceded by its COST), finish(id, outcome) (its DONE, preceded by its COST),
+ * fault(message), log(message), busy(id) (a stream id a plain request holds),
+ * makeRequest(frame), entryName, hmr (the emitter Vite's HMR socket runs on, or null
+ * outside `dev`), loadModule() (the entry's module, for its `upgrade` export).
  */
 export class Upgrades {
   #deps;
@@ -482,15 +513,15 @@ export class Upgrades {
   }
 
   #linkFor(id) {
-    const { send, fault, log, entryName, shim } = this.#deps;
+    const { emit, finish, fault, log, entryName } = this.#deps;
     return {
-      send,
+      send: (bytes) => emit(id, bytes),
       fault,
       log,
       entryName,
       finished: (outcome) => {
         this.#sockets.delete(id);
-        send(shim.encodeDone(id, outcome));
+        finish(id, outcome);
       },
     };
   }
@@ -517,6 +548,16 @@ function isHttpOwned(name) {
 /** The first line of an error's message: what a stderr line can name, with no payload. */
 function firstLine(err) {
   return String(err?.message ?? err?.name ?? err).split('\n')[0];
+}
+
+/**
+ * The credit a message or a ping costs: its length, and never less than one byte, as
+ * `WsMessage::credit` counts it. It is the `bytes` of the acknowledgement a WS_RECV gets:
+ * the scheduler counts one ack per frame and ignores its bytes, so this value is for the
+ * frame's readers, not for the scheduler's arithmetic.
+ */
+function creditOf(data) {
+  return Math.max(data.length, 1);
 }
 
 /** A fresh mask for a frame the view writes for `ws` to read (RFC 6455 §5.3). */
