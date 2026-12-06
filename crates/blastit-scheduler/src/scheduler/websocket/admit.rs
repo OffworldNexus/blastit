@@ -1,8 +1,10 @@
 //! The http side of a websocket stream, and its admission: `WS_RECV` and the
-//! pong that answers a ping wait in the fair queue as items of their flow, and
-//! `WS_DISCONNECT` ends the view's side (ADR-0018 point 8).
+//! pong that answers a ping wait in the fair queue as items of their flow, or,
+//! once a socket has `WS_VIEW_INFLIGHT` unacknowledged items in its view, in the
+//! socket until the view's `WINDOW` frees one. `WS_DISCONNECT` ends the view's
+//! side (ADR-0018 point 8).
 
-use blastit_frame::{Frame, WS_INBOUND_MESSAGES};
+use blastit_frame::{Frame, WS_INBOUND_MESSAGES, WS_VIEW_INFLIGHT};
 
 use super::super::*;
 use super::{Inbound, WsPhase, ws_route_key};
@@ -80,10 +82,13 @@ impl Scheduler {
             return self.http_credit_violation(stream_id);
         }
         request.upload_credit -= bytes;
+        let mut may_admit = false;
         if let Some(ws) = request.ws.as_mut() {
             ws.inbound.push_back(item);
+            may_admit = ws.in_view < WS_VIEW_INFLIGHT;
         }
-        if !self.queue.contains(stream_id) {
+        // A socket at its in-view limit waits outside the queue: its ack queues it.
+        if may_admit && !self.queue.contains(stream_id) {
             self.queue_ws(stream_id);
         }
         Ok(())
@@ -101,11 +106,19 @@ impl Scheduler {
 
     /// Admits the oldest waiting item of an open stream to its view, as a
     /// `WS_RECV` (a message or a pong), and grants http the window that item used.
+    ///
+    /// The view owes one `WINDOW` back for it ([`Scheduler::ws_ack`]). While that
+    /// many items are unacknowledged the socket is parked: it is not queued, so
+    /// the walk never waits on it.
     pub(in crate::scheduler) fn ws_admit(&mut self, stream_id: u32) -> Result<(), SchedulerError> {
         if self.ws_phase(stream_id) != Some(WsPhase::Open) {
             return Ok(());
         }
-        let (item, more, view) = {
+        // This admission is the entry's turn. The fair walk has already taken it out
+        // of the queue, but the FIFO walk has not, so it is taken out here: a socket
+        // is queued again only when it has more and its view has room.
+        self.queue.remove(stream_id);
+        let (item, requeue, view) = {
             let Some(request) = self.requests.get_mut(&stream_id) else {
                 return Ok(());
             };
@@ -116,11 +129,15 @@ impl Scheduler {
             let Some(item) = ws.inbound.pop_front() else {
                 return Ok(());
             };
-            let more = !ws.inbound.is_empty();
+            // An item with no view to take it is never acknowledged, so it is not counted.
+            if view.is_some() {
+                ws.in_view += 1;
+            }
+            let requeue = !ws.inbound.is_empty() && ws.in_view < WS_VIEW_INFLIGHT;
             request.upload_credit = request.upload_credit.saturating_add(item.credit());
-            (item, more, view)
+            (item, requeue, view)
         };
-        if more {
+        if requeue {
             self.queue_ws(stream_id);
         }
         // Every admitted item is granted back, at least one byte: the front end
@@ -131,6 +148,27 @@ impl Scheduler {
         }
         self.http_push(stream_id, Frame::Window { bytes })?;
         Ok(())
+    }
+
+    /// The view consumed one admitted item of `stream_id`: a `WINDOW` from a
+    /// websocket's view is that acknowledgement, one frame per item. It frees one
+    /// in-view slot, and a socket that waits at the limit with more items goes
+    /// back in the queue. Its `bytes` are not credit: http was granted its window
+    /// at admission.
+    pub(in crate::scheduler) fn ws_ack(&mut self, stream_id: u32) {
+        let Some(ws) = self
+            .requests
+            .get_mut(&stream_id)
+            .and_then(|request| request.ws.as_mut())
+        else {
+            return;
+        };
+        ws.in_view = ws.in_view.saturating_sub(1);
+        let requeue =
+            ws.phase == WsPhase::Open && !ws.inbound.is_empty() && ws.in_view < WS_VIEW_INFLIGHT;
+        if requeue && !self.queue.contains(stream_id) {
+            self.queue_ws(stream_id);
+        }
     }
 
     /// `WS_DISCONNECT` from http: the stream is over for the view. Nothing queued
