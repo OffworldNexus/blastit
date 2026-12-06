@@ -14,7 +14,7 @@ flowchart LR
 | Symptom (the sentence) | Cause | Fix |
 |---|---|---|
 | ``blastit dev: manifest ./Blastfile: 3:12: expected `python` or `php`, found `node` `` | This `blastit` is 0.2.1 or earlier: `entrypoint node` is listed under Unreleased in the CHANGELOG, after 0.2.1. | Use a build from after that release; `blastit --version` says which build you have. |
-| `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable: run make node-shim, or install the release archive that ships it` | The shim is missing from beside `blastit`. | A source build runs `make node-shim`, which writes it under `target/node-shim/`. Copy the file beside `blastit`, owned by root and not group- or other-writable. |
+| `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable: run make node-shim, or install the release archive that ships it` | The shim is missing from beside `blastit`. | No archive ships it today. Build it with `make node-shim`, which writes it under `target/node-shim/`, then copy the file beside `blastit`, owned by root and not group- or other-writable. |
 | `node at /usr/bin/node is v20.11.0; Node 22 or later is required: install Node 22 or later, or set BLASTIT_NODE to a Node 22+ binary` | The `node` found is older than 22. | Install Node 22, 24 or 26, or point `BLASTIT_NODE` at one. |
 | ``node at /usr/bin/node did not print a Node version for `--version`: install Node 22 or later, or set BLASTIT_NODE to its path`` | The file found is not a Node binary. | Point `BLASTIT_NODE` at a real Node binary. |
 | `BLASTIT_NODE: /opt/node does not exist or is not an executable file; point it at Node 22 or later` | The path is wrong, or the file lacks an execute bit. | Correct the path, or `chmod +x` it. |
@@ -67,7 +67,8 @@ flowchart LR
 | Symptom | Cause | Fix |
 |---|---|---|
 | `no upgrade export in <entry>, so this websocket is refused with 403` (`<entry>` is the entry's file name) | The Node view has no `upgrade` export, so the upgrade is refused with `403`. | Add the `upgrade` export, as in [Websockets](websockets.md). |
-| An upgrade answers `501` (no sentence is printed) | The route is static, Python or PHP, and none of them takes a websocket. | Send the socket to a Node view. |
+| An upgrade answers `501` (no sentence is printed) | The route is a Python or PHP view, and neither takes a websocket. | Send the socket to a Node view. |
+| An upgrade answers `404` (no sentence is printed) | The path is a static file, or no view matches it. | Route the path to a Node view with an `upgrade` export. |
 | A request answers `502` (no sentence is printed) | The view that served it died mid-request. | Read the boot log for the view's own error. |
 | The app's port does not answer (no sentence is printed) | A view has no network listener, so `listen()` opens no port. | Serve the app through its handler, as [Production](production.md) describes. |
 

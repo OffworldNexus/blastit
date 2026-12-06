@@ -39,7 +39,8 @@ export function upgrade(req, socket, head) {
 |---|---|
 | Node view with an `upgrade` export | The socket opens |
 | Node view with no `upgrade` export | `403` |
-| Static, Python (WSGI) or PHP route | `501` |
+| Python (WSGI) or PHP view | `501` |
+| Static file, or a path no view matches | `404` |
 
 No `permessage-deflate` is negotiated, so compression is off.
 
