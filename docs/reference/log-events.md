@@ -58,8 +58,9 @@ symbolic name (`"EPERM"`), `filesystem` the filesystem type (`"xfs"`); `cause` i
 production has no reload at all.
 
 `outcome` is one of `ok`, `unmatched`, `queue_full`, `queue_timeout`, `timeout`,
-`view_died`, `bailed`, `client_gone`, `debt_cap` (a websocket closed `1013` because its
-flow spent its debt cap while another request waited). `bailed` — the handler exited, died or
+`view_died`, `bailed`, `client_gone`, `debt_cap` (a request whose flow spent its debt cap
+while another request waited: a websocket closes `1013`, a plain request gets `503`
+before its head or `RESP_ABORT` after it). `bailed` — the handler exited, died or
 fataled out of a `5xx` it had answered: it answered before it went away, which
 is not a death mid-request. A `503` a drain answers (body `draining`: a `blastit dev` save or
 a shutdown found no worker left for the queued request) is logged as `queue_full`.

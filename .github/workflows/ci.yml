@@ -151,8 +151,10 @@ jobs:
       - name: Run the workspace tests (log kept for flake evidence)
         run: |
           set -o pipefail
-          cargo test --workspace --all-targets --locked --features python 2>&1 | tee "$RUNNER_TEMP/test.log"
-          cargo test --workspace --doc --locked --features python 2>&1 | tee -a "$RUNNER_TEMP/test.log"
+          rc=0
+          cargo test --no-fail-fast --workspace --all-targets --locked --features python 2>&1 | tee "$RUNNER_TEMP/test.log" || rc=$?
+          cargo test --no-fail-fast --workspace --doc --locked --features python 2>&1 | tee -a "$RUNNER_TEMP/test.log" || rc=$?
+          exit $rc
       - name: Upload the test evidence (failure only)
         if: failure()
         uses: actions/upload-artifact@v6
