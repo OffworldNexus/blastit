@@ -52,8 +52,8 @@ so nothing serves and the first request never sees the error. An app still loadi
 this message:
 
 ```text
-the Python app did not finish loading within 120000 ms (BLASTIT_PROBE_TIMEOUT_MS, a
-clock-time limit in milliseconds, default 120000), so it was stopped; raise
+the Python app did not finish loading within 120000 ms (the limit:
+BLASTIT_PROBE_TIMEOUT_MS sets it, in milliseconds, 120000 by default), so it was stopped; raise
 BLASTIT_PROBE_TIMEOUT_MS if this app needs longer to start
 ```
 
@@ -68,7 +68,8 @@ The limit is in milliseconds, `120000` by default, the same one `entrypoint php`
     applied", and applies the next save that loads. While the check of a save made during a
     reload runs, a request for the app waits in the queue; one that waits longer than
     `BLASTIT_QUEUE_TIMEOUT` is answered `503`. After a failed check the last working version
-    serves again.
+    serves again. Each save's check prints one `reload.check` line when it starts, so a slow
+    import is visible while it runs.
 
 ## Static assets
 

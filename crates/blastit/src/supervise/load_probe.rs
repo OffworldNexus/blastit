@@ -86,6 +86,20 @@ pub(super) enum Then {
     Stop,
 }
 
+impl Then {
+    /// The check's start line: what the developer can expect while the check runs.
+    pub(super) fn announcement(&self) -> &'static str {
+        match self {
+            Self::Drain(_) => {
+                "live reload: checking that the Python app loads; the last working version still serves"
+            }
+            Self::Stop => {
+                "live reload: checking that the Python app still loads before the save is applied"
+            }
+        }
+    }
+}
+
 /// A running probe: the child, its stderr (non-blocking), its clock, what its answer
 /// decides, and what the app files looked like when it was spawned. A build without
 /// `python` never starts one.
@@ -199,7 +213,7 @@ impl Supervisor<'_> {
         // different import than the one this answer describes.
         let moved = seen.iter().any(|(path, before)| stamp(path) != *before);
         if moved || self.cycle_saves() != checked {
-            self.ask_probe(then);
+            self.recheck(then);
             return;
         }
         let verdict = match exited {

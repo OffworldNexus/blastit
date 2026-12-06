@@ -59,7 +59,7 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use blastit_events::{Component, Event, EventKind, ManifestWarning};
+use blastit_events::{Component, Event, EventKind, ManifestWarning, ReloadCheck};
 use blastit_frame::{Decoder, Limits};
 use blastit_scheduler::RouteInfo;
 use blastit_sys::{SignalFd, SignalMask};
@@ -453,6 +453,15 @@ impl<'a> Supervisor<'a> {
         self.emitter.emit(&Event::now(
             Component::Init,
             EventKind::ManifestWarning(ManifestWarning::new(message)),
+        ));
+    }
+
+    /// One `reload.check` line: what `blastit dev` is doing now, at `info`. It is not a
+    /// warning: nothing is refused by it.
+    fn notice(&self, message: String) {
+        self.emitter.emit(&Event::now(
+            Component::Init,
+            EventKind::ReloadCheck(ReloadCheck::new(message)),
         ));
     }
 

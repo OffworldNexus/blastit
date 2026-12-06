@@ -46,6 +46,7 @@ a file and leaving `(unmatched)` for a path nothing claimed:
 | `manifest.warning` | the manifest is usable but has a problem | `message` |
 | `dev.reload` | `blastit dev` replaced every view after a save | `routes` (all of them), `files` (what changed), `reason` (`loaded`, `preload`, `blastfile`, `overflow`) |
 | `dev.reload.unavailable` | `blastit dev` could not watch anything at boot; the server serves | `errno`, `filesystem`, `cause` (`EPERM` only) |
+| `reload.check` | `blastit dev` started checking that a saved Python app loads, before it waits on the app | `message` (the sentence a reader sees: which check, and what requests do meanwhile) |
 
 `dev.reload` is `info`: one reload of every view, never a subset. On any tracked
 change `routes` lists every route serving after the reload, `files` the absolute
@@ -55,7 +56,7 @@ dropped, so it reloads all). `dev.reload.unavailable` is a `warn` at boot:
 watching is a dev convenience, so the server serves without it; `errno` is the
 symbolic name (`"EPERM"`), `filesystem` the filesystem type (`"xfs"`); `cause` is set only on an `"EPERM"` whose reason the process shows, as `"seccomp"` or `"capability"`.
 `--no-reload` emits neither, `blastit check` and `blastit test` never watch, and
-production has no reload at all.
+production has no reload at all. `reload.check` is `info`: one line when a save's Python load check starts, and none for a re-check of the same save.
 
 `outcome` is one of `ok`, `unmatched`, `queue_full`, `queue_timeout`, `timeout`,
 `view_died`, `bailed`, `client_gone`, `debt_cap` (a request whose flow spent its debt cap

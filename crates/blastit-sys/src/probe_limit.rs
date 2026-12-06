@@ -15,8 +15,8 @@ pub const PROBE_TIMEOUT_DEFAULT: Duration = Duration::from_millis(120_000);
 #[must_use]
 pub fn not_loaded_refusal(app: &str, limit: Duration) -> String {
     format!(
-        "the {app} did not finish loading within {} ms (BLASTIT_PROBE_TIMEOUT_MS, a clock-time \
-         limit in milliseconds, default {}), so it was stopped; raise BLASTIT_PROBE_TIMEOUT_MS if \
+        "the {app} did not finish loading within {} ms (the limit: BLASTIT_PROBE_TIMEOUT_MS sets \
+         it, in milliseconds, {} by default), so it was stopped; raise BLASTIT_PROBE_TIMEOUT_MS if \
          this app needs longer to start",
         limit.as_millis(),
         PROBE_TIMEOUT_DEFAULT.as_millis()

@@ -317,14 +317,30 @@ impl<'a> Supervisor<'a> {
     /// a drain goes on, or a stop goes ahead, only on an answer that allows it. A draining
     /// cycle is in its `Checking` stage while the probe runs (#537). Without a probe (no
     /// interpreter in this boot, or the spawn failed) the decision is taken at once, as it
-    /// was before the probe existed. A probe asked again replaces the one that ran.
+    /// was before the probe existed. A save that starts a check announces it with one
+    /// `reload.check` line once the probe runs, so a slow import is never silent; a probe
+    /// that replaces an unfinished one for the same save is [`Self::recheck`].
     pub(super) fn ask_probe(&mut self, then: Then) {
+        self.run_check(then, true);
+    }
+
+    /// Asks again within a check that was already announced: a save landed while its probe
+    /// ran, so the answer is void. It is the same check, and it prints no second line.
+    pub(super) fn recheck(&mut self, then: Then) {
+        self.run_check(then, false);
+    }
+
+    /// The one path both of [`Self::ask_probe`] and [`Self::recheck`] take.
+    fn run_check(&mut self, then: Then, announce: bool) {
         self.drop_probe();
         let checked = self.cycle_saves();
         let seen = self.snapshot_app();
         let Some(spawned) = self.spawn_probe() else {
             return self.decide_unprobed(then);
         };
+        if announce {
+            self.notice(then.announcement().to_string());
+        }
         self.probe = Some(LoadProbe::started(spawned, then, checked, seen));
         if let Some(cycle) = self.cycle.as_mut() {
             cycle.stage = CycleStage::Checking;

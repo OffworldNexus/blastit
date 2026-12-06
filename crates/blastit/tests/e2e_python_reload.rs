@@ -155,9 +155,10 @@ def application(environ, start_response):
 /// this is generous; a negative observation cannot wait on an event that must not come.
 const SETTLE: Duration = Duration::from_millis(1500);
 
-/// The end of the one refusal a probe owes (`load_probe.rs`): the boot names the failure
-/// once, with the old version still serving.
-const LAST_WORKING: &str = "the last working version still serves";
+/// The last clause of the one refusal a probe owes (`load_probe.rs`): the boot names the
+/// failure once. A check's start line also says "the last working version still serves",
+/// so the refusal is matched by the clause only it carries (#538).
+const LAST_WORKING: &str = "the next save that loads is applied";
 
 /// Waits until `path` exists, or fails after the shared patience.
 fn wait_for_file(path: &Path) {
@@ -306,6 +307,14 @@ fn reload_events(running: &Running) -> usize {
         .count()
 }
 
+/// How many `reload.check` lines the boot has printed: one per save's load check (#538).
+fn check_lines(running: &Running) -> usize {
+    text(running)
+        .lines()
+        .filter(|line| line.contains("reload.check"))
+        .count()
+}
+
 /// The lines a save appends to an app: while `arm` exists, the app's own import rewrites
 /// its source to a broken one. The import is the probe's, so the break lands while that
 /// probe still holds the file (#537).
@@ -346,6 +355,12 @@ fn a_good_save_during_the_drain_is_applied_after_the_probe_passes() {
     );
 
     answers(&mut running, "two");
+    assert_eq!(
+        check_lines(&running),
+        2,
+        "one check line for the first save, and one for the drain's check of the second:\n{}",
+        text(&running)
+    );
     assert_eq!(
         reload_events(&running),
         1,
@@ -434,6 +449,12 @@ fn a_save_that_raises_keeps_the_last_working_app_and_a_later_good_save_is_applie
 
     project.write("app.py", "raise RuntimeError(\"boom\")\n");
     output_names(&mut running, "boom");
+    assert_eq!(
+        check_lines(&running),
+        1,
+        "a save's load check starts with exactly one line:\n{}",
+        text(&running)
+    );
     answers(&mut running, "ok");
     assert!(
         running
