@@ -50,8 +50,20 @@ const CASES: &[(&str, Case)] = &[
         request_input_cannot_change_node_or_its_loader,
     ),
     (
-        "a_missing_export_is_refused_after_the_barrier",
-        a_missing_export_is_refused_after_the_barrier,
+        "a_missing_export_is_refused_before_the_barrier",
+        a_missing_export_is_refused_before_the_barrier,
+    ),
+    (
+        "a_node_that_cannot_be_executed_ends_the_view_with_a_sentence",
+        a_node_that_cannot_be_executed_ends_the_view_with_a_sentence,
+    ),
+    (
+        "an_upgrade_export_alone_is_not_an_application",
+        an_upgrade_export_alone_is_not_an_application,
+    ),
+    (
+        "handler_wins_over_default_and_both_cross_the_barrier",
+        handler_wins_over_default_and_both_cross_the_barrier,
     ),
 ];
 
@@ -374,24 +386,121 @@ fn request_input_cannot_change_node_or_its_loader(host: &Host) -> Result<(), Str
     Ok(())
 }
 
-fn a_missing_export_is_refused_after_the_barrier(host: &Host) -> Result<(), String> {
-    let (root, entry) = fresh(
-        "exports",
-        "export const other = 1;\nexport const notHandler = 2;\n",
-    )?;
+/// Runs `source` as an entry that must be refused: no `READY` ever arrives, the
+/// view exits `1`, and its stderr names the exports it found and no secret.
+fn refused_before_ready(
+    host: &Host,
+    name: &str,
+    source: &str,
+    found: &[&str],
+) -> Result<String, String> {
+    let (root, entry) = fresh(name, source)?;
     let runtime = common::prepare(host, &root.join("boot"), &entry)?;
-    let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
-    // READY first: the barrier is crossed, and the refusal comes after it.
-    launched.wire.ready()?;
+    let mut env = common::swapped_env();
+    env.push(("API_TOKEN".to_owned(), "hunter2-secret-value".to_owned()));
+    let mut launched = common::launch(&runtime, &root.join("work"), env)?;
+    // The barrier is never crossed: the channel closes with no frame on it.
+    match launched.wire.recv() {
+        Err(closed) if closed.contains("closed") => {}
+        Err(other) => return Err(format!("expected a closed channel, got: {other}")),
+        Ok((id, frame)) => {
+            return Err(format!(
+                "the view sent {frame:?} on stream {id} before refusing"
+            ));
+        }
+    }
     let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
     let text = common::stderr_text(launched.stderr);
     if status.code() != Some(1) {
         return Err(format!("expected exit 1, got {status}: {text}"));
     }
-    if !(text.contains("other") && text.contains("notHandler")) {
+    for export in found {
+        if !text.contains(export) {
+            return Err(format!("the refusal does not name `{export}`: {text}"));
+        }
+    }
+    if text.contains("hunter2") {
+        return Err(format!("the refusal carries an environment value: {text}"));
+    }
+    Ok(text)
+}
+
+fn a_missing_export_is_refused_before_the_barrier(host: &Host) -> Result<(), String> {
+    refused_before_ready(
+        host,
+        "exports",
+        "export const other = 1;\nexport const notHandler = 2;\n",
+        &["other", "notHandler"],
+    )?;
+    // An export that is present but cannot serve is the same refusal, and the
+    // sentence names the key it found in the wrong shape.
+    let text = refused_before_ready(host, "bad-default", "export default 42;\n", &["default"])?;
+    if !text.contains("\"default\" is not a (req, res) function or an object with fetch") {
         return Err(format!(
-            "the refusal does not name the exports found: {text}"
+            "the refusal does not name the wrong export: {text}"
         ));
+    }
+    Ok(())
+}
+
+/// The `node` descriptor is what the child executes (`execveat`, no path). A file
+/// that is not executable is pinned like any other, and the exec refuses it: the
+/// view ends with one sentence and exit `1`, with no panic and no `READY`.
+fn a_node_that_cannot_be_executed_ends_the_view_with_a_sentence(host: &Host) -> Result<(), String> {
+    let (root, entry) = fresh("no-exec", OK_ENTRY)?;
+    let (node, _dir) = common::sealed_node(&host.node)?;
+    fs::set_permissions(&node, fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
+    let boot = root.join("boot");
+    fs::create_dir_all(&boot).map_err(|err| err.to_string())?;
+    let runtime = NodeRuntime::prepare(
+        &boot,
+        &node,
+        &host.shim,
+        &entry,
+        blastit_sys::child::Privileges::Shared,
+    )
+    .map_err(|err| err.to_string())?;
+    let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
+    let status = common::wait_exit(launched.pid, common::WAIT_LIMIT)?;
+    let text = common::stderr_text(launched.stderr);
+    if status.code() != Some(1) {
+        return Err(format!("expected exit 1, got {status}: {text}"));
+    }
+    if !text.contains("exec node") || !text.contains("Permission denied") {
+        return Err(format!("the refusal is not the exec's sentence: {text}"));
+    }
+    match launched.wire.recv() {
+        Err(closed) if closed.contains("closed") => Ok(()),
+        other => Err(format!("a view that never started sent: {other:?}")),
+    }
+}
+
+/// A module that only takes websockets has no application: the `upgrade` export
+/// never stands in for `handler` or `default`.
+fn an_upgrade_export_alone_is_not_an_application(host: &Host) -> Result<(), String> {
+    refused_before_ready(
+        host,
+        "upgrade-only",
+        "export function upgrade() {}\n",
+        &["upgrade"],
+    )
+    .map(|_| ())
+}
+
+const BOTH_EXPORTS: &str = "export const handler = { fetch: () => new Response('from handler') };\n\
+export default { fetch: () => new Response('from default') };\n";
+
+fn handler_wins_over_default_and_both_cross_the_barrier(host: &Host) -> Result<(), String> {
+    let (root, entry) = fresh("both", BOTH_EXPORTS)?;
+    let runtime = common::prepare(host, &root.join("boot"), &entry)?;
+    let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
+    launched.wire.ready()?;
+    launched.wire.send(&common::head("GET", "/", &[]), 1)?;
+    let reply = launched.wire.reply(1)?;
+    common::kill_and_reap(launched.pid);
+    let body = String::from_utf8_lossy(&reply.body).into_owned();
+    if body != "from handler" {
+        return Err(format!("`handler` must win over `default`, got: {body}"));
     }
     Ok(())
 }

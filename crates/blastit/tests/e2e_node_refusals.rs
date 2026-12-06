@@ -277,7 +277,7 @@ fn an_unexecutable_blastit_node_is_named_by_variable() {
 }
 
 #[test]
-fn a_node_22_or_later_passes_the_gate_and_the_boot_serves() {
+fn a_node_22_or_later_passes_the_gate_and_the_view_is_forked_from_the_pins() {
     let fixture = Fixture::new("passes");
     fixture.built_project(Some("pnpm-lock.yaml"));
     for version in ["v22.1.0", "v24.0.0", "v26.14.0"] {
@@ -286,17 +286,20 @@ fn a_node_22_or_later_passes_the_gate_and_the_boot_serves() {
         let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &stub)]);
         assert_gate_passed(&check);
 
-        // `dev` serves until it is stopped: the `ready` event is the proof it got
-        // past the gate and pinned the binary, the shim and the entry (`ADR-0018` §4).
+        // A shell stub is no `node`: it cannot be started from a descriptor and
+        // never reports `READY`, so the boot probe (ADR-0018 point 5) refuses the
+        // boot. That refusal is the proof the gate admitted the stub and stage 1
+        // pinned the binary, the shim and the entry and forked the view from them;
+        // `a_module_with_neither_handler_nor_default_...` (`e2e_node_exports.rs`)
+        // and `e2e_node_dev.rs` serve on a real `node`.
         let dev = run_dev_for(&fixture, &[("BLASTIT_NODE", &stub)], Duration::from_secs(8));
         assert_gate_passed(&dev);
-        // The log line is `<time> INFO ready <stage>`: the `ready` event, by name.
-        let out = String::from_utf8_lossy(&dev.stdout);
-        let ready = out.lines().any(|line| {
-            let words: Vec<&str> = line.split_whitespace().collect();
-            words.get(1) == Some(&"INFO") && words.get(2) == Some(&"ready")
-        });
-        assert!(ready, "{version}: no `ready` event:\n{out}{}", stderr(&dev));
+        assert_eq!(exit(&dev), Some(1), "{version}: {}", stderr(&dev));
+        let out = format!("{}{}", String::from_utf8_lossy(&dev.stdout), stderr(&dev));
+        assert!(
+            out.contains("exec node") && out.contains("Node entry"),
+            "{version}: the probe forks the view from the pinned stub and refuses it:\n{out}"
+        );
     }
 }
 
