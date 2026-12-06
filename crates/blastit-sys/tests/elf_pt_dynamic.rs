@@ -14,8 +14,11 @@ mod common;
 
 use std::io::Cursor;
 
-use blastit_sys::elf::{Class, Elf, ElfError, SHT_DYNAMIC, SHT_STRTAB};
-use common::{DT_RUNPATH, DT_STRTAB, Object, Section, Segment, dynamic_array, dynamic_entries};
+use blastit_sys::elf::{Class, Elf, ElfError};
+use common::{
+    DT_RUNPATH, DT_STRTAB, Object, SHT_DYNAMIC, SHT_STRTAB, Section, Segment, dynamic_array,
+    dynamic_entries,
+};
 
 /// The bound the host's provenance scan passes for a dynamic array.
 const LIMIT: u64 = 1024 * 1024;
@@ -112,11 +115,8 @@ fn the_runpath_the_loader_searches_is_read_not_the_one_a_section_table_advertise
 #[test]
 fn a_stripped_object_is_read_through_its_program_headers() {
     let file = stripped(Class::Elf64, &runpath_array(1), EVIL);
-    let mut elf = Elf::parse(Cursor::new(file.clone()))
+    Elf::parse(Cursor::new(file.clone()))
         .expect("a missing section table is not a refusal at parse");
-    assert_eq!(elf.section_count(), 0);
-    let err = elf.section(0).expect_err("there are no sections to read");
-    assert!(matches!(err, ElfError::NoSections), "{err}");
     assert_eq!(
         runpaths(file).expect("the loader's search path"),
         ["/tmp/evil"]
