@@ -31,6 +31,7 @@ mod ctl;
 mod cycle;
 mod dispatch;
 mod handoff;
+pub(crate) mod load_probe;
 mod policy;
 mod reload;
 mod retry;
@@ -105,6 +106,11 @@ pub struct ReloadSource {
     pub dev_root: PathBuf,
     /// `--dev-host`: the address `http` already owns.
     pub dev_host: String,
+    /// The load probe's clock: `BLASTIT_PROBE_TIMEOUT_MS`, the limit the boot's own
+    /// watchdog uses (#513). Only a build with `python` starts a probe, so only it reads
+    /// this.
+    #[cfg_attr(not(feature = "python"), allow(dead_code))]
+    pub load_limit: std::time::Duration,
 }
 
 /// The descriptors the adoption document names, captured before the pipes are
@@ -284,6 +290,8 @@ pub struct Supervisor<'a> {
     adoption: Option<Adoption>,
     /// The cycle in flight, if any.
     cycle: Option<Cycle>,
+    /// The load probe of a save that is being checked before it drains anything.
+    probe: Option<load_probe::LoadProbe>,
     /// Whether the dev policy channel is left in a state this image cannot
     /// trust, so no later save may report a swap it did not get (§4.6 step 2).
     ///
@@ -431,6 +439,7 @@ impl<'a> Supervisor<'a> {
             reload_source: parts.reload_source,
             adoption,
             cycle: None,
+            probe: None,
             policy_out_of_step: AtomicBool::new(false),
             boot_pairs: parts.boot_pairs,
             reloading: false,
