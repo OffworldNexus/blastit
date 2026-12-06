@@ -556,7 +556,8 @@ impl Deployment {
 impl Drop for Deployment {
     fn drop(&mut self) {
         let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ =
+            blastit_testkit::child::wait_or_kill(&mut self.child, blastit_testkit::wait::PATIENCE);
     }
 }
 

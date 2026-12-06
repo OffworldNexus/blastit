@@ -30,11 +30,11 @@
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use blastit_testkit::scratch::Scratch;
+use blastit_testkit::{child, scratch::Scratch, wait};
 
 /// The Node boots and project copies (shared with `e2e_node_prod.rs`).
 #[path = "common/node_boot.rs"]
@@ -373,22 +373,6 @@ fn dev_names_blastit_node_when_the_node_binary_is_missing() {
     assert!(stderr.contains("BLASTIT_NODE"), "{stderr}");
 }
 
-/// Waits for `child` up to `limit`, then kills it. `None` means it had to be killed.
-fn wait_or_kill(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
-    let deadline = Instant::now() + limit;
-    loop {
-        if let Ok(Some(status)) = child.try_wait() {
-            return Some(status);
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-        sleep(Duration::from_millis(50));
-    }
-}
-
 #[test]
 fn serve_mode_never_imports_vite_and_vite_mode_does() {
     let node = nodes_under_test().remove(0);
@@ -432,7 +416,7 @@ fn serve_mode_never_imports_vite_and_vite_mode_does() {
             .spawn()
             .expect("spawn the bootstrap");
         assert!(
-            wait_or_kill(&mut child, Duration::from_secs(30)).is_some(),
+            child::wait_or_kill(&mut child, wait::PATIENCE).is_some(),
             "the {mode} bootstrap did not stop"
         );
         assert_eq!(

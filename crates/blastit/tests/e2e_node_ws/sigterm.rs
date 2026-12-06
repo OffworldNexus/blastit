@@ -13,6 +13,8 @@
 
 use std::time::Duration;
 
+use blastit_testkit::wait;
+
 use crate::node_boot::{Boot, node_env, nodes_under_test, prepared_app};
 use crate::silent_ws::SILENT;
 use crate::ws_wire::{Msg, OP_CLOSE, open_accepted};
@@ -53,9 +55,10 @@ fn sigterm_closes_an_open_websocket_1001_before_blastit_dev_exits() {
             .send(OP_CLOSE, &1001_u16.to_be_bytes())
             .unwrap_or_else(|err| panic!("{line}: answer the close: {err}\n{}", dev.log()));
 
-        let status = dev.wait_exit(Duration::from_secs(30)).unwrap_or_else(|| {
+        let status = dev.wait_exit(wait::PATIENCE).unwrap_or_else(|| {
             panic!(
-                "{line}: blastit dev did not exit within 30s of SIGTERM:\n{}",
+                "{line}: blastit dev did not exit within {:?} of SIGTERM:\n{}",
+                wait::PATIENCE,
                 dev.log()
             )
         });

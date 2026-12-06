@@ -30,6 +30,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use blastit_testkit::{child, wait};
+
 #[cfg(any(feature = "python", feature = "php"))]
 #[path = "common/pg_upstream.rs"]
 mod pg_upstream;
@@ -118,7 +120,7 @@ const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long a boot may take to leave after `SIGTERM`/`SIGINT`.
-const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+const STOP_TIMEOUT: Duration = wait::PATIENCE;
 
 /// What the port and the exit may take past [`STOP_TIMEOUT`].
 #[cfg(feature = "static")]
@@ -270,24 +272,14 @@ fn drain<R: Read>(pipe: Option<R>) -> String {
     text
 }
 
-/// Waits for `child` to end, or kills it at [`BOOT_TIMEOUT`], and collects what it
+/// Waits for `child` to end, or kills it at [`wait::PATIENCE`], and collects what it
 /// wrote on both descriptors.
 fn run_to_end(mut child: Child) -> Outcome {
-    let deadline = Instant::now() + BOOT_TIMEOUT;
-    let status = loop {
-        match child.try_wait().expect("the boot's state") {
-            Some(status) => break Some(status),
-            None if Instant::now() >= deadline => {
-                let _ = child.kill();
-                break child.wait().ok();
-            }
-            None => std::thread::sleep(Duration::from_millis(25)),
-        }
-    };
+    let collected = child::collect(&mut child, wait::PATIENCE);
     Outcome {
-        status,
-        stdout: drain(child.stdout.take()),
-        stderr: drain(child.stderr.take()),
+        status: collected.status,
+        stdout: collected.stdout,
+        stderr: collected.stderr,
     }
 }
 
@@ -904,7 +896,7 @@ impl Dev {
     /// Stops a dead or wedged launch and starts a fresh one on `port`.
     fn relaunch(&mut self, port: u16) {
         let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = child::wait_or_kill(&mut self.child, wait::PATIENCE);
         for reader in std::mem::take(&mut self.readers) {
             let _ = reader.join();
         }
@@ -1122,14 +1114,7 @@ impl Dev {
 
     /// `SIGTERM`, a bounded wait for exit `0`, then `SIGKILL`; returns the status.
     fn terminate(&mut self) -> Option<ExitStatus> {
-        if self.child.try_wait().expect("the boot's state").is_none() {
-            self.signal(libc::SIGTERM);
-            if self.wait_exit(Instant::now() + STOP_TIMEOUT).is_none() {
-                let _ = self.child.kill();
-                let _ = self.child.wait();
-            }
-        }
-        let status = self.child.wait().ok();
+        let status = child::terminate(&mut self.child, STOP_TIMEOUT);
         self.join_readers();
         self.serial = None;
         status
@@ -1145,7 +1130,7 @@ impl Drop for Dev {
     fn drop(&mut self) {
         if self.child.try_wait().ok().flatten().is_none() {
             let _ = self.child.kill();
-            let _ = self.child.wait();
+            let _ = child::wait_or_kill(&mut self.child, wait::PATIENCE);
         }
     }
 }
@@ -4319,17 +4304,11 @@ fn a_raw_route_without_the_acknowledgement_is_refused_on_the_production_path() {
                 exec::inherit(&mut command, &["LD_LIBRARY_PATH", "PYTHONHOME"]);
                 let mut child = command.spawn().expect("the blastit binary starts");
                 drop(file);
-                let deadline = Instant::now() + BOOT_TIMEOUT;
-                let status = loop {
-                    match child.try_wait().expect("the boot's state") {
-                        Some(status) => break status,
-                        None if Instant::now() >= deadline => {
-                            let _ = child.kill();
-                            break child.wait().expect("the killed stage 1");
-                        }
-                        None => std::thread::sleep(Duration::from_millis(20)),
-                    }
-                };
+                // Killed and reaped at the bound: std caches the status, so the
+                // fallback reads the killed stage 1's own exit.
+                let status = child::wait_or_kill(&mut child, wait::PATIENCE)
+                    .or_else(|| child.try_wait().ok().flatten())
+                    .expect("the killed stage 1");
                 (
                     status,
                     drain(child.stdout.take()),

@@ -441,22 +441,21 @@ impl Boot {
         mut done: impl FnMut(&str) -> bool,
         mut tick: impl FnMut(),
     ) -> String {
-        let deadline = Instant::now() + within;
-        loop {
-            // The exit is read before the log: once the boot has exited, the log read
-            // after it is final, so a failure below names everything the boot wrote.
+        // The exit is read before the log: once the boot has exited, the log read
+        // after it is final, so a failure below names everything the boot wrote.
+        blastit_testkit::wait::until(within, &format!("{line}: {what}"), || {
             let exited = self.has_exited();
             let log = self.log();
             if done(&log) {
-                return log;
+                return Ok(log);
             }
             assert!(
                 !exited,
                 "{line}: blastit dev exited before the wait ended ({what}):\n{log}"
             );
-            assert!(Instant::now() < deadline, "{line}: {what}:\n{log}");
             tick();
-        }
+            Err(log)
+        })
     }
 
     /// Whether the boot's process has exited. The status is read without reaping the
@@ -477,10 +476,10 @@ impl Boot {
     /// `SIGTERM` to the boot, the operator's stop: `blastit dev` drains its open sockets
     /// and removes its runtime root before it exits.
     pub fn terminate(&self) {
-        let _ = Command::new("kill")
-            .arg("-TERM")
-            .arg(self.child.id().to_string())
-            .status();
+        let _ = rustix::process::kill_process(
+            Pid::from_child(&self.child),
+            rustix::process::Signal::TERM,
+        );
     }
 
     /// Waits, bounded by `within`, for the boot to exit, and gives back its status;
@@ -501,17 +500,11 @@ impl Boot {
 
 impl Drop for Boot {
     fn drop(&mut self) {
-        // A boot that already exited is reaped here and not signalled: its pid may name
-        // another process by now (a relaunch drops the boot that lost its port).
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
-            return;
-        }
-        // SIGTERM first: `blastit dev` stops its views and removes its runtime root.
-        self.terminate();
-        if self.wait_exit(Duration::from_secs(15)).is_none() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
+        // SIGTERM first: `blastit dev` stops its views and removes its runtime root. This
+        // is cleanup after the leg, not the wait under test, so its grace is 15 s: a boot
+        // still up after it is SIGKILLed rather than holding the suite. A boot that already
+        // exited is reaped and not signalled, so its pid may name another process by now.
+        let _ = blastit_testkit::child::terminate(&mut self.child, Duration::from_secs(15));
     }
 }
 
