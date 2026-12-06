@@ -1,0 +1,29 @@
+#!/bin/sh
+# Test double for ssh: records the remote command and answers the rig's steps locally.
+# $FAKE_RUN_HANG: the command step blocks and ignores signals (the group-signal proofs);
+# $FAKE_RUN_EXEC: the command step really runs the command, as the droplet would, with
+#   `sh -c` in $FAKE_RESULTS; the command is the 7th word of the remote string, re-read here
+#   with eval exactly as the droplet's shell reads it;
+# $FAKE_RUN_RC: the command's exit status when nothing runs it; $FAKE_TOOLCHAIN_HANG: setup
+# blocks. The archive stream is kept in $FAKE_STATE/tree.tar. No network; no secret here.
+for arg in "$@"; do remote="$arg"; done
+printf 'ssh %s\n' "$remote" >> "$FAKE_LOG"
+if [ -n "${DIGITALOCEAN_ACCESS_TOKEN:-}" ]; then printf 'LEAK token reached ssh\n' >> "$FAKE_LOG"; fi
+case "$remote" in
+    true) exit 0 ;;
+    "bash -s")
+        if [ -n "${FAKE_TOOLCHAIN_HANG:-}" ]; then exec sleep 300; fi
+        cat > "$FAKE_STATE/toolchain.sh"; exit 0 ;;
+    "mkdir -p /root/src && tar -x -C /root/src") cat > "$FAKE_STATE/tree.tar"; exit 0 ;;
+    *"timeout --kill-after"*)
+        printf 'run-started\n' >> "$FAKE_LOG"
+        if [ -n "${FAKE_RUN_HANG:-}" ]; then trap '' INT TERM HUP; exec sleep 300; fi
+        if [ -n "${FAKE_RUN_EXEC:-}" ]; then
+            eval "set -- $remote"
+            cd "$FAKE_RESULTS" && sh -c "$7"
+            exit $?
+        fi
+        exit "${FAKE_RUN_RC:-0}" ;;
+    *"tar -C /root/out"*) tar -C "$FAKE_RESULTS" -cf - . ;;
+    *) exit 0 ;;
+esac
