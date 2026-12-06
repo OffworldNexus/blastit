@@ -611,11 +611,17 @@ any file the boot imported before the fork.**
 4. Wait for `views.is_empty()` (a state, not a sleep): a view mid-request finishes; the
    scheduler retires it at `DONE`. Nothing new is dispatched to an old view. The wait is
    **bounded at `CYCLE_GRACE` (10 s)**. A view that does not drain inside it never turns
-   the save into a dead tree: the cycle is **abandoned** — one `manifest.warning` naming
-   the route(s) whose views are still live, `reloading` cleared, `cycle` dropped, and
+   the save into a dead tree: the cycle is **abandoned** — a `manifest.warning` naming
+   the route(s) whose views are still live, `reloading` cleared, and
    *nothing is signalled*. `http`, dbproxy and the scheduler keep the serving topology,
-   the scheduler already holds the all-views transaction, and the next `Blastfile` save
-   tries again.
+   the scheduler already holds the all-views transaction. A save made while the drain waits
+   on a slow request is applied by one automatic retry: the abandon starts a fresh cycle
+   from this step, with its own validation, handoff and `since` (`#483`,
+   `supervise/retry.rs`), and warns that it is trying again. Hot-module and loaded-module
+   saves are included. If the retry's drain is also stuck, the reload is given up with a
+   second warning that asks for a new save, and a save made during that second drain is
+   not applied.
+
 5. Stop the scheduler only: send `DRAIN` (`0x44`, empty payload) on `ctl.chan`, the frame
    production shutdown sends on `SIGTERM`. The scheduler answers each queued request that
    no worker of its route can take (a route with no live view, including a request still
@@ -847,7 +853,7 @@ T13 asserts each of the frame-side sites, not just the round trip.
 | event arrays | whole entries until 2048 bytes | tail cut, `truncated` names the array |
 | write to a reporting socket | never blocks (`SOCK_NONBLOCK`) | `EAGAIN` drops the batch and sets `resync` |
 | policy document | 1 MiB, one write + one ack byte, 100 ms | old policy stays, one `manifest.warning`, retirement continues |
-| reload drain (`views.is_empty()` before the scheduler stop) | 10 s (`CYCLE_GRACE`) | cycle abandoned: one `manifest.warning` naming the route(s), previous topology keeps serving, nothing signalled, next save retries |
+| reload drain (`views.is_empty()` before the scheduler stop) | 10 s (`CYCLE_GRACE`) | cycle abandoned: up to two `manifest.warning`s naming the route(s), previous topology keeps serving, nothing signalled; one retry with the file as it is then (#483); a retry that is abandoned too gives up with a second warning and a save made during it is not applied |
 
 ## 5. Security & CVE Analysis
 
