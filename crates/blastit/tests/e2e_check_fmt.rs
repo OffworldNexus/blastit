@@ -635,13 +635,15 @@ fn a_dry_run_learn_prints_the_proposal_and_writes_nothing() {
 
     // A short scratch `TMPDIR`: the check socket lives under it, and a
     // fixture-named directory would push the Unix socket path past `SUN_LEN`.
-    let scratch = std::env::temp_dir().join(format!("mb5633-dry-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
-    blastit_testkit::fs::create_private_dirs(&scratch).expect("the dry-run TMPDIR");
+    let scratch =
+        blastit_testkit::scratch::Scratch::private(&std::env::temp_dir(), "mb5633-dry", "tmpdir");
     let env = [
         ("BLASTIT_PYTHON", shim.to_str().expect("a UTF-8 shim path")),
         ("DATABASE_URL", url.as_str()),
-        ("TMPDIR", scratch.to_str().expect("a UTF-8 scratch path")),
+        (
+            "TMPDIR",
+            scratch.path().to_str().expect("a UTF-8 scratch path"),
+        ),
     ];
     let output = run(&project.dir, &["check", "--learn", "--dry-run"], &env);
     let stdout = text(&output.stdout);
@@ -674,7 +676,7 @@ fn a_dry_run_learn_prints_the_proposal_and_writes_nothing() {
         "a dry run must leave the file byte-identical"
     );
     assert_eq!(
-        std::fs::read_dir(&scratch)
+        std::fs::read_dir(scratch.path())
             .expect("the dry-run TMPDIR")
             .count(),
         0,
@@ -697,13 +699,12 @@ fn a_dry_run_learn_prints_the_proposal_and_writes_nothing() {
         before
     );
     assert_eq!(
-        std::fs::read_dir(&scratch)
+        std::fs::read_dir(scratch.path())
             .expect("the dry-run TMPDIR")
             .count(),
         0,
         "the JSON dry run left its runtime directory behind"
     );
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// `--learn --json` writes a grant into the view that lacks it, never widens a
@@ -1184,6 +1185,10 @@ fn an_unlistable_root_and_a_root_that_is_a_file_are_refused() {
     );
 
     // The same rule for a path that is not a directory.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this test removes its own static root on purpose: the refusal is for a root that is gone or not a directory"
+    )]
     std::fs::remove_dir_all(&public).expect("remove the root");
     std::fs::write(&public, "not a directory\n").expect("a file at the root");
     let check = run(&project.dir, &["check", "--json"], &[]);
@@ -1249,6 +1254,10 @@ fn an_all_static_check_refuses_learn_and_names_a_missing_root() {
         stderr(&output)
     );
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this test removes the static root on purpose: a missing root is the refusal under test"
+    )]
     std::fs::remove_dir_all(project.path("public")).expect("remove the root");
     for arguments in [&["check"][..], &["check", "--json"][..]] {
         let output = run(&project.dir, arguments, &[]);

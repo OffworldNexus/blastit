@@ -15,8 +15,8 @@
 //!
 //! The base is the caller's: nothing here reads an environment variable.
 
-use std::fs::{self, Metadata};
-use std::io;
+use std::fs::{self, Metadata, OpenOptions};
+use std::io::{self, Write};
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -54,6 +54,10 @@ impl Scratch {
     }
 
     fn make(base: &Path, family: &str, tag: &str, private: bool) -> Self {
+        assert!(
+            !ends_in_digits(family),
+            "the scratch family {family:?} ends in `-<digits>`: another family would count its directories as pids; rename it"
+        );
         crate::fs::create_dirs(base)
             .unwrap_or_else(|err| panic!("the scratch base {}: {err}", base.display()));
         Self {
@@ -130,15 +134,33 @@ fn claim(base: &Path, family: &str, tag: &str, private: bool) -> PathBuf {
 /// `release` changes no file mode. A kept tree can hold a symlink a test planted
 /// on purpose, and a chmod through one would widen a host file.
 pub fn release(dir: &Path, family: &str) {
-    if !std::thread::panicking() {
+    finish(dir, family, !std::thread::panicking());
+}
+
+/// Ends a case's scratch tree with the verdict `passed`. A passed case removes
+/// `dir`. A failed one keeps it, exactly as a panicking [`release`] does: the tree
+/// is trimmed, gets the marker, the family's kept directories under its base are
+/// capped, and the kept path is named on stderr.
+///
+/// Harnesses that run their cases on the main thread (`harness = false`) call this
+/// with their own verdict, because `thread::panicking()` is false there.
+///
+/// A failed tree whose marker cannot be created is named as
+/// `kept for evidence (no marker)` and left in place: it is invisible to the cap,
+/// which is accepted, because removing it would lose the evidence.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this is the one place a case's scratch tree is removed: a passed case removes what it made, and a failed tree is only trimmed"
+)]
+pub fn finish(dir: &Path, family: &str, passed: bool) {
+    if passed {
         let _ = fs::remove_dir_all(dir);
         return;
     }
     trim(dir);
-    // A kept directory without its marker is invisible to the cap, so an unmarked
-    // one must not stay: the write failing removes the directory.
-    if fs::write(dir.join(MARKER), marker_text()).is_err() {
-        refuse(dir, "cannot write the marker");
+    if let Err(err) = write_marker(dir) {
+        eprintln!("cannot write the marker in {}: {err}", shown(dir));
+        eprintln!("kept for evidence (no marker): {}", shown(dir));
         return;
     }
     if let Some(parent) = dir.parent() {
@@ -147,10 +169,14 @@ pub fn release(dir: &Path, family: &str) {
     eprintln!("kept for evidence: {}", shown(dir));
 }
 
-/// Removes `dir` and says why it was not kept.
-fn refuse(dir: &Path, reason: &str) {
-    let _ = fs::remove_dir_all(dir);
-    eprintln!("not kept ({reason}): {}", shown(dir));
+/// Creates the marker exclusively: an entry already at that name, a symlink
+/// included, is an error. It is never followed, reused or overwritten.
+fn write_marker(dir: &Path) -> io::Result<()> {
+    let mut marker = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.join(MARKER))?;
+    marker.write_all(marker_text().as_bytes())
 }
 
 /// The marker's text: the test thread that failed, so the kept tree names its case.
@@ -168,6 +194,10 @@ fn marker_text() -> String {
 /// [`KEEP_CAP`] remain, oldest first by `(marker mtime, name)`. `keep`, the case
 /// that has just kept its tree, is never removed. A kept directory whose marker
 /// has no readable mtime is not counted.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the cap removes the oldest kept evidence of this family and nothing else"
+)]
 fn rotate(parent: &Path, family: &str, keep: &Path) {
     let Ok(entries) = fs::read_dir(parent) else {
         return;
@@ -204,6 +234,11 @@ fn rotate(parent: &Path, family: &str, keep: &Path) {
 /// Whether `name` is a `<family>-<pid>-…` directory: the family, a dash, then a
 /// decimal pid and a dash. `e2e` does not match `e2e-node-…`, whose segment after
 /// the dash is not a pid.
+///
+/// The rule is sound only while no family ends in `-<digits>`: `e2e-1` would own
+/// `e2e-1-<pid>-…`, and `e2e` would count that directory as its own. [`Scratch`]
+/// refuses such a family (see [`ends_in_digits`]), so the rule holds for every
+/// family this module makes.
 fn belongs(name: &str, family: &str) -> bool {
     name.strip_prefix(family)
         .and_then(|rest| rest.strip_prefix('-'))
@@ -211,25 +246,55 @@ fn belongs(name: &str, family: &str) -> bool {
         .is_some_and(|(pid, _)| !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
+/// Whether `family` ends in `-<digits>`, the one shape [`belongs`] reads as a pid.
+fn ends_in_digits(family: &str) -> bool {
+    family
+        .rsplit_once('-')
+        .is_some_and(|(_, tail)| !tail.is_empty() && tail.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 /// Removes what a kept tree must not carry: sockets (dead once the case ended,
 /// and upload tooling cannot read them) and regular files over [`LARGE_FILE`].
 /// Symlinks are neither followed nor removed.
 fn trim(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) => {
+            eprintln!("could not read {} to trim it: {err}", shown(dir));
+            return;
+        }
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                eprintln!("could not list {}: {err}", shown(dir));
+                continue;
+            }
+        };
         let path = entry.path();
-        let Ok(kind) = entry.file_type() else {
-            continue;
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(err) => {
+                eprintln!("could not stat {}: {err}", shown(&path));
+                continue;
+            }
         };
         if kind.is_dir() {
             trim(&path);
         } else if kind.is_socket()
             || (kind.is_file() && entry.metadata().is_ok_and(|meta| meta.len() > LARGE_FILE))
         {
-            let _ = fs::remove_file(&path);
+            remove_trimmed(&path);
         }
+    }
+}
+
+/// Removes one trimmed file. A failure is named, so a kept tree never keeps what
+/// it was meant to drop without saying so.
+fn remove_trimmed(path: &Path) {
+    if let Err(err) = fs::remove_file(path) {
+        eprintln!("could not trim {}: {err}", shown(path));
     }
 }
 

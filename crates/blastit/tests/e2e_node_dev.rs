@@ -34,6 +34,8 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use blastit_testkit::scratch::Scratch;
+
 /// The Node boots and project copies (shared with `e2e_node_prod.rs`).
 #[path = "common/node_boot.rs"]
 mod node_boot;
@@ -390,8 +392,12 @@ fn wait_or_kill(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
 #[test]
 fn serve_mode_never_imports_vite_and_vite_mode_does() {
     let node = nodes_under_test().remove(0);
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("node-dev-vite-probe");
-    let _ = fs::remove_dir_all(&dir);
+    let scratch = Scratch::shared(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "e2e-node-dev",
+        "vite-probe",
+    );
+    let dir = scratch.path().to_path_buf();
     blastit_testkit::fs::create_dirs(&dir.join("node_modules/vite")).expect("a fake vite");
     fs::write(
         dir.join("node_modules/vite/package.json"),
@@ -618,9 +624,12 @@ fn the_quick_start_blastfile_and_handler_serve_from_a_fresh_project() {
 #[test]
 fn dev_serves_a_group_writable_node_and_warns_once_across_a_reload() {
     let node = nodes_under_test().remove(0);
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("node-dev-group-writable");
-    let _ = fs::remove_dir_all(&dir);
-    blastit_testkit::fs::create_dirs(&dir).expect("the project directory");
+    let scratch = Scratch::shared(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "e2e-node-dev",
+        "group-writable",
+    );
+    let dir = scratch.path().to_path_buf();
     let copy = dir.join("node");
     fs::copy(&node.path, &copy).expect("copy node");
     fs::set_permissions(&copy, fs::Permissions::from_mode(0o775)).expect("chmod the copy");

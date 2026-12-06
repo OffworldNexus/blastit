@@ -301,6 +301,10 @@ fn install_fixture(name: &str, marker: &str) -> Result<PathBuf, String> {
         .join("tests/fixtures")
         .join(name);
     if !dir.join(marker).is_file() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a partial install under a fixed name is replaced before it is rebuilt: a cache keyed by name, not a per-run scratch tree"
+        )]
         let _ = fs::remove_dir_all(&dir);
         blastit_testkit::fs::create_dirs(&dir)
             .map_err(|err| format!("create {}: {err}", dir.display()))?;

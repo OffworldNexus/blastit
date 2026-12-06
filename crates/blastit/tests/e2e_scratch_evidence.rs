@@ -27,6 +27,10 @@ const EARLIER: u64 = 1_000_000_000;
 
 /// This test's own base: `CARGO_TARGET_TMPDIR/scratch-evidence-<name>`, emptied
 /// first, since the directory is this test's alone.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "empties this test's own base before the case: a reset of the fixture root the counts are taken from, not a scratch tree"
+)]
 fn test_base(name: &str) -> PathBuf {
     let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("scratch-evidence-{name}"));
     let _ = fs::remove_dir_all(&base);
@@ -169,6 +173,94 @@ fn the_newest_kept_directories_survive_across_runs() {
         newcomer.join(MARKER).is_file(),
         "the newest evidence, the case that just failed, is kept"
     );
+}
+
+#[test]
+fn a_suffixed_kept_directory_of_the_family_is_counted_and_rotated() {
+    let base = test_base("suffixed");
+    // `e2e-<pid>-x-1` is the family's own name with a clash suffix. Oldest of the
+    // KEEP_CAP kept directories once the newcomer lands, it must be the one removed.
+    let suffixed = pinned(&base, "e2e-90000-x-1", 0);
+    let others: Vec<PathBuf> = (1..KEEP_CAP)
+        .map(|index| pinned(&base, &format!("e2e-{}-x", 90_000 + index), index as u64))
+        .collect();
+    let newcomer = failing_case(&base, "newcomer", false);
+
+    assert!(
+        !suffixed.exists(),
+        "a suffixed kept directory of the family is counted, and the oldest goes"
+    );
+    for other in &others {
+        assert!(
+            other.join(MARKER).is_file(),
+            "{} is newer than the one that went",
+            other.display()
+        );
+    }
+    assert_eq!(
+        kept_names(&base).len(),
+        KEEP_CAP,
+        "at most {KEEP_CAP} kept directories of a family survive a base"
+    );
+    assert!(
+        newcomer.join(MARKER).is_file(),
+        "the newest evidence is kept"
+    );
+}
+
+#[test]
+fn a_tie_on_marker_mtime_is_broken_by_name() {
+    let base = test_base("tie");
+    // KEEP_CAP + 1 kept directories with one marker mtime, then a newcomer: two
+    // are over the cap, and the two smallest names are the oldest.
+    let tied: Vec<PathBuf> = (0..=KEEP_CAP)
+        .map(|index| pinned(&base, &format!("e2e-{}-tie", 90_000 + index), 0))
+        .collect();
+    let newcomer = failing_case(&base, "newcomer", false);
+
+    for (index, dir) in tied.iter().enumerate() {
+        assert_eq!(
+            dir.exists(),
+            index >= 2,
+            "on an mtime tie the smaller names are older: {} (index {index})",
+            dir.display()
+        );
+    }
+    assert!(
+        newcomer.join(MARKER).is_file(),
+        "the newest evidence is kept"
+    );
+    assert_eq!(kept_names(&base).len(), KEEP_CAP);
+}
+
+#[test]
+fn a_marker_write_failure_keeps_the_tree_without_a_marker() {
+    let base = test_base("no-marker");
+    let mut dir = PathBuf::new();
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let scratch = Scratch::private(&base, "e2e", "no-marker");
+        scratch.write(
+            "note.txt",
+            "the evidence outlives a marker that cannot be written",
+        );
+        // Read and traverse only: a non-root process cannot create the marker here.
+        fs::set_permissions(scratch.path(), Permissions::from_mode(0o555))
+            .expect("the read-only mode");
+        dir = scratch.path().to_path_buf();
+        panic!("the case failed on purpose");
+    }));
+    assert!(outcome.is_err(), "the case must panic");
+    assert!(
+        dir.join("note.txt").is_file(),
+        "a tree whose marker cannot be written is kept, not removed"
+    );
+    // Root writes into a `0555` directory, so the marker is created there and this
+    // one assert cannot hold; the kept-tree assert above is the part root can see.
+    if rustix::process::geteuid().as_raw() != 0 {
+        assert!(!dir.join(MARKER).exists(), "no marker was written");
+    }
+    // Restore the mode, so the base can be emptied by the next run.
+    fs::set_permissions(&dir, Permissions::from_mode(0o755)).expect("restore the mode");
 }
 
 #[test]
