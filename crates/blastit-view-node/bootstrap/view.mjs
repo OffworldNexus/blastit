@@ -472,14 +472,20 @@ function afterRequest() {
 // renders.
 function watchNotices() {
   if (noticesDead) return;
-  shim.watchReadable(report.fd, onNoticeReady);
+  try {
+    shim.watchReadable(report.fd, onNoticeReady);
+  } catch (err) {
+    stopNotices(err?.code ?? 'no wait thread');
+  }
 }
 
 // The wait's callback: `readable` is 1 when the report end has input (the shim sends a
-// plain number, so the comparison is strict). Anything else means the end cannot be
-// waited on any more, so no further wait is armed.
+// plain number, so the comparison is strict). A peer close is not reported: a datagram
+// socket whose peer closed with nothing queued stays quiet, so the wait sleeps on, and
+// the view exits through view.chan when the supervisor closes it. The shim sends 0 only
+// when the end cannot be waited on at all (POLLERR, POLLNVAL); no further wait is armed.
 function onNoticeReady(readable) {
-  if (readable !== 1) return stopNotices('the report end hung up');
+  if (readable !== 1) return stopNotices('the report end cannot be waited on');
   drainNotices();
   watchNotices();
 }
@@ -506,6 +512,7 @@ function drainNotices() {
 }
 
 function stopNotices(reason) {
+  if (noticesDead) return;
   noticesDead = true;
   process.stderr.write(`blastit view: notices: ${reason}; no more supervisor notices are read\n`);
 }

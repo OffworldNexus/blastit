@@ -3,54 +3,16 @@
 //!
 //! Each codec function returns the bytes to write to `view.chan` (or to the socket `ws`
 //! reads), or throws with the codec's one-line reason. None of them reads a
-//! descriptor or a clock. The one exception is [`watch_readable`], which waits on a
-//! descriptor the bootstrap names, on a thread of its own, and never reads from it.
+//! descriptor or a clock. The one exception is the notice wait in [`crate::notice`],
+//! which waits on a descriptor the bootstrap names, on a thread of its own, and never
+//! reads from it.
 
 use blastit_frame::{Frame, Limits, ReqHead, Scheme, WsMessage};
-use napi::Env;
-use napi::bindgen_prelude::{Buffer, Function};
-use napi::threadsafe_function::ThreadsafeFunctionCallMode;
+use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
 
 use crate::codec::{self, Channel};
-use crate::notice;
 use crate::ws::{self, Outbound, OutboundParser};
-
-/// Calls `on_ready(readable)` once, when `fd` has input to read, and then stops.
-///
-/// The wait runs on a thread the shim starts, so the event loop is never blocked. The
-/// callback gets `1` when the descriptor is readable, and `0` when it cannot be waited
-/// on (it hung up, or is not open).
-///
-/// Each call arms one wait: a caller that wants the next wake calls again from the
-/// callback. The thread holds no reference on the event loop, so a view waiting here
-/// still exits when its channel closes.
-///
-/// # Errors
-///
-/// A negative descriptor, or a thread that cannot be started.
-#[napi]
-pub fn watch_readable(env: Env, fd: i32, on_ready: Function<'_, (), ()>) -> napi::Result<()> {
-    if fd < 0 {
-        return Err(fail("a descriptor is never negative"));
-    }
-    // A plain number, not a boolean: the bootstrap compares it strictly to `1`.
-    let mut ready = on_ready
-        .build_threadsafe_function::<u32>()
-        .build_callback(|ctx| Ok(ctx.value))?;
-    // The wait holds no reference on the event loop: the view's own channel keeps the
-    // loop alive, and the bootstrap exits on that channel's end.
-    #[allow(deprecated)]
-    ready.unref(&env)?;
-    std::thread::Builder::new()
-        .name("blastit-notice".to_owned())
-        .spawn(move || {
-            let readable = u32::from(notice::wait_readable(fd));
-            let _ = ready.call(readable, ThreadsafeFunctionCallMode::NonBlocking);
-        })
-        .map_err(|err| fail(err.to_string()))?;
-    Ok(())
-}
 
 /// One scheduler frame as the bootstrap reads it. `kind` is the wire name, and
 /// the other fields are set for the kinds that carry them.
