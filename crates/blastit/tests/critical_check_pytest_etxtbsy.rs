@@ -40,6 +40,7 @@ use std::path::Path;
 use std::process::Child;
 use std::time::{Duration, Instant};
 
+use blastit_testkit::{child, wait};
 use check_cli::{BINARY, command, project, stderr};
 use held_shim::hold_shim_open;
 
@@ -124,7 +125,7 @@ fn a_busy_import_probe_is_retried() {
     let mut child = spawn_check(&project.dir, &shim);
     let retrying = exec::wait_until_sleeping(&mut child, EVENT_DEADLINE);
     drop(holder);
-    let output = child.wait_with_output().expect("wait for the binary");
+    let output = child::output(&mut child, wait::PATIENCE);
     let stderr = stderr(&output);
     assert!(
         retrying,
@@ -174,7 +175,7 @@ fn a_busy_suite_spawn_is_retried() {
     drop(probe_gate);
     let retrying = exec::wait_until_sleeping(&mut child, EVENT_DEADLINE);
     drop(holder);
-    let output = child.wait_with_output().expect("wait for the binary");
+    let output = child::output(&mut child, wait::PATIENCE);
     let stderr = stderr(&output);
     assert!(
         retrying,

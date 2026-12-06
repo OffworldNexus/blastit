@@ -24,10 +24,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use blastit_frame::{DoneOutcome, Frame, RequestCost};
-use common::{
-    Options, Script, ViewProcess, World, get, head_from, resp_head, spawn_process,
-    wait_until_finished,
-};
+use blastit_testkit::{child, proc, wait};
+use common::{Options, Script, ViewProcess, World, get, head_from, resp_head, spawn_process};
 use tokio::sync::Semaphore;
 
 /// One route for every request, so one view serves them all.
@@ -76,7 +74,7 @@ async fn a_view_that_burns_cpu_and_bails_out_pays_its_unpaid_kernel_total() {
         .until(|w| !w.log.lock().unwrap().pids.is_empty())
         .await;
     let pid = pid_of(&world, 0);
-    wait_until_finished(pid);
+    proc::wait_until_finished(pid, wait::PATIENCE);
     let kernel = blastit_sys::process_cpu(pid)
         .expect("the finished process's CPU")
         .cpu_ns;
@@ -103,7 +101,7 @@ async fn a_burning_view_that_streams_its_kernel_total_pays_it_once() {
         .until(|w| !w.log.lock().unwrap().pids.is_empty())
         .await;
     let pid = pid_of(&world, 0);
-    wait_until_finished(pid);
+    proc::wait_until_finished(pid, wait::PATIENCE);
 
     get(&mut world, 1, CLIENT, "/stream").await;
     world.until(|w| !w.dispatched_targets().is_empty()).await;
@@ -140,7 +138,7 @@ async fn an_under_reporting_view_pays_only_what_it_reports_and_its_kernel_total_
         .until(|w| !w.log.lock().unwrap().pids.is_empty())
         .await;
     let pid = pid_of(&world, 0);
-    wait_until_finished(pid);
+    proc::wait_until_finished(pid, wait::PATIENCE);
     let kernel = blastit_sys::process_cpu(pid)
         .expect("the finished process's CPU")
         .cpu_ns;
@@ -239,7 +237,7 @@ fn kill_process(world: &World, pid: u32) {
         .expect("the view's process");
     let (_, mut child) = log.processes.swap_remove(index);
     child.kill().expect("the view's process can be killed");
-    child.wait().expect("the view's process can be reaped");
+    child::wait_or_kill(&mut child, wait::PATIENCE).expect("the view's process can be reaped");
 }
 
 #[tokio::test(start_paused = true)]
@@ -279,7 +277,7 @@ impl Sleeper {
 impl Drop for Sleeper {
     fn drop(&mut self) {
         let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = child::wait_or_kill(&mut self.0, wait::PATIENCE);
     }
 }
 

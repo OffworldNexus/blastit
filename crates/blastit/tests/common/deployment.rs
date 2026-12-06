@@ -25,16 +25,13 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use blastit_testkit::scratch::Scratch;
+use blastit_testkit::{scratch::Scratch, wait};
 
 use crate::ports::{boot_on_free_port, lost_the_port};
 use crate::{ROOT_RUNNER, require_root};
 
 /// How long a boot may take to announce `ready`.
 const READY: Duration = Duration::from_secs(30);
-
-/// How long a wait for one event, or for the exit, may take.
-const PATIENCE: Duration = Duration::from_secs(30);
 
 /// A `0755` fixture tree in a directory other uids cannot write. The scratch ends
 /// the case: removed on a pass, kept on a panic.
@@ -243,7 +240,9 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// A running deployment boot, with both streams collected as they arrive.
 pub struct Deployment {
-    child: Child,
+    /// The boot itself: a caller that waits for its exit does so with
+    /// `blastit_testkit::child`, then calls [`Deployment::drain_readers`].
+    pub child: Child,
     port: u16,
     stdout: Arc<Mutex<Vec<String>>>,
     stderr: Arc<Mutex<Vec<String>>>,
@@ -419,7 +418,7 @@ impl Deployment {
     /// Waits, for at most a second, for the readers of an exited child to reach
     /// end of file, so its transcript is complete. Bounded, so a grandchild that
     /// still holds a pipe cannot wedge the wait.
-    fn drain_readers(&self) {
+    pub fn drain_readers(&self) {
         let deadline = Instant::now() + Duration::from_secs(1);
         while Instant::now() < deadline && !self.readers.iter().all(JoinHandle::is_finished) {
             std::thread::sleep(Duration::from_millis(10));
@@ -450,7 +449,7 @@ impl Deployment {
 
     /// Waits until stdout holds a line containing `needle`.
     pub fn wait_for_event(&self, needle: &str) -> bool {
-        let deadline = Instant::now() + PATIENCE;
+        let deadline = Instant::now() + wait::PATIENCE;
         while Instant::now() < deadline {
             if self.stdout_lines().iter().any(|line| line.contains(needle)) {
                 return true;
@@ -474,26 +473,6 @@ impl Deployment {
             "SIGTERM to pid {pid}: {}",
             std::io::Error::last_os_error()
         );
-    }
-
-    /// Waits, bounded by `within`, for the boot to exit, and gives back its status. The
-    /// boot's streams are part of a failure's message.
-    #[cfg(feature = "node")]
-    pub fn await_exit(&mut self, within: Duration) -> std::process::ExitStatus {
-        let deadline = Instant::now() + within;
-        loop {
-            if let Ok(Some(status)) = self.child.try_wait() {
-                self.drain_readers();
-                return status;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "the boot did not exit within {within:?}\n--- stdout\n{}\n--- stderr\n{}",
-                self.stdout_text(),
-                self.stderr_text()
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
     }
 
     /// `GET target`, answered in full.
@@ -556,7 +535,8 @@ impl Deployment {
 impl Drop for Deployment {
     fn drop(&mut self) {
         let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ =
+            blastit_testkit::child::wait_or_kill(&mut self.child, blastit_testkit::wait::PATIENCE);
     }
 }
 

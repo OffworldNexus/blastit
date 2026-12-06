@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use blastit_testkit::scratch::Scratch;
+use blastit_testkit::{child, scratch::Scratch, wait};
 
 use node_boot::{BINARY, Boot, NodeUnderTest, nodes_under_test};
 use ports::{boot_on_free_port, output_lost_the_port};
@@ -44,7 +44,7 @@ const BLASTFILE: &str = "entrypoint node \"server.mjs\"\n\nview page GET \"/*\" 
 const SECRET: &str = "hunter2-do-not-print";
 
 /// How long a refusing boot may take: the probe's own budget is longer.
-const REFUSAL_BOUND: Duration = Duration::from_secs(60);
+const REFUSAL_BOUND: Duration = wait::PATIENCE;
 
 /// How long a loud refusal may take. The probe reads a 128 KiB stderr write as it
 /// happens, so the refusal is prompt; the probe's own timeout is 30 s.
@@ -106,20 +106,8 @@ fn command(project: &Path, node: &NodeUnderTest, args: &[&str]) -> Command {
 /// Runs `command` until it exits, or stops it after `bound` and says so.
 fn run_bounded(mut command: Command, bound: Duration) -> (Output, bool) {
     let mut child = command.spawn().expect("run blastit");
-    let deadline = Instant::now() + bound;
-    let mut timed_out = false;
-    while child.try_wait().expect("poll blastit").is_none() {
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            timed_out = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    (
-        child.wait_with_output().expect("blastit's output"),
-        timed_out,
-    )
+    let timed_out = child::wait_or_kill(&mut child, bound).is_none();
+    (child::output(&mut child, wait::PATIENCE), timed_out)
 }
 
 fn text(output: &Output) -> String {

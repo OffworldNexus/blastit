@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use blastit_testkit::{child, wait};
 use held_shim::hold_shim_open;
 use project::Project;
 
@@ -65,9 +66,7 @@ fn spawn_fmt(dir: &Path) -> Child {
 
 /// `blastit fmt` in `dir`, run to completion.
 fn run_fmt(dir: &Path) -> std::process::Output {
-    spawn_fmt(dir)
-        .wait_with_output()
-        .expect("wait for the blastit binary")
+    child::output(&mut spawn_fmt(dir), wait::PATIENCE)
 }
 
 /// Whether process `pid` is blocked in a sleep syscall right now, read from the
@@ -133,7 +132,7 @@ fn busy_for_a_moment_is_still_run() {
     let mut child = spawn_fmt(&project.dir);
     let retrying = wait_for_retry(&mut child);
     drop(holder);
-    let output = child.wait_with_output().expect("wait for the binary");
+    let output = child::output(&mut child, wait::PATIENCE);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         retrying,

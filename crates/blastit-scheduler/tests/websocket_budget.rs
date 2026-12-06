@@ -18,9 +18,8 @@ use std::time::Duration;
 
 use blastit_events::{EventKind, UnownedAction};
 use blastit_frame::{Frame, RespHead, WsMessage, WsOutput};
-use common::{
-    Options, Script, ViewProcess, World, get, head, head_from, settle, wait_until_finished,
-};
+use blastit_testkit::{proc, wait};
+use common::{Options, Script, ViewProcess, World, get, head, head_from, settle};
 use tokio::sync::Semaphore;
 
 /// A Node view's Blastfile: `entrypoint node` is what makes its views take
@@ -192,7 +191,7 @@ async fn a_socket_that_never_sends_is_charged_nothing_when_it_closes() {
         .until(|w| !w.log.lock().expect("log lock").pids.is_empty())
         .await;
     let pid = world.log.lock().expect("log lock").pids[0].1;
-    wait_until_finished(pid);
+    proc::wait_until_finished(pid, wait::PATIENCE);
     let kernel = blastit_sys::process_cpu(pid)
         .expect("the finished process's CPU")
         .cpu_ns;
@@ -255,7 +254,7 @@ async fn a_cost_after_the_cancel_is_ignored_and_the_cpu_burned_after_it_is_bille
 
     // The view burns CPU now, after the cancel; the next request closes over it.
     world.tell_to_burn(pid);
-    wait_until_finished(pid);
+    proc::wait_until_finished(pid, wait::PATIENCE);
     let after = blastit_sys::process_cpu(pid)
         .expect("the finished process's CPU")
         .cpu_ns;
@@ -294,7 +293,7 @@ async fn a_first_request_on_a_cold_view_is_charged_its_cost_and_its_flow_is_not_
         .until(|w| !w.log.lock().expect("log lock").pids.is_empty())
         .await;
     let pid = world.log.lock().expect("log lock").pids[0].1;
-    wait_until_finished(pid);
+    proc::wait_until_finished(pid, wait::PATIENCE);
     let kernel = blastit_sys::process_cpu(pid)
         .expect("the finished process's CPU")
         .cpu_ns;
@@ -455,7 +454,7 @@ async fn a_production_view_that_burns_with_no_request_open_is_recycled_and_named
     // The view burns with no stream open. Its debt TTL elapses, and one kernel
     // read finds the CPU no flow was charged for.
     world.tell_to_burn(pid);
-    wait_until_finished(pid);
+    proc::wait_until_finished(pid, wait::PATIENCE);
     world.advance(Duration::from_secs(2)).await;
     world.until(|w| !unowned_actions(w).is_empty()).await;
     assert_eq!(unowned_actions(&world), vec![UnownedAction::Recycled]);
@@ -478,7 +477,7 @@ async fn in_dev_the_same_view_only_warns_and_keeps_serving() {
     world.until(|w| w.event_by_path("/first").is_some()).await;
     let pid = world.log.lock().expect("log lock").pids[0].1;
     world.tell_to_burn(pid);
-    wait_until_finished(pid);
+    proc::wait_until_finished(pid, wait::PATIENCE);
     world.advance(Duration::from_secs(2)).await;
     world.until(|w| !unowned_actions(w).is_empty()).await;
     assert_eq!(unowned_actions(&world), vec![UnownedAction::Warned]);
@@ -526,7 +525,7 @@ async fn a_debt_ttl_too_long_to_reach_never_comes_due() {
     world.until(|w| w.event_by_path("/first").is_some()).await;
     let pid = world.log.lock().expect("log lock").pids[0].1;
     world.tell_to_burn(pid);
-    wait_until_finished(pid);
+    proc::wait_until_finished(pid, wait::PATIENCE);
     world.advance(Duration::from_secs(2)).await;
     settle().await;
     assert!(unowned_actions(&world).is_empty(), "a TTL too long was due");
@@ -582,7 +581,7 @@ async fn a_burning_under_reporter_is_recycled_while_a_quiet_route_answers() {
     world.until(|w| !w.dispatched_targets().is_empty()).await;
     let pid = world.log.lock().expect("log lock").pids[0].1;
     world.tell_to_burn(pid);
-    wait_until_finished(pid);
+    proc::wait_until_finished(pid, wait::PATIENCE);
     let kernel = blastit_sys::process_cpu(pid)
         .expect("the finished process's CPU")
         .cpu_ns;

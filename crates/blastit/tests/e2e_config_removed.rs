@@ -24,6 +24,7 @@ mod project;
 #[path = "common/retired.rs"]
 mod retired;
 
+use blastit_testkit::{child, wait};
 use ports::{boot_on_free_port, free_port, lost_the_port};
 use project::Project;
 use retired::{PHP_SHIM_DIR_REFUSAL, RETIRED_FQ, TRUST_FORWARDED_REFUSAL};
@@ -83,22 +84,14 @@ fn refusal(
     env: &[(&str, &str)],
 ) -> (Option<i32>, String, String) {
     let mut child = command(project, args, env).spawn().expect("spawn blastit");
-    let deadline = Instant::now() + BOOT_TIMEOUT;
-    loop {
-        if let Some(status) = child.try_wait().expect("the child's exit status") {
-            return (
-                status.code(),
-                captured(project, "stdout.txt"),
-                captured(project, "stderr.txt"),
-            );
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("blastit {args:?} did not refuse {env:?}: it kept running");
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    let Some(status) = child::wait_or_kill(&mut child, wait::PATIENCE) else {
+        panic!("blastit {args:?} did not refuse {env:?}: it kept running");
+    };
+    (
+        status.code(),
+        captured(project, "stdout.txt"),
+        captured(project, "stderr.txt"),
+    )
 }
 
 /// Boots `blastit dev` until it answers, kills it, and returns what it wrote
@@ -135,7 +128,7 @@ fn serve_on(project: &Project, env: &[(&str, &str)], port: u16) -> Result<String
         std::thread::sleep(Duration::from_millis(25));
     }
     let _ = child.kill();
-    let _ = child.wait();
+    let _ = child::wait_or_kill(&mut child, wait::PATIENCE);
     Ok(format!(
         "{}{}",
         captured(project, "stdout.txt"),

@@ -186,6 +186,11 @@ impl<'a> Supervisor<'a> {
     fn apply_effects(&mut self, effects: Vec<Effect>) {
         for effect in effects {
             match effect {
+                // A reload or a hot notice that lands while a cycle drains is not
+                // applied here: the replacement's reconcile sees the save as a
+                // change (§4.6 step 7), so nothing is re-emitted or restarted in
+                // this image. A refusal or a dead watcher is still reported.
+                Effect::Reload(_) | Effect::Hot { .. } if self.cycle.is_some() => {}
                 // The all-views transaction, or the cycle when the changed file
                 // is one every view's heap already holds (§4.5, §4.6). The cycle
                 // runs in every build that can re-exec (`reload_source`).

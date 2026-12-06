@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, SystemTime};
 
-use blastit_testkit::scratch::Scratch;
+use blastit_testkit::{child, scratch::Scratch};
 
 /// The loopback ports every boot here takes: a reserved one, never `8080`.
 #[path = "common/ports.rs"]
@@ -176,22 +176,14 @@ fn assert_gate_passed(output: &Output) {
     );
 }
 
-/// Runs `blastit <args>` for at most `within`, then stops it. A boot that
-/// passes every gate serves until it is stopped, so the run is bounded and its
-/// output is what it printed up to that point.
+/// Runs `blastit <args>` and returns its output once it exits. A boot that
+/// passes every gate serves until it is stopped, so a run still going at `within`
+/// is killed, and this panics naming what it wrote.
 fn run_for(fixture: &Fixture, args: &[&str], env: &[(&str, &str)], within: Duration) -> Output {
     let mut process = command(fixture, args, env);
     process.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = process.spawn().expect("run blastit");
-    let deadline = std::time::Instant::now() + within;
-    while child.try_wait().expect("poll blastit").is_none() {
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    child.wait_with_output().expect("collect blastit's output")
+    child::output(&mut child, within)
 }
 
 /// `blastit dev` for at most `within` on a port the shared helper reserves. A

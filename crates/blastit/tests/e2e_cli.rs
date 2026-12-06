@@ -36,7 +36,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use blastit_testkit::scratch::Scratch;
+use blastit_testkit::{child, scratch::Scratch, wait};
 
 /// Running and writing the fixture files (`ETXTBSY`-safe exec).
 #[path = "common/exec.rs"]
@@ -1343,7 +1343,7 @@ fn an_explicit_blastit_bin_that_is_this_image_is_not_refused() {
                 .then(|| fs::read_link(format!("/proc/{pid}/exe")).ok())
                 .flatten();
             let _ = child.kill();
-            let status = child.wait().expect("collect the run");
+            let status = child::wait_or_kill(&mut child, wait::PATIENCE).expect("collect the run");
             let output = Output {
                 status,
                 stdout: fs::read(&stdout_path).unwrap_or_default(),

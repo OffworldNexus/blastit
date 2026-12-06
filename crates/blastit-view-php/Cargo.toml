@@ -31,3 +31,7 @@ rustix = { version = "1.1.5", features = ["event", "fs", "process", "pipe", "tim
 # a path with a newline from splitting it.
 serde_json = "1.0.154"
 thiserror = "2.0.21"
+
+[dev-dependencies]
+# The `packaging/languages.tsv` reader the freshness gate parses with (ADR-0019).
+blastit-testkit = { path = "../blastit-testkit" }
