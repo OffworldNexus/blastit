@@ -8,7 +8,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use blastit_events::Component;
+use blastit_events::{Component, ReloadReason};
 use blastit_frame::Ctl;
 use blastit_sys::{Pid, Signal, kill, pipe};
 
@@ -16,6 +16,7 @@ use crate::child::Deadline;
 use crate::dev_reload;
 use blastit_manifest::Manifest;
 
+use super::retry::Deferred;
 use super::{Adoption, ComponentFds, Supervisor};
 
 /// Where one reload cycle is (§4.6 steps 3–6).
@@ -35,6 +36,14 @@ pub(super) struct Cycle {
     /// The unix-nanosecond instant the replacement's one-shot reconcile counts
     /// from: taken before the validated read, so a later save is a change.
     since: u128,
+    /// The changed files this cycle applies, and why: a retry names them again.
+    pub(super) files: Vec<PathBuf>,
+    pub(super) reason: ReloadReason,
+    /// Whether this is the one retry of an abandoned cycle (§4.6 step 4).
+    pub(super) retried: bool,
+    /// The reloads and hot notices that arrived while this cycle drained. None
+    /// of them is applied by it; an abandon replays them once (`retry.rs`).
+    pub(super) deferred: Deferred,
 }
 
 /// The two states of a cycle that can be observed between wakeups.
@@ -46,7 +55,7 @@ enum CycleStage {
 }
 
 /// How long a cycle waits for the views to drain, and then for the scheduler.
-const CYCLE_GRACE: Duration = Duration::from_secs(10);
+pub(super) const CYCLE_GRACE: Duration = Duration::from_secs(10);
 
 /// Clock allowance for the replacement's reconcile. The kernel stamps a write
 /// with its coarse clock, which can trail the wall clock by a tick, so a save
@@ -80,8 +89,9 @@ impl<'a> Supervisor<'a> {
     /// ([`Self::changed_sources_compile`]).
     pub(super) fn begin_cycle(&mut self, fire: &dev_reload::Fire) {
         // One cycle at a time (§4.6). A save that lands while this cycle drains
-        // is neither re-emitted nor restarted here: the replacement's reconcile
-        // sees its mtime after `since`, and the cycle that follows applies it.
+        // is deferred by the dispatcher, not restarted here: an abandoned drain
+        // replays it once (`retry.rs`), and a drain that lands sees its mtime
+        // after `since` in the replacement's reconcile.
         if self.cycle.is_some() {
             return;
         }
@@ -95,6 +105,14 @@ impl<'a> Supervisor<'a> {
             self.reload_all(fire);
             return;
         }
+        self.start_cycle(&fire.files, fire.reason, false);
+    }
+
+    /// Validates the Blastfile and `files`, then starts the drain of a cycle
+    /// that will replace this image (§4.6 steps 1–3). `retried` marks the one
+    /// retry of an abandoned cycle. A refusal warns once and starts nothing, so
+    /// the previous topology keeps serving.
+    pub(super) fn start_cycle(&mut self, files: &[PathBuf], reason: ReloadReason, retried: bool) {
         // Taken before the read: a write after the read is stamped no earlier
         // than this, less the clock allowance.
         let since = unix_nanos(SystemTime::now()).saturating_sub(SINCE_MARGIN.as_nanos());
@@ -115,7 +133,7 @@ impl<'a> Supervisor<'a> {
                 return;
             }
         };
-        if !self.changed_sources_compile(&fire.files) {
+        if !self.changed_sources_compile(files) {
             return;
         }
         // The validated text is handed over before anything is emitted or
@@ -135,7 +153,7 @@ impl<'a> Supervisor<'a> {
             .iter()
             .map(|route| route.name().to_string())
             .collect();
-        self.emit_reload(&routes, &fire.files, fire.reason);
+        self.emit_reload(&routes, files, reason);
         // §4.6 step 2, before `Ctl::Reload`: dbproxy's allowlist is refreshed
         // from the new manifest's own pairs, so the first query a replacement
         // view runs is decided by the new grants. A refusal or a timeout keeps
@@ -149,6 +167,10 @@ impl<'a> Supervisor<'a> {
             deadline: Deadline::after(CYCLE_GRACE),
             handoff,
             since,
+            files: files.to_vec(),
+            reason,
+            retried,
+            deferred: Deferred::default(),
         });
     }
 
@@ -229,8 +251,9 @@ impl<'a> Supervisor<'a> {
                     // Never `kill_all`: that would signal `http` and dbproxy
                     // too, and their exits are fatal — one request stuck in a
                     // view would turn every save into a dead dev tree. The
-                    // cycle is abandoned instead, the old topology keeps
-                    // serving, and one warning names the route that would not
+                    // cycle is abandoned instead, and retried once (`retry.rs`);
+                    // the old topology keeps serving, and a warning names the route(s)
+                    // that would not
                     // drain (§4.6 step 4, `R9`).
                     let wedged = self.wedged_routes();
                     self.abandon_cycle(&wedged);
@@ -262,19 +285,6 @@ impl<'a> Supervisor<'a> {
         routes.sort();
         routes.dedup();
         routes
-    }
-
-    /// Drops a cycle whose views never drained, and says so once.
-    ///
-    /// Nothing is signalled: `http`, dbproxy and the scheduler keep running
-    /// with the topology that was serving, which is the only outcome that
-    /// cannot kill a `dev` tree over one slow request. The scheduler already
-    /// has the all-views transaction, so the next request gets a fresh view and
-    /// a later save can try again.
-    fn abandon_cycle(&mut self, wedged: &[String]) {
-        self.cycle = None;
-        self.reloading = false;
-        self.warn(abandoned_cycle_warning(wedged));
     }
 
     /// The scheduler's pid, while it is still a live component.
@@ -452,24 +462,4 @@ fn adoption_document(adoption: &Adoption) -> Result<Vec<u8>, String> {
 fn unix_nanos(at: SystemTime) -> u128 {
     at.duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos())
-}
-
-/// The one sentence a cycle owes when it is abandoned (§4.6 step 4).
-///
-/// It names the route(s) that would not drain, so the operator knows what to
-/// look at, and it says the reload did not happen — never a silent drop.
-fn abandoned_cycle_warning(wedged: &[String]) -> String {
-    let names = match wedged {
-        [] => "a view".to_string(),
-        routes => routes
-            .iter()
-            .map(|route| format!("\"{route}\""))
-            .collect::<Vec<_>>()
-            .join(", "),
-    };
-    format!(
-        "live reload: route {names} kept a view alive for {}s; the reload was abandoned, \
-         the previous topology keeps serving — save again to retry",
-        CYCLE_GRACE.as_secs()
-    )
 }

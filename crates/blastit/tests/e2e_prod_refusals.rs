@@ -2111,7 +2111,26 @@ fn node_deployment(
     module: (&str, &str),
     candidate: &Path,
 ) -> (deployment::Deployment, String) {
-    let deployment = deployment::Deployment::start_node(
+    node_deployment_named(
+        tag,
+        blastfile,
+        module,
+        candidate,
+        deployment::NodeNamed::Copy,
+    )
+}
+
+/// [`node_deployment`] with `BLASTIT_NODE` naming the copy as `named` says: the copy
+/// itself, or a link to it (`#420`). The version is the staged copy's, as above.
+#[cfg(all(feature = "python", feature = "node"))]
+fn node_deployment_named(
+    tag: &str,
+    blastfile: &str,
+    module: (&str, &str),
+    candidate: &Path,
+    named: deployment::NodeNamed,
+) -> (deployment::Deployment, String) {
+    let deployment = deployment::Deployment::start_node_named(
         tag,
         DEPLOY_UID_BASE,
         blastfile,
@@ -2121,7 +2140,7 @@ fn node_deployment(
             module,
         ],
         &[],
-        candidate,
+        (candidate, named),
     );
     let staged = deployment
         .staged_node()
@@ -2269,6 +2288,98 @@ fn a_production_node_another_uid_can_write_is_refused_by_name_and_a_root_group_i
     assert!(
         refusal.contains("is missing"),
         "the gate went past the binary to the build check: {refusal}"
+    );
+}
+
+/// `#420`: a production boot that names `node` through a link to a root-owned copy
+/// admits it, and the view serves. The link is root's, and so is the file it names.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_node_reached_through_a_root_owned_link_is_admitted_and_serves() {
+    require_root("a_production_node_reached_through_a_root_owned_link_is_admitted_and_serves");
+    for (candidate, _) in node_boot::node_candidates() {
+        let (deployment, version) = node_deployment_named(
+            "link-admitted",
+            PLAIN_BLASTFILE,
+            ("plain.mjs", WS_PLAIN),
+            &candidate,
+            deployment::NodeNamed::Link(None),
+        );
+        let line = version.as_str();
+        let answer = deployment.get("/");
+        assert_eq!(
+            answer.status,
+            200,
+            "{line}: GET / through a root-owned link\n{}",
+            boot_text(&deployment)
+        );
+        assert_eq!(
+            answer.body,
+            "plain",
+            "{line}: the view serves through the link\n{}",
+            boot_text(&deployment)
+        );
+    }
+}
+
+/// `#420`: a link to a root-owned copy that another uid owns (`chown -h`) is refused
+/// before anything runs. The refusal names the link and its owner, and nothing is
+/// announced ready.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_node_link_another_uid_owns_is_refused_naming_the_link_and_its_owner() {
+    require_root(
+        "a_production_node_link_another_uid_owns_is_refused_naming_the_link_and_its_owner",
+    );
+    const FOREIGN_UID: u32 = 65_534;
+    let candidates = node_boot::node_candidates();
+    let (candidate, _) = candidates
+        .first()
+        .expect("a Node 22+ to copy: set BLASTIT_NODE to one");
+    let staged_node = deployment::StagedNode::new("node-link-owner", candidate);
+    let link = staged_node.link(Some(FOREIGN_UID));
+    let blastit = deployment::StagedBinary::new("node-link-owner");
+    let (code, stdout, stderr) = production_node_boot(&blastit.path(), &link, "node-link-owner");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert_eq!(code, Some(1), "{refusal}");
+    let link_text = link.display();
+    assert!(
+        refusal.contains("the node binary")
+            && refusal.contains(&format!(
+                "{link_text} is a symbolic link owned by uid {FOREIGN_UID}; only root or \
+                 init's uid (0) may own it. Fix: chown -h root {link_text}."
+            )),
+        "the refusal names the link, its owner and the fix: {refusal}"
+    );
+    assert!(!announced_ready(&stdout), "{stdout}");
+}
+
+/// `#420`: a root-owned link to a copy another uid can write is refused, and the
+/// refusal says the file was reached through that link, so the operator knows which
+/// path to fix.
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_node_reached_through_a_link_names_the_link_in_its_refusal() {
+    require_root("a_production_node_reached_through_a_link_names_the_link_in_its_refusal");
+    let candidates = node_boot::node_candidates();
+    let (candidate, _) = candidates
+        .first()
+        .expect("a Node 22+ to copy: set BLASTIT_NODE to one");
+    let staged_node = deployment::StagedNode::new("node-link-via", candidate);
+    fs::set_permissions(staged_node.path(), fs::Permissions::from_mode(0o757))
+        .expect("the copy's mode");
+    let link = staged_node.link(None);
+    let blastit = deployment::StagedBinary::new("node-link-via");
+    let (code, stdout, stderr) = production_node_boot(&blastit.path(), &link, "node-link-via");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert_eq!(code, Some(1), "{refusal}");
+    assert!(
+        refusal.contains(&format!("reached via {}", link.display()))
+            && refusal.contains("is other-writable (mode 757); run chmod go-w"),
+        "the refusal names the file, the link it was reached through, and the fix: {refusal}"
     );
 }
 
@@ -3260,6 +3371,61 @@ fn a_probe_that_spins_is_refused_by_its_cpu_budget() {
     );
     assert!(
         !announced_ready(&run.stdout),
+        "a refused boot is never ready: {all}"
+    );
+}
+
+/// `ADR-0010` §3 (#313) and the lab budgets (`common/lab.rs`): a budget the case
+/// forwards through the facade (`Forwarded::from_pairs`) reaches stage 0 and then the
+/// real entrypoint probe of a boot that starts from an empty environment. Process
+/// forwarding is the same `from_lookup` path with `std::env::var_os` as its source;
+/// this case does not read the process environment. The budget is far below the 5000
+/// ms default, so the spinning shim is refused by its CPU budget, and the refusal
+/// quotes the forwarded number.
+#[cfg(feature = "php")]
+#[test]
+fn a_lab_probe_budget_from_the_caller_reaches_the_entry_probe() {
+    const LAB_CPU_MS: &str = "400";
+    let dir = fixture("php-lab-budget", PHP_MANIFEST);
+    dir.write("public/index.php", NORMAL_PHP);
+    let libphp = php_pair(dir.path(), SPIN_SHIM_STUB_C);
+    let libphp_text = libphp.to_string_lossy();
+    let shim_dir = dir.path().to_string_lossy();
+    let (code, stdout, stderr) = boot_on_free_port(
+        |port| {
+            let collected = Boot::command(
+                dir.path(),
+                &[
+                    ("BLASTIT_LIBPHP", &libphp_text),
+                    ("BLASTIT_PHP_SHIM_DIR", &shim_dir),
+                ],
+                port,
+            )
+            .budgets(boot::lab::Forwarded::from_pairs(&[(
+                "BLASTIT_PROBE_TIMEOUT_MS",
+                LAB_CPU_MS,
+            )]))
+            .run(BOOT);
+            (
+                collected.status.and_then(|status| status.code()),
+                String::from_utf8_lossy(&collected.stdout).into_owned(),
+                String::from_utf8_lossy(&collected.stderr).into_owned(),
+            )
+        },
+        |(_, stdout, stderr): &(Option<i32>, String, String)| {
+            lost_the_port(stdout) || lost_the_port(stderr)
+        },
+    );
+    let all = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert_eq!(code, Some(1), "{all}");
+    let refusal = refusal_of(&stdout, &stderr);
+    assert_php_refusal(&refusal, "lab probe budget");
+    assert!(
+        refusal.contains(&format!("{LAB_CPU_MS} ms CPU budget")),
+        "the probe ran under the caller's lab budget, not the 5000 ms default: {refusal}"
+    );
+    assert!(
+        !announced_ready(&stdout),
         "a refused boot is never ready: {all}"
     );
 }
