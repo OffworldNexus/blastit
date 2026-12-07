@@ -279,6 +279,9 @@ rs-no-default: ## Build feature-less binary and prove static mount refusal when 
 		echo "no-default build: 0 $$crate dependencies"; \
 	done
 	$(CARGO) test -p blastit-scheduler --locked --no-default-features --test static_feature_off
+	@# The Vite refusal of a build without Node (`#520`) is compiled only when `node` is off,
+	@# so this is the one gate that runs it.
+	$(STANDALONE_ENV) $(CARGO) test -p blastit --locked --no-default-features --test e2e_prod_refusals a_vite_project_is_refused_by_a_build_without_node_not_by_python -- --exact
 
 # The feature sets an archive can ship. A `cfg` that orphans an item shows up only
 # in the leaner sets, so each one must build and lint clean on its own. Clippy

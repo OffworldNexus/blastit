@@ -13,7 +13,7 @@
 //!
 //! * a GET, a POST with a body (plain and chunked) and a 2 MiB stream complete,
 //!   and a page Vite renders is served;
-//! * `F1`: the view starts in the project root, where `svelte.config.js` lives;
+//! * `F1`: the view starts in the project root, where `vite.config.ts` lives;
 //! * `/@fs/<a file outside the allow-list>` and `/.env` are refused (`403` under
 //!   Vite), and the secret never appears in any response body;
 //! * no `BLASTIT_*` name, and no credential the test set on `blastit dev`, reaches
@@ -48,8 +48,8 @@ mod ports;
 mod views;
 
 use node_boot::{
-    APPS, BINARY, Boot, BootSpec, Leg, NodeUnderTest, READ, Served, copy_tree, for_each_leg,
-    node_env, nodes_under_test, prepared_served,
+    APPS, BINARY, Boot, BootSpec, Leg, NodeUnderTest, READ, SVELTEKIT_SCAFFOLD, Served, copy_tree,
+    for_each_leg, node_env, nodes_under_test, prepared_served,
 };
 use ports::{boot_on_free_port, output_lost_the_port};
 use views::Response;
@@ -455,12 +455,22 @@ fn view_pid(boot: &Boot) -> u32 {
     reply.body.trim().parse().expect("the view's pid")
 }
 
-/// Puts the fixture's own sources back into a leg's project copy. It runs between
-/// boots, when no watcher is live, so a restore is never a save that a reload sees.
-/// React Router's project is scaffolded, and its fixture files are not edited.
+/// Puts the leg's own sources back into its project copy, before each boot. It runs when
+/// no watcher is live, so a restore is never a save that a reload sees.
+///
+/// SvelteKit's project is the official scaffold with its overlay: the whole scaffold is
+/// copied back first, because the cold-edit leg appends to its `package.json` and
+/// `vite.config.ts`, then the overlay. `copy_tree` only copies over the project and removes
+/// nothing, so the `node_modules` the install put there stays. React Router's project is
+/// scaffolded and its fixture is not copied here; every other app is copied from its fixture.
 fn restore_fixture(app: &str, project: &Path) {
-    if app != "react-router" {
-        copy_tree(&Path::new(APPS).join(app), project);
+    match app {
+        "react-router" => {}
+        "sveltekit" => {
+            copy_tree(&Path::new(APPS).join(SVELTEKIT_SCAFFOLD), project);
+            copy_tree(&Path::new(APPS).join(app), project);
+        }
+        _ => copy_tree(&Path::new(APPS).join(app), project),
     }
     fs::write(project.join(".env"), format!("SECRET={CREDENTIAL}\n")).expect("the project's .env");
     if app == "sveltekit" {
@@ -510,7 +520,7 @@ fn write_many_modules(project: &Path) {
     blastit_testkit::fs::create_dirs(&route).expect("the route directory");
     fs::write(
         route.join("+server.js"),
-        "import { ids } from '$lib/many/index.js';\n\nexport function GET() {\n\treturn new Response(ids.join(','), { headers: { 'content-type': 'text/plain' } });\n}\n",
+        "import { ids } from '#lib/many/index.js';\n\nexport function GET() {\n\treturn new Response(ids.join(','), { headers: { 'content-type': 'text/plain' } });\n}\n",
     )
     .expect("the route");
 }
@@ -914,18 +924,28 @@ fn sveltekit_config_and_package_edits_restart_the_view_on_the_same_url_on_every_
         assert_eq!(boot.get("/hot").body, "hot-js-v1", "{line}");
         settle();
 
-        // A cold file: the view restarts, on the same URL.
-        let config = boot.project.join("vite.config.js");
-        let mut edited = fs::read_to_string(&config).expect("vite.config.js");
+        // Each boot starts from the scaffold's own files: an edit an earlier boot made must
+        // not be here, or this leg would append a second copy to a manifest it already edited.
+        for name in ["vite.config.ts", "package.json"] {
+            let text = fs::read_to_string(boot.project.join(name)).expect(name);
+            assert!(
+                !text.contains("edited by the test"),
+                "{line}: {name} starts edited"
+            );
+        }
+
+        // A cold file: the view restarts, on the same URL. The scaffold's config is TypeScript.
+        let config = boot.project.join("vite.config.ts");
+        let mut edited = fs::read_to_string(&config).expect("vite.config.ts");
         edited.push_str("\n// edited by the test\n");
-        fs::write(&config, edited).expect("edit vite.config.js");
-        let restarted = await_new_pid(boot, before, "vite.config.js", line);
+        fs::write(&config, edited).expect("edit vite.config.ts");
+        let restarted = await_new_pid(boot, before, "vite.config.ts", line);
         assert_eq!(
             boot.get("/hot").body,
             "hot-js-v1",
             "{line}: the new view serves"
         );
-        assert_eq!(reloads_of(boot, "vite.config.js").len(), 1, "{line}");
+        assert_eq!(reloads_of(boot, "vite.config.ts").len(), 1, "{line}");
         settle();
 
         // package.json is cold too.
