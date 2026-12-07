@@ -35,7 +35,7 @@ $ blastit dev --learn
 
 === "Vite / SvelteKit"
     ```console
-    $ blastit dev              # Vite runs in the view when Vite 6+ is installed beside the Blastfile or at its workspace root
+    $ blastit dev              # Vite runs in the view when Vite 6, 7 or 8 is installed beside the Blastfile or at its workspace root
     ```
 
 === "Node (your own server)"
@@ -57,7 +57,7 @@ flowchart LR
     req -- "--learn" --> record["learn: 1 route, 1 query"]
 ```
 
-`blastit dev` runs Vite inside a Node view when Vite 6 or later sits in `node_modules` (beside the Blastfile or at the workspace root) and an `index.html` or a `vite.config.*` sits beside the Blastfile. The result is one process and one URL, with HMR for saved modules. A server handler is optional; the [Vite dev rules](frameworks/vite/dev.md#saving-changes) and the [Node dev rules](frameworks/node/index.md#blastit-dev) say which saves reload.
+`blastit dev` runs Vite inside a Node view when a supported Vite sits in `node_modules` ([6, 7 or 8](frameworks/vite/index.md#requirements), beside the Blastfile or at the workspace root) and an `index.html` or a `vite.config.*` sits beside the Blastfile. The result is one process and one URL, with HMR for saved modules. A server handler is optional; the [Vite dev rules](frameworks/vite/dev.md#saving-changes) and the [Node dev rules](frameworks/node/index.md#blastit-dev) say which saves reload.
 
 ## Beyond loopback
 

@@ -118,7 +118,7 @@ CRITICAL_SKIP_PATTERN := \#\[[[:space:]]*ignore|\bneeds_root[[:space:]]*\(|pytes
         docs-serve docs-serve-stage docs-serve-check install uninstall php-sapi php-sapi-e2e py-sapi node-shim node-shim-release \
         rs-test-php rs-test-php-image php-suites python-runtime standalone standalone-glibc \
         zed-check \
-        packages packages-test load-rig cargo-job-test
+        packages packages-test load-rig cargo-job-test vite-matrix
 
 help: ## Show available Make targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -577,6 +577,17 @@ docs-serve-check: docs-serve-stage ## Bounded smoke test of the docs serve stack
 		echo "" >&2; echo "--- $$log (tail) ---" >&2; tail -n 40 "$$log" >&2; exit 1; \
 	fi; \
 	echo "docs-serve-check: 4/4 checks passed (server log: $$log)"
+
+# The Vite major matrix (`#613`): Vite 6, 7 and 8 on the vanilla, react, vue and svelte templates
+# under `blastit dev`, plus the vanilla app's save-during-load (`#580`) and production-build legs.
+# Slow (an `npm ci` per leg), so it stays out of `fast-check` and `check`. The full matrix runs in
+# `.github/workflows/vite-matrix.yml` on the nightly and release-PR runs; the workflow slice of #613
+# adds that file.
+# Local runs name one Node (`BLASTIT_NODE=<node>`) and run one app at a time (`--test-threads=1`);
+# `VITE_MATRIX_FILTER` narrows the run, e.g. `make vite-matrix VITE_MATRIX_FILTER=v6_vanilla`.
+VITE_MATRIX_FILTER ?=
+vite-matrix: node-shim ## Vite majors 6/7/8 x vanilla/react/vue/svelte under blastit dev (VITE_MATRIX_FILTER=v6_vanilla narrows it)
+	$(RUST_ENV) $(CARGO) test -p blastit --locked --test e2e_node_vite_matrix -- --ignored --test-threads=1 $(VITE_MATRIX_FILTER)
 
 e2e: ## Run the application/runtime e2e suite (Docker, PostgreSQL, PHP, Django/Flask, static)
 	$(CARGO) build -p blastit --release --locked
