@@ -8,19 +8,16 @@ hide:
 
 # Small bird. Small blast radius.
 
-**Blastit is a Linux application server behind your ingress.** Traefik, DigitalOcean,
-Cloudflare or nginx terminate TLS; blastit isolates what they forward, one `view` per
-route with its own process, uid and SQL allowlist. Linux only; on macOS or Windows run it
-in Docker/Compose or a Linux VM ([Local](local.md)).
+**Blastit is a Linux application server behind your ingress.** Traefik, DigitalOcean, Cloudflare or nginx terminate TLS; blastit isolates what they forward, one `view` per route with its own process, uid and SQL allowlist. Linux only; on macOS or Windows run it in Docker/Compose or a Linux VM ([Local](local.md)).
 
 [Get started](getting-started.md){ .md-button .md-button--primary } [How it works](how-it-works.md){ .md-button }
-
-Python views need CPython 3.13, 3.14 or 3.15 on the host ([install table](install.md#one-package-per-language-version)); on another version use the pinned path under `blastit check` below. The `export` and heredocs are bash/zsh; in fish, use `fish_add_path ~/.local/bin`.
 
 ```console
 $ curl -fsSL https://offworldnexus.github.io/blastit/install.sh | sh
 $ export PATH="$HOME/.local/bin:$PATH"   # printed when ~/.local/bin is not on PATH (no root)
 ```
+
+Python views need CPython 3.13, 3.14 or 3.15 on the host ([install table](install.md#one-package-per-language-version)); on another version use the pinned path under `blastit check` below. The `export` and heredocs are bash/zsh; in fish, use `fish_add_path ~/.local/bin`.
 
 ```sh title="the two files"
 cat > hello.py <<'EOF'
@@ -53,7 +50,7 @@ $ blastit check     # exits 3 with "no tests ran" until you add a test
 
 `blastit check` fails on an unrouted request, a dead or missing grant, an unexercised view or an undeclared body; production is `blastit --preset digitalocean-paas` under real uids.
 
-## One file, no code changes
+## Just the Blastfile
 
 === "Python (WSGI)"
     ```text title="Blastfile"
@@ -89,7 +86,15 @@ $ blastit check     # exits 3 with "no tests ran" until you add a test
     }
     ```
 
-=== "Node (Vite)"
+=== "Vite / SvelteKit"
+    ```text title="Blastfile"
+    entrypoint vite
+
+    view site "/*" {
+    }
+    ```
+
+=== "Node (your own server)"
     ```js title="handler.mjs"
     export default {
       fetch: () => new Response("hello from your handler\n", { headers: { "content-type": "text/plain" } }),
@@ -114,13 +119,11 @@ $ blastit check     # exits 3 with "no tests ran" until you add a test
     }
     ```
 
-!!! note "Node needs a blastit built with the Node view"
-
-    The installer's `blastit` 0.2.1 stops on a Node file. A Node view needs `entrypoint node` and the shim beside `blastit`; `make node-shim` writes `target/node-shim/libblastit_node-<arch>-<libc>.node`, which `blastit dev` and `blastit check` find only when run from that `target/`. With Vite 6+ in `node_modules` (beside the Blastfile or at the workspace root) and a `vite.config.*` or an `index.html` beside the Blastfile, `blastit dev` runs Vite inside the view, with or without a server entry; a handler entry adds `entrypoint node`.
+Vite and Node views need Node 22 or later ([install](install.md#node-views)). A Vite project runs from source inside the view under `blastit dev` ([Vite & SvelteKit](frameworks/vite/index.md)).
 
 ```mermaid
 flowchart LR
     client(["client"]) --> view["view · own uid"] -- "socket" --> dbproxy["dbproxy · the only credentials"] --> db[("PostgreSQL")]
 ```
 
-No view holds a database password or opens a TCP socket unless its own block says so ([Security model](security.md)). Next: [Getting started](getting-started.md) · [The Blastfile](blastfile.md) · [Vite & Node](frameworks/node/index.md) · [Install](install.md) · [CI/CD](ci.md) · [Deployments](deploy/index.md)
+No view holds a database password or opens a TCP socket unless its own block says so ([Security model](security.md)). Next: [Getting started](getting-started.md) · [The Blastfile](blastfile.md) · [Vite & SvelteKit](frameworks/vite/index.md) · [Node (your own server)](frameworks/node/index.md) · [Install](install.md) · [CI/CD](ci.md) · [Deployments](deploy/index.md)

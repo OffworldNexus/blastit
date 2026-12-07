@@ -2,7 +2,7 @@
 
 | Command | For |
 |---|---|
-| `blastit dev` | your machine, no root; a Node view runs Vite inside it ([dev](../frameworks/node/dev.md)) |
+| `blastit dev` | your machine, no root; a Node view runs Vite inside it ([dev](../frameworks/vite/dev.md)) |
 | `blastit check` | CI (`blastit test` is an alias) |
 | `blastit fmt` | canonical `Blastfile` formatting (`--check` in CI) |
 | `blastit lsp` | your editor, Linux |
@@ -97,7 +97,7 @@ blastit check: the check suite runs Python tests (pytest), but this app's entryp
 An `entrypoint vite` file that serves a built folder, such as `dist`, is static-only: it
 needs no Node, runs nothing, and exits `0` after one warning line for each view it does
 not serve, such as `blastit check: warning: view "site" is not served: entrypoint vite serves the built folder "dist" at /`.
-Node app details: [Vite and Node](../frameworks/node/index.md).
+Vite app details: [Vite & SvelteKit](../frameworks/vite/index.md). Node server details: [Node (your own server)](../frameworks/node/index.md).
 
 ## `blastit fmt`
 
@@ -130,8 +130,8 @@ for Linux, macOS and Windows. It is a console script of the `blastit` package (a
 `py3-none` wheel), so `blastit-lsp --version` prints one line and exits `0` — the probe a
 package manager or an editor extension makes before it spawns anything. An editor starts
 it with no arguments — `<path>/blastit-lsp` — on stdin/stdout, and registers the
-extensionless name `Blastfile`; any other argument is one sentence on stderr and exit `2`,
-so started by hand it waits on stdin and exits `1` when the input ends. It
+extensionless name `Blastfile`. Any other argument is one sentence on stderr and exit `2`. Started by
+hand, it waits on stdin and exits `1` when the input ends. It
 reads no `./Blastfile`, no `BLASTIT_*` variable and no configuration, opens no
 socket, serves no application and holds no privilege. `blastit` itself stays the
 Linux-only server: macOS and Windows get the **editor** only, because serving an app
@@ -145,8 +145,8 @@ at its first token — the sentence `blastit check` prints on Linux.
 
 Zed's extension finds the server itself, first match wins: an
 `lsp.blastit-lsp.binary.path` you set, then `blastit-lsp` on the `PATH` it sees,
-then `blastit lsp` there, and last this release asset for your platform, unpacked
-once and then reused from disk — a later start needs no network at all. To pin a
+then `blastit lsp` there. Last, it takes this release's asset for your platform, unpacked
+once and then reused from disk; a later start needs no network. To pin a
 version, work offline, or use another editor, take the asset for your target from
 [a release](https://github.com/OffworldNexus/blastit/releases) and unpack it — one
 directory holding `blastit-lsp` (`blastit-lsp.exe` on Windows):

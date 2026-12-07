@@ -50,22 +50,28 @@ a file and leaving `(unmatched)` for a path nothing claimed:
 | `reload.check` | `blastit dev` started checking that a saved Python app loads; for an ordinary save the last working version serves meanwhile, and only a drain-end check holds requests | `message` (the sentence a reader sees: which check, and what requests do meanwhile) |
 
 `dev.reload` is `info`: one reload of every view, never a subset, except a `hot`
-change (below). On any tracked change `routes` lists every route serving after the
-reload, `files` the absolute paths that triggered it, and `reason` is `loaded` (a
-file the app loaded, and the app restarted), `preload` (a `preload` module),
-`blastfile` (the `Blastfile`), `overflow` (changes were dropped, so it reloads
-all) or `hot` (a Vite module changed; the view refreshed in place, nothing
-restarted). A `hot` reload names in `routes` only the views the change reached,
-and no `process.spawned` follows it. `dev.reload.unavailable` is a `warn` at boot:
-watching is a dev convenience, so the server serves without it; `errno` is the
-symbolic name (`"EPERM"`), `filesystem` the filesystem type (`"xfs"`); `cause` is set only on an `"EPERM"` whose reason the process shows, as `"seccomp"` or `"capability"`.
+change (below). On any tracked change, `routes` lists every route serving after the reload and `files` the
+absolute paths that triggered it. `reason` is one of these:
+
+- `loaded`: a file the app loaded changed, and the app restarted.
+- `preload`: a `preload` module changed.
+- `blastfile`: the `Blastfile` changed.
+- `overflow`: changes were dropped, so it reloads all.
+- `hot`: a Vite module changed, and the view refreshed in place without a restart.
+
+A `hot` reload names in `routes` only the views the change reached,
+and no `process.spawned` follows it.
+
+`dev.reload.unavailable` is a `warn` at boot. Watching is a dev convenience, so the server serves without it.
+`errno` is the symbolic name (`"EPERM"`), and `filesystem` the filesystem type (`"xfs"`). `cause` is set only on an
+`"EPERM"` whose reason the process shows, as `"seccomp"` or `"capability"`.
 `--no-reload` emits neither, `blastit check` and `blastit test` never watch, and
 production has no reload at all. `reload.check` is `info`: one line when a save's Python load check starts, and none for a re-check of the same save.
 
 `outcome` is one of `ok`, `unmatched`, `queue_full`, `queue_timeout`, `timeout`,
-`view_died`, `bailed`, `client_gone`, `debt_cap` (a request whose flow spent its debt cap
-while another request waited: a websocket closes `1013`, a plain request gets `503`
-before its head or `RESP_ABORT` after it). `bailed` — the handler exited, died or
+`view_died`, `bailed`, `client_gone`, `debt_cap`. `debt_cap` is a request whose flow spent its debt cap
+while another request waited: a websocket closes `1013`, a plain request gets `503` before its head, or
+`RESP_ABORT` after it. `bailed` — the handler exited, died or
 fataled out of a `5xx` it had answered: it answered before it went away, which
 is not a death mid-request. A `503` a drain answers (body `draining`: a `blastit dev` save or
 a shutdown found no worker left for the queued request) is logged as `queue_full`.
@@ -133,11 +139,11 @@ apart; a `null` `php_ini` prints `php.ini none`, and `static` is followed by
 `serving static assets only`. A `node` line reads, for example,
 `node 22.11.0  binary /usr/bin/node`.
 
-`runtime` is never `warn`: `warn` is a separate event and means something needs
-attention — `manifest.warning` (`unrestricted`, `egress any`, a `postgres` store
-that no view or trait reaches, a `raw` body — both shapes in `blastit dev`, only
-the acknowledged `body raw unvalidated` in production — an unused `trait`, an
-`entrypoint php` that no view reaches) and `dev.reload.unavailable`.
+`runtime` is never `warn`. `warn` is a separate event, and it means something needs attention:
+
+- `manifest.warning` for `unrestricted`, `egress any`, a `postgres` store that no view or trait reaches, an unused `trait`, or an `entrypoint php` that no view reaches.
+- `manifest.warning` for a `raw` body: both shapes in `blastit dev`, and only the acknowledged `body raw unvalidated` in production.
+- `dev.reload.unavailable`.
 
 ## What is never logged
 
