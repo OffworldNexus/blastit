@@ -63,7 +63,14 @@ impl Response {
 /// mid-body, both stay `None` so a wait retries instead of grading a status the
 /// server never sent.
 pub fn request(port: u16, method: &str, path: &str) -> Option<Response> {
-    request_with(port, method, path, &[], None)
+    try_request(port, method, path).ok()
+}
+
+/// [`request`] with the reason it got no answer: the step that failed, and what had
+/// arrived before it (see [`try_round_trip`]).
+pub fn try_request(port: u16, method: &str, path: &str) -> Result<Response, String> {
+    let wire = frame("127.0.0.1", method, path, &[], Body::Empty);
+    try_round_trip(port, &wire, REQUEST_TIMEOUT)
 }
 
 /// One request that also carries `headers` and an optional body, or `None` while
@@ -148,39 +155,72 @@ fn chunk(data: &[u8]) -> Vec<u8> {
 /// request is all sent (see [`request_with`]), so the answer is read either way.
 /// `None` while the boot does not answer, or when no answer parses.
 pub fn round_trip(port: u16, wire: &[u8], read: Duration) -> Option<Response> {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
-    stream.set_read_timeout(Some(read)).ok()?;
-    let _ = stream.write_all(wire);
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).ok()?;
-    parse(&String::from_utf8_lossy(&raw))
+    try_round_trip(port, wire, read).ok()
 }
 
-/// The status and body of one raw response. A chunked body is decoded, so the body a
-/// leg reads is the application's bytes whatever framing the view chose.
-pub fn parse(raw: &str) -> Option<Response> {
-    let (head, body) = raw.split_once("\r\n\r\n")?;
-    let status = head
+/// [`round_trip`] with the reason no answer came back: the connect, the read or the parse
+/// that failed. A read failure names the `io::Error` kind and message and how many bytes
+/// had arrived; a parse failure names what arrived.
+pub fn try_round_trip(port: u16, wire: &[u8], read: Duration) -> Result<Response, String> {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+        .map_err(|err| format!("connect to {addr} failed ({:?}: {err})", err.kind()))?;
+    stream
+        .set_read_timeout(Some(read))
+        .map_err(|err| format!("set the read timeout on {addr} failed: {err}"))?;
+    let _ = stream.write_all(wire);
+    let mut raw = Vec::new();
+    if let Err(err) = stream.read_to_end(&mut raw) {
+        return Err(format!(
+            "read from {addr} failed after {} bytes ({:?}: {err}): {}",
+            raw.len(),
+            err.kind(),
+            excerpt(&raw)
+        ));
+    }
+    parse(&String::from_utf8_lossy(&raw))
+        .map_err(|err| format!("the answer from {addr} is not HTTP: {err}"))
+}
+
+/// The status and body of one raw response, or why it does not parse: no end of head, no
+/// status code on the status line, or a malformed chunked body, each with the first 200
+/// bytes of the answer. A chunked body is decoded, so the body a leg reads is the
+/// application's bytes whatever framing the view chose.
+pub fn parse(raw: &str) -> Result<Response, String> {
+    let Some((head, body)) = raw.split_once("\r\n\r\n") else {
+        return Err(format!("no end of head: {}", excerpt(raw.as_bytes())));
+    };
+    let status: u16 = head
         .lines()
-        .next()?
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()?;
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse().ok())
+        .ok_or_else(|| {
+            format!(
+                "the status line does not parse: {}",
+                excerpt(raw.as_bytes())
+            )
+        })?;
     let chunked = head
         .to_ascii_lowercase()
         .contains("transfer-encoding: chunked");
     let body = if chunked {
-        dechunk(body)?
+        dechunk(body)
+            .ok_or_else(|| format!("the chunked body is malformed: {}", excerpt(raw.as_bytes())))?
     } else {
         body.to_owned()
     };
-    Some(Response {
+    Ok(Response {
         status,
         head: head.to_owned(),
         body,
     })
+}
+
+/// The first 200 bytes of `raw`, lossy and escaped, for a failure message.
+fn excerpt(raw: &[u8]) -> String {
+    let shown = raw.get(..raw.len().min(200)).unwrap_or(raw);
+    format!("{:?}", String::from_utf8_lossy(shown))
 }
 
 /// The body of a chunked response with its chunk framing removed, or `None` when the

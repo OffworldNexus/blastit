@@ -265,9 +265,11 @@ fn request_summary(event: &Event, info: &RequestInfo, color: bool) -> String {
     out
 }
 
-/// The line of a socket that is open: the upgrade's method and path, its route,
-/// and `open` (green on a coloured stream). The socket's `request` line follows at
-/// its close, with the status it was answered.
+/// The line of a socket that is open: `WS` in the method column, the upgrade's
+/// path, its route, and `open` (green on a coloured stream). The method is always
+/// `WS` here, not the upgrade's own method: the JSON `websocket` event keeps that,
+/// but the human line names the socket. The socket's `request` line follows at its
+/// close, with the method it was received with and the status it was answered.
 fn websocket_summary(event: &Event, info: &WebSocketOpen, color: bool) -> String {
     let target = match event.route.as_deref() {
         Some(route) => escape_inline(route),
@@ -278,13 +280,7 @@ fn websocket_summary(event: &Event, info: &WebSocketOpen, color: bool) -> String
     } else {
         "open".to_owned()
     };
-    format!(
-        "{} {} → {}  {}",
-        escape_inline(info.method()),
-        escape_inline(info.path()),
-        target,
-        open
-    )
+    format!("WS {} → {}  {}", escape_inline(info.path()), target, open)
 }
 
 /// A `request`'s HTTP status, coloured by class when the stream is coloured.

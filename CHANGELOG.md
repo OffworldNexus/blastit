@@ -9,7 +9,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 - **Fixed:** `blastit dev` finds a Vite hoisted to the workspace root of an npm, pnpm, yarn or bun monorepo (looked for up to the workspace root only, dev only) (#578).
 - **Fixed:** a websocket is logged `101` only once `blastit` has written the `101` to the client. An upgrade whose `101` never reached the client is logged with status `0` and no `101`, and its view is closed `1011` (#584).
-- **Added:** a new `websocket` log event is emitted when a socket opens (`method`, `path`, `route`, `request_id`; pretty line `GET / → site  open`), so an open websocket is visible while it is open; its `request` line still comes once, at close. See [`docs/reference/log-events.md`](docs/reference/log-events.md) (#584).
+- **Added:** a new `websocket` log event is emitted when a socket opens (`method`, `path`, `route`, `request_id`; pretty line `WS / → site  open`), so an open websocket is visible while it is open; its `request` line still comes once, at close (the pretty method column reads `WS`, while the JSON event's `method` stays the upgrade's own). See [`docs/reference/log-events.md`](docs/reference/log-events.md) (#584, #606).
 - **Fixed:** the Node docs, the `blastit check` reference, the CI page and the README no longer say `blastit check` runs pytest for a Node app: it runs the Node gate, then prints one sentence and exits `2` (#596).
 - **Fixed:** under `blastit dev`, a save made while a page's client modules are still loading now reaches the page like plain Vite; the hot set is reported when Vite loads a module, not when its request finishes (#580).
 - **Fixed:** under `blastit dev` with a Node view, a request queued for a busy view waits up to `BLASTIT_PROBE_TIMEOUT_MS` instead of answering `503 queue timeout` at `BLASTIT_QUEUE_TIMEOUT`; production keeps the queue timeout (#581).
@@ -109,6 +109,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 - **Docs:** the README, home, getting-started, frameworks, reference and deploy pages now cover Node and Vite; the Node page is split into seven pages under `docs/frameworks/node/`.
 - **Security:** the `libpython` and `libphp` symbol gates now agree with the dynamic loader on which definition a name resolves to: a name counts only when the hash table's own bucket chain reaches it (`DT_GNU_HASH`, including its Bloom filter, or `DT_HASH`), its value is mapped, its type, binding and version are ones a lookup returns, and a library that only imports `executor_globals` is not an NTS `libphp`; `php_version` is read from the definition the loader would pick. A table that lists a required name the loader cannot reach is refused with a sentence saying so (#445).
 - **Fixed:** the ELF reading tests that use a real object on the host (`/bin/ls`, node, `libphp`, `libpython`, `readelf`) fail naming what to install when the object is missing, instead of passing without running (#446).
+- **Fixed:** `blastit` finishes the response it was already sending when it is told to stop: `SIGTERM` during an in-flight request no longer ends the connection with no bytes (the http front end flushes for up to 1.5 s once the scheduler has drained, and `blastit dev` no longer waits for a SIGKILL).
 >
 ## 0.2.1 (2026-11-22)
 

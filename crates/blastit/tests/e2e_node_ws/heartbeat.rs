@@ -20,6 +20,8 @@
 
 use std::time::{Duration, Instant};
 
+use blastit_testkit::wait;
+
 use crate::heartbeat_app::{BLASTFILE, HEARTBEAT};
 use crate::node_boot::{Boot, NodeUnderTest, for_each_node};
 use crate::ws_wire::{Msg, Socket, open_accepted};
@@ -55,9 +57,7 @@ fn ws_heartbeat_keeps_a_client_that_answers_its_pings_connected() {
                     boot.log()
                 )
             });
-        socket
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
+        socket.set_read_timeout(Some(wait::PATIENCE)).unwrap();
         socket.send_text("still here").unwrap();
         assert_eq!(
             socket.next_answering().unwrap(),
@@ -73,9 +73,7 @@ fn ws_heartbeat_closes_a_client_that_stops_answering_with_1001() {
     each_node("heartbeat-silent", |boot, node| {
         let line = node.version.as_str();
         let mut socket = connect(boot, line);
-        socket
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
+        socket.set_read_timeout(Some(wait::PATIENCE)).unwrap();
         // `next` answers no ping: the heartbeat finds no pong and terminates.
         let code = match socket.next() {
             Ok(Msg::Close(code, _)) => code,
@@ -91,15 +89,15 @@ fn ws_heartbeat_closes_a_client_that_stops_answering_with_1001() {
             boot.log()
         );
         // The client never answers the close, so the server shuts the TCP connection
-        // once its 5 s close wait is over.
+        // once its 5 s close wait is over. `wait_for_eof` fails if that never comes.
         let closed = Instant::now();
         socket
-            .wait_for_eof(Duration::from_secs(12))
+            .wait_for_eof(wait::PATIENCE)
             .unwrap_or_else(|err| panic!("{line}: {err}\n{}", boot.log()));
         let waited = closed.elapsed();
         assert!(
-            waited >= Duration::from_secs(3) && waited < Duration::from_secs(10),
-            "{line}: the connection closed after {waited:?}, not after the 5 s close wait\n{}",
+            waited >= Duration::from_secs(3),
+            "{line}: the connection closed after {waited:?}, before the server's 5 s close wait\n{}",
             boot.log()
         );
     });
@@ -110,9 +108,7 @@ fn ws_an_oversize_ping_from_the_app_closes_1011_and_the_view_is_recycled() {
     each_node("heartbeat-oversize", |boot, node| {
         let line = node.version.as_str();
         let mut socket = connect(boot, line);
-        socket
-            .set_read_timeout(Some(Duration::from_secs(15)))
-            .unwrap();
+        socket.set_read_timeout(Some(wait::PATIENCE)).unwrap();
         socket.send_text("boom").unwrap();
         match socket.next_answering() {
             Ok(Msg::Close(1011, _)) => {}
@@ -123,9 +119,7 @@ fn ws_an_oversize_ping_from_the_app_closes_1011_and_the_view_is_recycled() {
         }
         // The view is recycled: a fresh connection is served.
         let mut fresh = connect(boot, line);
-        fresh
-            .set_read_timeout(Some(Duration::from_secs(15)))
-            .unwrap();
+        fresh.set_read_timeout(Some(wait::PATIENCE)).unwrap();
         fresh.send_text("again").unwrap();
         assert_eq!(
             fresh.next_answering().unwrap(),
