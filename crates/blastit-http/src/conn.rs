@@ -35,6 +35,14 @@ use crate::chan::Chan;
 use crate::config::HttpConfig;
 use crate::error::HttpError;
 
+/// A request kept to send again (`request.rs`): its frames, and the share of the
+/// buffer budget that holds their bytes. The share goes back when the copy is
+/// dropped, which is when the response head arrives or the request ends.
+pub(super) struct Resend {
+    pub(super) frames: Vec<blastit_frame::Frame>,
+    _charge: Reservation,
+}
+
 /// One client connection.
 pub(crate) struct Conn<'a, IO> {
     io: IO,
@@ -50,6 +58,10 @@ pub(crate) struct Conn<'a, IO> {
     /// reused across requests so that an encoded response head does not have to
     /// allocate for itself. Each use clears it first.
     scratch: Vec<u8>,
+    /// The request in flight, kept to send again while it is cheap: the scheduler
+    /// may hand it back unserved (a reload), and then it is re-sent (`request.rs`).
+    /// Dropped when the response starts and at the end of each request.
+    resend: Option<Resend>,
     started: Instant,
     requests: u64,
 }
@@ -77,6 +89,7 @@ where
             buf: Vec::new(),
             pos: 0,
             scratch: Vec::new(),
+            resend: None,
             started: Instant::now(),
             requests: 0,
         }
@@ -96,7 +109,9 @@ where
                 }
                 HeadOutcome::Request(head) => {
                     self.requests += 1;
-                    if !self.serve(head).await? {
+                    let keep_alive = self.serve(head).await?;
+                    self.resend = None;
+                    if !keep_alive {
                         return Ok(());
                     }
                 }

@@ -52,14 +52,14 @@ enum CycleStage {
     /// `Ctl::Reload` is out; wait for every view to be reaped.
     Draining,
     /// No view is left, and a probe checks the app the disk holds before the scheduler
-    /// is stopped (#537). The scheduler stays up but refuses every `SPAWN` while
-    /// `reloading` is set (`spawn.rs`), so a request for the route waits in the queue.
+    /// is stopped (#537). The scheduler stays up, and while `reloading` is set init
+    /// holds every `SPAWN` (`held.rs`), so a request for the route waits in the queue.
     /// If the check passes, `DRAIN` follows at once and every request still queued is
     /// answered `503` with `Retry-After` (the scheduler's `draining` reason); the
     /// replacement serves what comes after. If the check refuses, the cycle is abandoned:
-    /// the last working version serves again, and a request that waited is served by a
-    /// fresh view once the route's spawn backoff (1 s) has passed. A request still queued
-    /// after `BLASTIT_QUEUE_TIMEOUT` is answered `503` either way.
+    /// the last working version serves again, and the held spawn forks a fresh view for
+    /// the request that waited. A request still queued after `BLASTIT_QUEUE_TIMEOUT` is
+    /// answered `503` either way.
     Checking,
     /// The scheduler was asked to stop; wait for it to be reaped.
     Stopping,
@@ -376,11 +376,24 @@ impl<'a> Supervisor<'a> {
     /// is left to take it) and exit on its own, so no queued request is dropped
     /// unanswered (bug #318).
     pub(super) fn finish_drain(&mut self) {
-        self.send_ctl(&Ctl::Drain);
+        // The stage moves before the `DRAIN` is written: the write is the stop, so a
+        // scheduler already gone at that moment is the expected exit, not a death.
         if let Some(cycle) = self.cycle.as_mut() {
             cycle.stage = CycleStage::Stopping;
             cycle.deadline = Deadline::after(CYCLE_GRACE);
         }
+        // A reload's drain: what the scheduler never dispatched is handed back to
+        // http for the replacement, not refused (`Ctl::ReloadDrain`).
+        self.send_ctl(&Ctl::ReloadDrain);
+    }
+
+    /// Whether the scheduler's exit is the expected stop of a cycle: only in the
+    /// `Stopping` stage (§4.6 step 5). Any other stage, a scheduler that dies while
+    /// the views drain or while the app is checked, is a death.
+    pub(super) fn scheduler_stopping(&self) -> bool {
+        self.cycle
+            .as_ref()
+            .is_some_and(|cycle| matches!(cycle.stage, CycleStage::Stopping))
     }
 
     /// The routes whose views kept a cycle from draining.

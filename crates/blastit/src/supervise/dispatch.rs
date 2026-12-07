@@ -22,6 +22,7 @@ impl<'a> Supervisor<'a> {
             self.reap_children();
             self.progress_probe();
             self.progress_cycle();
+            self.resume_held_spawns_when_idle();
             self.progress_shutdown();
         }
     }
@@ -289,8 +290,8 @@ impl<'a> Supervisor<'a> {
     ///
     /// While shutting down that is the normal end of the drain: the scheduler
     /// left, so init stops polling a dead channel and moves on to terminating
-    /// everyone else. During a reload **cycle** it is the scheduler being
-    /// stopped on purpose (§4.6 step 5), so it is not a death either. At any
+    /// everyone else. In a reload cycle's `Stopping` stage it is the scheduler
+    /// being stopped on purpose (§4.6 step 5), so it is not a death either. At any
     /// other time it means the scheduler died without being reaped, which is
     /// fatal (§8).
     fn ctl_closed(&mut self) {
@@ -309,7 +310,7 @@ impl<'a> Supervisor<'a> {
         // A cycle stopped the scheduler on purpose: its exit is expected, and
         // the pid is kept until it is reaped so `progress_cycle` never execs
         // over a live scheduler that still owns `http.chan`.
-        if self.reloading {
+        if self.scheduler_stopping() {
             return;
         }
         self.fail("ctl.chan: the scheduler closed the channel");
@@ -329,14 +330,16 @@ impl<'a> Supervisor<'a> {
             // init is the sender of SPAWNED, EXITED, DRAIN and RELOAD; a
             // scheduler that sends one back has broken the protocol, but that
             // is not worth killing a process over.
-            Ctl::Drain | Ctl::Reload | Ctl::Exited { .. } | Ctl::Spawned { .. } => {
-                self.emitter.emit(&Event::now(
-                    Component::Init,
-                    EventKind::ManifestWarning(ManifestWarning::new(
-                        "the scheduler sent a ctl.chan message init sends; ignored",
-                    )),
-                ))
-            }
+            Ctl::Drain
+            | Ctl::ReloadDrain
+            | Ctl::Reload
+            | Ctl::Exited { .. }
+            | Ctl::Spawned { .. } => self.emitter.emit(&Event::now(
+                Component::Init,
+                EventKind::ManifestWarning(ManifestWarning::new(
+                    "the scheduler sent a ctl.chan message init sends; ignored",
+                )),
+            )),
         }
     }
 }

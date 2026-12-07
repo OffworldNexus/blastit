@@ -2,7 +2,7 @@
 //! §4).
 //!
 //! These share the frame header with `http.chan` and `view.chan` but use their
-//! own type-code range (`0x40`–`0x45`) and always carry `id == 0`. Payload
+//! own type-code range (`0x40`–`0x46`) and always carry `id == 0`. Payload
 //! layout:
 //!
 //! | Type | Code | Payload |
@@ -13,6 +13,7 @@
 //! | `EXITED` | `0x43` | `route u32`, `pid u32`, `status u8 tag + i32` |
 //! | `DRAIN` | `0x44` | empty |
 //! | `RELOAD` | `0x45` | empty |
+//! | `RELOAD_DRAIN` | `0x46` | empty |
 //!
 //! `EXITED` with `pid == 0` names no process: it answers a `SPAWN` init could
 //! not honour (a refused or failed fork), so the scheduler frees that route's
@@ -166,6 +167,12 @@ pub enum Ctl {
     /// reload. The message carries no payload: one save is one reload for the
     /// whole process tree, never one per route.
     Reload,
+    /// Init → scheduler: the drain of a reload cycle (`DRAIN` is the shutdown
+    /// drain). Once the views are gone, the scheduler does not answer what it
+    /// never dispatched with `503`: it hands each request back as `RETRY`, so
+    /// http re-sends it to the replacement scheduler. A graceful shutdown keeps
+    /// `DRAIN` and its `503 draining`.
+    ReloadDrain,
 }
 
 impl Ctl {
@@ -178,6 +185,7 @@ impl Ctl {
             Self::Exited { .. } => TypeCode::Exited,
             Self::Drain => TypeCode::Drain,
             Self::Reload => TypeCode::Reload,
+            Self::ReloadDrain => TypeCode::ReloadDrain,
         }
     }
 
@@ -207,7 +215,7 @@ impl Ctl {
                 sink.put_u32(*pid);
                 status.write(sink)
             }
-            Self::Drain | Self::Reload => Ok(()),
+            Self::Drain | Self::Reload | Self::ReloadDrain => Ok(()),
         }
     }
 
@@ -235,6 +243,7 @@ impl Ctl {
             }),
             TypeCode::Drain => Ok(Self::Drain),
             TypeCode::Reload => Ok(Self::Reload),
+            TypeCode::ReloadDrain => Ok(Self::ReloadDrain),
             _ => Err(FrameError::OutOfRange {
                 field: "ctl type code",
                 detail: "not a ctl.chan message",

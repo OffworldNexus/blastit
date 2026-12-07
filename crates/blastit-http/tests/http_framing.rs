@@ -1569,6 +1569,12 @@ async fn ordinary_uploads_are_unaffected_by_a_small_budget() {
     let (id, head) = lb.scheduler.head().await;
     assert_eq!(values_of(&head.headers, "content-length"), [b"7".to_vec()]);
     assert_eq!(lb.scheduler.whole_body(id).await, b"abcdefg");
+    // The copy kept for a re-send holds its share until the answer starts (#545), so
+    // the share is given back once the response head has gone out.
+    lb.scheduler
+        .respond(id, 200, &[("Content-Length", "0")], b"")
+        .await;
+    assert!(small.read_response().await.starts_with(b"HTTP/1.1 200 "));
     assert!(settles_at(&lb.budget, 0).await);
 }
 
@@ -1682,5 +1688,177 @@ async fn a_refused_upload_still_delivers_its_status_while_the_client_is_mid_body
         answer.starts_with(b"HTTP/1.1 413 "),
         "{}",
         String::from_utf8_lossy(&answer)
+    );
+}
+
+//
+// #545: a request the scheduler hands back (`Frame::Retry`) during a reload. A
+// kept request is sent again to the replacement, whole; a streamed one, or one the
+// wait has run out on, is answered `503` with `Retry-After` by the front end.
+//
+
+/// A plain `GET` handed back is sent again, and the replacement's answer is relayed.
+#[tokio::test]
+async fn a_request_handed_back_is_sent_again_and_answered_by_the_replacement() {
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"GET /again HTTP/1.1\r\nHost: a\r\n\r\n")
+        .await;
+    let (id, first) = h.scheduler.head().await;
+    assert_eq!(first.target, b"/again");
+    h.scheduler.end().await;
+
+    // The scheduler is being replaced and hands the request back unserved.
+    h.scheduler.send(id, &Frame::Retry { wait_ms: 5_000 }).await;
+    let (again, head) = h.scheduler.head().await;
+    assert_eq!(again, id, "the same stream carries the request again");
+    assert_eq!(head.target, b"/again");
+    h.scheduler.end().await;
+
+    h.scheduler
+        .respond(id, 200, &[("Content-Length", "2")], b"ok")
+        .await;
+    let answer = h.client.read_response().await;
+    assert!(
+        answer.starts_with(b"HTTP/1.1 200 "),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    assert!(answer.ends_with(b"ok"));
+}
+
+/// A buffered (chunked) body is kept, and sent again whole with its head.
+#[tokio::test]
+async fn a_buffered_body_handed_back_is_sent_again_whole() {
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"POST /again HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+        .await;
+    let (id, _) = h.scheduler.head().await;
+    assert_eq!(h.scheduler.whole_body(id).await, b"hello");
+
+    h.scheduler.send(id, &Frame::Retry { wait_ms: 5_000 }).await;
+    let (again, _) = h.scheduler.head().await;
+    assert_eq!(again, id);
+    assert_eq!(h.scheduler.whole_body(id).await, b"hello");
+
+    h.scheduler
+        .respond(id, 200, &[("Content-Length", "0")], b"")
+        .await;
+    assert!(h.client.read_response().await.starts_with(b"HTTP/1.1 200 "));
+}
+
+/// A streamed body (a `Content-Length` the front end did not buffer) is not kept:
+/// the bytes already went to the old scheduler, so the client gets `503` with the
+/// `Retry-After` the wait implies, and nothing is sent again.
+#[tokio::test]
+async fn a_streamed_body_handed_back_is_answered_503_and_not_sent_again() {
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"POST /big HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\n0123456789")
+        .await;
+    let (id, _) = h.scheduler.head().await;
+    assert_eq!(h.scheduler.whole_body(id).await, b"0123456789");
+
+    h.scheduler.send(id, &Frame::Retry { wait_ms: 5_000 }).await;
+    let answer = h.client.read_to_end().await;
+    assert!(
+        answer.starts_with(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\n"),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    assert!(
+        h.scheduler.next_within(QUIET).await.is_none(),
+        "a streamed request is never sent again"
+    );
+}
+
+/// A replacement that starts its answer inside the wait and streams past it is
+/// answered once and whole: the wait bounds the re-send only, so no `503` is written
+/// into the body and the client never sees a second head (#545).
+#[tokio::test]
+async fn a_replacement_that_streams_past_the_wait_is_answered_once_and_whole() {
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"GET /stream HTTP/1.1\r\nHost: a\r\n\r\n")
+        .await;
+    let (id, _) = h.scheduler.head().await;
+    h.scheduler.end().await;
+    h.scheduler.send(id, &Frame::Retry { wait_ms: 100 }).await;
+    let (again, _) = h.scheduler.head().await;
+    assert_eq!(again, id);
+    h.scheduler.end().await;
+
+    let head = RespHead {
+        status: 200,
+        reason: Vec::new(),
+        headers: vec![(b"Content-Length".to_vec(), b"17".to_vec())],
+    };
+    h.scheduler.send(id, &Frame::RespHead(head)).await;
+    h.scheduler
+        .send(id, &Frame::RespBody(b"first-half".to_vec()))
+        .await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    h.scheduler
+        .send(id, &Frame::RespBody(b"-second".to_vec()))
+        .await;
+    h.scheduler.send(id, &Frame::RespEnd).await;
+
+    let answer = h.client.read_response().await;
+    let text = String::from_utf8_lossy(&answer).into_owned();
+    assert_eq!(text.matches("HTTP/1.1 ").count(), 1, "one head: {text}");
+    assert!(!text.contains("503"), "no refusal in the body: {text}");
+    assert!(answer.ends_with(b"first-half-second"), "{text}");
+}
+
+/// A replacement that answers only after the wait has run out still answers the
+/// client `200`: the wait bounds the re-send, not the replacement's answer (#545).
+#[tokio::test]
+async fn a_replacement_that_answers_after_the_wait_is_still_answered_200() {
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"GET /late HTTP/1.1\r\nHost: a\r\n\r\n")
+        .await;
+    let (id, _) = h.scheduler.head().await;
+    h.scheduler.end().await;
+    h.scheduler.send(id, &Frame::Retry { wait_ms: 100 }).await;
+    let (again, _) = h.scheduler.head().await;
+    assert_eq!(again, id);
+    h.scheduler.end().await;
+
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    h.scheduler
+        .respond(id, 200, &[("Content-Length", "2")], b"ok")
+        .await;
+    let answer = h.client.read_response().await;
+    assert!(
+        answer.starts_with(b"HTTP/1.1 200 "),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    assert!(answer.ends_with(b"ok"));
+}
+
+/// A request handed back with no wait left is answered `503` at once and not sent
+/// again: the wait it had is over (#545).
+#[tokio::test]
+async fn a_request_handed_back_with_no_wait_left_is_answered_503_and_not_sent_again() {
+    let mut h = Harness::start(HttpConfig::default());
+    h.client
+        .write(b"GET /spent HTTP/1.1\r\nHost: a\r\n\r\n")
+        .await;
+    let (id, _) = h.scheduler.head().await;
+    h.scheduler.end().await;
+
+    h.scheduler.send(id, &Frame::Retry { wait_ms: 0 }).await;
+    let answer = h.client.read_to_end().await;
+    assert!(
+        answer.starts_with(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\n"),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    assert!(
+        h.scheduler.next_within(QUIET).await.is_none(),
+        "a request with no wait left is never sent again"
     );
 }
