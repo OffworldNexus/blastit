@@ -7,6 +7,8 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** the first view fork right after a boot's load watchdog finished could be refused with `2 threads are alive` (a 503 that cleared on retry); the fork now waits briefly for the joined thread to leave before refusing, and a live thread is still refused.
+- **Changed:** the boot's visibility check ends its probe child through the one shared kill-and-reap, with a pid-recycle guard; a timed-out check may take up to 2 s longer to finish when the child is stuck in an uninterruptible syscall.
 - **Fixed:** on CPython 3.15 a Python view's preloaded heap is now immortalised before the fork, instead of skipped with a warning: 3.15 uses 3.14's marker, checked against a real 3.15 interpreter.
 - **Changed:** a Node app's boot names what it runs. The first `runtime` line of `blastit dev` (and of `blastit`) reads `node 22.11.0  binary /usr/bin/node` instead of `static  serving static assets only`, and a Node view beside static mounts says `node` too. `blastit check` on a Node file exits `2` before it probes Node, with one sentence saying the check suite runs Python tests, that this app's entrypoint is Node so nothing ran, and that `blastit dev` serves it, instead of the pytest install hint.
 - **Fixed:** under `blastit dev`, a broken Python app saved while an earlier reload is still draining no longer ends the session: its load check runs before the scheduler is stopped, and a refused save leaves the last working version serving.
