@@ -213,8 +213,8 @@ view products GET "/products", "/products/{id:int}" {
 `view <name> [METHOD[, …]] <pattern[, …]> { … }`: methods first, then patterns. A
 view with no method answers every method, including ones you did not intend, and
 `check` cannot flag it: declare methods wherever you can. Views match on method
-and pattern, so a request whose path a view covers but whose method none declares
-gets a `405`, unless a static `fallback` answers it on `GET` or `HEAD`; `OPTIONS`
+and pattern. A request whose path a view covers, but whose method none declares,
+gets a `405`, unless a static `fallback` answers it on `GET` or `HEAD`. `OPTIONS`
 is one of those methods, so add it when a browser sends a preflight.
 
 ```text
@@ -321,10 +321,9 @@ PostgreSQL receives:
 
 * `$1` to `$n` written by hand is accepted as it stands: PostgreSQL parses it, and
   matching drops the numbering, so `$1` and `$?` are one grant.
-* One `query` is one PostgreSQL statement, parsed after those expansions: a single
-  trailing `;` is allowed; a typo, a missing `FROM` or a stray `)` is a
-  `Blastfile:line:col` diagnostic at the statement's first token, from `blastit
-  check`, the editor and the production boot — never a runtime `sql.denied`.
+* One `query` is one PostgreSQL statement, parsed after those expansions. A single trailing `;` is allowed.
+  A typo, a missing `FROM` or a stray `)` is a `Blastfile:line:col` diagnostic at the statement's first token.
+  `blastit check`, the editor and the production boot raise it, never a runtime `sql.denied`.
 * An exact `query` is matched on the text you wrote, with comments, whitespace and
   `$n` folded, and gets no table or column analysis. Read it before pasting:
   `pg_read_file`, `COPY … PROGRAM`, `dblink` and `lo_import` are file or network
@@ -535,9 +534,8 @@ is empty: there is no document to parse.
 | `no_observations` | the suite reached no view or store | — |
 | `proxy_unused` | a store saw no statement | `proxy` |
 
-Every finding also has `severity` (`error` in 0.2.0; a `warning` would leave the
-exit code alone) and `fix`. The keys stay `route` for a view and `proxy` for a
-store until the cutover re-spells them. A view the suite never reached has no
+Every finding also has `severity`, which is `error` for every kind, and `fix`. The keys are `route` for a view
+and `proxy` for a store. A view the suite never reached has no
 opt-out: add a test, or delete the view.
 
 | `fix.action` | The Blastfile edit |
@@ -551,7 +549,7 @@ opt-out: add a test, or delete the view.
 | `observe` | not an edit: a transaction label is `transactions`, and a redacted `sql` is a value to bind and learn again |
 
 `sql` is pasteable only when `fix.action` is `add_query`. `remove_route` is
-reserved: 0.2.0 proposes none.
+reserved: no finding proposes it.
 
 ```json
 {
@@ -601,7 +599,7 @@ under `--dry-run` or when a statement was refused, and the document has neither
 
 An all-static file runs no suite: `check` audits every `root` and exits `0`, or `2`
 naming a root it cannot read. For a PHP app the gate is `blastit fmt --check`: the
-manifest, `root` and `libphp` preflight runs, but 0.2.0 has no request audit, so
+manifest, `root` and `libphp` preflight runs, but `check` has no request audit for PHP, so
 `check` exits `2` without pytest and `3` when pytest collects no tests. With a
 passing Python suite it reports `no_observations` — not one `unexercised_route`
 per view — plus whatever the run really produced. A static
@@ -667,8 +665,8 @@ view cart {
 | `blastit fmt --check` | change nothing; name every file that is not canonical and exit non-zero |
 | `blastit fmt --check PATH` | the same for one file |
 
-From a `uv add` install, prefix every command with `uv run`; from the release archive or
-`make install`, the same command is plain `blastit`.
+From a `uv add` install, prefix every command with `uv run`; from the packages or the
+release archive, the same command is plain `blastit`.
 
 Canonical layout is one directive per line, four spaces per level, and one blank
 line between sections:

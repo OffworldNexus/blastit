@@ -8,10 +8,7 @@ hide:
 
 # Small bird. Small blast radius.
 
-**Blastit is a Linux application server behind your ingress.** Traefik, DigitalOcean,
-Cloudflare or nginx terminate TLS; blastit isolates what they forward, one `view` per
-route with its own process, uid and SQL allowlist. Linux only; on macOS or Windows run it
-in Docker/Compose or a Linux VM ([Local](local.md)).
+**Blastit is a Linux application server behind your ingress.** Traefik, DigitalOcean, Cloudflare or nginx terminate TLS; blastit isolates what they forward, one `view` per route with its own process, uid and SQL allowlist. Linux only; on macOS or Windows run it in Docker/Compose or a Linux VM ([Local](local.md)).
 
 [Get started](getting-started.md){ .md-button .md-button--primary } [How it works](how-it-works.md){ .md-button }
 
@@ -89,7 +86,15 @@ $ blastit check     # exits 3 with "no tests ran" until you add a test
     }
     ```
 
-=== "Node (Vite)"
+=== "Vite / SvelteKit"
+    ```text title="Blastfile"
+    entrypoint vite
+
+    view site "/*" {
+    }
+    ```
+
+=== "Node (your own server)"
     ```js title="handler.mjs"
     export default {
       fetch: () => new Response("hello from your handler\n", { headers: { "content-type": "text/plain" } }),
@@ -114,9 +119,7 @@ $ blastit check     # exits 3 with "no tests ran" until you add a test
     }
     ```
 
-!!! note "Node needs a blastit built with the Node view"
-
-    The installer's `blastit` 0.2.1 stops on a Node file. A Node view needs `entrypoint node` and the shim beside `blastit`; `make node-shim` writes `target/node-shim/libblastit_node-<arch>-<libc>.node`, which `blastit dev` and `blastit check` find only when run from that `target/`. With Vite 6+ in `node_modules` (beside the Blastfile or at the workspace root) and a `vite.config.*` or an `index.html` beside the Blastfile, `blastit dev` runs Vite inside the view, with or without a server entry; a handler entry adds `entrypoint node`.
+Vite and Node views need Node 22 or later ([install](install.md#node-views)). A Vite project runs from source inside the view under `blastit dev` ([Vite & SvelteKit](frameworks/vite/index.md)).
 
 ```mermaid
 flowchart LR

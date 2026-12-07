@@ -4,9 +4,8 @@ A Node view runs a server file you write. `entrypoint node "<file>"` names a mod
 
 ## Requirements
 
-- Node 22, 24 or 26 (`node --version` prints `v22` or later).
+- Node 22 or later on `PATH` ([install](../../install.md#node-views)).
 - The entry file: a `.mjs`, `.js` or `.cjs` module that exports `handler` or `default` ([What a Node entry must export](entry.md)).
-- A `blastit` built with the Node view, and its shim beside it ([Production](production.md#the-shim)).
 
 ## Three steps
 
@@ -58,10 +57,6 @@ $ curl -i http://127.0.0.1:8080/
 
 The body is `hello from your handler`.
 
-!!! note "The Node view needs the shim beside blastit"
-
-    `blastit dev` runs the Node view, so the `blastit` that runs it needs the shim beside it. [Production](production.md#the-shim) says where the file goes.
-
 ## How a request flows
 
 ```mermaid
@@ -95,7 +90,7 @@ The view never parses HTTP. `http` does that under its own uid, and the view rec
 - [What a Node entry must export](entry.md): the handler contract, the boot checks and the framework table.
 - [The Blastfile for Node](blastfile.md): a fuller Blastfile, the entry path, React Router and the boot probe.
 - [Websockets](websockets.md): the `upgrade` export, heartbeats and close codes.
-- [Production](production.md): the Node 22 gate, the shim and the checks before a server module binds.
+- [Production](production.md): the Node 22 gate and the checks before a server module binds.
 - [Ownership rules](security.md): what a Node view can reach, and what it cannot.
 - [Troubleshooting](troubleshooting.md): each refusal and its fix.
 - [Vite & SvelteKit](../vite/index.md) for a Vite project, and [CI/CD](../../ci.md) and [Deployments](../../deploy/index.md) for the rest of the path.

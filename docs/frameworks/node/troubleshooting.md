@@ -13,8 +13,7 @@ flowchart LR
 
 | Symptom (the sentence) | Cause | Fix |
 |---|---|---|
-| ``blastit dev: manifest ./Blastfile: 3:12: expected `python` or `php`, found `node` `` | This `blastit` is 0.2.1 or earlier: `entrypoint node` and `entrypoint vite` are listed under Unreleased in the CHANGELOG, after 0.2.1. | Use a build from after that release; `blastit --version` says which build you have. |
-| `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable: install the blastit-node package (apt-get or dnf install blastit-node; it needs Node 22 or later) or the release archive, which both ship it; from a source checkout run make install` | The shim is missing from beside `blastit`. | Releases after 0.2.1 ship it in the `blastit-node` package and the release archive. From a source checkout `make install` stages it beside `blastit`; with 0.2.1, build it with `make node-shim`, then copy the file beside `blastit`, owned by root and not group- or other-writable. |
+| `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable` | The shim is missing from beside `blastit`. | Install the `blastit-node` package or the release archive ([Node views](../../install.md#node-views)). A file you copy in must be owned by root and not group- or other-writable. |
 | `node at /usr/bin/node is v20.11.0; Node 22 or later is required: install Node 22 or later, or set BLASTIT_NODE to a Node 22+ binary` | The `node` found is older than 22. | Install Node 22, 24 or 26, or point `BLASTIT_NODE` at one. |
 | ``node at /usr/bin/node did not print a Node version for `--version`: install Node 22 or later, or set BLASTIT_NODE to its path`` | The file found is not a Node binary. | Point `BLASTIT_NODE` at a real Node binary. |
 | `BLASTIT_NODE: /opt/node does not exist or is not an executable file; point it at Node 22 or later` | The path is wrong, or the file lacks an execute bit. | Correct the path, or `chmod +x` it. |

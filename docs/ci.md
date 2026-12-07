@@ -54,11 +54,9 @@ flowchart LR
               for i in $(seq 30); do curl -fsS localhost:8080/ && exit 0; sleep 0.5; done; exit 1
     ```
 
-    `fmt --check` is the gate: the file parses and is canonical. `check` audits every `root` and
-    exits `2` without a pytest suite, so the HTTP smoke run proves a PHP app answers. Install the
-    host's NTS `libphp` first.
+    `fmt --check` is the gate: the file parses and is canonical. `check` audits every `root` and exits `2` without a pytest suite, so the HTTP smoke run proves a PHP app answers. Install the host's NTS `libphp` first.
 
-=== "Node (Vite)"
+=== "Vite / SvelteKit"
     ```yaml title=".github/workflows/check.yml"
     on: [push, pull_request]
     jobs:
@@ -66,19 +64,17 @@ flowchart LR
         runs-on: ubuntu-24.04
         steps:
           - uses: actions/checkout@v5
-          - {uses: actions/checkout@v5, with: {repository: OffworldNexus/blastit, path: blastit-src}}
-          - {uses: actions/setup-node@v4, with: {node-version: 22}}
+          - run: curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs
           - run: npm ci && npm run build
           - run: curl -fsSL https://offworldnexus.github.io/blastit/install.sh | sh
-          - run: make -C blastit-src node-shim && sudo cp blastit-src/target/node-shim/libblastit_node-*.node "$(dirname "$(readlink -f "$(command -v blastit)")")/"
           - run: blastit fmt --check
           - run: |
               blastit dev &
               for i in $(seq 30); do curl -fsS localhost:8080/ && exit 0; sleep 0.5; done; exit 1
     ```
 
-    The job runs `fmt --check`, then starts the app with `blastit dev` and requests it. `check` refuses a `node` below 22 and a stale build with exit `2`, and past the gate it exits `2` with one sentence and runs no suite.
-    The installer, packages and archives do not ship the shim: the job builds it (`make node-shim`, which needs a Rust toolchain) from a blastit checkout and copies it beside the real `blastit` file.
+=== "Node (your own server)"
+    The same job as the Vite tab, with `npm ci` in place of the build step: a handler module needs no build unless yours does.
 
 === "Static & SPA"
     ```yaml title=".github/workflows/check.yml"
@@ -93,6 +89,8 @@ flowchart LR
           - run: tar -xzf blastit-*.tar.gz && echo "$PWD/blastit-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
           - run: blastit check
     ```
+
+Both Node jobs run `fmt --check`, then start the app with `blastit dev` and request it. The NodeSource step comes first, because the installer adds the shim only when the package manager offers Node 22 or later ([install](install.md#node-views)). What `check` does on a Node file is in the [command reference](reference/cli.md#blastit-check).
 
 ## What it fails on
 

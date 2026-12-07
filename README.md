@@ -57,21 +57,14 @@ $ curl localhost:8080/whatever      # in a second terminal
 hello from blastit
 ```
 
-One line swaps the interface: `entrypoint php "public/index.php"` runs a PSR-7/PSR-15
-front controller on the host's embedded NTS `libphp`, and a file with no `entrypoint` plus a
-`static` mount serves a built front end with no interpreter at all. `entrypoint node
-"dist/server/handler.mjs"` runs a built Vite/Node handler.
+Each interface is one line in the `Blastfile`:
 
-> [!NOTE]
-> A Node view needs a `blastit` with `entrypoint node` and the shim `libblastit_node-<arch>-<libc>.node`
-> beside the executable. The `blastit` 0.2.1 the installer fetches stops on a Node file (`expected python or php, found node`).
-> `make node-shim` builds only the shim, `target/node-shim/libblastit_node-<arch>-<libc>.node`; `blastit dev` and
-> `blastit check` find it when `blastit` runs from that `target/`, and any other boot, production included, needs it beside `blastit`.
-> `blastit check` on a Node file runs the Node gate, then exits `2` with one sentence and runs no suite, because Node has no test runner yet.
+- `entrypoint php "public/index.php"`: a PSR-7/PSR-15 front controller on the host's embedded NTS `libphp`.
+- `entrypoint vite`: a Vite project, run from source by `blastit dev`.
+- `entrypoint node "handler.mjs"`: your own Node server module.
+- No `entrypoint`, only a `static` mount: a built front end, with no interpreter at all.
 
-With Vite 6 or later in `node_modules` (beside the Blastfile or at the workspace root) and a `vite.config.*` or an `index.html` beside the Blastfile, `blastit dev`
-runs Vite inside the view on one URL, with or without a server entry; a handler entry answers what
-Vite passes on.
+Vite and Node views need Node 22 or later ([install](https://offworldnexus.github.io/blastit/install/#node-views)).
 
 ```mermaid
 flowchart LR
@@ -102,8 +95,38 @@ view site "/*" {
 }
 ```
 
-The React app runs from source on that one URL, with HMR through Vite's socket and no second port. SvelteKit and React Router run the same way: [the scaffolds guide](https://offworldnexus.github.io/blastit/frameworks/vite/scaffolds/).
-`npm run build` writes `dist/`, and `blastit` serves that folder in production with no Node: the production build is in [Vite & SvelteKit](https://offworldnexus.github.io/blastit/frameworks/vite/production/), and the entry rules are in [Node (your own server)](https://offworldnexus.github.io/blastit/frameworks/node/entry/).
+The React app runs from source on that one URL, with HMR through Vite's socket and no second port.
+`npm run build` writes `dist/`, and production serves that folder with no Node. SvelteKit and React Router
+run the same way: the track is [Vite & SvelteKit](https://offworldnexus.github.io/blastit/frameworks/vite/).
+
+## Try it with your own Node handler
+
+```sh title="the two files"
+cat > handler.mjs <<'EOF'
+export default {
+  fetch: () =>
+    new Response("hello from your handler\n", {
+      headers: { "content-type": "text/plain" },
+    }),
+};
+EOF
+cat > Blastfile <<'EOF'
+app "site"
+
+entrypoint node "handler.mjs"
+
+view site GET "/*" {
+}
+EOF
+```
+
+```console
+$ blastit dev
+$ curl localhost:8080/            # in a second terminal
+hello from your handler
+```
+
+The track: [Node (your own server)](https://offworldnexus.github.io/blastit/frameworks/node/).
 
 ## What `blastit check` prints
 
@@ -136,9 +159,6 @@ A clean run with requests is one line — `blastit check: 412 requests, 977 stat
 | Your laptop | `blastit dev` | the real process topology, unprivileged |
 | CI | `blastit check` | proof no request, grant or view was forgotten |
 | Production | `blastit` / `--preset …` | real uids and capabilities, or it refuses to start |
-
-This documentation site is served the same way: `make docs-serve` builds it with
-Zensical and hands it to a freshly built `blastit dev` (`PORT=8080`).
 
 **Read the documentation →**
 [Install](https://offworldnexus.github.io/blastit/install/) ·

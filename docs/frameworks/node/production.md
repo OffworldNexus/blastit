@@ -45,7 +45,7 @@ On Debian and Ubuntu, a `node` from the distro or from NodeSource both work. Wit
 
 ## The shim
 
-A server module needs one file, `libblastit_node-<arch>-<libc>.node`, for example `libblastit_node-x86_64-gnu.node`. Production looks for it only beside the `blastit` executable. `make install` stages the release shim beside `blastit`. A source build runs `make node-shim`, which writes the file under `target/node-shim/`; `blastit dev` and `blastit check` find it there when they run from that `target/`. Otherwise copy the file beside `blastit` yourself. Production refuses a shim that another uid can write; [Ownership rules](security.md) gives the rule.
+A server module needs one file, `libblastit_node-<arch>-<libc>.node`, for example `libblastit_node-x86_64-gnu.node`. Production looks for it only beside the `blastit` executable. The packages and the release archive put it there ([Node views](../../install.md#node-views)). Production refuses a shim that another uid can write; [Ownership rules](security.md) gives the rule.
 
 ## A Dockerfile
 

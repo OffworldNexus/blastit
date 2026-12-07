@@ -34,9 +34,14 @@ $ blastit dev --learn
     $ blastit dev
     ```
 
-=== "Node (Vite)"
+=== "Vite / SvelteKit"
     ```console
     $ blastit dev              # Vite runs in the view when Vite 6+ is installed beside the Blastfile or at its workspace root
+    ```
+
+=== "Node (your own server)"
+    ```console
+    $ blastit dev
     ```
 
 === "Static & SPA"
@@ -55,8 +60,7 @@ flowchart LR
     req -- "--learn" --> record["learn: 1 route, 1 query"]
 ```
 
-`blastit dev` runs Vite inside a Node view when Vite 6 or later sits in `node_modules` (beside the Blastfile or at the workspace root) and an `index.html` or a `vite.config.*` sits beside the Blastfile:
-one process and one URL, with HMR for saved modules. A server handler is optional; the [Vite dev rules](frameworks/vite/dev.md#saving-changes) and the [Node dev rules](frameworks/node/index.md#blastit-dev) say which saves reload.
+`blastit dev` runs Vite inside a Node view when Vite 6 or later sits in `node_modules` (beside the Blastfile or at the workspace root) and an `index.html` or a `vite.config.*` sits beside the Blastfile. The result is one process and one URL, with HMR for saved modules. A server handler is optional; the [Vite dev rules](frameworks/vite/dev.md#saving-changes) and the [Node dev rules](frameworks/node/index.md#blastit-dev) say which saves reload.
 
 ## PostgreSQL and `DATABASE_URL`
 
@@ -110,8 +114,8 @@ request itself is a `500`, and every other view is untouched:
 
 Zed ≥ 0.205 installs the **Blastfile** extension from a clone, because the registry does not list it: `git clone https://github.com/OffworldNexus/blastit`
 and `zed: install dev extension` on `editors/zed`. The extension finds [`blastit-lsp`](reference/cli.md#blastit-lsp)
-itself (settings → `PATH` → release binary) and offers Quick Fix **Parameterize SQL for Blastfile ($?)** on
-any `query` literal: paste the denied statement, replace its `…` with `$?`, and let the fix rewrite the
+itself: settings, then `PATH`, then the release binary. It offers Quick Fix **Parameterize SQL for Blastfile ($?)**
+on any `query` literal. Paste the denied statement, replace its `…` with `$?`, and let the fix rewrite the
 remaining `$1`s. Set `"format_on_save": "on"` under `languages.Blastfile` in your Zed settings.
 
 ## Where next

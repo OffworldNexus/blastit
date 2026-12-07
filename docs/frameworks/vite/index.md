@@ -4,10 +4,9 @@ A Vite project runs as one Node view, next to your Python, PHP and static views.
 
 ## Requirements
 
-- Node 22, 24 or 26 on `PATH` (`node --version` prints `v22` or later).
+- Node 22 or later on `PATH` ([install](../../install.md#node-views)).
 - Vite 6 or later in `node_modules`, beside the Blastfile or at the workspace root ([monorepo](monorepo.md)).
 - A `vite.config.*` or an `index.html` beside the Blastfile.
-- A `blastit` built with the Node view ([install](../../install.md)).
 
 ## Three steps
 
@@ -40,10 +39,6 @@ $ curl -i http://127.0.0.1:8080/
 ```
 
 The answer is the `index.html` that Vite serves, with the HMR client added. The first request takes a second or three while Vite starts inside the view.
-
-!!! note "The Node view needs the shim beside blastit"
-
-    `blastit dev` runs the Node view, so the `blastit` that runs it needs the shim beside it. [Node in production](../node/production.md#the-shim) says where the file goes.
 
 ```mermaid
 flowchart LR
