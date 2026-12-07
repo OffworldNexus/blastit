@@ -3951,7 +3951,8 @@ fn boot_any_method_banner(runtime: &str, blastfile: &str, entry: (&str, &str)) {
     let project = Project::new(&format!("banner-any-method-{runtime}"));
     project.write("Blastfile", blastfile);
     project.write(entry.0, entry.1);
-    let mut dev = Dev::start(&project, &[]);
+    // `start_with` is ungated: `start` exists only under python or static.
+    let mut dev = Dev::start_with(&project, &[], NO_RELOAD);
     let dev = StopOnDrop(&mut dev);
     dev.0.wait_ready("/hello/x");
     banner::assert_any_method_row(&dev.0.text(), runtime);
