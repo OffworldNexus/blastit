@@ -45,6 +45,7 @@ a file and leaving `(unmatched)` for a path nothing claimed:
 | `boot`, `ready`, `shutdown` | the server's lifecycle | see below |
 | `runtime` | what the entrypoint resolved to, at boot and after a change that alters it | `entrypoint` (`php`, `python`, `node`, `static`), and only the fields its row lists — see below |
 | `manifest.warning` | the manifest is usable but has a problem | `message` |
+| `init.refused` | blastit refused its own boot before anything served: a port another process holds, or an `entrypoint node` file that is not there; `component` is `init`, `level` is `error`, and the exit is `1` | `message` (the sentence), `os_error` (the raw OS error, such as `98` for a port in use or `2` for a missing file; omitted when none caused it) |
 | `dev.reload` | `blastit dev` reloaded views after a save: every view, or the ones a Vite module reached (`hot`) | `routes` (every route serving after the reload, or the views a `hot` change reached), `files` (what changed), `reason` (`loaded`, `preload`, `blastfile`, `overflow`, `hot`) |
 | `dev.reload.unavailable` | `blastit dev` could not watch anything at boot; the server serves | `errno`, `filesystem`, `cause` (`EPERM` only) |
 | `reload.check` | `blastit dev` started checking that a saved Python app loads; for an ordinary save the last working version serves meanwhile, and only a drain-end check holds requests | `message` (the sentence a reader sees: which check, and what requests do meanwhile) |

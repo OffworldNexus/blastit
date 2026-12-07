@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** a port another process holds, and an `entrypoint node` file that is not there, are blastit's own refusals: they are an `init.refused` event (`component` `init`, with the OS error as `os_error`), not `app.output`. The missing-entry sentence, `entrypoint node "…": entry …: No such file or directory (os error 2)`, changed too: it is now an `init.refused` event, not `app.output`. Under `blastit dev` with Vite, a missing entry file is newly refused; before, the boot served and said nothing (#650). See [`docs/reference/log-events.md`](docs/reference/log-events.md).
 - **Fixed:** `blastit dev` refuses a Node entry that fails on first boot with its error class and the first line of its message, plus the file and line when Node reports them (#645). Production refusals are unchanged.
 - **Fixed:** an `entrypoint php` file that does not parse is refused at boot, before `ready`, with PHP's message naming the file and line (#644). A missing `require` or a top-level `throw` still reaches `ready` and fails the request.
 - **Fixed:** `blastit dev` finds a Vite hoisted to the workspace root of an npm, pnpm, yarn or bun monorepo (looked for up to the workspace root only, dev only) (#578).
