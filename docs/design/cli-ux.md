@@ -309,7 +309,7 @@ against the real binary:
 - **R12** *(pending #617 choice 3; dropped under 3B)* `-q` prints only refusals, warnings and the command's product. `-v` adds `debug` events. They override `BLASTIT_LOG_LEVEL` (`warn` and `debug`).
 - **R13** Success is one line: `fmt` prints `rewrote ./Blastfile` or `./Blastfile is canonical`; a clean `check` prints its header ending in `, clean`; `dev` prints `ready in 0.4s · 1 mount, 0 views` after the banner.
 - **R14** `--learn --dry-run` prints the proposed `Blastfile` snippet as a `Code` block on stdout and writes nothing. Learning never records `..` or dotfile scanner probes. This behaviour is unchanged; only its producer moves.
-- **R15** An app exception under `blastit dev`, in `check` runs and in production logs is one `exception` event: level `error`, source the view, the request line, class and message, and the frames with file:line (source-mapped where the runtime maps them). It is never one `app.output` line per stack line. An identical trace that repeats prints as one line with its ordinal. Production logs the whole trace and never sends it to the client (§5.10).
+- **R15** *(superseded in part by ADR-0021, see §5.10)* An app exception under `blastit dev`, in `check` runs and in production logs is one `exception` event: level `error`, source the view, the request line, class and message, and the frames with file:line (source-mapped where the runtime maps them). It is never one `app.output` line per stack line. An identical trace that repeats prints as one line with its ordinal. Production logs the whole trace and never sends it to the client (§5.10).
 - **R16** *(the animation clause pending #617 choice 5)* No output contains an emoji, an animation, a `\r` rewrite on a non-rewrite stream, a background colour, or a usage dump after an error. The goldens check this.
 
 Internal, checked by the compiler, Cargo's graph and the renderer's golden lab:
@@ -567,6 +567,9 @@ Success is one line, never a paragraph (R13): `ready in 0.4s · 1 mount, 0 views
 that is what `--json` and the exit code are for.
 
 ### 5.10 Exceptions in the app (display model for #614)
+
+!!! note "Superseded in part by ADR-0021"
+    `docs/design/dev-errors.md` §4.4 replaces this section's event name (`error`, `kind: exception`), repeat wording (`(N×)`), frame order (app frames first), size rule (lossless `error.part`), provenance (`component` is the emitting process, the view's text under `app`) and `request`-row folding. R15, the §1.2 exception example and the S3 row's "exception event" follow it.
 
 An exception is **one `exception` event**, carrying a `Trace` value and the request
 it belongs to. It is never one `app.output` line per stack line.
