@@ -1,0 +1,25 @@
+  15:42:57.903 ● ready  1 view(s)
+┃   vite       starting in the view
+┃ blastit view: vite dev server in the view (entrypoint vite): Vite answers
+┃ every request
+│ 404 GET /ok
+│ 404 GET /ok
+│ 404 GET /ok
+│ 404 GET /ok
+│ listing 3 products
+│ served 3 products
+┗▶15:43:07.188 ✓ 200 GET /products → site  84.3ms
+┃ price missing for sku 1042, using 0
+┗▶15:43:08.178 ✓ 200 GET /cart → site  59.2ms
+│ 500 GET /checkout
+┗▶15:43:09.200 ✗ 500 GET /checkout → site  88.3ms
+               ╰─ Error: price is missing
+                  at priceOf  src/routes/checkout/+page.server.ts:3  ← your code
+                  caused by TypeError: cart has no price ·
+                  src/routes/checkout/+page.server.ts:3
+│ 500 GET /checkout
+┗▶15:43:10.247 ✗ 500 GET /checkout → site  11.7ms
+               ╰─ Error: price is missing · same as before (2×)
+│ listing 3 products
+│ served 3 products
+┗▶15:43:11.318 ✓ 200 GET /products → site  45.6ms

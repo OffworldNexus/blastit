@@ -1,0 +1,111 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:22099
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  shop  GET, HEAD  /.*
+15:37:16.875 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+15:37:16.875 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/
+1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv
+15:37:19.458 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized
+=37828  immortalize_ms=14.4ms  mem_total=32768MiB  mem_used=14307MiB  max_view_processes=474
+15:37:19.458 INFO  reload                 1 directory
+15:37:19.458 INFO  ready                  serving  routes=1  workers=16
+15:37:19.459 INFO  process.spawned        shop  pid=85450 uid=1000  fork=1.0ms
+15:37:19.473 INFO  process.cap            estimate_bytes=33554432  cap=474
+15:37:19.475 INFO  request                GET /ok → shop  200  2482.6ms
+15:37:19.475 INFO  request                GET /ok → shop  200  175.8ms
+15:37:20.384 INFO  app.output             stdout  listing 3 products
+15:37:20.384 WARN  app.output             stderr  \u{1b}[32m2026-12-07 16:37:20.384 +01:00\u{1b}[0m | \u{1b}[1mINFO    \
+u{1b}[0m | \u{1b}[36mapp\u{1b}[0m:\u{1b}[36mapplication\u{1b}[0m:\u{1b}[36m14\u{1b}[0m - \u{1b}[1mserved 3 products\u{1b
+}[0m
+15:37:20.385 INFO  request                GET /products → shop  200  1.1ms
+15:37:21.293 WARN  app.output             stderr  \u{1b}[32m2026-12-07 16:37:21.293 +01:00\u{1b}[0m | \u{1b}[33m\u{1b}[1
+mWARNING \u{1b}[0m | \u{1b}[36mapp\u{1b}[0m:\u{1b}[36mapplication\u{1b}[0m:\u{1b}[36m16\u{1b}[0m - \u{1b}[33m\u{1b}[1mpr
+ice missing for sku 1042\u{1b}[0m
+15:37:21.293 INFO  request                GET /cart → shop  200  0.8ms
+15:37:22.204 WARN  app.output             stderr  \u{1b}[32m2026-12-07 16:37:22.202 +01:00\u{1b}[0m | \u{1b}[31m\u{1b}[1
+mERROR   \u{1b}[0m | \u{1b}[36mapp\u{1b}[0m:\u{1b}[36mapplication\u{1b}[0m:\u{1b}[36m21\u{1b}[0m - \u{1b}[31m\u{1b}[1mch
+eckout failed\u{1b}[0m
+15:37:22.204 WARN  app.output             stderr  \u{1b}[33m\u{1b}[1mTraceback (most recent call last):\u{1b}[0m
+15:37:22.204 WARN  app.output             stderr
+15:37:22.204 WARN  app.output             stderr    File "\u{1b}[32m/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1
+834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/loguru/\u{1b}[0m\u{1b}[32m\u{1b}[1mapp.py\u{1b}[0m", line \u{1
+b}[33m5\u{1b}[0m, in \u{1b}[35mprice_of\u{1b}[0m
+15:37:22.204 WARN  app.output             stderr      \u{1b}[35m\u{1b}[1mreturn\u{1b}[0m \u{1b}[1mcart\u{1b}[0m\u{1b}[1m
+[\u{1b}[0m\u{1b}[36m"price"\u{1b}[0m\u{1b}[1m]\u{1b}[0m
+15:37:22.204 WARN  app.output             stderr      \u{1b}[36m       └ \u{1b}[0m\u{1b}[36m\u{1b}[1m{}\u{1b}[0m
+15:37:22.204 WARN  app.output             stderr
+15:37:22.204 WARN  app.output             stderr  \u{1b}[31m\u{1b}[1mKeyError\u{1b}[0m:\u{1b}[1m 'price'\u{1b}[0m
+15:37:22.204 WARN  app.output             stderr
+15:37:22.204 WARN  app.output             stderr
+15:37:22.204 WARN  app.output             stderr  \u{1b}[1mThe above exception was the direct cause of the following exc
+eption:\u{1b}[0m
+15:37:22.204 WARN  app.output             stderr
+15:37:22.204 WARN  app.output             stderr
+15:37:22.204 WARN  app.output             stderr  \u{1b}[33m\u{1b}[1mTraceback (most recent call last):\u{1b}[0m
+15:37:22.204 WARN  app.output             stderr
+15:37:22.204 WARN  app.output             stderr  > File "\u{1b}[32m/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1
+834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/loguru/\u{1b}[0m\u{1b}[32m\u{1b}[1mapp.py\u{1b}[0m", line \u{1
+b}[33m19\u{1b}[0m, in \u{1b}[35mapplication\u{1b}[0m
+15:37:22.204 WARN  app.output             stderr      \u{1b}[1mprice_of\u{1b}[0m\u{1b}[1m(\u{1b}[0m\u{1b}[1m{\u{1b}[0m\u
+{1b}[1m}\u{1b}[0m\u{1b}[1m)\u{1b}[0m
+15:37:22.204 WARN  app.output             stderr      \u{1b}[36m└ \u{1b}[0m\u{1b}[36m\u{1b}[1m<function price_of at 0x7f
+59216d5ee0>\u{1b}[0m
+15:37:22.204 WARN  app.output             stderr
+15:37:22.204 WARN  app.output             stderr    File "\u{1b}[32m/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1
+834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/loguru/\u{1b}[0m\u{1b}[32m\u{1b}[1mapp.py\u{1b}[0m", line \u{1
+b}[33m7\u{1b}[0m, in \u{1b}[35mprice_of\u{1b}[0m
+15:37:22.204 WARN  app.output             stderr      \u{1b}[35m\u{1b}[1mraise\u{1b}[0m \u{1b}[1mValueError\u{1b}[0m\u{1
+b}[1m(\u{1b}[0m\u{1b}[36m"price is missing"\u{1b}[0m\u{1b}[1m)\u{1b}[0m \u{1b}[35m\u{1b}[1mfrom\u{1b}[0m \u{1b}[1me\u{1b
+}[0m
+15:37:22.204 WARN  app.output             stderr
+15:37:22.204 WARN  app.output             stderr  \u{1b}[31m\u{1b}[1mValueError\u{1b}[0m:\u{1b}[1m price is missing\u{1b
+}[0m
+15:37:22.204 WARN  request                GET /checkout → shop  500  1.8ms
+15:37:23.113 WARN  app.output             stderr  \u{1b}[32m2026-12-07 16:37:23.112 +01:00\u{1b}[0m | \u{1b}[31m\u{1b}[1
+mERROR   \u{1b}[0m | \u{1b}[36mapp\u{1b}[0m:\u{1b}[36mapplication\u{1b}[0m:\u{1b}[36m21\u{1b}[0m - \u{1b}[31m\u{1b}[1mch
+eckout failed\u{1b}[0m
+15:37:23.113 WARN  app.output             stderr  \u{1b}[33m\u{1b}[1mTraceback (most recent call last):\u{1b}[0m
+15:37:23.113 WARN  app.output             stderr
+15:37:23.113 WARN  app.output             stderr    File "\u{1b}[32m/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1
+834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/loguru/\u{1b}[0m\u{1b}[32m\u{1b}[1mapp.py\u{1b}[0m", line \u{1
+b}[33m5\u{1b}[0m, in \u{1b}[35mprice_of\u{1b}[0m
+15:37:23.113 WARN  app.output             stderr      \u{1b}[35m\u{1b}[1mreturn\u{1b}[0m \u{1b}[1mcart\u{1b}[0m\u{1b}[1m
+[\u{1b}[0m\u{1b}[36m"price"\u{1b}[0m\u{1b}[1m]\u{1b}[0m
+15:37:23.113 WARN  app.output             stderr      \u{1b}[36m       └ \u{1b}[0m\u{1b}[36m\u{1b}[1m{}\u{1b}[0m
+15:37:23.113 WARN  app.output             stderr
+15:37:23.113 WARN  app.output             stderr  \u{1b}[31m\u{1b}[1mKeyError\u{1b}[0m:\u{1b}[1m 'price'\u{1b}[0m
+15:37:23.113 WARN  app.output             stderr
+15:37:23.113 WARN  app.output             stderr
+15:37:23.113 WARN  app.output             stderr  \u{1b}[1mThe above exception was the direct cause of the following exc
+eption:\u{1b}[0m
+15:37:23.113 WARN  app.output             stderr
+15:37:23.113 WARN  app.output             stderr
+15:37:23.113 WARN  app.output             stderr  \u{1b}[33m\u{1b}[1mTraceback (most recent call last):\u{1b}[0m
+15:37:23.113 WARN  app.output             stderr
+15:37:23.113 WARN  app.output             stderr  > File "\u{1b}[32m/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1
+834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/loguru/\u{1b}[0m\u{1b}[32m\u{1b}[1mapp.py\u{1b}[0m", line \u{1
+b}[33m19\u{1b}[0m, in \u{1b}[35mapplication\u{1b}[0m
+15:37:23.113 WARN  app.output             stderr      \u{1b}[1mprice_of\u{1b}[0m\u{1b}[1m(\u{1b}[0m\u{1b}[1m{\u{1b}[0m\u
+{1b}[1m}\u{1b}[0m\u{1b}[1m)\u{1b}[0m
+15:37:23.113 WARN  app.output             stderr      \u{1b}[36m└ \u{1b}[0m\u{1b}[36m\u{1b}[1m<function price_of at 0x7f
+59216d5ee0>\u{1b}[0m
+15:37:23.113 WARN  app.output             stderr
+15:37:23.113 WARN  app.output             stderr    File "\u{1b}[32m/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1
+834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/loguru/\u{1b}[0m\u{1b}[32m\u{1b}[1mapp.py\u{1b}[0m", line \u{1
+b}[33m7\u{1b}[0m, in \u{1b}[35mprice_of\u{1b}[0m
+15:37:23.113 WARN  app.output             stderr      \u{1b}[35m\u{1b}[1mraise\u{1b}[0m \u{1b}[1mValueError\u{1b}[0m\u{1
+b}[1m(\u{1b}[0m\u{1b}[36m"price is missing"\u{1b}[0m\u{1b}[1m)\u{1b}[0m \u{1b}[35m\u{1b}[1mfrom\u{1b}[0m \u{1b}[1me\u{1b
+}[0m
+15:37:23.113 WARN  app.output             stderr
+15:37:23.113 WARN  app.output             stderr  \u{1b}[31m\u{1b}[1mValueError\u{1b}[0m:\u{1b}[1m price is missing\u{1b
+}[0m
+15:37:23.113 WARN  request                GET /checkout → shop  500  1.1ms
+15:37:24.021 INFO  app.output             stdout  listing 3 products
+15:37:24.021 WARN  app.output             stderr  \u{1b}[32m2026-12-07 16:37:24.021 +01:00\u{1b}[0m | \u{1b}[1mINFO    \
+u{1b}[0m | \u{1b}[36mapp\u{1b}[0m:\u{1b}[36mapplication\u{1b}[0m:\u{1b}[36m14\u{1b}[0m - \u{1b}[1mserved 3 products\u{1b
+}[0m
+15:37:24.021 INFO  request                GET /products → shop  200  0.6ms
+15:37:26.524 INFO  shutdown               drain
+15:37:26.526 WARN  process.exited         shop  pid=85450 uid=1000  signal=15
+15:37:26.534 INFO  process.exited         -  pid=85184 uid=0  signal=15
+15:37:26.534 INFO  shutdown               stopped

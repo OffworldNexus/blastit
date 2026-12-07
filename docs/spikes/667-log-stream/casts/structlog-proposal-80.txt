@@ -1,0 +1,17 @@
+  15:37:08.959 ● ready  1 view(s)
+│ listing 3 products
+│ 2026-12-07 16:37:10 [info     ] served products                count=3
+┗▶15:37:10.036 ✓ 200 GET /products → shop  2.4ms
+┃ 2026-12-07 16:37:10 [warning  ] price missing                  sku=1042
+┗▶15:37:10.967 ✓ 200 GET /cart → shop  1.2ms
+┃ 2026-12-07 16:37:11 [error    ] checkout failed                 → trace below
+┗▶15:37:11.881 ✗ 500 GET /checkout → shop  2.1ms
+               ╰─ ValueError: price is missing
+                  at price_of  ./app.py:8  ← your code
+                  caused by KeyError: 'price' · ./app.py:6
+┃ 2026-12-07 16:37:12 [error    ] checkout failed                 → trace below
+┗▶15:37:12.807 ✗ 500 GET /checkout → shop  4.4ms
+               ╰─ ValueError: price is missing · same as before (2×)
+│ listing 3 products
+│ 2026-12-07 16:37:13 [info     ] served products                count=3
+┗▶15:37:13.723 ✓ 200 GET /products → shop  4.7ms

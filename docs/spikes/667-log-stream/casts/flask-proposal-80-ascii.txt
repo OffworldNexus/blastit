@@ -1,0 +1,18 @@
+  15:36:45.784 * ready  1 view(s)
+| listing 3 products
+| INFO:shop:served 3 products
+`>15:36:46.711 ok 200 GET /products -> shop  1.4ms
+! WARNING:shop:price missing for sku 1042, using 0
+`>15:36:47.628 ok 200 GET /cart -> shop  4.4ms
+# ERROR:app:Exception on /checkout [GET]  -> trace below
+`>15:36:48.541 !! 500 GET /checkout -> shop  3.2ms
+               `- ValueError: price is missing
+                  at price_of  ./app.py:11  <- your code
+                  caused by KeyError: 'price' - ./app.py:9
+                  ... 4 library frames
+# ERROR:app:Exception on /checkout [GET]  -> trace below
+`>15:36:49.618 !! 500 GET /checkout -> shop  15.4ms
+               `- ValueError: price is missing - same as before (2x)
+| listing 3 products
+| INFO:shop:served 3 products
+`>15:36:50.634 ok 200 GET /products -> shop  1.1ms

@@ -1,0 +1,45 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:22793
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  shop  GET, HEAD  /.*
+15:40:10.465 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+15:40:10.470 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+15:40:11.020 INFO  reload                 1 directory
+15:40:11.020 INFO  ready                  serving  routes=1  workers=16
+15:40:11.171 INFO  process.spawned        shop  pid=120259 uid=1000  fork=0.3ms
+15:40:11.262 WARN  app.output             stderr  blastit view: serving the handler export
+15:40:11.272 INFO  request                GET /ok → shop  200  102.0ms
+15:40:12.360 INFO  app.output             stdout  listing 3 products
+15:40:12.360 INFO  app.output             stdout  served 3 products
+15:40:12.369 INFO  request                GET /products → shop  200  10.2ms
+15:40:13.309 WARN  app.output             stderr  price missing for sku 1042, using 0
+15:40:13.309 INFO  request                GET /cart → shop  200  1.3ms
+15:40:14.241 WARN  request                GET /logged → shop  500  4.6ms
+15:40:14.242 WARN  app.output             stderr  Error: price is missing
+15:40:14.242 WARN  app.output             stderr      at priceOf (file:///tmp/claude-1000/-home-remy-offworld-nexus-blas
+tit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/node/handler.mjs:7:11)
+15:40:14.242 WARN  app.output             stderr      at Object.handler [as app] (file:///tmp/claude-1000/-home-remy-off
+world-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/node/handler.mjs:21:7)
+15:40:14.242 WARN  app.output             stderr      at file:///proc/self/fd/5:1374:76
+15:40:14.242 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_q
+ueues:104:5) {
+15:40:14.242 WARN  app.output             stderr    [cause]: TypeError: cart has no price
+15:40:14.242 WARN  app.output             stderr        at priceOf (file:///tmp/claude-1000/-home-remy-offworld-nexus-bl
+astit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/node/handler.mjs:4:35)
+15:40:14.242 WARN  app.output             stderr        at Object.handler [as app] (file:///tmp/claude-1000/-home-remy-o
+ffworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/node/handler.mjs:21:7)
+15:40:14.242 WARN  app.output             stderr        at file:///proc/self/fd/5:1374:76
+15:40:14.242 WARN  app.output             stderr        at process.processTicksAndRejections (node:internal/process/task
+_queues:104:5)
+15:40:14.242 WARN  app.output             stderr  }
+15:40:15.165 WARN  app.output             stderr  blastit view: stream 5 failed: Error
+15:40:15.169 WARN  request                GET /checkout → shop  500  5.3ms
+15:40:16.191 WARN  app.output             stderr  blastit view: stream 6 failed: Error
+15:40:16.193 WARN  request                GET /checkout → shop  500  2.7ms
+15:40:17.212 INFO  app.output             stdout  listing 3 products
+15:40:17.213 INFO  app.output             stdout  served 3 products
+15:40:17.217 INFO  request                GET /products → shop  200  6.0ms
+15:40:19.721 INFO  shutdown               drain
+15:40:19.726 INFO  process.exited         -  pid=120183 uid=0  signal=15
+15:40:19.726 WARN  process.exited         shop  pid=120259 uid=1000  signal=15
+15:40:19.728 INFO  shutdown               stopped

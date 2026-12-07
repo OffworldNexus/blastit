@@ -1,0 +1,1 @@
+{"wait_url": "http://127.0.0.1:23421/ok", "steps": [[0.6, "curl -s -o /dev/null http://127.0.0.1:23421/products"], [0.6, "curl -s -o /dev/null http://127.0.0.1:23421/cart"], [0.6, "curl -s -o /dev/null http://127.0.0.1:23421/checkout"], [0.5, "true"]], "tail": 1.5}

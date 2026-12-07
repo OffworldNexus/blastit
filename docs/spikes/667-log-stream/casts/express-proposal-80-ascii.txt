@@ -1,0 +1,97 @@
+  15:41:25.557 * ready  1 view(s)
+! blastit view: serving the default export
+! node:events:505
+!     throw er; // Unhandled 'error' event
+!     ^
+! Emitted 'error' event on IncomingMessage instance at:
+!     at emitErrorNT (node:internal/streams/destroy:170:8)
+!     at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+!     at process.processTicksAndRejections
+! (node:internal/process/task_queues:90:21)
+! Node.js v26.14.0
+`>15:41:26.087 !! view shop stopped (exit status 1) - the next request starts it
+ again
+! blastit view: serving the default export
+| listing 3 products
+| INFO  products listed  count=3
+| INFO  served products  name=shop count=3
+! node:events:505
+!     throw er; // Unhandled 'error' event
+!     ^
+! Emitted 'error' event on IncomingMessage instance at:
+!     at emitErrorNT (node:internal/streams/destroy:170:8)
+!     at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+!     at process.processTicksAndRejections
+! (node:internal/process/task_queues:90:21)
+! Node.js v26.14.0
+`>15:41:27.575 !! 502 GET /products -> shop  442.0ms
+               `- TypeError: Cannot read properties of undefined (reading
+                  'removeListener')
+                  ... 9 library frames
+  15:41:27.576 !! view shop stopped (exit status 1) - the next request starts it
+ again
+! blastit view: serving the default export
+! node:events:505
+!     throw er; // Unhandled 'error' event
+!     ^
+! Emitted 'error' event on IncomingMessage instance at:
+!     at emitErrorNT (node:internal/streams/destroy:170:8)
+!     at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+!     at process.processTicksAndRejections
+! (node:internal/process/task_queues:90:21)
+! Node.js v26.14.0
+! WARN  price missing, using 0  name=shop sku=1042
+`>15:41:29.030 !! 502 GET /cart -> shop  404.0ms
+               `- TypeError: Cannot read properties of undefined (reading 'remov
+eListener') - same as before (2x)
+  15:41:29.031 !! view shop stopped (exit status 1) - the next request starts it
+ again
+! blastit view: serving the default export
+# ERROR checkout failed  name=shop  -> below
+`>15:41:30.577 !! view shop stopped (exit status 1) - the next request starts it
+ again
+! node:events:505
+!     throw er; // Unhandled 'error' event
+!     ^
+! Emitted 'error' event on IncomingMessage instance at:
+!     at emitErrorNT (node:internal/streams/destroy:170:8)
+!     at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+!     at process.processTicksAndRejections
+! (node:internal/process/task_queues:90:21)
+! Node.js v26.14.0
+`>15:41:30.575 !! 502 GET /checkout -> shop  503.4ms
+               `- TypeError: Cannot read properties of undefined (reading 'remov
+eListener') - same as before (3x)
+! blastit view: serving the default export
+! node:events:505
+!     throw er; // Unhandled 'error' event
+!     ^
+! Emitted 'error' event on IncomingMessage instance at:
+!     at emitErrorNT (node:internal/streams/destroy:170:8)
+!     at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+!     at process.processTicksAndRejections
+! (node:internal/process/task_queues:90:21)
+! Node.js v26.14.0
+`>15:41:31.958 !! view shop stopped (exit status 1) - the next request starts it
+ again
+  15:41:31.959 !! 502 GET /boom -> shop  348.4ms
+               `- TypeError: Cannot read properties of undefined (reading 'remov
+eListener') - same as before (4x)
+! blastit view: serving the default export
+| listing 3 products
+| INFO  served products  name=shop count=3
+| INFO  products listed  count=3
+! node:events:505
+!     throw er; // Unhandled 'error' event
+!     ^
+! Emitted 'error' event on IncomingMessage instance at:
+!     at emitErrorNT (node:internal/streams/destroy:170:8)
+!     at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+!     at process.processTicksAndRejections
+! (node:internal/process/task_queues:90:21)
+! Node.js v26.14.0
+`>15:41:33.325 !! 502 GET /products -> shop  328.6ms
+               `- TypeError: Cannot read properties of undefined (reading 'remov
+eListener') - same as before (5x)
+  15:41:33.327 !! view shop stopped (exit status 1) - the next request starts it
+ again

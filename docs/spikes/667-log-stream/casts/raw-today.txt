@@ -1,0 +1,45 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:22753
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  shop  GET, HEAD  /.*
+15:32:31.170 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+15:32:31.170 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/
+1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv
+15:32:31.720 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized
+=16389  immortalize_ms=14.0ms  mem_total=32768MiB  mem_used=14557MiB  max_view_processes=466
+15:32:31.720 INFO  reload                 1 directory
+15:32:31.720 INFO  ready                  serving  routes=1  workers=16
+15:32:31.731 INFO  process.spawned        shop  pid=42150 uid=1000  fork=0.4ms
+15:32:31.753 INFO  process.cap            estimate_bytes=33554432  cap=466
+15:32:31.769 INFO  request                GET /ok → shop  200  461.8ms
+15:32:32.716 INFO  app.output             stdout  listing 3 products
+15:32:32.717 WARN  app.output             stderr  INFO:shop:served 3 products
+15:32:32.721 INFO  request                GET /products → shop  200  6.3ms
+15:32:33.643 WARN  app.output             stderr  WARNING:shop:price missing for sku 1042, using 0
+15:32:33.646 INFO  request                GET /cart → shop  200  3.6ms
+15:32:34.849 WARN  app.output             stderr  Traceback (most recent call last):
+15:32:34.856 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/raw/app.py", line 7, in price_of
+15:32:34.856 WARN  app.output             stderr      return cart["price"]
+15:32:34.856 WARN  app.output             stderr             ~~~~^^^^^^^^^
+15:32:34.857 WARN  app.output             stderr  KeyError: 'price'
+15:32:34.857 WARN  app.output             stderr
+15:32:34.857 WARN  app.output             stderr  The above exception was the direct cause of the following exception:
+15:32:34.857 WARN  app.output             stderr
+15:32:34.857 WARN  app.output             stderr  Traceback (most recent call last):
+15:32:34.858 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/raw/app.py", line 19, in application
+15:32:34.858 WARN  app.output             stderr      price_of({})
+15:32:34.858 WARN  app.output             stderr      ~~~~~~~~^^^^
+15:32:34.858 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/raw/app.py", line 9, in price_of
+15:32:34.858 WARN  app.output             stderr      raise ValueError("price is missing") from e
+15:32:34.858 WARN  app.output             stderr  ValueError: price is missing
+15:32:34.860 WARN  request                GET /checkout → shop  500  296.5ms
+15:32:35.887 INFO  app.output             stdout  listing 3 products
+15:32:35.887 WARN  app.output             stderr  INFO:shop:served 3 products
+15:32:35.889 INFO  request                GET /products → shop  200  3.7ms
+15:32:38.394 INFO  shutdown               drain
+15:32:38.435 WARN  process.exited         shop  pid=42150 uid=1000  signal=15
+15:32:38.439 INFO  process.exited         -  pid=42073 uid=0  signal=15
+15:32:38.439 INFO  shutdown               stopped

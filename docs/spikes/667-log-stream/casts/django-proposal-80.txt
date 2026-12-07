@@ -1,0 +1,11 @@
+  15:37:56.840 ● ready  1 view(s)
+│ listing 3 products
+┃ served 3 products
+┗▶15:37:57.855 ✓ 200 GET /products → shop  2.9ms
+┃ price missing for sku 1042, using 0
+┗▶15:37:58.807 ✓ 200 GET /cart → shop  4.6ms
+  15:37:59.804 ✗ 500 GET /checkout → shop  63.9ms
+  15:38:01.328 ✗ 500 GET /orders → shop  461.9ms
+│ listing 3 products
+┃ served 3 products
+┗▶15:38:02.407 ✓ 200 GET /products → shop  26.3ms

@@ -1,0 +1,4 @@
+entrypoint vite
+
+view site "/*" {
+}

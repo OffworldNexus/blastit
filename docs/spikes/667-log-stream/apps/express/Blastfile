@@ -1,0 +1,4 @@
+entrypoint node "server.mjs"
+
+view shop GET "/*" {
+}

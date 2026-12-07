@@ -1,0 +1,4 @@
+entrypoint php "public/index.php"
+
+view shop GET "/*" {
+}

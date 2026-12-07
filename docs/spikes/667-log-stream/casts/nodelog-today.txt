@@ -1,0 +1,51 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:22772
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  shop  GET, HEAD  /.*
+15:41:52.239 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+15:41:52.239 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+15:41:53.652 INFO  reload                 1 directory
+15:41:53.653 INFO  ready                  serving  routes=1  workers=16
+15:41:53.718 INFO  process.spawned        shop  pid=144703 uid=1000  fork=0.2ms
+15:41:53.979 WARN  app.output             stderr  blastit view: serving the handler export
+15:41:53.991 INFO  request                GET /ok → shop  200  274.4ms
+15:41:55.248 INFO  app.output             stdout  {"count":3,"level":"info","message":"products listed"}
+15:41:55.250 INFO  app.output             stdout  {"level":30,"time":1796658115240,"pid":144703,"hostname":"opencode","n
+ame":"shop","count":3,"msg":"served products"}
+15:41:55.258 INFO  request                GET /products → shop  200  20.8ms
+15:41:56.178 INFO  request                GET /cart → shop  200  1.9ms
+15:41:56.183 INFO  app.output             stdout  {"level":"warn","message":"cart without price","sku":1042}
+15:41:56.183 INFO  app.output             stdout  {"level":40,"time":1796658116177,"pid":144703,"hostname":"opencode","n
+ame":"shop","sku":1042,"msg":"price missing, using 0"}
+15:41:57.474 INFO  app.output             stdout  {"level":50,"time":1796658117472,"pid":144703,"hostname":"opencode","n
+ame":"shop","err":{"type":"Error","message":"price is missing: cart has no price","stack":"Error: price is missing\n
+at priceOf (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls
+667/apps/nodelog/handler.mjs:9:33)\n    at Object.handler [as app] (file:///tmp/claude-1000/-home-remy-offworld-nexus-bl
+astit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/nodelog/handler.mjs:24:7)\n    at file:///proc/self/fd/
+5:1374:76\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\ncaused by: TypeError: car
+t has no price\n    at priceOf (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4
+b0d98f/scratchpad/ls667/apps/nodelog/handler.mjs:9:72)\n    at Object.handler [as app] (file:///tmp/claude-1000/-home-re
+my-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/nodelog/handler.mjs:24:7)\n    at f
+ile:///proc/self/fd/5:1374:76\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)"},"msg
+":"checkout failed"}
+15:41:57.478 WARN  request                GET /checkout → shop  500  10.2ms
+15:41:58.405 INFO  app.output             stdout  {"level":50,"time":1796658118402,"pid":144703,"hostname":"opencode","n
+ame":"shop","err":{"type":"Error","message":"price is missing: cart has no price","stack":"Error: price is missing\n
+at priceOf (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls
+667/apps/nodelog/handler.mjs:9:33)\n    at Object.handler [as app] (file:///tmp/claude-1000/-home-remy-offworld-nexus-bl
+astit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/nodelog/handler.mjs:24:7)\n    at file:///proc/self/fd/
+5:1374:76\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\ncaused by: TypeError: car
+t has no price\n    at priceOf (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4
+b0d98f/scratchpad/ls667/apps/nodelog/handler.mjs:9:72)\n    at Object.handler [as app] (file:///tmp/claude-1000/-home-re
+my-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/nodelog/handler.mjs:24:7)\n    at f
+ile:///proc/self/fd/5:1374:76\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)"},"msg
+":"checkout failed"}
+15:41:58.409 WARN  request                GET /checkout → shop  500  8.3ms
+15:41:59.343 INFO  app.output             stdout  {"level":30,"time":1796658119342,"pid":144703,"hostname":"opencode","n
+ame":"shop","count":3,"msg":"served products"}
+15:41:59.344 INFO  app.output             stdout  {"count":3,"level":"info","message":"products listed"}
+15:41:59.347 INFO  request                GET /products → shop  200  9.3ms
+15:42:01.854 INFO  shutdown               drain
+15:42:01.859 INFO  process.exited         -  pid=144684 uid=0  signal=15
+15:42:01.867 WARN  process.exited         shop  pid=144703 uid=1000  signal=15
+15:42:01.867 INFO  shutdown               stopped

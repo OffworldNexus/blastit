@@ -1,0 +1,219 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:22864
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  shop  GET, HEAD  /.*
+15:41:14.898 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+15:41:14.899 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+15:41:15.463 INFO  reload                 1 directory
+15:41:15.463 INFO  ready                  serving  routes=1  workers=16
+15:41:15.491 INFO  process.spawned        shop  pid=135563 uid=1000  fork=0.3ms
+15:41:15.754 WARN  app.output             stderr  blastit view: serving the default export
+15:41:15.755 INFO  process.cap            estimate_bytes=199593424  cap=87
+15:41:15.764 WARN  app.output             stderr  node:events:505
+15:41:15.765 WARN  app.output             stderr      throw er; // Unhandled 'error' event
+15:41:15.765 WARN  app.output             stderr      ^
+15:41:15.765 WARN  app.output             stderr
+15:41:15.765 WARN  app.output             stderr  TypeError: Cannot read properties of undefined (reading 'removeListene
+r')
+15:41:15.765 WARN  app.output             stderr      at IncomingMessage.<computed> (node:internal/http/incoming:246:12)
+15:41:15.765 WARN  app.output             stderr      at abortSignal (node:internal/http/incoming:307:27)
+15:41:15.765 WARN  app.output             stderr      at IncomingMessage._destroy (node:internal/http/incoming:277:5)
+15:41:15.765 WARN  app.output             stderr      at _destroy (node:internal/streams/destroy:122:10)
+15:41:15.765 WARN  app.output             stderr      at IncomingMessage.destroy (node:internal/streams/destroy:84:5)
+15:41:15.765 WARN  app.output             stderr      at errorOrDestroy (node:internal/streams/destroy:226:12)
+15:41:15.765 WARN  app.output             stderr      at IncomingMessage.read (node:internal/streams/readable:801:7)
+15:41:15.765 WARN  app.output             stderr      at resume_ (node:internal/streams/readable:1360:12)
+15:41:15.765 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_q
+ueues:90:21)
+15:41:15.765 WARN  app.output             stderr  Emitted 'error' event on IncomingMessage instance at:
+15:41:15.765 WARN  app.output             stderr      at emitErrorNT (node:internal/streams/destroy:170:8)
+15:41:15.765 WARN  app.output             stderr      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+15:41:15.765 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_q
+ueues:90:21)
+15:41:15.768 WARN  app.output             stderr
+15:41:15.768 WARN  app.output             stderr  Node.js v26.14.0
+15:41:15.772 WARN  request                GET /ok → shop  502 view_died  281.5ms
+15:41:15.772 WARN  process.exited         shop  pid=135563 uid=1000  status=1
+15:41:16.814 INFO  process.spawned        shop  pid=135897 uid=1000  fork=0.4ms
+15:41:17.096 WARN  app.output             stderr  blastit view: serving the default export
+15:41:17.101 INFO  app.output             stdout  listing 3 products
+15:41:17.104 INFO  app.output             stdout  {"count":3,"level":"info","message":"products listed"}
+15:41:17.105 INFO  app.output             stdout  {"level":30,"time":1796658077101,"pid":135897,"hostname":"opencode","n
+ame":"shop","count":3,"msg":"served products"}
+15:41:17.106 WARN  app.output             stderr  node:events:505
+15:41:17.106 WARN  app.output             stderr      throw er; // Unhandled 'error' event
+15:41:17.106 WARN  app.output             stderr      ^
+15:41:17.106 WARN  app.output             stderr
+15:41:17.106 WARN  app.output             stderr  TypeError: Cannot read properties of undefined (reading 'removeListene
+r')
+15:41:17.106 WARN  app.output             stderr      at IncomingMessage.<computed> (node:internal/http/incoming:246:12)
+15:41:17.106 WARN  app.output             stderr      at abortSignal (node:internal/http/incoming:307:27)
+15:41:17.106 WARN  app.output             stderr      at IncomingMessage._destroy (node:internal/http/incoming:277:5)
+15:41:17.106 WARN  app.output             stderr      at _destroy (node:internal/streams/destroy:122:10)
+15:41:17.106 WARN  app.output             stderr      at IncomingMessage.destroy (node:internal/streams/destroy:84:5)
+15:41:17.106 WARN  app.output             stderr      at errorOrDestroy (node:internal/streams/destroy:226:12)
+15:41:17.106 WARN  app.output             stderr      at IncomingMessage.read (node:internal/streams/readable:801:7)
+15:41:17.106 WARN  app.output             stderr      at resume_ (node:internal/streams/readable:1360:12)
+15:41:17.106 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_q
+ueues:90:21)
+15:41:17.106 WARN  app.output             stderr  Emitted 'error' event on IncomingMessage instance at:
+15:41:17.106 WARN  app.output             stderr      at emitErrorNT (node:internal/streams/destroy:170:8)
+15:41:17.106 WARN  app.output             stderr      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+15:41:17.106 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_q
+ueues:90:21)
+15:41:17.106 WARN  app.output             stderr
+15:41:17.106 WARN  app.output             stderr  Node.js v26.14.0
+15:41:17.112 WARN  request                GET /products → shop  502 view_died  301.3ms
+15:41:17.113 WARN  process.exited         shop  pid=135897 uid=1000  status=1
+15:41:18.142 INFO  process.spawned        shop  pid=136400 uid=1000  fork=0.2ms
+15:41:18.398 WARN  app.output             stderr  blastit view: serving the default export
+15:41:18.408 INFO  app.output             stdout  {"level":40,"time":1796658078404,"pid":136400,"hostname":"opencode","n
+ame":"shop","sku":1042,"msg":"price missing, using 0"}
+15:41:18.410 WARN  app.output             stderr  node:events:505
+15:41:18.410 WARN  app.output             stderr      throw er; // Unhandled 'error' event
+15:41:18.410 WARN  app.output             stderr      ^
+15:41:18.410 WARN  app.output             stderr
+15:41:18.410 WARN  app.output             stderr  TypeError: Cannot read properties of undefined (reading 'removeListene
+r')
+15:41:18.410 WARN  app.output             stderr      at IncomingMessage.<computed> (node:internal/http/incoming:246:12)
+15:41:18.410 WARN  app.output             stderr      at abortSignal (node:internal/http/incoming:307:27)
+15:41:18.410 WARN  app.output             stderr      at IncomingMessage._destroy (node:internal/http/incoming:277:5)
+15:41:18.410 WARN  app.output             stderr      at _destroy (node:internal/streams/destroy:122:10)
+15:41:18.410 WARN  app.output             stderr      at IncomingMessage.destroy (node:internal/streams/destroy:84:5)
+15:41:18.410 WARN  app.output             stderr      at errorOrDestroy (node:internal/streams/destroy:226:12)
+15:41:18.410 WARN  app.output             stderr      at IncomingMessage.read (node:internal/streams/readable:801:7)
+15:41:18.410 WARN  app.output             stderr      at resume_ (node:internal/streams/readable:1360:12)
+15:41:18.410 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_q
+ueues:90:21)
+15:41:18.410 WARN  app.output             stderr  Emitted 'error' event on IncomingMessage instance at:
+15:41:18.410 WARN  app.output             stderr      at emitErrorNT (node:internal/streams/destroy:170:8)
+15:41:18.410 WARN  app.output             stderr      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+15:41:18.410 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_q
+ueues:90:21)
+15:41:18.410 WARN  app.output             stderr
+15:41:18.410 WARN  app.output             stderr  Node.js v26.14.0
+15:41:18.415 WARN  request                GET /cart → shop  502 view_died  277.4ms
+15:41:18.416 WARN  process.exited         shop  pid=136400 uid=1000  status=1
+15:41:19.433 INFO  process.spawned        shop  pid=136946 uid=1000  fork=0.2ms
+15:41:19.695 WARN  app.output             stderr  blastit view: serving the default export
+15:41:19.707 INFO  app.output             stdout [1/3]  {"level":50,"time":1796658079702,"pid":136946,"hostname":"openco
+de","name":"shop","err":{"type":"Error","message":"price is missing: cart has no price","stack":"Error: price is missing
+\n    at priceOf (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratch
+pad/ls667/apps/express/server.mjs:10:33)\n    at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8
+-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/express/server.mjs:27:5\n    at Layer.handle [as handle_request] (/tmp/cla
+ude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/express/node_modul
+es/express/lib/router/layer.js:95:5)\n    at next (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae
+-bc69-557bd4b0d98f/scratchpad/ls667/apps/express/node_modules/express/lib/router/route.js:149:13)\n    at Route.dispatch
+ (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/express/
+node_modules/express/lib/router/route.js:119:3)\n    at Layer.handle [as handle_request] (/tmp/claude-1000/-home-remy-of
+fworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/express/node_modules/express/lib/router/
+layer.js:95:5)\n    at /tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpa
+d/ls667/apps/express/node_modules/express/lib/router/index.js:284:15\n    at router.process_params (/tmp/claude-1000/-ho
+me-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/express/node_modules/express/l
+ib/router/index.js:346:12)\n    at next (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557b
+d4b0d98f/scratchpad/ls667/apps/express/node_modules/express/lib/router/index.js:280:10)\n    at expressInit (/tmp/cla
+15:41:19.707 INFO  app.output             stdout [2/3]  ude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc
+69-557bd4b0d98f/scratchpad/ls667/apps/express/node_modules/express/lib/middleware/init.js:40:5)\ncaused by: TypeError: c
+art has no price\n    at priceOf (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557b
+d4b0d98f/scratchpad/ls667/apps/express/server.mjs:10:72)\n    at file:///tmp/claude-1000/-home-remy-offworld-nexus-blast
+it/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/express/server.mjs:27:5\n    at Layer.handle [as handle_re
+quest] (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/ex
+press/node_modules/express/lib/router/layer.js:95:5)\n    at next (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/18
+34de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/express/node_modules/express/lib/router/route.js:149:13)\n    a
+t Route.dispatch (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls6
+67/apps/express/node_modules/express/lib/router/route.js:119:3)\n    at Layer.handle [as handle_request] (/tmp/claude-10
+00/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/express/node_modules/exp
+ress/lib/router/layer.js:95:5)\n    at /tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4
+b0d98f/scratchpad/ls667/apps/express/node_modules/express/lib/router/index.js:284:15\n    at router.process_params (/tmp
+/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/express/node_m
+odules/express/lib/router/index.js:346:12)\n    at next (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f
+8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/express/node_modules/express/lib/router/index.js:280:10)\n    at expressI
+nit (/tmp/claude-1000/-
+15:41:19.707 INFO  app.output             stdout [3/3]  home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b
+0d98f/scratchpad/ls667/apps/express/node_modules/express/lib/middleware/init.js:40:5)"},"msg":"checkout failed"}
+15:41:19.714 WARN  app.output             stderr  node:events:505
+15:41:19.714 WARN  app.output             stderr      throw er; // Unhandled 'error' event
+15:41:19.714 WARN  app.output             stderr      ^
+15:41:19.714 WARN  app.output             stderr
+15:41:19.714 WARN  app.output             stderr  TypeError: Cannot read properties of undefined (reading 'removeListene
+r')
+15:41:19.714 WARN  app.output             stderr      at IncomingMessage.<computed> (node:internal/http/incoming:246:12)
+15:41:19.714 WARN  app.output             stderr      at abortSignal (node:internal/http/incoming:307:27)
+15:41:19.714 WARN  app.output             stderr      at IncomingMessage._destroy (node:internal/http/incoming:277:5)
+15:41:19.714 WARN  app.output             stderr      at _destroy (node:internal/streams/destroy:122:10)
+15:41:19.714 WARN  app.output             stderr      at IncomingMessage.destroy (node:internal/streams/destroy:84:5)
+15:41:19.714 WARN  app.output             stderr      at errorOrDestroy (node:internal/streams/destroy:226:12)
+15:41:19.714 WARN  app.output             stderr      at IncomingMessage.read (node:internal/streams/readable:801:7)
+15:41:19.714 WARN  app.output             stderr      at resume_ (node:internal/streams/readable:1360:12)
+15:41:19.714 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_q
+ueues:90:21)
+15:41:19.722 WARN  app.output             stderr  Emitted 'error' event on IncomingMessage instance at:
+15:41:19.723 WARN  app.output             stderr      at emitErrorNT (node:internal/streams/destroy:170:8)
+15:41:19.723 WARN  app.output             stderr      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+15:41:19.723 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_q
+ueues:90:21)
+15:41:19.723 WARN  app.output             stderr
+15:41:19.723 WARN  app.output             stderr  Node.js v26.14.0
+15:41:19.723 WARN  process.exited         shop  pid=136946 uid=1000  status=1
+15:41:19.716 WARN  request                GET /checkout → shop  502 view_died  284.0ms
+15:41:20.729 INFO  process.spawned        shop  pid=137540 uid=1000  fork=0.1ms
+15:41:20.935 WARN  app.output             stderr  blastit view: serving the default export
+15:41:20.943 WARN  app.output             stderr  node:events:505
+15:41:20.943 WARN  app.output             stderr      throw er; // Unhandled 'error' event
+15:41:20.943 WARN  app.output             stderr      ^
+15:41:20.943 WARN  app.output             stderr
+15:41:20.943 WARN  app.output             stderr  TypeError: Cannot read properties of undefined (reading 'removeListene
+r')
+15:41:20.943 WARN  app.output             stderr      at IncomingMessage.<computed> (node:internal/http/incoming:246:12)
+15:41:20.943 WARN  app.output             stderr      at abortSignal (node:internal/http/incoming:307:27)
+15:41:20.943 WARN  app.output             stderr      at IncomingMessage._destroy (node:internal/http/incoming:277:5)
+15:41:20.943 WARN  app.output             stderr      at _destroy (node:internal/streams/destroy:122:10)
+15:41:20.943 WARN  app.output             stderr      at IncomingMessage.destroy (node:internal/streams/destroy:84:5)
+15:41:20.943 WARN  app.output             stderr      at errorOrDestroy (node:internal/streams/destroy:226:12)
+15:41:20.943 WARN  app.output             stderr      at IncomingMessage.read (node:internal/streams/readable:801:7)
+15:41:20.943 WARN  app.output             stderr      at resume_ (node:internal/streams/readable:1360:12)
+15:41:20.944 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_q
+ueues:90:21)
+15:41:20.944 WARN  app.output             stderr  Emitted 'error' event on IncomingMessage instance at:
+15:41:20.944 WARN  app.output             stderr      at emitErrorNT (node:internal/streams/destroy:170:8)
+15:41:20.944 WARN  app.output             stderr      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+15:41:20.944 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_q
+ueues:90:21)
+15:41:20.944 WARN  app.output             stderr
+15:41:20.944 WARN  app.output             stderr  Node.js v26.14.0
+15:41:20.948 WARN  process.exited         shop  pid=137540 uid=1000  status=1
+15:41:20.948 WARN  request                GET /boom → shop  502 view_died  220.1ms
+15:41:21.959 INFO  process.spawned        shop  pid=138197 uid=1000  fork=0.2ms
+15:41:22.115 WARN  app.output             stderr  blastit view: serving the default export
+15:41:22.123 INFO  app.output             stdout  listing 3 products
+15:41:22.124 INFO  app.output             stdout  {"level":30,"time":1796658082123,"pid":138197,"hostname":"opencode","n
+ame":"shop","count":3,"msg":"served products"}
+15:41:22.126 INFO  app.output             stdout  {"count":3,"level":"info","message":"products listed"}
+15:41:22.129 WARN  app.output             stderr  node:events:505
+15:41:22.129 WARN  app.output             stderr      throw er; // Unhandled 'error' event
+15:41:22.129 WARN  app.output             stderr      ^
+15:41:22.129 WARN  app.output             stderr
+15:41:22.129 WARN  app.output             stderr  TypeError: Cannot read properties of undefined (reading 'removeListene
+r')
+15:41:22.129 WARN  app.output             stderr      at IncomingMessage.<computed> (node:internal/http/incoming:246:12)
+15:41:22.130 WARN  app.output             stderr      at abortSignal (node:internal/http/incoming:307:27)
+15:41:22.130 WARN  app.output             stderr      at IncomingMessage._destroy (node:internal/http/incoming:277:5)
+15:41:22.130 WARN  app.output             stderr      at _destroy (node:internal/streams/destroy:122:10)
+15:41:22.130 WARN  app.output             stderr      at IncomingMessage.destroy (node:internal/streams/destroy:84:5)
+15:41:22.130 WARN  app.output             stderr      at errorOrDestroy (node:internal/streams/destroy:226:12)
+15:41:22.130 WARN  app.output             stderr      at IncomingMessage.read (node:internal/streams/readable:801:7)
+15:41:22.130 WARN  app.output             stderr      at resume_ (node:internal/streams/readable:1360:12)
+15:41:22.130 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_q
+ueues:90:21)
+15:41:22.130 WARN  app.output             stderr  Emitted 'error' event on IncomingMessage instance at:
+15:41:22.130 WARN  app.output             stderr      at emitErrorNT (node:internal/streams/destroy:170:8)
+15:41:22.130 WARN  app.output             stderr      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+15:41:22.130 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_q
+ueues:90:21)
+15:41:22.130 WARN  app.output             stderr
+15:41:22.130 WARN  app.output             stderr  Node.js v26.14.0
+15:41:22.136 WARN  process.exited         shop  pid=138197 uid=1000  status=1
+15:41:22.136 WARN  request                GET /products → shop  502 view_died  178.0ms
+15:41:24.761 INFO  shutdown               drain
+15:41:24.764 INFO  process.exited         -  pid=135539 uid=0  signal=15
+15:41:24.764 INFO  shutdown               stopped

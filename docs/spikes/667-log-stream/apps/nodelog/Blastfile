@@ -1,0 +1,4 @@
+entrypoint node "handler.mjs"
+
+view shop GET "/*" {
+}

@@ -1,0 +1,119 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:22060
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  shop  GET, HEAD  /.*
+16:00:25.391 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+16:00:25.391 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/
+1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv
+16:00:30.414 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized
+=84933  immortalize_ms=129.8ms  mem_total=32768MiB  mem_used=19827MiB  max_view_processes=302
+16:00:30.414 INFO  reload                 1 directory
+16:00:30.414 INFO  ready                  serving  routes=1  workers=16
+16:00:30.418 INFO  process.spawned        shop  pid=323314 uid=1000  fork=1.3ms
+16:00:30.583 INFO  request                GET /ok → shop  200  5035.8ms
+16:00:30.584 INFO  request                GET /ok → shop  200  2748.3ms
+16:00:30.584 INFO  request                GET /ok → shop  200  431.3ms
+16:00:31.582 INFO  app.output             stdout  listing 3 products
+16:00:31.582 WARN  app.output             stderr  WARNING shop: served 3 products
+16:00:31.585 INFO  request                GET /products → shop  200  6.1ms
+16:00:32.518 INFO  request                GET /cart → shop  200  3.1ms
+16:00:32.518 WARN  app.output             stderr  WARNING shop: price missing for sku 1042, using 0
+16:00:33.621 WARN  app.output             stderr  ERROR django.request: Internal Server Error: /checkout
+16:00:33.621 WARN  app.output             stderr  Traceback (most recent call last):
+16:00:33.621 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/djangolog/shop/views.py", line 11, in price_of
+16:00:33.621 WARN  app.output             stderr      return cart["price"]
+16:00:33.621 WARN  app.output             stderr             ~~~~^^^^^^^^^
+16:00:33.621 WARN  app.output             stderr  KeyError: 'price'
+16:00:33.621 WARN  app.output             stderr
+16:00:33.621 WARN  app.output             stderr  The above exception was the direct cause of the following exception:
+16:00:33.621 WARN  app.output             stderr
+16:00:33.621 WARN  app.output             stderr  Traceback (most recent call last):
+16:00:33.621 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv/lib/python3.13/site-packages/django/core/handlers/exception.py", line 56
+, in inner
+16:00:33.621 WARN  app.output             stderr      response = get_response(request)
+16:00:33.621 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv/lib/python3.13/site-packages/django/core/handlers/base.py", line 199, in
+ _get_response
+16:00:33.621 WARN  app.output             stderr      response = wrapped_callback(request, *callback_args, **callback_kw
+args)
+16:00:33.621 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/djangolog/shop/views.py", line 28, in checkout
+16:00:33.621 WARN  app.output             stderr      return HttpResponse(str(price_of({})))
+16:00:33.621 WARN  app.output             stderr                              ~~~~~~~~^^^^
+16:00:33.621 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/djangolog/shop/views.py", line 13, in price_of
+16:00:33.621 WARN  app.output             stderr      raise ValueError("price is missing") from e
+16:00:33.621 WARN  app.output             stderr  ValueError: price is missing
+16:00:33.629 WARN  request                GET /checkout → shop  500  61.5ms
+16:00:35.070 WARN  app.output             stderr  ERROR django.request: Internal Server Error: /orders
+16:00:35.070 WARN  app.output             stderr  Traceback (most recent call last):
+16:00:35.070 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv/lib/python3.13/site-packages/django/db/backends/utils.py", line 103, in
+_execute
+16:00:35.070 WARN  app.output             stderr      return self.cursor.execute(sql)
+16:00:35.070 WARN  app.output             stderr             ~~~~~~~~~~~~~~~~~~~^^^^^
+16:00:35.070 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv/lib/python3.13/site-packages/django/db/backends/sqlite3/base.py", line 3
+55, in execute
+16:00:35.070 WARN  app.output             stderr      return super().execute(query)
+16:00:35.071 WARN  app.output             stderr             ~~~~~~~~~~~~~~~^^^^^^^
+16:00:35.071 WARN  app.output             stderr  sqlite3.OperationalError: no such table: orders_missing
+16:00:35.071 WARN  app.output             stderr
+16:00:35.071 WARN  app.output             stderr  The above exception was the direct cause of the following exception:
+16:00:35.071 WARN  app.output             stderr
+16:00:35.071 WARN  app.output             stderr  Traceback (most recent call last):
+16:00:35.071 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv/lib/python3.13/site-packages/django/core/handlers/exception.py", line 56
+, in inner
+16:00:35.071 WARN  app.output             stderr      response = get_response(request)
+16:00:35.071 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv/lib/python3.13/site-packages/django/core/handlers/base.py", line 199, in
+ _get_response
+16:00:35.071 WARN  app.output             stderr      response = wrapped_callback(request, *callback_args, **callback_kw
+args)
+16:00:35.071 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/djangolog/shop/views.py", line 33, in orders
+16:00:35.071 WARN  app.output             stderr      c.execute("SELECT id FROM orders_missing")
+16:00:35.071 WARN  app.output             stderr      ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+16:00:35.071 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv/lib/python3.13/site-packages/django/db/backends/utils.py", line 79, in e
+xecute
+16:00:35.071 WARN  app.output             stderr      return self._execute_with_wrappers(
+16:00:35.071 WARN  app.output             stderr             ~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+16:00:35.071 WARN  app.output             stderr          sql, params, many=False, executor=self._execute
+16:00:35.071 WARN  app.output             stderr          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+16:00:35.072 WARN  app.output             stderr      )
+16:00:35.072 WARN  app.output             stderr      ^
+16:00:35.072 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv/lib/python3.13/site-packages/django/db/backends/utils.py", line 92, in _
+execute_with_wrappers
+16:00:35.072 WARN  app.output             stderr      return executor(sql, params, many, context)
+16:00:35.072 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv/lib/python3.13/site-packages/django/db/backends/utils.py", line 100, in
+_execute
+16:00:35.072 WARN  app.output             stderr      with self.db.wrap_database_errors:
+16:00:35.072 WARN  app.output             stderr           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+16:00:35.072 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv/lib/python3.13/site-packages/django/db/utils.py", line 94, in __exit__
+16:00:35.079 WARN  app.output             stderr      raise dj_exc_value.with_traceback(traceback) from exc_value
+16:00:35.080 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv/lib/python3.13/site-packages/django/db/backends/utils.py", line 103, in
+_execute
+16:00:35.080 WARN  app.output             stderr      return self.cursor.execute(sql)
+16:00:35.080 WARN  app.output             stderr             ~~~~~~~~~~~~~~~~~~~^^^^^
+16:00:35.080 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4
+f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv/lib/python3.13/site-packages/django/db/backends/sqlite3/base.py", line 3
+55, in execute
+16:00:35.080 WARN  app.output             stderr      return super().execute(query)
+16:00:35.080 WARN  app.output             stderr             ~~~~~~~~~~~~~~~^^^^^^^
+16:00:35.080 WARN  app.output             stderr  django.db.utils.OperationalError: no such table: orders_missing
+16:00:35.129 WARN  request                GET /orders → shop  500  373.5ms
+16:00:36.226 INFO  request                GET /products → shop  200  1.4ms
+16:00:36.271 INFO  app.output             stdout  listing 3 products
+16:00:36.271 WARN  app.output             stderr  WARNING shop: served 3 products
+16:00:38.747 INFO  shutdown               drain
+16:00:38.760 INFO  process.exited         -  pid=322617 uid=0  signal=15
+16:00:38.767 WARN  process.exited         shop  pid=323314 uid=1000  signal=15
+16:00:38.767 INFO  shutdown               stopped

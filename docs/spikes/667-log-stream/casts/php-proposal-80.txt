@@ -1,0 +1,15 @@
+  15:44:27.019 ● ready  1 view(s)
+┃ served 3 products
+┗▶15:44:28.231 ✓ 200 GET /products → shop  0.9ms
+┃ PHP Warning:  Undefined variable $missing_variable · ./public/index.php:22
+┃ price missing for sku 1042, using 0
+┗▶15:44:29.140 ✓ 200 GET /cart → shop  0.8ms
+  15:44:30.057 ✗ 500 GET /checkout → shop  0.9ms
+               ╰─ RuntimeException: price is missing
+                  at ./public/index.php:11  ← your code
+                  caused by OutOfBoundsException: cart has no price ·
+                  ./public/index.php:7
+  15:44:31.123 ✗ 500 GET /checkout → shop  32.9ms
+               ╰─ RuntimeException: price is missing · same as before (2×)
+┃ served 3 products
+┗▶15:44:32.163 ✓ 200 GET /products → shop  28.5ms

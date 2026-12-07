@@ -1,0 +1,1 @@
+{"wait_url": "http://127.0.0.1:22754/ok", "boot_timeout": 120, "steps": [[0.9, "curl -s -o /dev/null http://127.0.0.1:22754/products"],[0.9, "curl -s -o /dev/null http://127.0.0.1:22754/cart"],[0.9, "curl -s -o /dev/null http://127.0.0.1:22754/checkout"],[0.9, "curl -s -o /dev/null http://127.0.0.1:22754/products"],[0.5, "true"]], "tail": 2}

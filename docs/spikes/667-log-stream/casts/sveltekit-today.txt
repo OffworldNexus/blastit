@@ -1,0 +1,105 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:22898
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+15:42:23.399 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+15:42:23.399 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+15:42:25.164 INFO  reload                 1 directory
+15:42:25.164 INFO  ready                  serving  routes=1  workers=16
+15:42:25.311 INFO  process.spawned        site  pid=150606 uid=1000  fork=0.2ms
+15:42:26.587 WARN  app.output             stderr    vite       starting in the view
+15:42:44.020 WARN  app.output             stderr  (!) Failed to run dependency scan. Skipping dependency pre-bundling. E
+rror:   Failed to scan for dependencies from entries:
+15:42:44.021 WARN  app.output             stderr    /tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4ba
+e-bc69-557bd4b0d98f/scratchpad/ls667/apps/sveltekit/src/routes/+layout.svelte
+15:42:44.021 WARN  app.output             stderr  /tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
+bc69-557bd4b0d98f/scratchpad/ls667/apps/sveltekit/src/routes/+page.svelte
+15:42:44.021 WARN  app.output             stderr  /tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
+bc69-557bd4b0d98f/scratchpad/ls667/apps/sveltekit/src/routes/cart/+page.svelte
+15:42:44.021 WARN  app.output             stderr  /tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
+bc69-557bd4b0d98f/scratchpad/ls667/apps/sveltekit/src/routes/checkout/+page.svelte
+15:42:44.021 WARN  app.output             stderr  /tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
+bc69-557bd4b0d98f/scratchpad/ls667/apps/sveltekit/src/routes/products/+page.svelte
+15:42:44.021 WARN  app.output             stderr
+15:42:44.021 WARN  app.output             stderr    Build failed with 1 error:
+15:42:44.021 WARN  app.output             stderr
+15:42:44.021 WARN  app.output             stderr  [PARSE_ERROR] Unexpected token
+15:42:44.021 WARN  app.output             stderr     ╭─[ virtual-module:/tmp/claude-1000/-home-remy-offworld-nexus-blast
+it/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/sveltekit/src/routes/+page.svelte?id=0:2:10 ]
+15:42:44.021 WARN  app.output             stderr     │
+15:42:44.021 WARN  app.output             stderr   2 │     let x = ;
+15:42:44.021 WARN  app.output             stderr     │             ┬
+15:42:44.021 WARN  app.output             stderr     │             ╰──
+15:42:44.021 WARN  app.output             stderr  ───╯
+15:42:44.021 WARN  app.output             stderr
+15:42:44.021 WARN  app.output             stderr      at aggregateBindingErrorsIntoJsError (file:///tmp/claude-1000/-hom
+e-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/sveltekit/node_modules/rolldown
+/dist/shared/error-z4CTM_u3.mjs:110:18)
+15:42:44.021 WARN  app.output             stderr      at unwrapBindingResult (file:///tmp/claude-1000/-home-remy-offworl
+d-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/sveltekit/node_modules/rolldown/dist/shared/e
+rror-z4CTM_u3.mjs:78:128)
+15:42:44.021 WARN  app.output             stderr      at scan (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit
+/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/sveltekit/node_modules/rolldown/dist/experimental-index.mjs:
+197:3)
+15:42:44.021 WARN  app.output             stderr      at async Object.build (file:///tmp/claude-1000/-home-remy-offworld
+-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/sveltekit/node_modules/vite/dist/node/chunks/n
+ode.js:29404:3)
+15:42:44.021 WARN  app.output             stderr      at async scan (file:///tmp/claude-1000/-home-remy-offworld-nexus-b
+lastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/sveltekit/node_modules/vite/dist/node/chunks/node.js:2
+9343:4)
+15:42:44.021 WARN  app.output             stderr      at async file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit
+/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/apps/sveltekit/node_modules/vite/dist/node/chunks/node.js:36378:1
+5
+15:42:45.103 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answ
+ers every request
+15:42:45.104 INFO  process.cap            estimate_bytes=665141408  cap=20
+15:42:48.729 WARN  app.output             stderr  404 GET /ok
+15:42:48.736 INFO  request                GET /ok → site  404  21137.8ms
+15:42:48.746 WARN  app.output             stderr  404 GET /ok
+15:42:48.748 INFO  request                GET /ok → site  404 client_gone  18846.6ms
+15:42:48.750 WARN  app.output             stderr  404 GET /ok
+15:42:48.752 INFO  request                GET /ok → site  404 client_gone  16540.9ms
+15:42:48.755 WARN  app.output             stderr  404 GET /ok
+15:42:48.756 INFO  request                GET /ok → site  404 client_gone  14216.5ms
+15:42:48.760 WARN  app.output             stderr  404 GET /ok
+15:42:48.763 WARN  app.output             stderr  404 GET /ok
+15:42:48.764 INFO  request                GET /ok → site  404  11924.1ms
+15:42:48.767 INFO  request                GET /ok → site  404 client_gone  9600.1ms
+15:42:48.769 WARN  app.output             stderr  404 GET /ok
+15:42:48.779 INFO  request                GET /ok → site  404  7315.3ms
+15:42:48.779 WARN  app.output             stderr  404 GET /ok
+15:42:48.783 INFO  request                GET /ok → site  404  4987.2ms
+15:42:48.785 WARN  app.output             stderr  404 GET /ok
+15:42:48.787 INFO  request                GET /ok → site  404 client_gone  23512.3ms
+15:42:48.790 WARN  app.output             stderr  404 GET /ok
+15:42:48.791 INFO  request                GET /ok → site  404  2679.3ms
+15:42:48.795 WARN  app.output             stderr  404 GET /ok
+15:42:48.797 INFO  request                GET /ok → site  404  382.4ms
+15:42:49.804 INFO  app.output             stdout  listing 3 products
+15:42:49.819 INFO  app.output             stdout  served 3 products
+15:42:49.860 INFO  request                GET /products → site  200  88.8ms
+15:42:50.823 WARN  app.output             stderr  price missing for sku 1042, using 0
+15:42:50.865 INFO  request                GET /cart → site  200  66.1ms
+15:42:51.946 WARN  app.output             stderr  Error: price is missing
+15:42:51.946 WARN  app.output             stderr      at priceOf (src/routes/checkout/+page.server.ts:3:9)
+15:42:51.947 WARN  app.output             stderr      at load (src/routes/checkout/+page.server.ts:9:18)
+15:42:51.947 WARN  app.output             stderr  TypeError: cart has no price
+15:42:51.947 WARN  app.output             stderr      at priceOf (src/routes/checkout/+page.server.ts:3:48)
+15:42:51.947 WARN  app.output             stderr      at load (src/routes/checkout/+page.server.ts:9:18)
+15:42:51.972 WARN  app.output             stderr  500 GET /checkout
+15:42:51.973 WARN  request                GET /checkout → site  500  137.1ms
+15:42:53.010 WARN  app.output             stderr  Error: price is missing
+15:42:53.010 WARN  app.output             stderr      at priceOf (src/routes/checkout/+page.server.ts:3:9)
+15:42:53.010 WARN  app.output             stderr      at load (src/routes/checkout/+page.server.ts:9:18)
+15:42:53.010 WARN  app.output             stderr  TypeError: cart has no price
+15:42:53.010 WARN  app.output             stderr      at priceOf (src/routes/checkout/+page.server.ts:3:48)
+15:42:53.010 WARN  app.output             stderr      at load (src/routes/checkout/+page.server.ts:9:18)
+15:42:53.017 WARN  app.output             stderr  500 GET /checkout
+15:42:53.018 WARN  request                GET /checkout → site  500  20.7ms
+15:42:54.050 INFO  app.output             stdout  listing 3 products
+15:42:54.050 INFO  app.output             stdout  served 3 products
+15:42:54.081 INFO  request                GET /products → site  200  34.9ms
+15:42:56.588 INFO  shutdown               drain
+15:42:56.592 INFO  process.exited         -  pid=150534 uid=0  signal=15
+15:42:56.734 INFO  process.exited         site  pid=150606 uid=1000  status=0
+15:42:56.734 INFO  shutdown               stopped

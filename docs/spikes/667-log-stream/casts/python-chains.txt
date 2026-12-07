@@ -1,0 +1,134 @@
+====================================================================================================
+CASE  Flask /explicit-cause
+--- what Python prints (47 lines; first 3 and last 3) ---
+   Traceback (most recent call last):
+     File "<project>/shop_flask.py", line 12, in price_of
+       return cart["price"]
+      ...
+     File "<project>/shop_flask.py", line 14, in price_of
+       raise ValueError("price is missing") from e
+   ValueError: price is missing
+--- decision ---
+   head       ValueError: price is missing
+   your code  shop_flask.py:14 in price_of
+   secondary  caused by KeyError: 'price' at shop_flask.py:12 in price_of
+   folded     11 library frame(s)
+====================================================================================================
+CASE  Flask /implicit-context
+--- what Python prints (45 lines; first 3 and last 3) ---
+   Traceback (most recent call last):
+     File "<project>/shop_flask.py", line 25, in implicit_context
+       return str({}["price"])
+      ...
+       return str(undefined_fallback_price)  # noqa: F821  (a bug inside the except block)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^
+   NameError: name 'undefined_fallback_price' is not defined
+--- decision ---
+   head       NameError: name 'undefined_fallback_price' is not defined
+   your code  shop_flask.py:27 in implicit_context
+   secondary  while handling KeyError: 'price' at shop_flask.py:25 in implicit_context
+   folded     11 library frame(s)
+====================================================================================================
+CASE  Flask /from-none
+--- what Python prints (36 lines; first 3 and last 3) ---
+   Traceback (most recent call last):
+     File "<project>/chain_lab.py", line 111, in run_flask
+       client.get(path)
+      ...
+     File "<project>/shop_flask.py", line 35, in from_none
+       raise LookupError("no price for this cart") from None
+   LookupError: no price for this cart
+--- decision ---
+   head       LookupError: no price for this cart
+   your code  shop_flask.py:35 in from_none
+   folded     11 library frame(s)
+====================================================================================================
+CASE  Flask /group
+--- what Python prints (78 lines; first 3 and last 3) ---
+     + Exception Group Traceback (most recent call last):
+     |   File "<project>/chain_lab.py", line 111, in run_flask
+     |     client.get(path)
+      ...
+       |                                                                               ~~^^^
+       | IndexError: list index out of range
+       +------------------------------------
+--- decision ---
+   head       ExceptionGroup: 4 cart checks failed (3 sub-exceptions)
+   your code  shop_flask.py:46 in group
+   secondary  [0.0] ValueError: invalid literal for int() with base 10: 'x' at shop_flask.py:41 in <lambda>
+   secondary  [0.1] KeyError: 'sku' at shop_flask.py:41 in <lambda>
+   secondary  [1] ZeroDivisionError: division by zero at shop_flask.py:41 in <lambda>
+   secondary  ... 1 more
+   folded     11 library frame(s)
+====================================================================================================
+CASE  Flask /library-raise
+--- what Python prints (46 lines; first 3 and last 3) ---
+   Traceback (most recent call last):
+     File "<project>/chain_lab.py", line 111, in run_flask
+       client.get(path)
+      ...
+       obj, end = self.scan_once(s, idx)
+                  ~~~~~~~~~~~~~~^^^^^^^^
+   json.decoder.JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+--- decision ---
+   head       JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+   your code  shop_flask.py:53 in library_raise
+   folded     14 library frame(s)
+====================================================================================================
+CASE  Flask + user middleware re-raise
+--- what Python prints (32 lines; first 3 and last 3) ---
+   Traceback (most recent call last):
+     File "<project>/shop_flask.py", line 12, in price_of
+       return cart["price"]
+      ...
+     File "<project>/shop_flask.py", line 14, in price_of
+       raise ValueError("price is missing") from e
+   ValueError: price is missing
+--- decision ---
+   head       ValueError: price is missing
+   your code  shop_flask.py:14 in price_of
+   secondary  caused by KeyError: 'price' at shop_flask.py:12 in price_of
+   folded     5 library frame(s)
+====================================================================================================
+CASE  Django /orders
+--- what Python prints (67 lines; first 3 and last 3) ---
+   Traceback (most recent call last):
+     File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667/venv/lib/python3.13/site-packages/dja
+       return self.cursor.execute(sql)
+      ...
+       return super().execute(query)
+              ~~~~~~~~~~~~~~~^^^^^^^
+   django.db.utils.OperationalError: no such table: orders_missing
+--- decision ---
+   head       OperationalError: no such table: orders_missing   (wraps sqlite3.OperationalError)
+   your code  shop_django/urls.py:9 in orders
+   folded     13 library frame(s)
+====================================================================================================
+CASE  Django /template
+--- what Python prints (36 lines; first 3 and last 3) ---
+   Traceback (most recent call last):
+     File "<project>/chain_lab.py", line 141, in run_django
+       client.get(path)
+      ...
+       return HttpResponse(page.render(Context({"cart": [object()]})) + str(1 / 0))
+                                                                            ~~^~~
+   ZeroDivisionError: division by zero
+--- decision ---
+   head       ZeroDivisionError: division by zero
+   your code  shop_django/urls.py:17 in template
+   folded     7 library frame(s)
+====================================================================================================
+CASE  FastAPI (Starlette ServerErrorMiddleware re-raise)
+--- what Python prints (142 lines; first 3 and last 3) ---
+   Traceback (most recent call last):
+     File "<project>/shop_fastapi.py", line 8, in price_of
+       return cart["price"]
+      ...
+     File "<project>/shop_fastapi.py", line 10, in price_of
+       raise ValueError("price is missing") from e
+   ValueError: price is missing
+--- decision ---
+   head       ValueError: price is missing
+   your code  shop_fastapi.py:10 in price_of
+   secondary  caused by KeyError: 'price' at shop_fastapi.py:8 in price_of
+   folded     41 library frame(s)

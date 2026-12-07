@@ -1,0 +1,10 @@
+{
+  "name": "express-logs",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "express": "^4.21.2",
+    "pino": "^9.7.0",
+    "winston": "^3.17.0"
+  }
+}

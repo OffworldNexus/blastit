@@ -1,0 +1,4 @@
+entrypoint python "app:application"
+
+view shop GET "/*" {
+}
