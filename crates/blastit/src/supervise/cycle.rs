@@ -272,6 +272,11 @@ impl<'a> Supervisor<'a> {
     /// Moves a cycle along: check the app and stop the scheduler once no view is
     /// left, then replace this image (§4.6 steps 4–6).
     pub(super) fn progress_cycle(&mut self) {
+        // A shutdown abandons its cycle (`begin_shutdown`): nothing may exec over
+        // the scheduler's channel once the process is leaving.
+        if self.shutting_down {
+            return;
+        }
         let Some(cycle) = self.cycle.as_mut() else {
             return;
         };
