@@ -109,6 +109,7 @@ Production refuses all of these, so fix the mode before you deploy.
 ## Where next
 
 - [The Blastfile for Node](blastfile.md): the handler contract and the boot probe.
+- [SvelteKit and React Router](scaffolds.md): scaffold each one, then run it under `blastit dev`.
 - [Websockets](websockets.md): `upgrade` exports, and heartbeats that keep a dev socket open.
 - [Production](production.md): the prebuilt handler that `blastit` serves.
 - [Security rules](security.md): what the view can and cannot reach.

@@ -7,6 +7,8 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** `blastit dev` with `entrypoint vite` now says so on its view line (`vite dev server in the view (entrypoint vite): Vite answers every request`) instead of `no entry`; the entry-less shortcut keeps `no entry` (#592).
+- **Added:** a guide for SvelteKit and React Router under `blastit dev`, from scaffold to running page, in the Node docs (#569).
 - **Fixed:** `blastit dev` serves Vite 8 projects (React, Vue, Svelte, SvelteKit, React Router): the dependency optimizer now starts, so the page no longer stays blank.
 - **Changed:** in a `blastit dev` boot that has a Node view, a dispatched request may take up to `BLASTIT_PROBE_TIMEOUT_MS` (default 120 s) instead of `BLASTIT_REQUEST_TIMEOUT`, so a first answer that is still compiling is waited for instead of answered `504`; every route of that boot, not only the Node one, gets that longer wait, and production keeps `BLASTIT_REQUEST_TIMEOUT`.
 - **Added:** `entrypoint vite` names a Vite project (#543). `blastit dev` runs it from source inside the Node view, with no build and no handler file. Production serves the build by convention, read from `package.json` and the lockfile: a Vite front end as one static mount at `/`, and SvelteKit with `adapter-node` through the Node gate. `entrypoint vite "<config>" "<target>"` overrides the convention with the file or folder to serve, and the build command stays the one the lockfile selects. A folder build serves no views: each one is reported as a warning. The implicit shortcut of #520 (views with no entrypoint, Vite beside the Blastfile) keeps working in `blastit dev`.
