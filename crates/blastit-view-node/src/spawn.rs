@@ -236,6 +236,11 @@ impl<'a> NodeExec<'a> {
                 .vite_config()
                 .map(|config| format!("--vite-config={}", config.display())),
         );
+        // The Blastfile declares the Vite form (`entrypoint vite`, `#543`): the bootstrap words
+        // its boot line by it. A valued flag, because the bootstrap reads only `--name=value`.
+        if runtime.vite_declared() {
+            words.push("--vite-declared=1".to_owned());
+        }
         if let Some((fd, source)) = report {
             words.push(format!("--report={fd}:{source}"));
         }

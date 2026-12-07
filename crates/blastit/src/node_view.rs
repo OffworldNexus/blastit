@@ -16,7 +16,9 @@ use blastit_manifest::Manifest;
 use blastit_scheduler::{RouteInfo, SchedulerConfig};
 use blastit_sys::SignalMask;
 use blastit_view::spawn::{ForkProtocol, Forker, SpawnContext};
-use blastit_view_node::{BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn};
+use blastit_view_node::{
+    BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn, ViteBoot,
+};
 
 use crate::child::Privileges;
 use crate::config::Config;
@@ -367,11 +369,16 @@ pub fn bind(
         init_uid: crate::stage0::current_uid(),
     };
     // No entry means Vite answers every request (`node_entryless`), which is a Vite boot by
-    // the refusal above; its config is the `entrypoint vite` file, when one is named.
-    let vite_config = declared.as_ref().and_then(|root| root.config.clone());
+    // the refusal above. Its form is the `entrypoint vite` the file declares, or the shortcut.
+    let vite = match &declared {
+        Some(root) => ViteBoot::Declared {
+            config: root.config.as_deref(),
+        },
+        None => ViteBoot::Shortcut,
+    };
     let runtime = match &entry {
         Some(entry) => NodeRuntime::prepare_in_mode(&binary, &shim, entry, identity, mode),
-        None => NodeRuntime::prepare_vite(&binary, &shim, identity, vite_config.as_deref()),
+        None => NodeRuntime::prepare_vite(&binary, &shim, identity, vite),
     }
     .map_err(|err| refuse(&err))?;
     Ok(Some(NodeBoot {

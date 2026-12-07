@@ -7,6 +7,8 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** `blastit dev` with `entrypoint vite` now says so on its view line (`vite dev server in the view (entrypoint vite): Vite answers every request`) instead of `no entry`; the entry-less shortcut keeps `no entry` (#592).
+- **Added:** a guide for SvelteKit and React Router under `blastit dev`, from scaffold to running page, in the Node docs (#569).
 - **Fixed:** the first view fork right after a boot's load watchdog finished could be refused with `2 threads are alive` (a 503 that cleared on retry); the fork now waits briefly for the joined thread to leave before refusing, and a live thread is still refused.
 - **Changed:** the boot's visibility check ends its probe child through the one shared kill-and-reap, with a pid-recycle guard; a timed-out check may take up to 2 s longer to finish when the child is stuck in an uninterruptible syscall.
 - **Fixed:** a websocket's `request` event (every mode, not only `blastit dev`) reports the `101` it was accepted with, instead of `0`, which read as a failed request. A Vite HMR socket is one such socket. (#570)

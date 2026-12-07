@@ -664,6 +664,72 @@ fn declared_serves_from_source(scaffold: &Scaffold) {
     );
 }
 
+/// The prefix both Vite boot lines share (`#592`): each boot writes the line that names the form
+/// it booted, and never the other's.
+const VITE_BOOT_LINE: &str = "blastit view: vite dev server in the view";
+/// The line `entrypoint vite` boots write: the form is named, and no entry is claimed.
+const DECLARED_VITE_LINE: &str =
+    "blastit view: vite dev server in the view (entrypoint vite): Vite answers every request";
+/// The line the entry-less shortcut boots write: Vite answers, and the view has no entry.
+const SHORTCUT_VITE_LINE: &str =
+    "blastit view: vite dev server in the view; no entry: Vite answers every request";
+
+/// The view's Vite boot line in a boot's `log`: the line that names the Vite form it booted.
+fn vite_boot_line(log: &str) -> &str {
+    log.lines()
+        .find(|line| line.contains(VITE_BOOT_LINE))
+        .unwrap_or_else(|| panic!("the boot wrote no Vite boot line:\n{log}"))
+}
+
+/// `entrypoint vite` and the entry-less shortcut both run Vite in the view, and each boot's line
+/// says which form booted (`#592`): the declared one names `(entrypoint vite)` and no `no entry`,
+/// the shortcut says `no entry` and never `entrypoint vite`. One boot of each, on the first Node.
+#[test]
+fn boot_line_names_the_vite_form_that_booted() {
+    let nodes = nodes_under_test();
+    let project = prepared_served(Served::FromSource, VANILLA.app, "boot-line", &nodes[0]);
+    Boot::on_each_node(
+        &nodes[..1],
+        &project,
+        &BootSpec {
+            tag: "boot-line-declared",
+            env: &[],
+            args: &[],
+            ready: "/",
+        },
+        |dir| restore_with(VANILLA.app, dir, DECLARED_BLASTFILE),
+        |boot, node| {
+            let log = boot.await_log(VITE_BOOT_LINE, Duration::from_secs(30), &node.version);
+            let line = vite_boot_line(&log);
+            assert!(
+                line.contains(DECLARED_VITE_LINE) && !line.contains("no entry"),
+                "{}: the declared boot's line is {DECLARED_VITE_LINE:?}, got {line:?}:\n{log}",
+                node.version
+            );
+        },
+    );
+    Boot::on_each_node(
+        &nodes[..1],
+        &project,
+        &BootSpec {
+            tag: "boot-line-shortcut",
+            env: &[],
+            args: &[],
+            ready: "/",
+        },
+        |dir| restore(VANILLA.app, dir),
+        |boot, node| {
+            let log = boot.await_log(VITE_BOOT_LINE, Duration::from_secs(30), &node.version);
+            let line = vite_boot_line(&log);
+            assert!(
+                line.contains(SHORTCUT_VITE_LINE) && !line.contains("entrypoint vite"),
+                "{}: the shortcut boot's line is {SHORTCUT_VITE_LINE:?}, got {line:?}:\n{log}",
+                node.version
+            );
+        },
+    );
+}
+
 /// A fresh refusal project: `blastfile` and `files` (each `0644`), and nothing else.
 fn refusal_project(test: &str, blastfile: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
