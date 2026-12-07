@@ -248,6 +248,7 @@ pub(super) fn parse_reload_reason(text: &str) -> Option<ReloadReason> {
         "preload" => ReloadReason::Preload,
         "blastfile" => ReloadReason::Blastfile,
         "overflow" => ReloadReason::Overflow,
+        "hot" => ReloadReason::Hot,
         _ => return None,
     })
 }

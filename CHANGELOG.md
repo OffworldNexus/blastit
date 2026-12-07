@@ -7,6 +7,8 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** a websocket's `request` event (every mode, not only `blastit dev`) reports the `101` it was accepted with, instead of `0`, which read as a failed request. A Vite HMR socket is one such socket. (#570)
+- **Changed:** under `blastit dev`, a save of a Vite module refreshes its view in place and its `dev.reload` says `reason=hot` (`"reason":"hot"` in JSON, a new value of the `reason` set), instead of `loaded`, which read as a restart. A save of a Python app file still says `loaded`, because that restart is real. (#570)
 - **Fixed:** `blastit dev` no longer logs `dev.reload reason=hot routes=[]` when a hot save reaches no live view; the window is skipped. A real-binary test now saves a Python module by `rename(2)` and by a held-open truncate and checks the body and the `dev.reload` reason (#585).
 - **Fixed:** `blastit dev` serves Vite 8 projects (React, Vue, Svelte, SvelteKit, React Router): the dependency optimizer now starts, so the page no longer stays blank.
 - **Changed:** in a `blastit dev` boot that has a Node view, a dispatched request may take up to `BLASTIT_PROBE_TIMEOUT_MS` (default 120 s) instead of `BLASTIT_REQUEST_TIMEOUT`, so a first answer that is still compiling is waited for instead of answered `504`; every route of that boot, not only the Node one, gets that longer wait, and production keeps `BLASTIT_REQUEST_TIMEOUT`.

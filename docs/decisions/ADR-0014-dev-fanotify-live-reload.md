@@ -71,6 +71,12 @@ worker say which files they actually loaded.
    implementation and one fake, and an injected `Clock`, so debounce and the floor are
    asserted at exact instants with zero `sleep`.
 
+**Amendment (2026-12-07, #570).** Point 5's `reason` set gains `hot`: a Vite module of a
+view's graph changed, the view refreshed in place, and nothing restarted. For `hot`,
+`routes` names only the views the change reached, and no `process.spawned` follows. A
+refused hot notice falls back to the all-views transaction, which still reads `loaded`.
+`loaded` continues to mean a real restart.
+
 **Kernel and filesystem floor.** The unprivileged group needs Linux **5.13**;
 `AT_HANDLE_FID` needs **6.5**. On 5.13–6.4 the watcher probes with `flags = 0`, which
 works on xfs/ext4/btrfs/tmpfs but not overlayfs. When neither works — a kernel without
