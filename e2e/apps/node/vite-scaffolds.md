@@ -13,16 +13,23 @@ Used by `crates/blastit/tests/e2e_node_vite.rs`.
 
 ## SvelteKit scaffold (`sveltekit-scaffold/`)
 
-The official `sv` minimal template (`--template minimal --types ts --no-add-ons`), copied as generated (sources, `src/`, `static/`, `tsconfig.json`, `vite.config.ts`, `.vscode/`, dotfiles such as `.npmrc` and `.gitignore`, `README.md`), plus `package-lock.json`. No `node_modules` and no `.svelte-kit`. `e2e_node_hmr_frameworks.rs` copies it into a project, installs it with `npm ci`, and boots it under `blastit dev` with the two-line Blastfile `view site "/*" {` and `}`.
+The official `sv` minimal template (`--template minimal --types ts --no-add-ons`) with the `adapter-node` add-on (`sveltekit-adapter=adapter:node`), copied as generated (sources, `src/`, `static/`, `tsconfig.json`, `vite.config.ts`, `.vscode/`, dotfiles such as `.npmrc` and `.gitignore`, `README.md`), plus `package-lock.json`. No `node_modules` and no `.svelte-kit`. `npm run build` writes `build/handler.js`, the production shape the SvelteKit prod leg boots. `e2e_node_hmr_frameworks.rs` copies it into a project, installs it with `npm ci`, and boots it under `blastit dev` with the two-line Blastfile `view site "/*" {` and `}`. `e2e_node_dev.rs` boots the same scaffold with its overlay and a Blastfile whose view takes a raw body (`body raw unvalidated`), since its legs post bodies.
+
+Its page is `src/routes/+page.svelte`, which renders "Welcome to SvelteKit". The adapter add-on is why the scaffold builds a handler; `sv`'s default `adapter-auto` writes no `build/handler.js`.
 
 Regenerate in an empty scratch directory. The project directory is named `app` so that `package.json` keeps its `"name": "app"`:
 
     npm_config_yes=true npx --yes sv@1.7.1 create app --template minimal --types ts --no-add-ons --no-install --no-dir-check
+    (cd app && npx --yes sv@1.7.1 add sveltekit-adapter=adapter:node --no-install --no-git-check)
     (cd app && npm install --package-lock-only --no-audit --no-fund)
 
 Then copy the result to `e2e/apps/node/sveltekit-scaffold/` (without `node_modules` or `.svelte-kit`). The lock step runs the `prepare` script, which prints `svelte-kit: not found` and carries on; it installs nothing. Check that the lock names only the registry: `grep '"resolved"' package-lock.json | grep -vc 'https://registry.npmjs.org/'` must print `0`.
 
-Generated with sv 1.7.1 (npm 12.2.3, Node v26.14.0). The lock pins @sveltejs/kit 3.5.0, vite 8.4.1, svelte 5.60.2, @sveltejs/vite-plugin-svelte 7.3.3 and typescript 6.0.3 (lockfileVersion 3). Its page is `src/routes/+page.svelte`, which renders "Welcome to SvelteKit".
+Generated with sv 1.7.1 (npm 12.2.3, Node v26.14.0). The lock pins @sveltejs/kit 3.5.0, @sveltejs/adapter-node 6.0.6, vite 8.4.1, svelte 5.60.2, @sveltejs/vite-plugin-svelte 7.3.3, @types/node 26.6.11 and typescript 6.0.3 (lockfileVersion 3).
+
+### The SvelteKit overlay (`sveltekit/`)
+
+`e2e/apps/node/sveltekit/` holds only the routes and modules the SvelteKit legs need: `src/routes/{hello,pid,cwd,echo,big,env,form,hot,hot-page}` and `src/lib/{Hot.svelte,hot.js}`. It has no `package.json`, lock, config, `Blastfile` or `app.html`. The legs copy the scaffold, install its lock with `npm ci`, copy the overlay over it, and write the Blastfile they boot (`crates/blastit/tests/common/node_app.rs`). The overlay is never a second package. Its imports use `#lib/…`, the scaffold's own import map: SvelteKit 3.5 has no `$lib` alias.
 
 ## React Router scaffold (`react-router-scaffold/`)
 

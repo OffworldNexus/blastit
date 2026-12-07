@@ -30,6 +30,15 @@ HAS_PROC = os.path.isdir("/proc/self")
 PIPE = subprocess.PIPE
 DEVNULL = subprocess.DEVNULL
 NO_FLOCK_TOOLS = ("bash", "sh", "dirname", "readlink", "cat", "date", "rm")
+NO_SYSTEMCTL_TOOLS = (*NO_FLOCK_TOOLS, "flock", "mkdir")
+HAS_TIMEOUT = shutil.which("timeout") is not None
+# The sweeper unit as systemd would report it: loaded, and last run on a fixed date.
+SYSTEMCTL_STUB = r"""#!/bin/sh
+[ "$1" = show ] && [ "$2" = rust-cache-sweep.service ] || exit 1
+printf 'LoadState=loaded\n'
+printf 'ExecMainStartTimestamp=Mon 2026-12-07 03:30:01 UTC\n'
+printf 'ExecMainExitTimestamp=Mon 2026-12-07 03:30:04 UTC\n'
+"""
 
 
 def quote(path: Path) -> str:
@@ -73,18 +82,20 @@ class CargoJobLock(unittest.TestCase):
         env: dict[str, str] | None = None,
         stdout: int = DEVNULL,
         stderr: int = DEVNULL,
+        root: Path | None = None,
     ) -> subprocess.Popen[str]:
-        """Runs `command` through the real script, in the scratch root."""
+        """Runs `command` through the real script, in the scratch root (or `root`)."""
+        job_root = self.root if root is None else root
         base = {
             k: v
             for k, v in os.environ.items()
             if k not in ("BLASTIT_CARGO_JOB", "CARGO_TARGET_DIR")
         }
-        base["CARGO_JOB_ROOT"] = str(self.root)
+        base["CARGO_JOB_ROOT"] = str(job_root)
         base.update(env or {})
         proc: subprocess.Popen[str] = subprocess.Popen(
             [str(SCRIPT), *command],
-            cwd=self.root,
+            cwd=job_root,
             env=base,
             stdout=stdout,
             stderr=stderr,
@@ -319,6 +330,114 @@ class CargoJobLock(unittest.TestCase):
             err, "cargo-job: no flock(1); cargo jobs are not serialised on this host\n"
         )
         self.assertFalse((self.root / ".cargo-job.lock").exists())
+
+    def vanish(self, env: dict[str, str]) -> str:
+        """Deletes target/debug in a job run with `env`; returns its one log line."""
+        build = self.root / "target" / "debug"
+        build.mkdir(parents=True, exist_ok=True)
+        (build / "blastit").write_text("first build\n")
+        command = "rm -rf target/debug; exit 3"
+        job = self.start(["sh", "-c", command], env=env, stderr=PIPE)
+        _, err = job.communicate(timeout=WATCHDOG_S)
+        self.assertEqual(job.returncode, 3)
+        # The stderr line is the same whether or not systemd knows the sweeper.
+        self.assertEqual(
+            [line for line in err.splitlines() if "TRIPWIRE" in line],
+            [f"TRIPWIRE: target/debug vanished during: sh -c {command}"],
+        )
+        log = self.root / ".cargo-job.log"
+        lines = log.read_text().splitlines()
+        log.unlink()
+        self.assertEqual(len(lines), 1, lines)
+        return lines[0]
+
+    def tool_dir(self, name: str) -> Path:
+        """A PATH directory holding the job's tools and nothing else: no systemctl."""
+        bindir = self.root / name
+        bindir.mkdir()
+        for tool in NO_SYSTEMCTL_TOOLS:
+            found = shutil.which(tool)
+            if found is None:
+                self.skipTest(f"{tool} is missing, so the PATH cannot be built")
+            os.symlink(found, bindir / tool)
+        return bindir
+
+    @unittest.skipUnless(
+        HAS_FLOCK and HAS_PROC and HAS_TIMEOUT,
+        "the tripwire needs flock(1), timeout(1) and /proc",
+    )
+    def test_g_the_tripwire_names_the_sweeper_only_when_systemd_has_its_unit(
+        self,
+    ) -> None:
+        # A stub systemctl on PATH reports the sweeper loaded and run, so the log line
+        # names it after the job's start. With no systemctl on PATH, the same vanish is
+        # logged with no sweeper named.
+        stub_dir = self.root / "stub"
+        stub_dir.mkdir()
+        stub = stub_dir / "systemctl"
+        stub.write_text(SYSTEMCTL_STUB)
+        stub.chmod(0o755)
+        path = f"{stub_dir}{os.pathsep}{os.environ['PATH']}"
+        with_unit = self.vanish({"PATH": path})
+        self.assertRegex(
+            with_unit,
+            r"; processes: [^;]*; job started \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z; "
+            r"sweeper: rust-cache-sweep\.service ran Mon 2026-12-07 03:30:01 UTC "
+            r"\.\. Mon 2026-12-07 03:30:04 UTC$",
+        )
+
+        without_unit = self.vanish({"PATH": str(self.tool_dir("bin"))})
+        self.assertRegex(
+            without_unit,
+            r"; processes: [^;]*; job started \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$",
+        )
+        self.assertNotIn("sweeper:", without_unit)
+
+        # With systemctl but no timeout(1), systemctl is never run: a hung one could
+        # otherwise block the job. The marker file proves it was not invoked.
+        no_timeout = self.tool_dir("no-timeout")
+        marker = self.root / "systemctl-ran"
+        systemctl = no_timeout / "systemctl"
+        systemctl.write_text(f"#!/bin/sh\n: > {quote(marker)}\nexit 1\n")
+        systemctl.chmod(0o755)
+        line = self.vanish({"PATH": str(no_timeout)})
+        self.assertFalse(marker.exists())
+        self.assertNotIn("sweeper:", line)
+
+    @unittest.skipUnless(HAS_FLOCK, "flock(1) is missing: no lock is taken here")
+    def test_h_two_worktrees_sharing_a_target_dir_serialise(self) -> None:
+        # Two roots take two root locks; the shared target directory's own lock is what
+        # makes the second job wait, and it names the first job's record (#489).
+        one, two = self.root / "one", self.root / "two"
+        one.mkdir()
+        two.mkdir()
+        shared = {"CARGO_TARGET_DIR": str(self.root / "shared" / "target")}
+        held, release = self.fifo("held"), self.fifo("release")
+        first = self.start(
+            ["sh", "-c", f"echo held > {quote(held)}; read line < {quote(release)}"],
+            env=shared,
+            root=one,
+        )
+        self.expect_held(held)
+
+        second = self.start(
+            ["sh", "-c", "echo second"],
+            env=shared,
+            root=two,
+            stdout=PIPE,
+            stderr=PIPE,
+        )
+        waiting = second.stderr.readline()
+        self.assertTrue(
+            waiting.startswith(f"cargo-job: waiting for {first.pid} sh -c "),
+            waiting,
+        )
+        self.assertIsNone(second.poll())
+
+        self.release(release)
+        self.assertEqual(first.wait(timeout=WATCHDOG_S), 0)
+        out, err = second.communicate(timeout=WATCHDOG_S)
+        self.assertEqual((second.returncode, out, err), (0, "second\n", ""))
 
 
 if __name__ == "__main__":

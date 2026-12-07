@@ -133,9 +133,9 @@ release corresponds to git tag `v<version>` (for example, `0.2.0` → `v0.2.0`).
 
      That documented exception is why `0.2.0`'s packages never built: the tag was
      pushed by `GITHUB_TOKEN`, so no `push` event started `Packages`.
-   * **Packages** (`.github/workflows/packages.yml`) builds **28 package files** —
-     seven names × two architectures in each of two formats (`7` × `{amd64, arm64}`
-     `.deb`, `7` × `{x86_64, aarch64}` `.rpm`) — install-verifies each set in its
+   * **Packages** (`.github/workflows/packages.yml`) builds **36 package files** —
+     nine names × two architectures in each of two formats (`9` × `{amd64, arm64}`
+     `.deb`, `9` × `{x86_64, aarch64}` `.rpm`) — install-verifies each set in its
      own distribution container, runs `packaging/stage-dist.py`, and uploads exactly
      one artifact named `offworld-dist`.
    * Nothing needs a shared concurrency group: `Publish` runs on

@@ -13,13 +13,17 @@
 #
 #   blastit                       /usr/bin/{blastit,blastit-lsp}, LICENSE, python/blastit/*.py
 #   blastit-<language>-<version>  /usr/share/blastit/lib/libblastit_<slug>-<arch>-gnu.so
+#   blastit-node                  /usr/share/blastit/lib/libblastit_node-<arch>-gnu.node (0644)
 #
 # The split is per **interpreter minor**, because that is the dependency a host
 # has: each shim package recommends its interpreter's distro runtime package and
 # depends on `blastit (= <version>)`. The interpreter is a **`Recommends:`**,
 # never a `Depends:`: apt pulls the distro runtime by default, and the shim still
 # installs beside a pyenv or source-built interpreter, or on a distro without
-# that minor (it is inert until one is present).
+# that minor (it is inert until one is present). The Node addon is the one
+# exception (#517): `blastit-node` **depends** on `nodejs (>= 22)`, because an
+# `entrypoint node` view cannot run without a Node, and it never bundles, provides,
+# conflicts with or replaces nodejs.
 #
 # The names, globs and runtimes are read from `packaging/package-set.sh`, which
 # derives them from `packaging/languages.tsv`; this script refuses to write
@@ -269,7 +273,7 @@ while IFS=$'\t' read -r owner glob; do
         die "$lib/$glob matches ${#matches[@]} file(s); $owner ships exactly one shim, so build the leg or remove the stray"
 done < <(blastit_package_shims)
 
-for shim in "$lib"/libblastit_*.so; do
+for shim in "$lib"/libblastit_*.so "$lib"/libblastit_*.node; do
     [ -e "$shim" ] || continue
     basename=$(basename "$shim")
     owners=$(blastit_package_owners "$basename" || true)
@@ -405,21 +409,43 @@ language server, and the pure-Python helper package; the language shims are
 separate packages so a host installs only the interpreter it runs." ""
 finish_package "$core_stage" blastit
 
-# --- one package per interpreter minor --------------------------------------
+# --- one package per interpreter minor, and the Node addon ------------------
 shims=0
-for shim in "$lib"/libblastit_*.so; do
+for shim in "$lib"/libblastit_*.so "$lib"/libblastit_*.node; do
     [ -e "$shim" ] || continue
     basename=$(basename "$shim")
     owner=$(blastit_package_owners "$basename")
-    runtime=$(blastit_package_deb_runtime "$owner")
-    [ -n "$runtime" ] && [ "$runtime" != "(none)" ] ||
-        die "$owner has no deb runtime in packaging/package-set.sh"
 
     stage="$scratch/$owner.stage"
     install -d -m 0755 "$stage/usr/share/blastit/lib" "$stage/DEBIAN"
-    install -m 0755 "$shim" "$stage/usr/share/blastit/lib/"
+    # The Node addon is a 0644 file (production refuses a group/other-writable one,
+    # `ADR-0018` §4); every dlopen-ed shim is 0755, as it always was.
+    case "$basename" in
+        *.node) install -m 0644 "$shim" "$stage/usr/share/blastit/lib/" ;;
+        *) install -m 0755 "$shim" "$stage/usr/share/blastit/lib/" ;;
+    esac
 
     floor_of "$shim"
+    if [ "$owner" = "$BLASTIT_NODE_PACKAGE" ]; then
+        # The Node addon needs the host's Node: a HARD dependency (#517), never the
+        # Recommends a language shim carries. Debian's own nodejs is below 22 on the
+        # supported releases, so apt refuses it there with this sentence.
+        depends="blastit (= $deb_version), $(blastit_node_deb_depends), $(c_depends)"
+        echo "build-deb: $owner -> Depends: $depends"
+        write_control "$stage" "$owner" "$depends" libs \
+            "Node.js view addon for blastit (entrypoint node)" \
+            "The libblastit_node addon lets blastit serve entrypoint node views in the
+host's Node.js, version ${BLASTIT_NODE_MIN_MAJOR} or later. The blastit binary loads it
+into that node; the package needs nodejs and never bundles a Node of its own.
+Debian and Ubuntu ship a nodejs older than ${BLASTIT_NODE_MIN_MAJOR}: install Node ${BLASTIT_NODE_MIN_MAJOR} or later first
+(NodeSource, or any nodejs >= ${BLASTIT_NODE_MIN_MAJOR} package), or use the release archive with --user." ""
+        finish_package "$stage" "$owner"
+        shims=$((shims + 1))
+        continue
+    fi
+    runtime=$(blastit_package_deb_runtime "$owner")
+    [ -n "$runtime" ] && [ "$runtime" != "(none)" ] ||
+        die "$owner has no deb runtime in packaging/package-set.sh"
     depends="blastit (= $deb_version), $(c_depends)"
     echo "build-deb: $owner -> Depends: $depends, Recommends: $runtime"
     # The minor is in the package name, so it is read back out of it rather than

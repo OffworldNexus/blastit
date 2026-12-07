@@ -99,6 +99,7 @@ impl Config {
                         "shim".into(),
                         Value::from(node.shim.to_string_lossy().into_owned()),
                     );
+                    handoff.insert("version".into(), Value::from(node.version.clone()));
                     if let Some(link) = &node.link {
                         handoff.insert(
                             "link".into(),

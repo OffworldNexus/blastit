@@ -180,6 +180,68 @@ fn a_slow_load_inside_the_limit_is_served() {
     running.terminate();
 }
 
+/// The CPython 3.15 the immortal-heap case boots with: `BLASTIT_TEST_PYTHON_315`,
+/// else the one `uv` finds.
+fn python_315() -> Option<PathBuf> {
+    let path = match std::env::var_os("BLASTIT_TEST_PYTHON_315") {
+        Some(path) => PathBuf::from(path),
+        None => exec::uv_find("3.15")?,
+    };
+    path.is_file()
+        .then(|| std::fs::canonicalize(&path).unwrap_or(path))
+}
+
+/// §9.2 #9 on CPython 3.15, over the real binary: the preload `boot` event says the
+/// heap is immortalised with objects counted, the view serves, and no line says the
+/// marker is unknown. A host without CPython 3.15 prints a `SKIP` line and passes.
+#[test]
+fn a_wsgi_view_on_cpython_315_boots_with_its_heap_immortalised() {
+    let Some(python) = python_315() else {
+        eprintln!(
+            "SKIP a_wsgi_view_on_cpython_315_boots_with_its_heap_immortalised: no CPython 3.15 \
+             (uv python install 3.15, or set BLASTIT_TEST_PYTHON_315)"
+        );
+        return;
+    };
+    let project = project("immortal-315", ANSWERS);
+    let mut running = boot_on_free_port(
+        |port| {
+            dev_boot(&project.dir, port, Forwarded::from_pairs(&[]))
+                .env("BLASTIT_PYTHON", &python)
+                .env("BLASTIT_LOG_FORMAT", "json")
+                .spawn(port)
+        },
+        |running| lost_the_port(&text(running)),
+    );
+    let reply = running
+        .wait_answer("/", wait::PATIENCE, |reply| reply.status == 200)
+        .expect("the CPython 3.15 view serves");
+    assert_eq!(reply.status, 200);
+    running.terminate();
+    let transcript = running.transcript();
+
+    let preload = running
+        .events("boot")
+        .into_iter()
+        .find(|event| event["stage"].as_str() == Some("preload"))
+        .expect("the boot writes a preload event");
+    assert_eq!(
+        preload["immortalize"].as_str(),
+        Some("on"),
+        "the 3.15 heap is immortalised:\n{transcript}"
+    );
+    assert!(
+        preload["immortalized"]
+            .as_u64()
+            .is_some_and(|objects| objects > 0),
+        "the pass counted the objects it marked:\n{transcript}"
+    );
+    assert!(
+        !transcript.contains("immortal marker"),
+        "no line says the marker is unknown on 3.15:\n{transcript}"
+    );
+}
+
 /// The pids whose parent is `parent`, read from `/proc`.
 fn children_of(parent: u32) -> Vec<u32> {
     let Ok(entries) = std::fs::read_dir("/proc") else {

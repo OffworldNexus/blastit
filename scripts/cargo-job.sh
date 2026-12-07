@@ -48,13 +48,37 @@ cargo_procs() {
 	printf '%s' "$out"
 }
 
-# One TRIPWIRE: the stderr line and one log line, naming what went missing.
+# The host's rust-cache-sweep (#489) as systemd reports its last run, when the unit is
+# loaded. Empty otherwise. It never fails the job: a systemctl that misbehaves names
+# nothing.
+sweeper_note() {
+	local show="" key value load="" start="" stop=""
+	command -v systemctl >/dev/null 2>&1 || return 0
+	# Without timeout(1) a hung systemctl could block the job: name nothing instead.
+	command -v timeout >/dev/null 2>&1 || return 0
+	show=$(timeout 5 systemctl show rust-cache-sweep.service -p LoadState \
+		-p ExecMainStartTimestamp -p ExecMainExitTimestamp 2>/dev/null) || return 0
+	while IFS='=' read -r key value; do
+		case "$key" in
+		LoadState) load=$value ;;
+		ExecMainStartTimestamp) start=$value ;;
+		ExecMainExitTimestamp) stop=$value ;;
+		esac
+	done <<<"$show"
+	[ "$load" = loaded ] || return 0
+	printf 'sweeper: rust-cache-sweep.service ran %s .. %s' "${start:-n/a}" "${stop:-n/a}"
+}
+
+# One TRIPWIRE: the stderr line and one log line, naming what went missing, when the
+# job started, and the sweeper's last run when systemd knows the unit.
 tripwire() {
-	local label=$1 procs
+	local label=$1 procs sweeper
 	echo "TRIPWIRE: $label vanished during: $argv" >&2
 	procs=$(cargo_procs)
-	printf '%s TRIPWIRE %s vanished during: %s; processes: %s\n' \
-		"$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$label" "$argv" "${procs:-none}" >>"$log" ||
+	sweeper=$(sweeper_note)
+	printf '%s TRIPWIRE %s vanished during: %s; processes: %s; job started %s%s\n' \
+		"$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$label" "$argv" "${procs:-none}" "$started" \
+		"${sweeper:+; $sweeper}" >>"$log" ||
 		echo "cargo-job: cannot append to $log" >&2
 }
 
@@ -79,12 +103,35 @@ if command -v flock >/dev/null 2>&1; then
 		flock 9
 	fi
 	printf '%s %s\n' "$$" "$argv" >"$lock"
+	# The target directory's own lock (#489). A job whose CARGO_TARGET_DIR lies outside
+	# its root is in the sweeper's reach only through this lock, and two worktrees that
+	# share one target directory serialise here. The order is always root, then target,
+	# so no two jobs can wait on each other. A target that is the root is that one lock.
+	tgt_real=$(mkdir -p "$tgt" && cd "$tgt" && pwd -P) || {
+		echo "cargo-job: cannot create $tgt" >&2
+		exit 1
+	}
+	if [ "$tgt_real" != "$root" ]; then
+		tgt_lock="$tgt_real/.cargo-job.lock"
+		exec 8>>"$tgt_lock" || {
+			echo "cargo-job: cannot open $tgt_lock" >&2
+			exit 1
+		}
+		if ! flock -n 8; then
+			holder=$(cat "$tgt_lock" 2>/dev/null || true)
+			echo "cargo-job: waiting for ${holder:-an unnamed job} (one cargo job per target directory)" >&2
+			flock 8
+		fi
+		printf '%s %s\n' "$$" "$argv" >"$tgt_lock"
+	fi
 else
 	# Without flock(1) (macOS by default) there is no lock to take. The command still
 	# runs under the tripwire, which is the evidence for #489.
 	echo "cargo-job: no flock(1); cargo jobs are not serialised on this host" >&2
 fi
 export BLASTIT_CARGO_JOB="$root"
+# The job's start, for the tripwire: the sweeper's window is read against it.
+started=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || started=unknown
 
 # Measured after the lock: a vanish caused by the job that held the lock before us is
 # not ours to report. Existence only: a legitimate rebuild changes the inode.
@@ -93,10 +140,10 @@ before_bin=0
 if [ -d "$tgt/debug" ]; then before_dir=1; fi
 if [ -e "$tgt/debug/blastit" ]; then before_bin=1; fi
 
-# The command runs as a child, so a signal reaches it. Its descriptor for the lock is
-# closed, so a server it leaves behind cannot hold the worktree's lock after this job.
+# The command runs as a child, so a signal reaches it. Its descriptors for the job
+# locks are closed, so a server it leaves behind cannot hold either lock after this job.
 trap 'kill -TERM "$child" 2>/dev/null || true' TERM HUP INT
-"$@" 9>&- &
+"$@" 9>&- 8>&- &
 child=$!
 rc=0
 while :; do

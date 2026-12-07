@@ -195,9 +195,17 @@ def smoke_pythons(channel: str = languages.DEFAULT_CHANNEL) -> tuple[str, ...]:
     )
 
 
+def set_names(channel: str = languages.DEFAULT_CHANNEL) -> list[str]:
+    """The package names of `channel`: the core, the language rows, the Node package (#517)."""
+    return [
+        *languages.names(LANGUAGE_ROWS, channel),
+        languages.node_package().package,
+    ]
+
+
 def package_set(fmt: str, channel: str = languages.DEFAULT_CHANNEL) -> list[str]:
     """The whole package set of `channel` a `fmt` build writes, core first."""
-    return list(languages.names(LANGUAGE_ROWS, channel))
+    return set_names(channel)
 
 
 # The two native package formats (`MB.42.3.1`), one artifact family each. The
@@ -250,7 +258,7 @@ INSTALL_LEGS = (
         "image": "debian:bookworm-slim",
         "format": "deb",
         "installer": "apt",
-        "modes": "install static",
+        "modes": "install static node",
     },
     {
         "name": "debian-13",
@@ -266,7 +274,7 @@ INSTALL_LEGS = (
         # installing it first exercises the shim's `Recommends:` for real — the
         # installer offers a shim only where its runtime package is installed —
         # and 8.6, which trixie lacks, must stay uninstalled.
-        "modes": "install static wsgi php",
+        "modes": "install static wsgi php node",
     },
     {
         "name": "ubuntu-22.04",
@@ -275,7 +283,7 @@ INSTALL_LEGS = (
         "image": "ubuntu:22.04",
         "format": "deb",
         "installer": "apt",
-        "modes": "install static",
+        "modes": "install static node",
     },
     {
         "name": "ubuntu-24.04",
@@ -284,7 +292,7 @@ INSTALL_LEGS = (
         "image": "ubuntu:24.04",
         "format": "deb",
         "installer": "apt",
-        "modes": "install static",
+        "modes": "install static node",
     },
     {
         "name": "rocky-9",
@@ -293,7 +301,7 @@ INSTALL_LEGS = (
         "image": "rockylinux:9",
         "format": "rpm",
         "installer": "dnf",
-        "modes": "install static",
+        "modes": "install static node",
     },
     {
         "name": "fedora",
@@ -302,7 +310,48 @@ INSTALL_LEGS = (
         "image": "fedora:latest",
         "format": "rpm",
         "installer": "dnf",
-        "modes": "install static",
+        "modes": "install static node",
+    },
+    # The Node addon's own legs (#517): the two Debian-family distributions the
+    # release supports on a current Node, each with NodeSource's Node 22 and 24
+    # installed as a package before the set, so `blastit-node` installs for real and
+    # a Node view is served. The plain rows above keep the distro Node (below 22
+    # there), and prove the refusal by name.
+    {
+        "name": "debian-13-nodesource-22",
+        "distro": "debian",
+        "release": "13",
+        "image": "debian:trixie",
+        "format": "deb",
+        "installer": "apt",
+        "modes": "install static node nodesource-22",
+    },
+    {
+        "name": "debian-13-nodesource-24",
+        "distro": "debian",
+        "release": "13",
+        "image": "debian:trixie",
+        "format": "deb",
+        "installer": "apt",
+        "modes": "install static node nodesource-24",
+    },
+    {
+        "name": "ubuntu-24.04-nodesource-22",
+        "distro": "ubuntu",
+        "release": "24.04",
+        "image": "ubuntu:24.04",
+        "format": "deb",
+        "installer": "apt",
+        "modes": "install static node nodesource-22",
+    },
+    {
+        "name": "ubuntu-24.04-nodesource-24",
+        "distro": "ubuntu",
+        "release": "24.04",
+        "image": "ubuntu:24.04",
+        "format": "deb",
+        "installer": "apt",
+        "modes": "install static node nodesource-24",
     },
 )
 
@@ -939,6 +988,29 @@ def py_shim_name(minor: str, arch: str, libc: str) -> str:
     return f"libblastit_py{_version_digits(minor)}-{arch}-{libc}.so"
 
 
+def node_shim_legs() -> list[dict]:
+    """One Node view addon per enabled gnu architecture (#517, `ADR-0018` §4).
+
+    One addon serves every Node version (N-API is ABI-stable), so the leg is per
+    `(arch, gnu)` and never per Node. It is built **inside** the floor image, whose
+    glibc is the one the package's floor is measured against, on the native runner
+    of its architecture: a host-built addon would carry the host's glibc.
+    """
+    return [
+        {
+            "name": f"{leg['arch']}-gnu",
+            "arch": leg["arch"],
+            "libc": "gnu",
+            "shim": f"libblastit_node-{leg['arch']}-gnu.node",
+            "builder_image": LIBCS["gnu"]["builder_image"].format(arch=leg["arch"]),
+            "shim_floor": LIBCS["gnu"]["shim_floor"],
+            "runs_on": ARCHES[leg["arch"]]["runs_on"],
+        }
+        for leg in enabled_legs()
+        if leg["libc"] == "gnu"
+    ]
+
+
 def lsp_legs() -> list[dict]:
     """One editor archive per enabled target (`ADR-0010` §4, design §14.1 R74).
 
@@ -1342,7 +1414,8 @@ def check(problems: list[str], channel: str = languages.DEFAULT_CHANNEL) -> None
     # row of `packaging/languages.tsv`, and a `set_glob` that really matches every
     # one. A glob that missed a shim would let a directory hold a package nobody
     # checks, and a `pattern` that named a shim would install the wrong package.
-    expected_set = languages.names(LANGUAGE_ROWS, channel)
+    expected_set = set_names(channel)
+    node = languages.node_package()
     for fmt, spec in PACKAGE_FORMATS.items():
         names = package_set(fmt, channel)
         where = f"PACKAGE_FORMATS {fmt}"
@@ -1421,6 +1494,16 @@ def check(problems: list[str], channel: str = languages.DEFAULT_CHANNEL) -> None
     # third language's package would otherwise be checked against a foreign glob.
     rows_by_package = {row.package: row for row in LANGUAGE_ROWS}
     for name, glob in shim_globs.items():
+        if name == node.package:
+            # The Node addon is row-less (`package-set.sh`'s `BLASTIT_NODE_*`), so
+            # its glob is checked against that declaration, not against a TSV row.
+            concrete = "libblastit_node-x86_64-gnu.node"
+            if glob != node.glob or not fnmatch.fnmatchcase(concrete, glob):
+                problems.append(
+                    f"packaging/package-set.sh: {name} owns {glob}, which is not "
+                    f"{node.glob} (e.g. {concrete}): that package would ship no file"
+                )
+            continue
         row = rows_by_package.get(name)
         if row is None:
             problems.append(
@@ -1488,7 +1571,17 @@ def check(problems: list[str], channel: str = languages.DEFAULT_CHANNEL) -> None
             )
         modes = leg["modes"].split()
         for mode in modes:
-            if mode not in ("install", "static", "wsgi", "php"):
+            # `node` serves the packaged Node view (or proves its refusal by name);
+            # `nodesource-<major>` provisions NodeSource's Node first (#517).
+            if mode not in (
+                "install",
+                "static",
+                "wsgi",
+                "php",
+                "node",
+                "nodesource-22",
+                "nodesource-24",
+            ):
                 problems.append(
                     f"{where}: unknown smoke mode {mode!r} (install, static, wsgi, php)"
                 )
@@ -1816,6 +1909,7 @@ def _filtered_legs(
         "binaries": binary_legs,
         "shims": shim_legs,
         "py-shims": py_shim_legs,
+        "node-shims": node_shim_legs,
         "images": None,
         "lsp": lsp_legs,
         "packages": package_legs,
@@ -1874,6 +1968,7 @@ def main(argv: list[str] | None = None) -> int:
             "binaries",
             "shims",
             "py-shims",
+            "node-shims",
             "images",
             "lsp",
             "packages",
@@ -1888,6 +1983,7 @@ def main(argv: list[str] | None = None) -> int:
             "binaries",
             "shims",
             "py-shims",
+            "node-shims",
             "images",
             "lsp",
             "packages",
@@ -1907,6 +2003,7 @@ def main(argv: list[str] | None = None) -> int:
             "binaries",
             "shims",
             "py-shims",
+            "node-shims",
             "images",
             "lsp",
             "packages",
