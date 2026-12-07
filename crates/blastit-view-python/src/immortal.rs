@@ -1,10 +1,10 @@
-//! Heap immortalisation before the fork (ARCHITECTURE.md §9.2 #7, §4).
+//! Heap immortalisation before the fork (ARCHITECTURE.md §9.2 #9, §4).
 //!
 //! On App Platform, gVisor breaks copy-on-write in chunks of about 2 MiB
-//! (§9.2 #6), and CPython's reference counts write to every object a request
+//! (§9.2 #8), and CPython's reference counts write to every object a request
 //! touches. Left alone, each view process ends up copying most of the
 //! preloaded heap: 87 MiB per child against 17.8 MiB with nothing touched
-//! (§9.2 #7). The fix is to make the preloaded heap **immortal** before
+//! (§9.2 #9). The fix is to make the preloaded heap **immortal** before
 //! `gc.freeze()`, so `Py_INCREF` and `Py_DECREF` never write to it:
 //!
 //! ```text
@@ -50,9 +50,9 @@
 //! free-threaded build, whose counts live in `ob_ref_local` and
 //! `ob_ref_shared` instead — is **skipped with a warning** rather than
 //! half-done: the server starts and each view copies more of the preloaded
-//! heap, which is the cost §9.2 #6 measured ([`decide`]).
+//! heap, which is the cost §9.2 #8 measured ([`decide`]).
 //!
-//! Immortal objects are never freed, which §9.2 #7 accepts for a heap that
+//! Immortal objects are never freed, which §9.2 #9 accepts for a heap that
 //! lives as long as the container.
 //!
 //! # `unsafe` in this module, and nowhere else in the crate
@@ -77,7 +77,7 @@ use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
-/// When §9.2 #7's heap immortalisation runs.
+/// When §9.2 #9's heap immortalisation runs.
 ///
 /// This is the interpreter crate's own spelling of the operator setting; the
 /// composition root maps `BLASTIT_IMMORTALIZE` (`blastit::config::Immortalize`)
@@ -119,7 +119,7 @@ const FLAGS_OFFSET: usize = 6;
 /// builds blastit marks.
 const IMMORTAL_SIGN_BIT: u32 = 1 << 31;
 
-/// What §9.2 #7 writes over one object to make it immortal ([`marker`]).
+/// What §9.2 #9 writes over one object to make it immortal ([`marker`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Marker {
     /// The low 32 bits of `ob_refcnt` — the whole reference count on 3.12 and
@@ -130,7 +130,7 @@ pub struct Marker {
     pub immortal_flag: bool,
 }
 
-/// §9.2 #7's marker for one interpreter: CPython's own value for the version
+/// §9.2 #9's marker for one interpreter: CPython's own value for the version
 /// that will read it.
 ///
 /// This is the whole version policy of the pass, and a pure function of the
@@ -169,7 +169,7 @@ pub const fn marker(interpreter: &Interpreter) -> Marker {
 const BATCH: usize = 1024;
 
 /// What skipping the marker costs, appended to every [`Decision::Off`]: §9.2
-/// #6's copy of the shared heap, per view process.
+/// #8's copy of the shared heap, per view process.
 const SKIPPED_COST: &str = "views will copy more of the preloaded heap and use more memory";
 
 /// The first CPython minor whose marker blastit knows, on `3.x`.
@@ -177,11 +177,16 @@ pub const MIN_MINOR: u8 = 12;
 
 /// The last CPython minor whose marker blastit knows, on `3.x`: 3.12 and 3.13
 /// write the count alone, and 3.14 and 3.15 write the split word instead
-/// ([`marker`]). Raise it only once a real interpreter of that minor confirms
-/// the layout, as `tests/immortal_versions.rs` does for 3.15.
+/// ([`marker`]).
+///
+/// 3.16 is **not supported yet**. Its only interpreter is the pre-release
+/// `cpython-3.16.0a2` (nightly channel), so there is no stable layout to probe,
+/// and until one exists 3.16 is refused here and its views copy the heap. This
+/// constant moves to 16 only once a stable 3.16 passes the heap-share test, the
+/// way `tests/immortal_versions.rs` checks 3.15 against a real interpreter.
 pub const MAX_MINOR: u8 = 15;
 
-/// The interpreter facts §9.2 #7's marker depends on.
+/// The interpreter facts §9.2 #9's marker depends on.
 ///
 /// Every one of them decides either where the reference count sits or what
 /// `0xFFFFFFFF` means to `Py_INCREF` and `Py_DECREF`, so [`supported`] and
@@ -218,7 +223,7 @@ pub struct Stats {
 }
 
 /// Refuses an interpreter whose immortal marker blastit does not know (§9.2
-/// #7). This is the pure half of [`decide`].
+/// #9). This is the pure half of [`decide`].
 ///
 /// A refusal is not fatal: [`decide`] turns it into [`Decision::Off`] and stage
 /// 1 warns instead of starting a server that cannot be immortalised.
@@ -263,7 +268,7 @@ pub fn supported(interpreter: &Interpreter) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether §9.2 #7's pass runs for one interpreter and one
+/// Whether §9.2 #9's pass runs for one interpreter and one
 /// `BLASTIT_IMMORTALIZE` setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
@@ -289,7 +294,7 @@ impl Decision {
     }
 }
 
-/// §9.2 #7's decision for one interpreter and one setting.
+/// §9.2 #9's decision for one interpreter and one setting.
 ///
 /// This is the whole policy, with no interpreter in sight, so every branch is
 /// unit-testable:
@@ -319,7 +324,7 @@ pub fn decide(interpreter: &Interpreter, setting: Setting) -> Decision {
     Decision::On
 }
 
-/// §9.2 #7's outcome for the running interpreter: the decision, and what the
+/// §9.2 #9's outcome for the running interpreter: the decision, and what the
 /// pass did when it ran.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
@@ -413,7 +418,7 @@ fn sys_byteorder_is_little(py: Python<'_>) -> bool {
 /// Whether the running interpreter is a `Py_TRACE_REFS` build.
 ///
 /// `sys.getobjects` exists only there, and such a build keeps
-/// `_PyObject_HEAD_EXTRA` — two pointers — in front of `ob_refcnt` (§9.2 #7's
+/// `_PyObject_HEAD_EXTRA` — two pointers — in front of `ob_refcnt` (§9.2 #9's
 /// offset-zero store would overwrite the middle of that list).
 fn trace_refs(py: Python<'_>) -> bool {
     py.import("sys")
@@ -449,7 +454,7 @@ fn free_threaded(py: Python<'_>) -> bool {
     from_sys().unwrap_or(false)
 }
 
-/// Makes every object reachable from `gc.get_objects()` immortal (§9.2 #7).
+/// Makes every object reachable from `gc.get_objects()` immortal (§9.2 #9).
 ///
 /// The walk is a breadth-first search over `gc.get_referents()`, keyed by
 /// object address, so untracked objects — `str`, `int`, `bytes` — are reached
