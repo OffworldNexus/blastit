@@ -327,9 +327,12 @@ function endStream(id, outcome) {
 // from the project's tree, under `Shared` in `blastit dev` only, and only with Vite
 // installed (`node_view.rs`). A production or `check` boot never calls this (ADR-0018
 // point 6).
-// No socket is opened: Vite's server is created but `listen()` is never called, and
-// its HMR socket runs on `hmrServer`, the emitter the upgrade facade feeds (ADR-0018
-// point 6), so nothing binds a port (#283). It is not `middlewareMode`, because React Router installs
+// No socket is opened: Vite's `server.listen()` is never called, but the start Vite runs
+// when it listens (`initServer(true)`: the client's `buildStart`, then the `listen(server)`
+// of Vite's own environments, which starts the dependency optimizer and the warm-up) is run here,
+// so a dependency request is answered (#568). Its HMR socket runs on `hmrServer`, the
+// emitter the upgrade facade feeds (ADR-0018 point 6), so nothing binds a port (#283).
+// It is not `middlewareMode`, because React Router installs
 // its dev SSR middleware only outside it (`@react-router/dev`'s `configureServer`);
 // `vite.middlewares` is still the one stack every request enters.
 // `watch: null` runs no watcher; the `fs` allow-list is strict, and `.env*` is
@@ -341,7 +344,9 @@ async function startVite(root) {
   }
   const target = importTarget(manifest.exports?.['.']) ?? manifest.module ?? manifest.main;
   if (typeof target !== 'string') fatal('vite has no ESM entry');
-  const { createServer } = await import(pathToFileURL(join(root, 'node_modules/vite', target)).href);
+  const { createServer, DevEnvironment } = await import(
+    pathToFileURL(join(root, 'node_modules/vite', target)).href
+  );
   // The phase line, in the format `blastit`'s own phase lines use (`logs::refuse`).
   process.stderr.write(`  ${'vite'.padEnd(10)} starting in the view\n`);
   const server = await createServer({
@@ -357,9 +362,21 @@ async function startVite(root) {
     },
   });
   // Vite starts its plugins when it listens, and this server never does, so the
-  // one start it would run (`buildStart`) runs here, before the first request.
+  // start it would run runs here, before the first request: `buildStart`, then the
+  // `listen(server)` of each environment that is Vite's own `DevEnvironment` (its HMR
+  // channel, the dependency optimizer, the warm-up). A plugin's environment may bind a
+  // socket in its own `listen`, so it is never started (#283). Vite 6 to 8 all define
+  // `DevEnvironment.prototype.listen`; if the class is missing, no environment starts.
   const container = server.environments?.client?.pluginContainer ?? server.pluginContainer;
   await container.buildStart({});
+  await Promise.all(
+    Object.values(server.environments ?? {})
+      .filter(
+        (environment) =>
+          DevEnvironment !== undefined && environment.listen === DevEnvironment.prototype.listen,
+      )
+      .map((environment) => environment.listen(server)),
+  );
   return server;
 }
 

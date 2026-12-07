@@ -24,7 +24,9 @@
 //! * Vite's HMR socket: the `vite-hmr` upgrade is answered, `{"type":"connected"}`
 //!   arrives, and after a real edit of the module the page uses, Vite's own `update` or
 //!   `full-reload` naming that file arrives on the socket, and a fresh `GET` of the
-//!   module shows the edit.
+//!   module shows the edit;
+//! * the module graph a browser walks from the entry is `200` JavaScript throughout, and
+//!   reaches Vite's optimized dependencies when the app has any.
 //!
 //! The Blastfile is the one [`BLASTFILE`] names: one view and no entry, so `blastit dev`
 //! answers every request through Vite alone (`ADR-0018` point 6). The same Blastfile is
@@ -89,6 +91,8 @@ struct Scaffold {
     /// What the edit puts in its place; `{n}` is the save's number, so each save is a
     /// different text and a fresh `GET` can show which one is served.
     replacement: &'static str,
+    /// Whether the app imports a dependency Vite optimizes (its graph reaches `deps`).
+    deps: bool,
 }
 
 const VANILLA: Scaffold = Scaffold {
@@ -96,6 +100,7 @@ const VANILLA: Scaffold = Scaffold {
     chain: &["/src/main.js", "/src/counter.js"],
     anchor: "Count is ",
     replacement: "E2E-EDIT-{n} Count is ",
+    deps: false,
 };
 
 const VANILLA_TS: Scaffold = Scaffold {
@@ -103,6 +108,7 @@ const VANILLA_TS: Scaffold = Scaffold {
     chain: &["/src/main.ts", "/src/counter.ts"],
     anchor: "Count is ",
     replacement: "E2E-EDIT-{n} Count is ",
+    deps: false,
 };
 
 const REACT: Scaffold = Scaffold {
@@ -110,6 +116,7 @@ const REACT: Scaffold = Scaffold {
     chain: &["/src/main.jsx", "/src/App.jsx"],
     anchor: "Count is {count}",
     replacement: "E2E-EDIT-{n} Count is {count}",
+    deps: true,
 };
 
 const REACT_TS: Scaffold = Scaffold {
@@ -117,6 +124,7 @@ const REACT_TS: Scaffold = Scaffold {
     chain: &["/src/main.tsx", "/src/App.tsx"],
     anchor: "Count is {count}",
     replacement: "E2E-EDIT-{n} Count is {count}",
+    deps: true,
 };
 
 const VUE: Scaffold = Scaffold {
@@ -124,6 +132,7 @@ const VUE: Scaffold = Scaffold {
     chain: &["/src/main.js", "/src/App.vue"],
     anchor: "<HelloWorld />",
     replacement: "<HelloWorld />\n  <p>E2E-EDIT-{n}</p>",
+    deps: true,
 };
 
 const SVELTE: Scaffold = Scaffold {
@@ -131,6 +140,7 @@ const SVELTE: Scaffold = Scaffold {
     chain: &["/src/main.js", "/src/App.svelte", "/src/lib/Counter.svelte"],
     anchor: "Count is {count}",
     replacement: "E2E-EDIT-{n} Count is {count}",
+    deps: true,
 };
 
 #[test]
@@ -178,6 +188,8 @@ fn serves_from_source(scaffold: &Scaffold) {
         |project| restore(scaffold.app, project),
         |boot, line| {
             serves_the_page(boot, scaffold, line);
+            let entry = scaffold.chain[0].to_owned();
+            vite_hmr::walk_module_graph(boot, &[entry], scaffold.deps, line);
             serves_the_public_file_and_404(boot, line);
             serves_a_client_route_as_the_page(boot, scaffold, line);
             keeps_what_is_outside_what_is_served(boot, line);
