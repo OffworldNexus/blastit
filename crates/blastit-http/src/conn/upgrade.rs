@@ -12,7 +12,6 @@
 
 use blastit_events::RejectReason;
 use blastit_frame::{Frame, ReqHead, WsOutput};
-use blastit_ws::CLOSE_GOING_AWAY;
 use blastit_ws::CLOSE_INTERNAL_ERROR;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::timeout;
@@ -196,10 +195,11 @@ where
             .unwrap_or(false);
         if !written {
             // The view accepted, so the scheduler holds the socket open and must
-            // hear that the client is gone.
+            // hear that it failed: the `101` never reached the client, so the
+            // socket is closed `1011` (ADR-0018 point 8).
             let _ = stream
                 .send_frame(Frame::WsDisconnect {
-                    code: CLOSE_GOING_AWAY,
+                    code: CLOSE_INTERNAL_ERROR,
                 })
                 .await;
             return Ok(false);
