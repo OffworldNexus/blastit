@@ -29,6 +29,11 @@ impl Scheduler {
             (true, FirstViewBound::Bounded) => {
                 Some(self.cfg.request_timeout.max(self.cfg.queue_timeout))
             }
+            // A reload's replacement view is a held spawn, not a compile: the load
+            // limit answers its requests `503` as it does everywhere else (#545).
+            (true, FirstViewBound::Unbounded) if self.reload_pending => {
+                Some(self.cfg.queue_timeout)
+            }
             (true, FirstViewBound::Unbounded) => None,
         }
     }

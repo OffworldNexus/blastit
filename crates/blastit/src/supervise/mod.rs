@@ -30,7 +30,9 @@ mod children;
 mod ctl;
 mod cycle;
 mod dispatch;
+mod forked;
 mod handoff;
+mod held;
 pub(crate) mod load_probe;
 mod policy;
 mod reexec;
@@ -41,6 +43,8 @@ mod spawn;
 
 use children::ChildTable;
 use cycle::Cycle;
+#[cfg(feature = "node")]
+pub(crate) use forked::Forked;
 pub(crate) use handoff::receive_manifest;
 pub(crate) use policy::policy_pairs;
 #[cfg(feature = "python")]
@@ -48,8 +52,6 @@ pub use reload::open_preload_report;
 pub use reload::{announce_reload, boot_reload};
 pub(crate) use reload::{reload_stopped, reload_unavailable};
 use shutdown::Shutdown;
-#[cfg(feature = "node")]
-pub(crate) use spawn::Forked;
 #[cfg(feature = "node")]
 pub(crate) use spawn::{view_home, view_nproc};
 
@@ -309,12 +311,15 @@ pub struct Supervisor<'a> {
     /// Whether this image is stopping its scheduler on purpose as part of a
     /// cycle (§4.6 step 5).
     ///
-    /// The one gate: while it is set, the scheduler's exit is the expected stop
-    /// (`component_exit`) and a closed `ctl.chan` is not a death (`ctl_closed`).
-    /// It is set by [`Supervisor::begin_cycle`] and cleared when the scheduler's
-    /// expected exit is reaped — which is the same wakeup that execs the
-    /// replacement, so a *later* genuine `scheduler-died` is fatal again.
+    /// Whether a draining cycle is in progress: from `Ctl::Reload` until the cycle
+    /// execs the replacement or is abandoned. While it is set a `SPAWN` is held, not
+    /// answered (`held.rs`). The scheduler's exit is expected only in the cycle's
+    /// `Stopping` stage ([`Supervisor::scheduler_stopping`]).
     reloading: bool,
+    /// The `SPAWN`s a draining cycle asked for and init holds (`held.rs`). They are
+    /// forked once no cycle is in progress (an abandoned or refused cycle put the old
+    /// topology back), and dropped with this image when the replacement takes over.
+    held_spawns: Vec<u32>,
 }
 
 impl<'a> Supervisor<'a> {
@@ -445,6 +450,7 @@ impl<'a> Supervisor<'a> {
             policy_out_of_step: AtomicBool::new(false),
             boot_pairs: parts.boot_pairs,
             reloading: false,
+            held_spawns: Vec::new(),
         }
     }
 

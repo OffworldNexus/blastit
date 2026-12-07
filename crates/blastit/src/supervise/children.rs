@@ -211,13 +211,14 @@ impl<'a> Supervisor<'a> {
     /// A component of blastit exited: fatal unless init is shutting down (§8).
     ///
     /// The one exception is the scheduler a reload **cycle** stopped on purpose
-    /// (§4.6 step 5): while `reloading` is set its exit is the expected stop,
-    /// logged at `info` with no `shutdown` event, and the cycle then re-execs
-    /// this image. The flag is cleared in the same wakeup that execs, and a
-    /// replacement image starts with it clear, so a **later** scheduler death —
-    /// including one in the new image — is fatal again.
+    /// (§4.6 step 5): in the cycle's `Stopping` stage its exit is the expected
+    /// stop, logged at `info` with no `shutdown` event, and the cycle then re-execs
+    /// this image. In any earlier stage it is a death: a topology whose scheduler is
+    /// gone must not keep claiming to serve. The cycle is cleared in the same wakeup
+    /// that execs, and a replacement image starts with none, so a **later** scheduler
+    /// death — including one in the new image — is fatal again.
     fn component_exit(&mut self, component: Component, pid: Pid, status: ExitStatus) {
-        let expected = self.reloading && component == Component::Scheduler;
+        let expected = component == Component::Scheduler && self.scheduler_stopping();
         let event = Event::now(
             Component::Init,
             EventKind::ProcessExited(ProcessExited::new(
