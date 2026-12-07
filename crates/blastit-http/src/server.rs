@@ -8,10 +8,12 @@
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use blastit_events::RejectReason;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 
 use crate::Emit;
 use crate::chan::Chan;
@@ -19,6 +21,14 @@ use crate::config::{BUFFERED_BODY_BUDGET_BYTES, HttpConfig};
 use crate::conn::{BufferBudget, Conn, emit_rejected};
 use crate::error::HttpError;
 use crate::response;
+
+/// How long a shutdown waits for connections still being answered once
+/// `http.chan` is gone (ARCHITECTURE.md §8).
+///
+/// The scheduler writes every response it owes before it leaves, so what is
+/// left to do is write bytes that are already queued. A client that has stopped
+/// reading is cut off here instead of holding the shutdown open.
+pub const FLUSH_GRACE: Duration = Duration::from_millis(1500);
 
 /// The listening socket init inherited (`0.0.0.0:$PORT`, §2.1).
 ///
@@ -68,6 +78,9 @@ pub struct Server {
     emit: Emit,
     /// Connections currently being served, for `max_connections`.
     live: Arc<AtomicUsize>,
+    /// Woken as each connection ends, so a shutdown can wait for `live` to reach
+    /// zero without polling it.
+    idle: Arc<Notify>,
     /// The bytes every connection's chunked bodies share (see [`BufferBudget`]).
     budget: Arc<BufferBudget>,
 }
@@ -108,6 +121,7 @@ impl Server {
             cfg,
             emit,
             live: Arc::new(AtomicUsize::new(0)),
+            idle: Arc::new(Notify::new()),
             budget,
         }
     }
@@ -139,16 +153,20 @@ impl Server {
 
     /// Accept connections forever, serving each one on its own task.
     ///
+    /// When the scheduler end of `http.chan` goes away, the listener is closed
+    /// and the connections still open get up to [`FLUSH_GRACE`] to finish. The
+    /// scheduler hands over every response it owes before it leaves, so those
+    /// responses are only waiting to be written.
+    ///
     /// # Errors
     ///
-    /// [`HttpError::ChannelClosed`] as soon as the scheduler end of
-    /// `http.chan` goes away, and [`HttpError::Accept`] when the listener
-    /// itself fails. There is no graceful stop: init drops the process.
+    /// [`HttpError::ChannelClosed`] once `http.chan` is gone, and
+    /// [`HttpError::Accept`] when the listener itself fails.
     pub async fn run(&self, mut listener: TcpAcceptor) -> Result<(), HttpError> {
         loop {
             let accepted = tokio::select! {
                 result = listener.accept() => result,
-                () = self.chan.closed() => return Err(HttpError::ChannelClosed),
+                () = self.chan.closed() => break,
             };
             match accepted {
                 Ok((io, peer)) => {
@@ -166,15 +184,42 @@ impl Server {
                     let emit = self.emit.clone();
                     let chan = self.chan.clone();
                     let live = Arc::clone(&self.live);
+                    let idle = Arc::clone(&self.idle);
                     let budget = Arc::clone(&self.budget);
                     tokio::spawn(async move {
                         let conn = Conn::new(io, peer, &cfg, &emit, &chan, budget);
                         let _ = conn.run().await;
-                        live.fetch_sub(1, Ordering::AcqRel);
+                        if live.fetch_sub(1, Ordering::AcqRel) == 1 {
+                            idle.notify_waiters();
+                        }
                     });
                 }
                 Err(err) => return Err(HttpError::Accept(err)),
             }
+        }
+        // Nothing new is accepted from here on: the listener goes with the loop.
+        drop(listener);
+        self.flush().await;
+        Err(HttpError::ChannelClosed)
+    }
+
+    /// Waits, for at most [`FLUSH_GRACE`], until no connection is live.
+    async fn flush(&self) {
+        let _ = tokio::time::timeout(FLUSH_GRACE, self.all_closed()).await;
+    }
+
+    /// Resolves once no connection is live, woken by each connection's end.
+    async fn all_closed(&self) {
+        loop {
+            let notified = self.idle.notified();
+            tokio::pin!(notified);
+            // Registering before the check means a connection that ends between
+            // the check and the wait still wakes this one.
+            notified.as_mut().enable();
+            if self.live.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            notified.await;
         }
     }
 }

@@ -259,7 +259,26 @@ impl<'a> Supervisor<'a> {
 
     /// `signal` to every live child and component of init, not the load probe.
     fn signal_children(&self, signal: Signal) {
-        for raw in self.children.pids().chain(self.components.keys().copied()) {
+        self.signal_pids(signal, self.components.keys().copied());
+    }
+
+    /// `signal` to every child, every component but `http`, and the load probe.
+    ///
+    /// Used once the scheduler is gone: `http` then finishes the responses the
+    /// scheduler handed over, and exits by itself when `http.chan` closes.
+    pub(super) fn signal_all_but_http(&self, signal: Signal) {
+        let others = self
+            .components
+            .iter()
+            .filter(|(_, component)| **component != Component::Http)
+            .map(|(raw, _)| *raw);
+        self.signal_pids(signal, others);
+        self.signal_probe(signal);
+    }
+
+    /// `signal` to every view and to the given component pids.
+    fn signal_pids(&self, signal: Signal, components: impl Iterator<Item = i32>) {
+        for raw in self.children.pids().chain(components) {
             if let Some(pid) = Pid::from_raw(raw) {
                 let _ = kill(pid, signal);
             }

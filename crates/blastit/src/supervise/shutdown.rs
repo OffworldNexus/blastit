@@ -51,7 +51,16 @@ impl<'a> Supervisor<'a> {
                 let scheduler_gone = !self.components.values().any(|c| *c == Component::Scheduler);
                 if scheduler_gone || deadline.expired() {
                     self.shutdown = Shutdown::Terminate(Deadline::after(TERMINATE_GRACE));
-                    self.signal_all(Signal::TERM);
+                    if scheduler_gone {
+                        // http already holds the scheduler's last responses and
+                        // exits once they are written (`FLUSH_GRACE`); a SIGTERM
+                        // here would drop them.
+                        self.signal_all_but_http(Signal::TERM);
+                    } else {
+                        // Graceful timeout with the scheduler still answering: http
+                        // is told to stop now, as §8 says.
+                        self.signal_all(Signal::TERM);
+                    }
                 }
             }
             Shutdown::Terminate(deadline) => {
