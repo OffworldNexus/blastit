@@ -23,7 +23,11 @@ pub(crate) use node::node_refusal;
 mod vite;
 #[cfg(feature = "node")]
 pub(crate) use vite::vite_project;
-pub(crate) use vite::{entryless_vite, vite_refusal};
+#[cfg(feature = "node")]
+pub(crate) use vite::vite_root;
+pub(crate) use vite::{
+    declared_vite_refusal, entryless_vite, production_vite_refusal, vite_refusal,
+};
 
 /// Which caller asks the Node gate, so each one finds the binary and checks the
 /// build as `ADR-0018` §4 and §6 say: `blastit` searches the fixed directories,

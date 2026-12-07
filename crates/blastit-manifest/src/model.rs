@@ -20,5 +20,5 @@ pub use proxy::{Protocol, Proxy, ProxyName};
 pub use route::{BodyOwner, Executor, Group, Route};
 pub(crate) use static_site::Spelling;
 pub use static_site::{
-    NodePolicy, PhpPolicy, StaticImmutable, StaticMount, StaticPattern, StaticPolicy,
+    NodePolicy, PhpPolicy, StaticImmutable, StaticMount, StaticPattern, StaticPolicy, VitePolicy,
 };

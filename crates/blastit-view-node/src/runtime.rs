@@ -92,9 +92,13 @@ pub struct NodeRuntime {
     /// `None` in [`NodeMode::Vite`]: Vite loads the entry, and its edits are the
     /// developer's to make.
     entry_pin: Option<Pin>,
-    /// `None` for a Vite boot with no entry file (`prepare_without_entry`).
+    /// `None` for a Vite boot with no entry file (`prepare_vite`).
     entry: Option<PathBuf>,
     mode: NodeMode,
+    /// The Vite config file a `blastit dev` Vite boot loads (`#543`, `entrypoint vite
+    /// "<config>"`), absolute and already judged by stage 0. `None` is Vite's own lookup in
+    /// the working directory.
+    vite_config: Option<PathBuf>,
     privileges: Privileges,
     /// This boot's effective uid, read once when the runtime was prepared: the owner
     /// rule admits root and this uid, and no route's uid (`blastit_sys::pin`).
@@ -133,25 +137,25 @@ impl NodeRuntime {
         identity: BootIdentity,
         mode: NodeMode,
     ) -> Result<Self, NodeError> {
-        Self::prepare_objects(node, shim, Some(entry), identity, mode)
+        Self::prepare_objects(node, shim, Some(entry), identity, mode, None)
     }
 
-    /// The boot with no entry file (`ADR-0018` point 6, #520): `blastit dev` on a
-    /// project whose Blastfile names no entry, in `mode`, which must be
-    /// [`NodeMode::Vite`]: a served view has nothing to import, so it is refused here.
-    /// Vite answers every request, so no file of the application is pinned or named.
+    /// The boot `entrypoint vite` gives `blastit dev` (`ADR-0018` point 6, `#543`): Vite
+    /// runs in the working directory, from `config` when one is named and from Vite's own
+    /// lookup when not. `config` is absolute; stage 0 has already judged that it exists
+    /// and sits inside the Blastfile's folder.
     ///
     /// # Errors
     ///
-    /// As [`NodeRuntime::prepare`], without the entry's checks; a served view names an
-    /// entry, so `mode` of [`NodeMode::Serve`] is refused.
-    pub fn prepare_without_entry(
+    /// As [`NodeRuntime::prepare`], without the entry's checks, and a `config` that is not
+    /// an absolute path.
+    pub fn prepare_vite(
         node: &Path,
         shim: &Path,
         identity: BootIdentity,
-        mode: NodeMode,
+        config: Option<&Path>,
     ) -> Result<Self, NodeError> {
-        Self::prepare_objects(node, shim, None, identity, mode)
+        Self::prepare_objects(node, shim, None, identity, NodeMode::Vite, config)
     }
 
     fn prepare_objects(
@@ -160,6 +164,7 @@ impl NodeRuntime {
         entry: Option<&Path>,
         identity: BootIdentity,
         mode: NodeMode,
+        vite_config: Option<&Path>,
     ) -> Result<Self, NodeError> {
         let BootIdentity {
             privileges,
@@ -167,6 +172,9 @@ impl NodeRuntime {
         } = identity;
         require_absolute("node", node)?;
         require_absolute("shim", shim)?;
+        if let Some(config) = vite_config {
+            require_absolute("vite config", config)?;
+        }
         match entry {
             Some(entry) => {
                 require_absolute("entry", entry)?;
@@ -220,6 +228,7 @@ impl NodeRuntime {
             entry_pin,
             entry: entry.map(Path::to_path_buf),
             mode,
+            vite_config: vite_config.map(Path::to_path_buf),
             privileges,
             init_uid,
         })
@@ -297,6 +306,13 @@ impl NodeRuntime {
     #[must_use]
     pub fn entry_path(&self) -> Option<&Path> {
         self.entry.as_deref()
+    }
+
+    /// The Vite config file a Vite boot loads (`#543`), or `None` for Vite's own lookup
+    /// in the working directory. The bootstrap receives it as `--vite-config=`.
+    #[must_use]
+    pub fn vite_config(&self) -> Option<&Path> {
+        self.vite_config.as_deref()
     }
 }
 

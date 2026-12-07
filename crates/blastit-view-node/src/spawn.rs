@@ -230,6 +230,12 @@ impl<'a> NodeExec<'a> {
                 .entry_path()
                 .map(|entry| format!("--entry={}", entry.display())),
         );
+        // The Vite config a `dev` boot names (`#543`): a flag, never the environment.
+        words.extend(
+            runtime
+                .vite_config()
+                .map(|config| format!("--vite-config={}", config.display())),
+        );
         if let Some((fd, source)) = report {
             words.push(format!("--report={fd}:{source}"));
         }
