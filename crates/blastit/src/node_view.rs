@@ -69,6 +69,17 @@ pub(crate) struct NodeSlot<'a> {
     pub(crate) report: Option<blastit_view::LoadedReport>,
 }
 
+/// Which fork a Node slot is made for: the served view, which stays in the boot's
+/// process group, or the boot probe, which leads its own so it can be ended as a
+/// whole (`#516`).
+#[derive(Clone, Copy)]
+pub(crate) enum ForkFor {
+    /// The served view.
+    Served,
+    /// The boot probe.
+    Probe,
+}
+
 /// What stage 1 holds when it probes the entry, before the supervisor exists.
 pub(crate) struct BootProbe<'a> {
     pub(crate) config: &'a Config,
@@ -97,12 +108,13 @@ impl NodeBoot {
     ///
     /// A slot with no decided identity, or whatever the fork refuses with.
     pub(crate) fn fork_slot(&self, slot: NodeSlot<'_>) -> io::Result<Forked> {
-        self.fork_view(slot).map(Forked::from)
+        self.fork_view(slot, ForkFor::Served).map(Forked::from)
     }
 
     /// Forks one Node view and returns it as the Node crate has it, for the
-    /// supervisor's `SPAWN` and for the boot probe alike.
-    fn fork_view(&self, slot: NodeSlot<'_>) -> io::Result<ForkedNodeView> {
+    /// supervisor's `SPAWN` and for the boot probe alike; `purpose` decides the
+    /// process group the child leads.
+    fn fork_view(&self, slot: NodeSlot<'_>, purpose: ForkFor) -> io::Result<ForkedNodeView> {
         let NodeSlot {
             index,
             info,
@@ -147,7 +159,7 @@ impl NodeBoot {
             ForkProtocol::NoInterpreter
         };
         let forker = |protocol| crate::forking::fork_for(protocol, hooks);
-        self.fork(ctx, dir, protocol, &forker, report)
+        self.fork(ctx, dir, protocol, &forker, report, purpose)
     }
 
     /// The boot probe's refusal sentence: the entry's path and why it did not boot.
@@ -215,7 +227,9 @@ impl NodeBoot {
         }
         let refuse = |reason: &dyn std::fmt::Display| self.refusal(reason);
         let slot_route = slot.info.name.clone();
-        let forked = self.fork_view(slot).map_err(|err| refuse(&err))?;
+        let forked = self
+            .fork_view(slot, ForkFor::Probe)
+            .map_err(|err| refuse(&err))?;
         blastit_view_node::await_ready(forked, &slot_route, within)
             .map_err(|reason| refuse(&reason))
     }
@@ -233,6 +247,7 @@ impl NodeBoot {
         protocol: ForkProtocol,
         forker: Forker<'_>,
         report: Option<blastit_view::LoadedReport>,
+        purpose: ForkFor,
     ) -> io::Result<ForkedNodeView> {
         // HOME and TMPDIR name the view's private directory, through the one helper
         // every view crate uses (`blastit_sys::view_env`), so no view can name another.
@@ -244,19 +259,20 @@ impl NodeBoot {
                 .into_iter()
                 .map(|(name, value)| (name.to_owned(), value)),
         );
-        blastit_view_node::fork_node_view(
-            NodeViewSpawn {
-                ctx,
-                runtime: &self.runtime,
-                working_dir: self.project.clone(),
-                env,
-                protocol,
-                mode: self.mode,
-                report,
-                before_exec: None,
-            },
-            forker,
-        )
+        let spawn = NodeViewSpawn {
+            ctx,
+            runtime: &self.runtime,
+            working_dir: self.project.clone(),
+            env,
+            protocol,
+            mode: self.mode,
+            report,
+            before_exec: None,
+        };
+        match purpose {
+            ForkFor::Served => blastit_view_node::fork_node_view(spawn, forker),
+            ForkFor::Probe => blastit_view_node::fork_node_probe(spawn, forker),
+        }
     }
 }
 

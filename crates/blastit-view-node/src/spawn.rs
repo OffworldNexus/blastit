@@ -94,6 +94,35 @@ pub fn child_env(env: &[(String, String)]) -> Vec<(String, String)> {
 /// [`io::Error`] when a pin no longer holds, a socketpair or pipe cannot be
 /// created, a path or flag holds a NUL byte, or the forker refuses.
 pub fn fork_node_view(spawn: NodeViewSpawn<'_>, forker: Forker<'_>) -> io::Result<ForkedNodeView> {
+    fork_child(spawn, forker, ChildGroup::Shared)
+}
+
+/// [`fork_node_view`] for the boot probe. The child leads its own process group, so
+/// the probe's end ([`blastit_sys::end_probe`]) takes everything the entry started
+/// with it, a `sleep` the entry spawned included (`#516`).
+///
+/// # Errors
+///
+/// As [`fork_node_view`].
+pub fn fork_node_probe(spawn: NodeViewSpawn<'_>, forker: Forker<'_>) -> io::Result<ForkedNodeView> {
+    fork_child(spawn, forker, ChildGroup::Own)
+}
+
+/// Where the forked child's process group comes from. A served view stays in the
+/// boot's group, supervised by pid like every view; only the probe leads its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChildGroup {
+    /// The served view: the boot's group.
+    Shared,
+    /// The boot probe: its own group, which the probe ends as a whole.
+    Own,
+}
+
+fn fork_child(
+    spawn: NodeViewSpawn<'_>,
+    forker: Forker<'_>,
+    group: ChildGroup,
+) -> io::Result<ForkedNodeView> {
     let NodeViewSpawn {
         ctx,
         runtime,
@@ -157,7 +186,7 @@ pub fn fork_node_view(spawn: NodeViewSpawn<'_>, forker: Forker<'_>) -> io::Resul
             stderr: stderr_read,
             fork_ms,
         }),
-        Fork::Child => child_main(ctx, child_io, view_end, report_fd, exec),
+        Fork::Child => child_main(ctx, child_io, view_end, report_fd, exec, group),
     }
 }
 
@@ -233,14 +262,16 @@ fn child_main(
     view_end: OwnedFd,
     report_fd: Option<OwnedFd>,
     exec: NodeExec<'_>,
+    group: ChildGroup,
 ) -> ! {
     let plan = ChildPlan {
         name: format!("view {}", ctx.route),
         io: child_io,
         privileges: ctx.privileges,
         filter: ctx.filter,
-        // A Node view is supervised by pid, like every view: not a group leader.
-        pgroup: false,
+        // Only the boot probe leads its own group (`#516`); a served view is supervised
+        // by pid, like every view, and stays in the boot's group.
+        pgroup: group == ChildGroup::Own,
         mask: Some(ctx.mask),
     };
     if let Err(message) = blastit_sys::child::enter(plan) {
