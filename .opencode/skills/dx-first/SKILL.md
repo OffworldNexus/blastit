@@ -44,3 +44,7 @@ Today's developer closes bloated documentation immediately. Enforce on every pag
 - **Visual hierarchy on every guide/spec:** Include at least **1 Mermaid diagram** (`flowchart LR`/`TB` or `sequenceDiagram`), at least **1 admonition** (`!!! note` / `!!! warning`), compact tables, non-empty `Blastfile` grants, and forward `## Where next` links.
 - **Zero diary/apology bloat:** Keep pages `<130` lines (target 75–95 lines). Zero diary headings (`What we thought...`), zero roadmap excuses (`Until Milestone...`, `not supported yet`), and zero host-package apologies.
 - **Every snippet is tested:** `make docs-check` (`uvx --offline zensical build --strict`) verifies every link and anchor, and `make docs-unit` runs the package's offline Python suites.
+
+## 5. The DX Gate: The First Example Outranks Hardening
+
+For every runtime the README names (Python, PHP, static, Node/Vite), the first example must work verbatim on an empty project, as an ordinary user, with no `sudo`, against current `develop`. Until it does, it outranks every hardening, security and edge-case item, and no edge-case question goes to the owner before the plain path is validated. The transcript format and the conductor's rules are in `.opencode/agents/conductor.md` (Boot step 9).
