@@ -37,19 +37,19 @@
 use std::io::{Read, Seek};
 
 use super::dynamic::{DT_GNU_HASH, DT_HASH, DT_STRSZ, DT_STRTAB, DT_SYMTAB, DT_VERSYM, LoaderView};
-use super::dynsym::{bind_of, name_at, shndx_of, symbol_of, to_usize, visibility_of};
+use super::dynsym::{bind_of, shndx_of, symbol_of, to_usize, visibility_of};
 use super::{
-    Class, Elf, ElfError, ElfSymbol, MAX_DYNAMIC_STRING_BYTES, SHN_ABS, STB_GLOBAL, STB_GNU_UNIQUE,
-    STB_WEAK, STT_COMMON, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, STV_HIDDEN,
-    STV_INTERNAL, le_u16, le_u32, le_u64,
+    Class, Elf, ElfError, ElfSymbol, SHN_ABS, STB_GLOBAL, STB_GNU_UNIQUE, STB_WEAK, STT_COMMON,
+    STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, STV_HIDDEN, STV_INTERNAL, le_u16,
+    le_u32, le_u64,
 };
 
 /// The bit of a `DT_VERSYM` entry that marks a hidden version.
 const VERSYM_HIDDEN: u16 = 0x8000;
 
 /// What one lookup searches: the loader's view, the string and symbol tables it names,
-/// the name, the `DT_VERSYM` table if the object has one, and the budget the names it
-/// compares may still spend.
+/// the name, the `DT_VERSYM` table if the object has one, and the budget its reads may
+/// still spend.
 struct Scan<'a> {
     class: Class,
     view: &'a LoaderView,
@@ -73,11 +73,12 @@ impl<F: Read + Seek> Elf<F> {
     ///
     /// The failures [`Elf::dynsym_symbols`] reports for the dynamic table and its
     /// string table; [`ElfError::NoSymbolHash`], [`ElfError::DuplicateSymbolHash`],
-    /// [`ElfError::BloomFilterNotPowerOfTwo`], [`ElfError::HashTableTruncated`] and
-    /// [`ElfError::CyclicHashChain`] for the hash table; [`ElfError::DuplicateVersionTable`]
-    /// and [`ElfError::VersionTableTruncated`] for the version table; and
-    /// [`ElfError::SymbolNameOutOfRange`] and [`ElfError::SymbolNamesTooLarge`] for a
-    /// chain member whose name the walk cannot read.
+    /// [`ElfError::BloomFilterNotPowerOfTwo`], [`ElfError::BadBloomShift`],
+    /// [`ElfError::HashTableTruncated`] and [`ElfError::CyclicHashChain`] for the hash
+    /// table; [`ElfError::DuplicateVersionTable`] and [`ElfError::VersionTableTruncated`]
+    /// for the version table; and [`ElfError::SymbolNameOutOfRange`] and
+    /// [`ElfError::SymbolNamesTooLarge`] for a chain member whose name the walk cannot read
+    /// or a walk that has spent `limit` on its reads.
     pub fn resolve(&mut self, name: &str, limit: u64) -> Result<Option<ElfSymbol>, ElfError> {
         let view = self.loader_view(limit)?;
         let symtab = view.single(
@@ -142,6 +143,9 @@ impl<F: Read + Seek> Elf<F> {
         if !bloom_words.is_power_of_two() {
             return Err(ElfError::BloomFilterNotPowerOfTwo);
         }
+        if shift >= 32 {
+            return Err(ElfError::BadBloomShift);
+        }
         let hash = gnu_hash(scan.name);
         let word_len = if scan.class.is_64() { 8_u64 } else { 4_u64 };
         let bits = if scan.class.is_64() { 64_u32 } else { 32_u32 };
@@ -154,7 +158,7 @@ impl<F: Read + Seek> Elf<F> {
             .ok_or(ElfError::HashTableTruncated)?;
         let word = self.bloom_word(scan.view, bloom_at, scan.class)?;
         let first = hash & (bits - 1);
-        let second = hash.checked_shr(shift).unwrap_or(0) & (bits - 1);
+        let second = (hash >> shift) & (bits - 1);
         if ((word >> first) & (word >> second) & 1) == 0 {
             return Ok(None);
         }
@@ -171,11 +175,23 @@ impl<F: Read + Seek> Elf<F> {
         if bucket == 0 {
             return Ok(None);
         }
-        if bucket < symoffset {
-            return Err(ElfError::HashTableTruncated);
-        }
+        let first_chain = bucket
+            .checked_sub(symoffset)
+            .ok_or(ElfError::HashTableTruncated)?;
+        // One step per chain word the file-backed part holds from the bucket's word on: a
+        // chain that runs past them is truncated, never walked on.
+        let (_, chain_bytes) = scan
+            .view
+            .file_span(chains_at)
+            .map_err(|_| ElfError::HashTableTruncated)?;
+        let mut steps_left = (chain_bytes / 4).saturating_sub(u64::from(first_chain));
         let mut index = u64::from(bucket);
         loop {
+            if steps_left == 0 {
+                return Err(ElfError::HashTableTruncated);
+            }
+            steps_left -= 1;
+            charge(scan, 4)?;
             let chain_index = index
                 .checked_sub(u64::from(symoffset))
                 .ok_or(ElfError::HashTableTruncated)?;
@@ -243,11 +259,10 @@ impl<F: Read + Seek> Elf<F> {
             .and_then(|relative| scan.symtab.checked_add(relative))
             .ok_or(ElfError::SectionPastEnd)?;
         let file_at = scan.view.file_offset(at, width_u64)?;
+        charge(scan, width_u64)?;
         let bytes = self.read(file_at, width)?;
         let offset = le_u32(&bytes, 0).ok_or(ElfError::SymbolNameOutOfRange)?;
-        let window = self.name_window(scan, offset)?;
-        let name = name_at(&window, 0, &mut scan.budget)?;
-        if name != scan.name {
+        if !self.name_matches(scan, offset)? {
             return Ok(None);
         }
         if !matches!(
@@ -265,26 +280,44 @@ impl<F: Read + Seek> Elf<F> {
             return Ok(None);
         }
         let shndx = shndx_of(scan.class, &bytes);
-        let symbol = symbol_of(scan.class, &bytes, name);
+        let symbol = symbol_of(scan.class, &bytes, scan.name);
         Ok(loader_accepts(shndx, symbol.value, symbol.kind).then_some(symbol))
     }
 
-    /// The bytes the name at `offset` may occupy: at most [`MAX_DYNAMIC_STRING_BYTES`] of
-    /// the string table from `offset`, never past `DT_STRSZ`. [`name_at`] finds the NUL
-    /// inside them, so a name that is not inside the table is still a refusal.
-    fn name_window(&mut self, scan: &Scan<'_>, offset: u32) -> Result<Vec<u8>, ElfError> {
+    /// Whether the name at `offset` in the string table is `scan.name`, compared the way
+    /// glibc's `strcmp` compares it: byte by byte until the first difference, so the wanted
+    /// name and its NUL are the only bytes read, and a non-matching name is decided by its
+    /// first differing byte. A table that ends before the comparison is decided is
+    /// [`ElfError::SymbolNameOutOfRange`]. A wanted name with a NUL in it matches nothing,
+    /// as a C string lookup never sees past one.
+    fn name_matches(&mut self, scan: &mut Scan<'_>, offset: u32) -> Result<bool, ElfError> {
+        if scan.name.contains(&0) {
+            return Ok(false);
+        }
         let start = u64::from(offset);
         let left = scan
             .strsz
             .checked_sub(start)
             .ok_or(ElfError::SymbolNameOutOfRange)?;
-        let len = left.min(MAX_DYNAMIC_STRING_BYTES);
+        let want = u64::try_from(scan.name.len())
+            .ok()
+            .and_then(|len| len.checked_add(1))
+            .ok_or(ElfError::SymbolNamesTooLarge)?;
+        let len = left.min(want);
+        charge(scan, len)?;
         let vaddr = scan
             .strtab
             .checked_add(start)
             .ok_or(ElfError::SymbolNameOutOfRange)?;
         let at = scan.view.file_offset(vaddr, len)?;
-        self.read(at, to_usize(len)?)
+        let bytes = self.read(at, to_usize(len)?)?;
+        for (index, expected) in scan.name.iter().copied().chain([0]).enumerate() {
+            let found = bytes.get(index).ok_or(ElfError::SymbolNameOutOfRange)?;
+            if *found != expected {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Whether the `DT_VERSYM` entry of symbol `index` carries the hidden bit. An entry
@@ -334,6 +367,17 @@ impl<F: Read + Seek> Elf<F> {
             self.word32(view, vaddr).map(u64::from)
         }
     }
+}
+
+/// Spends `len` bytes of the lookup's budget on one read. A walk that has spent all of
+/// it is [`ElfError::SymbolNamesTooLarge`], so the reads one lookup makes are bounded by
+/// its limit however long the chain is.
+fn charge(scan: &mut Scan<'_>, len: u64) -> Result<(), ElfError> {
+    scan.budget = scan
+        .budget
+        .checked_sub(len)
+        .ok_or(ElfError::SymbolNamesTooLarge)?;
+    Ok(())
 }
 
 /// glibc's `check_match` for an unversioned lookup, as `dlsym` makes one.

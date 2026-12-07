@@ -591,8 +591,23 @@ pub fn gnu_table_at(
     buckets: &[u32],
     chains: &[u32],
 ) -> Vec<u8> {
+    gnu_table_with_shift(class, symoffset, 6, bloom_size, bloom, buckets, chains)
+}
+
+/// [`gnu_table_at`] with the header's Bloom `shift` given: the bit a name's second Bloom
+/// test reads is `(hash >> shift) & (bits - 1)`, so a test states the shift it means.
+#[must_use]
+pub fn gnu_table_with_shift(
+    class: Class,
+    symoffset: u32,
+    shift: u32,
+    bloom_size: u32,
+    bloom: u64,
+    buckets: &[u32],
+    chains: &[u32],
+) -> Vec<u8> {
     let mut bytes = Vec::new();
-    for word in [as_u32(buckets.len() as u64), symoffset, bloom_size, 6] {
+    for word in [as_u32(buckets.len() as u64), symoffset, bloom_size, shift] {
         bytes.extend(word.to_le_bytes());
     }
     for _ in 0..bloom_size {

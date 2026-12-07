@@ -177,6 +177,12 @@ pub enum ElfError {
     )]
     BloomFilterNotPowerOfTwo,
 
+    /// The `DT_GNU_HASH` header's Bloom shift is 32 or more. The loader shifts the hash by
+    /// this count and the hardware masks it, so the bit it tests is one this walk cannot
+    /// reproduce, and the object is refused rather than guessed at.
+    #[error("its symbol hash table has a Bloom filter shift of 32 or more")]
+    BadBloomShift,
+
     /// The symbol table and the string table overlap, so one set of bytes would be
     /// read as both.
     #[error("its symbol table and string table overlap")]

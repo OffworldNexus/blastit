@@ -198,10 +198,10 @@ impl fmt::Display for LoadError {
                     .join(", ");
                 write!(
                     f,
-                    "{} does not resolve {quoted} to a definition, so the loader cannot find \
-                     them in it (a name listed but unreachable or unusable counts as missing); \
-                     it is not a shared CPython this build can embed (install the shared \
-                     libpython for CPython {minor}: apt install libpython{minor})",
+                    "{} has no definition the loader can bind for {quoted} (a name the file \
+                     lists but the loader cannot bind counts as missing); it is not a shared \
+                     CPython this build can embed (install the shared libpython for CPython \
+                     {minor}: apt install libpython{minor})",
                     path.display()
                 )
             }

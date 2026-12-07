@@ -2894,7 +2894,7 @@ fn an_unsupported_php_minor_names_the_supported_set() {
         "the refusal is the support sentence: {stderr}"
     );
     assert!(
-        !stderr.contains("the loader resolves no `php_version`"),
+        !stderr.contains("the loader cannot bind `php_version`"),
         "an unsupported minor is not a missing symbol: {stderr}"
     );
     assert!(

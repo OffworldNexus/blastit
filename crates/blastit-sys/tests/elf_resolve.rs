@@ -12,12 +12,14 @@ mod common;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use blastit_sys::elf::{Class, Elf, ElfError, ElfSymbol, STV_HIDDEN, STV_INTERNAL};
 use blastit_testkit::scratch::Scratch;
 use common::{
-    DT_GNU_HASH, DT_HASH, Sym, gnu_hash_honest, gnu_hash_table, gnu_name_hash, gnu_table,
-    gnu_table_at, sysv_hash, sysv_table, table_image, table_image_full,
+    BODY, DT_GNU_HASH, DT_HASH, DT_STRSZ, DT_STRTAB, DT_SYMTAB, Object, SYMTAB_AT, Segment, Sym,
+    dynamic_array, gnu_hash_honest, gnu_hash_table, gnu_name_hash, gnu_table, gnu_table_at,
+    gnu_table_with_shift, symbol, sysv_hash, sysv_table, table_image, table_image_full,
 };
 
 /// The bound the gates pass for a dynamic symbol table.
@@ -67,11 +69,21 @@ fn with_visibility(sym: Sym, other: u8) -> Sym {
 
 /// `object` written to a scratch file, and the symbol `name` resolves to in it.
 fn resolve_in(tag: &str, object: &[u8], name: &str) -> Result<Option<ElfSymbol>, ElfError> {
+    resolve_under(tag, object, name, LIMIT)
+}
+
+/// [`resolve_in`] under the caller's `limit` rather than the gates' bound.
+fn resolve_under(
+    tag: &str,
+    object: &[u8],
+    name: &str,
+    limit: u64,
+) -> Result<Option<ElfSymbol>, ElfError> {
     let scratch = Scratch::private(Path::new(env!("CARGO_TARGET_TMPDIR")), "elf-resolve", tag);
     let path = scratch.write("object.so", object);
     let file = File::open(&path).expect("the fixture opens");
     let mut elf = Elf::parse(file).expect("a well-formed object");
-    elf.resolve(name, LIMIT)
+    elf.resolve(name, limit)
 }
 
 /// [`resolve_in`] for a name the test expects to resolve.
@@ -487,4 +499,130 @@ fn a_defined_ifunc_resolves_like_any_function() {
     let plain = [defined("plain", 0x1000, GLOBAL_NOTYPE)];
     let object = table_image(Class::Elf64, &plain, DT_HASH, &sysv_hash(2)).build();
     assert_eq!(resolved("notype", &object, "plain").kind, 0);
+}
+
+#[test]
+fn a_gnu_bloom_shift_of_32_or_more_is_refused_where_the_bloom_word_would_pass() {
+    // The loader's second Bloom bit is `(hash >> shift) & 63`. The word here holds `hash & 63`
+    // and bit 0, so a walk that reads bit 0 in place of the shifted bit would admit the name
+    // and its chain. A shift of 32 or more is refused: the bit it names is not one this walk
+    // reproduces, so the object is never admitted.
+    let name = "Py_InitializeEx";
+    let hash = gnu_name_hash(name);
+    let k = (0..32_u32)
+        .find(|k| {
+            let bit = (hash >> k) & 63;
+            bit != 0 && bit != hash & 63
+        })
+        .expect("some shift below 32 names a third bit");
+    let word = (1_u64 << (hash & 63)) | 1;
+    assert_eq!(
+        word & (1_u64 << ((hash >> k) & 63)),
+        0,
+        "the shifted bit is not in the filter, so a masked loader would refuse the name too"
+    );
+    let syms = [defined(name, 0x1000, GLOBAL_FUNC)];
+    let chain = (hash & !1) | 1;
+    let refused = gnu_table_with_shift(Class::Elf64, 1, 32 + k, 1, word, &[1], &[chain]);
+    let object = table_image(Class::Elf64, &syms, DT_GNU_HASH, &refused).build();
+    let err = resolve_in("bloom-shift-32", &object, name).expect_err("the shift is 32 or more");
+    assert!(matches!(err, ElfError::BadBloomShift), "{err}");
+    assert_eq!(
+        err.to_string(),
+        "its symbol hash table has a Bloom filter shift of 32 or more"
+    );
+
+    // The same table at the loader's usual shift of 6, with both Bloom bits set: resolved.
+    let both = (1_u64 << (hash & 63)) | (1_u64 << ((hash >> 6) & 63));
+    let admitted = gnu_table_with_shift(Class::Elf64, 1, 6, 1, both, &[1], &[chain]);
+    let object = table_image(Class::Elf64, &syms, DT_GNU_HASH, &admitted).build();
+    assert_eq!(resolved("bloom-shift-6", &object, name).value, 0x1000);
+}
+
+/// An ELF64 object whose one `DT_GNU_HASH` bucket chains `count` symbols, every one named
+/// `x` and defined. Each chain word carries `chain`, the end bit on the last. A name whose
+/// hash is `chain`'s reads each symbol's entry and its name; a name whose hash is not is
+/// only a chain word read.
+fn long_gnu_chain(count: u32, chain: u32) -> Vec<u8> {
+    let mut table = symbol(Class::Elf64, 0, 0, 0, 0, 0);
+    let x = symbol(Class::Elf64, 1, 1, 0x1000, 0x10, GLOBAL_FUNC);
+    for _ in 0..count {
+        table.extend_from_slice(&x);
+    }
+    let strtab = b"\0x\0".to_vec();
+    let strtab_at = SYMTAB_AT + table.len();
+    let hash_at = (strtab_at + strtab.len()).next_multiple_of(8);
+    let chains: Vec<u32> = (0..count)
+        .map(|index| if index + 1 == count { chain | 1 } else { chain })
+        .collect();
+    let hash = gnu_table_at(Class::Elf64, 1, 1, u64::MAX, &[1], &chains);
+    let array = dynamic_array(
+        Class::Elf64,
+        &[
+            (DT_SYMTAB, SYMTAB_AT as u64),
+            (DT_STRTAB, strtab_at as u64),
+            (DT_STRSZ, strtab.len() as u64),
+            (DT_GNU_HASH, hash_at as u64),
+        ],
+    );
+    let mut object = Object::new(Class::Elf64);
+    object
+        .put(BODY, &array)
+        .put(SYMTAB_AT, &table)
+        .put(strtab_at, &strtab)
+        .put(hash_at, &hash);
+    let len = object.body_len();
+    object
+        .segment(Segment::load(0, 0, len, len))
+        .segment(Segment::dynamic(
+            BODY as u64,
+            BODY as u64,
+            array.len() as u64,
+        ));
+    object.build()
+}
+
+#[test]
+fn a_long_gnu_chain_of_non_matching_hashes_is_walked_and_resolves_to_nothing() {
+    // 200 000 chain words, none carrying the name's hash: each is one word read, and the end
+    // bit on the last ends the walk with no match.
+    let object = long_gnu_chain(200_000, 0);
+    let started = Instant::now();
+    assert_eq!(
+        resolve_in("long-chain-misses", &object, "main").expect("readable"),
+        None
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "a 200 000-word chain is walked in well under a few seconds"
+    );
+}
+
+#[test]
+fn a_long_gnu_chain_of_matching_hashes_naming_another_symbol_is_read_within_the_budget() {
+    // Every chain word carries the name's hash, so each symbol is read and its name compared.
+    // The names are all `x`, which the walk decides on the first byte, so the walk costs a
+    // few bytes per symbol and resolves to nothing.
+    let chain = gnu_name_hash("main") & !1;
+    let object = long_gnu_chain(200_000, chain);
+    let started = Instant::now();
+    assert_eq!(
+        resolve_in("long-chain-names", &object, "main").expect("readable"),
+        None
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "200 000 symbol entries and names are compared in well under a few seconds"
+    );
+}
+
+#[test]
+fn a_gnu_chain_that_spends_the_lookups_budget_is_a_bounded_error() {
+    // Each step charges its chain word, its symbol entry and the name's bytes against the
+    // limit: 64 KiB runs out long before the 200 000 steps the chain holds.
+    let chain = gnu_name_hash("main") & !1;
+    let object = long_gnu_chain(200_000, chain);
+    let err = resolve_under("long-chain-budget", &object, "main", 64 * 1024)
+        .expect_err("the walk spends its budget");
+    assert!(matches!(err, ElfError::SymbolNamesTooLarge), "{err}");
 }
