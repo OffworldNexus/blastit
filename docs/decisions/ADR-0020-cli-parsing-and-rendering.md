@@ -26,10 +26,10 @@ The owner asked for "meta patterns and internal libs", enforced by crate and typ
 
 1. **clap 4 (derive) parses argv, and nothing else.**
    - The workspace pins `clap = { version = "4.6", default-features = false, features = ["std", "derive", "error-context", "suggestions"] }`.
-   - `pregresql` (in `blastit-dbproxy`) already requests `derive` and `env` with the default features, so Cargo's feature unification turns `help`, `usage`, `color` and `env` on for the build anyway. We do not rely on them being off. `disable_help_flag`, `disable_version_flag` and `disable_help_subcommand` are set to `true`, and clap's renderer, `print` and `exit` are never called. We use no `env` attribute, so environment reads stay at the composition root. Turning `pregresql`'s defaults off is a follow-up, and it changes nothing here.
+   - `pregresql` (in `blastit-dbproxy`) already requests `derive` and `env` with the default features, so Cargo's feature unification turns `help`, `usage`, `color` and `env` on for the build anyway. We do not rely on them being off. `disable_help_flag`, `disable_version_flag` and `disable_help_subcommand` are set to `true`, and clap's renderer, `print` and `exit` are never called. We use no `env` attribute, so environment reads stay at the composition root. Turning `pregresql`'s defaults off is follow-up #620 (blocked until S1), and it changes nothing here.
    - `try_parse_from(args_os)` is the only entry point, and `main` collects `args_os()`.
    - `clap::Error` becomes our `Refusal` through `kind()` and its context. When the context carries no suggestion, our own `strsim` match runs over the failing command's metadata.
-   - `clap_complete` generates `blastit completions bash|zsh|fish`.
+   - If the owner picks completions (#617 choice 4A), `clap_complete` generates `blastit completions bash|zsh|fish`.
    - The hand-rolled parser and every `*_USAGE` constant are deleted.
 2. **Two parser types.**
    - `Cli` is the public grammar. `Reexec` is the internal `--stage=1` / `--role=…` / `--*-fd` grammar that `blastit` writes for itself.
@@ -46,7 +46,7 @@ The owner asked for "meta patterns and internal libs", enforced by crate and typ
    - JSON goes through a `JsonSlot` that its one write consumes. "At most one document on stdout" is therefore a type rule.
 5. **Capabilities are data, decided once.**
    - The composition root is the only reader of the presentation facts (`NO_COLOR`, `CLICOLOR_FORCE`, `TERM`, `LC_*`, `COLUMNS`, `BLASTIT_LOG_FORMAT`, `IsTerminal`, `TIOCGWINSZ`) and of the CLI-level variables (`PORT`, `BLASTIT_PRESET`, the handoff variables).
-   - It builds a `Facts` per stream, and turns each into `Caps` with a pure function. Precedence: `--color never` > `--color always` > `NO_COLOR` > `TERM=dumb` > `CLICOLOR_FORCE` > TTY.
+   - It builds a `Facts` per stream, and turns each into `Caps` with a pure function. Precedence: `NO_COLOR` > `TERM=dumb` > `CLICOLOR_FORCE` > TTY. If #617 choice 2 keeps a colour flag (`--color`, or `--colour` under 2B), `never` and then `always` come before all of these.
    - `Out` is injected by constructor. Stage 1 receives its `Caps` in the configuration document.
 6. **The boundary is enforced by the compiler and Cargo, never by a source scan.**
    - Workspace clippy denies `print_stdout`, `print_stderr` and `dbg_macro`, with `allow-print-in-tests = true`. `clippy.toml` disallows `std::io::{stdout, stderr}` and `rustix::stdio::{stdout, stderr}`.
@@ -54,16 +54,31 @@ The owner asked for "meta patterns and internal libs", enforced by crate and typ
    - The remaining routes to fd 1/fd 2 (`libc::write`, `borrow_raw`, `from_raw_fd`) all need `unsafe`, which is justified in review. Opening `/dev/stdout` is the one accepted residual route.
    - Every `blastit-term` constructor escapes C0/C1/DEL and the bidi and direction marks, trims its text, and collapses runs of whitespace, except inside a whole-snippet `Code` block. Hand escapes and padding therefore show up visibly instead of taking effect.
    - `make rs-lint` asserts with `cargo tree -i blastit-term` that `blastit` and `blastit-lsp` are its only dependents.
-7. **Writes are lock-free.** `Sink` writes with `rustix::io::write` on fd 1 or fd 2 (today's `logs/lines.rs` loop) and never takes `std::io::Stdout`'s mutex, which a `fork` can inherit locked. For the same reason, and to keep logs clean, there is no animated spinner and no thread.
+7. **Writes are lock-free.** `Sink` writes with `rustix::io::write` on fd 1 or fd 2 (today's `logs/lines.rs` loop) and never takes `std::io::Stdout`'s mutex, which a `fork` can inherit locked. For the same reason, the renderer never starts a thread. The waiting indicator is #617 choice 5. Under 5A (recommended) it is a static line, rewritten once when the wait ends. Under 5B it is a spinner on a rewrite-capable TTY whose frames are redrawn by the wait's existing poll loop, one per poll timeout of at most 100 ms, never by a thread or timer. Non-TTY output keeps the plain line under both options.
 8. **Exceptions are one event.** An app exception is a structured `Trace` reported by the view's runtime, not re-parsed from stderr. It is rendered as one `exception` row with frame continuation lines, library frames dimmed and folded on a TTY, and identical repeats collapsed to one line with their ordinal. In JSON it is one event with every frame, capped at `MAX_EVENT_BYTES`. Production never sends it to the client. #614 owns the capture.
 9. **Golden lab.** Every block type is rendered at 40, 80 and 120 columns, with colour on and off, in Unicode and in ASCII, then parsed by the `vt100` emulator (a dev-dependency). The tests assert screen text and cell attributes, and include hostile text (CSI, OSC 52, OSC 8, `\r`, U+202E, U+200F, wide and combining characters) and a fixed codepoint-width table.
 10. **Migration order** (`cli-ux.md` §8):
-    - **S1** parsing and refusals;
-    - **S2** help pages and completions;
+    - **S1** parsing and refusals. It ships under every #617 answer, and adds no flag that depends on #617;
+    - **S2** help pages, plus whichever of `--color`, `-q`/`-v` and completions #617 keeps;
     - **S3** logs, boot, banner, signals and the exception display;
     - **S4** check/learn/fmt reports and the workspace-wide ban.
 
     Each slice deletes what it replaces and turns the lints on for the code it finished.
+
+## Pending owner choices (#617)
+
+This ADR decides the parser, the crate, the boundary and the migration order. It
+does **not** decide what the six #617 choices put on screen. Where a form is
+written above, it is the recommended option (A).
+
+| #617 choice | Depends on it here | Under B | Under C |
+|---|---|---|---|
+| 1. Error and warning layout | `Refusal`'s render function and goldens (S1, S3); design R2, R3, §5.5 | One line, `<cmd>: <what> — fix: <fix>`. The `Refusal { what, why, fix }` type is unchanged | The command name in the head: one more span |
+| 2. Colour switch | Point 5's `never`/`always` rows; the `--color` value list in point 1; design R4, R11; S2 | `--colour`, with a `--color` alias | No flag: no `ColorChoice`, no precedence rows for it, nothing in S2 |
+| 3. `-q`/`-v` | The design's §4.5 `LogLevel` override; R12; S2 | No flags: `BLASTIT_LOG_LEVEL` only, and R12 and the S2 item are dropped | — |
+| 4. Completions | `clap_complete` (point 1, Consequences); R11; S2 | No `completions` command and no `clap_complete`. The `Cli`/`Reexec` split stays, because it also keeps internal flags out of suggestions | — |
+| 5. Waiting indicator | Point 7; `Phase`; design §5.6, R16; S3 | A spinner on a rewrite-capable TTY, redrawn by the wait's poll loop, with no thread | — |
+| 6. Colours | `sgr.rs`'s role table and goldens (S1); design §5.4 | Only `Error` and `Warning` roles are coloured | — |
 
 ## Why clap and not a smaller parser
 
@@ -92,7 +107,7 @@ Stage 0's constraints hold:
 
 - One new workspace crate.
 - New dependencies:
-  - `clap_complete` 4.6 and `unicode-width` 0.2 (both MIT/Apache, MSRV ≤ 1.66–1.85);
+  - `clap_complete` 4.6 (only under #617 choice 4A) and `unicode-width` 0.2 (both MIT/Apache, MSRV ≤ 1.66–1.85);
   - `strsim` and clap as direct dependencies (both already in the lock);
   - `vt100` 0.18 as a dev-dependency;
   - the `rustix` `termios` feature in `blastit`, for `tcgetwinsize`.
