@@ -955,7 +955,12 @@ fn a_root_boot_serves_an_override_folder_after_its_outdir_is_renamed() {
 #[ignore = "needs uid 0: run make e2e-root"]
 fn a_root_boot_serves_a_sveltekit_adapter_node_app_on_get_and_post() {
     require_root("a_root_boot_serves_a_sveltekit_adapter_node_app_on_get_and_post");
-    let project = app_fixture("sveltekit", "sveltekit", SVELTEKIT_APP);
+    // The official scaffold (`sveltekit-scaffold`, whose `vite.config.ts` wires adapter-node), then
+    // the routes the legs call (`sveltekit`, an overlay with no package.json or config), then the
+    // user's own install and build. Nothing here edits the scaffold's config.
+    let project = root_legs::fixture_in(&deployment::fixture_root(), "sveltekit", SVELTEKIT_APP);
+    copy_app(&Path::new(APPS).join("sveltekit-scaffold"), project.path());
+    copy_app(&Path::new(APPS).join("sveltekit"), project.path());
     let node = staged_node("sveltekit");
     install_and_build(&node, project.path());
     assert!(
@@ -963,7 +968,7 @@ fn a_root_boot_serves_a_sveltekit_adapter_node_app_on_get_and_post() {
         "adapter-node wrote build/handler.js"
     );
     let imported = project.path().join("config-imported");
-    plant_config(project.path(), "vite.config.js", &imported);
+    plant_config(project.path(), "vite.config.ts", &imported);
     let binary = StagedBinary::new("sveltekit");
     let boot = serve(&binary, project.path(), Some(&node.path()));
     let port = boot.port;
