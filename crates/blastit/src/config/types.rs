@@ -209,14 +209,14 @@ impl SpawnMode {
 
 /// When §9.2 #7's heap immortalisation runs (`BLASTIT_IMMORTALIZE`).
 ///
-/// Every CPython 3.12–3.14 has a marker that holds its reference counts still —
-/// 3.14's is its own, the split word `blastit_view_python::immortal::marker`
+/// Every CPython 3.12–3.15 has a marker that holds its reference counts still —
+/// 3.14 and 3.15 use their own, the split word `blastit_view_python::immortal::marker`
 /// writes — so the default runs the pass on every interpreter blastit knows,
 /// and skips the ones it does not (32-bit, big-endian, free-threaded,
 /// `Py_TRACE_REFS`, or a version outside that range).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Immortalize {
-    /// Immortalise wherever the marker is known — CPython 3.12 to 3.14, as
+    /// Immortalise wherever the marker is known — CPython 3.12 to 3.15, as
     /// `blastit_view_python::immortal::supported` decides — and skip it
     /// everywhere else. The default.
     Auto,
