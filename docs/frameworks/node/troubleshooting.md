@@ -13,7 +13,7 @@ flowchart LR
 
 | Symptom (the sentence) | Cause | Fix |
 |---|---|---|
-| ``blastit dev: manifest ./Blastfile: 3:12: expected `python` or `php`, found `node` `` | This `blastit` is 0.2.1 or earlier: `entrypoint node` is listed under Unreleased in the CHANGELOG, after 0.2.1. | Use a build from after that release; `blastit --version` says which build you have. |
+| ``blastit dev: manifest ./Blastfile: 3:12: expected `python` or `php`, found `node` `` | This `blastit` is 0.2.1 or earlier: `entrypoint node` and `entrypoint vite` are listed under Unreleased in the CHANGELOG, after 0.2.1. | Use a build from after that release; `blastit --version` says which build you have. |
 | `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable: run make node-shim, or install the release archive that ships it` | The shim is missing from beside `blastit`. | No archive ships it today. Build it with `make node-shim`, which writes it under `target/node-shim/`, then copy the file beside `blastit`, owned by root and not group- or other-writable. |
 | `node at /usr/bin/node is v20.11.0; Node 22 or later is required: install Node 22 or later, or set BLASTIT_NODE to a Node 22+ binary` | The `node` found is older than 22. | Install Node 22, 24 or 26, or point `BLASTIT_NODE` at one. |
 | ``node at /usr/bin/node did not print a Node version for `--version`: install Node 22 or later, or set BLASTIT_NODE to its path`` | The file found is not a Node binary. | Point `BLASTIT_NODE` at a real Node binary. |
@@ -66,13 +66,36 @@ flowchart LR
 | ``blastit view: serving the handler export`` or ``blastit view: serving the default export`` | No `node_modules/vite` sits beside the Blastfile, so the view serves the entry as it is. The name is whichever export it serves. | Install Vite 6 or later in the project if you want Vite; otherwise this is the expected line. |
 | `vite 5.4.0 is installed; blastit dev needs vite 6 or later` | The Vite in `node_modules` is older than 6. | Upgrade Vite in the project. |
 | ``blastit dev: found Vite in node_modules beside the Blastfile, but this build has no Node support (built without feature "node"), so it cannot serve a Vite project; build with the node feature`` (`blastit dev` exits `1`) | This `blastit` was built without the `node` feature, so it has no Node view to serve Vite. | Use a release `blastit` that has Node support, or build one with `cargo build -p blastit`, whose default features include `node`. |
-| ``blastit dev: found Vite in node_modules beside the Blastfile, but there is no vite.config.* or index.html for it to serve; add a vite.config.js (or an index.html), or name a server file with entrypoint node "<file>"`` (`blastit dev` exits `1`) | Vite is installed beside the Blastfile, and the Blastfile has views and no `entrypoint` or `app`, but neither a `vite.config.*` nor an `index.html` sits beside it. | Add a `vite.config.js` (or `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`) or an `index.html` beside the Blastfile. |
+| ``blastit dev: found Vite in node_modules beside the Blastfile, but there is no vite.config.* or index.html for it to serve; add a vite.config.js (or an index.html), or name a server file with entrypoint node "<file>"`` (`blastit dev` exits `1`) | Vite is installed beside the Blastfile, and the Blastfile has views and no `entrypoint` or `app`, but neither a `vite.config.*` nor an `index.html` sits beside it. | Add a `vite.config.js` (or `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`) or an `index.html` beside the Blastfile, or name the config with `entrypoint vite "<config>"`. |
 | ``BLASTIT_APP: the WSGI callable (`module:attribute`) is required`` (`blastit dev` exits `1`) | The Blastfile has views and no `entrypoint` or `app`, and no `node_modules/vite` sits beside it, so nothing can answer them. Production refuses the same file. | Install Vite 6 or later beside the Blastfile with `npm install`, and add a `vite.config.*` or an `index.html`. A Python or PHP app declares its own `entrypoint`; a Node server names its file with `entrypoint node`, as [Vite & Node](index.md) shows. |
+
+## entrypoint vite refusals
+
+The sentence is the boot's, and `blastit check` prints it after `blastit check:`. The rows marked `dev` are `blastit dev` refusals, which exit `1`.
+
+| Symptom (the sentence) | Cause | Fix |
+|---|---|---|
+| `dist/index.html is missing; run npm run build first` | The folder the convention names is not built. The command follows the lockfile: `npm run build`, `pnpm run build`, `yarn build` or `bun run build`. | Run the build command the sentence names. |
+| `dist/index.html is missing; package.json has no scripts.build: add the script that writes the entry` | `package.json` has no `scripts.build`. | Add the script. |
+| `dist/index.html is missing; add the lockfile your package manager writes (pnpm-lock.yaml, yarn.lock, bun.lock or package-lock.json) beside the Blastfile, so blastit can name the build` | No lockfile sits beside the Blastfile. | Add the lockfile your package manager writes. |
+| `dist/index.html is older than src/main.ts; run npm run build first` | A source is newer than the built output, and the sentence names it. | Rebuild and redeploy the new output. |
+| `entrypoint vite: cannot tell where express builds its server; name it: entrypoint vite "vite.config.js" "build/server/handler.mjs"` | A server framework (here `express`) is in `package.json`, or there is no `package.json` (the sentence then says `this project`). | Write the override line the sentence prints, with your config and the file your build writes. |
+| `entrypoint vite: static "/" conflicts with the built folder dist, which entrypoint vite serves at /; remove one of them` | The Blastfile declares a `static "/"` mount. | Remove one of the two. |
+| `build/handler.js is missing; run npm run build first` | SvelteKit with `adapter-node`: its server is not built. | Run the build. |
+| `build/client/index.html is missing; run pnpm run build first` | The override folder is not built. | Run the build the lockfile names. |
+| `entrypoint vite: this build has no Node support (built without feature "node"), so it cannot run the server build/handler.js; build with the node feature` | The target is a server module, and this `blastit` has no Node view. | Use a release with Node support, or `cargo build -p blastit`. |
+| `manifest ./Blastfile: 1:1: entrypoint vite: must not contain ..` | The config or target is absolute, has a `..` segment, or has a backslash. | Write a path relative to the Blastfile. |
+| `entrypoint vite: Vite is not installed in <folder>/node_modules; run your package manager's install there, then start blastit dev again` (`dev`) | Vite is not in that project's `node_modules`. | Install Vite there. |
+| `entrypoint vite: there is no vite.config.* or index.html in <folder> for Vite to serve; add one, or name the config with entrypoint vite "<config>"` (`dev`) | The folder has no config and no page. | Add one, or name the config. |
+| `no Vite config at "<path>"; the path is relative to the Blastfile's folder, and the file must exist` (`dev`) | The config the Blastfile names does not exist. | Correct the path. |
+| `entrypoint vite: no view declares a route for Vite to serve; add one, such as view site "/*" {}` (`dev`) | The Blastfile has no view. | Add a view. |
+| `BLASTIT_APP: the file runs Vite with entrypoint vite, and no app can run: unset BLASTIT_APP` (`dev`) | `BLASTIT_APP` is set. | Unset it. |
 
 ## Websockets and requests
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| A request with a body answers `413` (no sentence is printed) | The view declares no `body` clause. | Add one: `body raw unvalidated` when the framework parses its own body, or `body json` or `body form`. |
 | `no upgrade export in <entry>, so this websocket is refused with 403` (`<entry>` is the entry's file name) | The Node view has no `upgrade` export, so the upgrade is refused with `403`. | Add the `upgrade` export, as in [Websockets](websockets.md). |
 | An upgrade answers `501` (no sentence is printed) | The route is a Python or PHP view, and neither takes a websocket. | Send the socket to a Node view. |
 | An upgrade answers `404` (no sentence is printed) | The path is a static file, or no view matches it. | Route the path to a Node view with an `upgrade` export. |

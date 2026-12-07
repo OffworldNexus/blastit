@@ -24,7 +24,7 @@ file        → app? entrypoint? section*
 section     → app | entrypoint | store | trait | view | static
 block       → '{' statement* '}'   # a statement ends at a newline, ';', or this '}'
 app         → 'app' STRING
-entrypoint  → 'entrypoint' ( 'python' STRING block? | 'php' STRING | 'node' STRING )
+entrypoint  → 'entrypoint' ( 'python' STRING block? | 'php' STRING | 'node' STRING | 'vite' (STRING (STRING)?)? )
 store       → 'postgres' ( ENV | block | NAME ( ENV | block ) )
 trait       → 'trait' NAME block
 view        → 'view' NAME ( METHOD ( ',' METHOD )* )? ( PATTERN ( ',' PATTERN )* ) block
@@ -115,13 +115,33 @@ view app {
 Declare only the methods the app answers: an undeclared one is a `405`. A JSON
 API beside the app is a second view with `body json` and its own grant, written
 above the catch-all because the first match wins. A `Blastfile` declares one
-entrypoint, so a file is either a Python app, a PHP app, a Node app, or static only.
+entrypoint, so a file is either a Python app, a PHP app, a Node app, a Vite app, or static only.
 `entrypoint node "dist/server/handler.mjs"` names a built `.mjs`, `.js` or `.cjs` file, relative
 to the Blastfile and without `..`; blastit never builds it. The file must exist: with Vite in
 `blastit dev` it loads on the first request, and otherwise the boot loads it once and refuses a
 missing one. A Node view takes websocket upgrades through an `upgrade` export, and nothing is
 declared for them here. A view with no `body` directive is `body none`, so a request with a body
 gets `413` ([the Node Blastfile](../frameworks/node/blastfile.md)).
+
+`entrypoint vite` names a Vite project and needs no handler file. It takes up to two quoted
+strings, each relative to the Blastfile, without `..` and never absolute: the config, whose folder
+becomes Vite's root, and the production target. With no path, Vite finds its config beside the
+Blastfile.
+
+```text
+entrypoint vite
+entrypoint vite "web/vite.config.ts"
+entrypoint vite "web/vite.config.ts" "build/handler.js"
+```
+
+Without a target, production reads the output from `package.json` and the lockfile: a Vite front
+end is `dist/`, served as one static mount at `/`, and SvelteKit with `adapter-node` is
+`build/handler.js`. The target is the one override, and it names the output, never the build
+command, which stays the one the lockfile selects. A `.mjs`, `.js` or `.cjs` target is a server
+module, and any other target is a folder of built static files. A folder target serves no views:
+its mount answers in their place, and a `static "/"` mount beside it is refused. `blastit dev`
+ignores the target and serves the source. [Vite projects](../frameworks/node/blastfile.md#vite-projects)
+has the table of forms and the refusals.
 
 ## Stores
 

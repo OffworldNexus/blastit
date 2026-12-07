@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Added:** `entrypoint vite` names a Vite project (#543). `blastit dev` runs it from source inside the Node view, with no build and no handler file. Production serves the build by convention, read from `package.json` and the lockfile: a Vite front end as one static mount at `/`, and SvelteKit with `adapter-node` through the Node gate. `entrypoint vite "<config>" "<target>"` overrides the convention with the file or folder to serve, and the build command stays the one the lockfile selects. The implicit shortcut of #520 (views with no entrypoint, Vite beside the Blastfile) keeps working in `blastit dev`.
 - **Fixed:** a boot probe that is refused or times out now kills every process the app started, not only the probe itself: the Node probe leads its own process group and PHP and Node share one kill-and-reap, so a refused Node app can no longer leave a child running or holding its port (#516). A process that deliberately leaves the group is not chased in 0.2.x.
 - **Fixed:** a Python app that never finishes loading is refused at boot after `BLASTIT_PROBE_TIMEOUT_MS` (the same clock limit `entrypoint php` and `entrypoint node` use) instead of hanging.
 - **Fixed:** `SIGTERM` and `SIGINT` now stop a boot that is still loading the Python app (exit `0`); they used to be ignored until `SIGKILL`. Its log shows only the `stopped` shutdown phase, since nothing was draining.
