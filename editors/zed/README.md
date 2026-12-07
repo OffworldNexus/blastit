@@ -53,25 +53,26 @@ Users need no `npm`, no Tree-sitter CLI and no `wasi-sdk`; this section is for
 whoever edits `grammar.js`.
 
 The generator is **Tree-sitter CLI 0.25.10**, pinned in
-`editors/tree-sitter-blastfile/package.json` (`devDependencies`) and recorded
-here so regeneration is reproducible:
+`editors/tree-sitter-blastfile/package.json` and locked by its `package-lock.json`,
+so regeneration is reproducible from a clean checkout:
 
 ```console
 $ cd editors/tree-sitter-blastfile
-$ tree-sitter --version          # tree-sitter 0.25.10
-$ tree-sitter generate
-$ tree-sitter test
-$ git diff --exit-code -- src    # a non-empty diff means the tree is stale
+$ npm ci --ignore-scripts
+$ (cd node_modules/tree-sitter-cli && node install.js)   # fetches the native binary --ignore-scripts skipped
+$ npx --no-install tree-sitter generate                  # tree-sitter 0.25.10
+$ npx --no-install tree-sitter test
+$ git diff --exit-code -- src                            # a non-empty diff means the tree is stale
 ```
 
 Then the queries and the grammar wasm:
 
 ```console
 $ cd editors/tree-sitter-blastfile
-$ tree-sitter query ../zed/languages/blastfile/highlights.scm test/fixtures/complete.Blastfile
-$ tree-sitter query ../zed/languages/blastfile/brackets.scm   test/fixtures/complete.Blastfile
-$ tree-sitter query ../zed/languages/blastfile/indents.scm    test/fixtures/complete.Blastfile
-$ tree-sitter query ../zed/languages/blastfile/outline.scm    test/fixtures/complete.Blastfile
+$ npx --no-install tree-sitter query ../zed/languages/blastfile/highlights.scm test/fixtures/complete.Blastfile
+$ npx --no-install tree-sitter query ../zed/languages/blastfile/brackets.scm   test/fixtures/complete.Blastfile
+$ npx --no-install tree-sitter query ../zed/languages/blastfile/indents.scm    test/fixtures/complete.Blastfile
+$ npx --no-install tree-sitter query ../zed/languages/blastfile/outline.scm    test/fixtures/complete.Blastfile
 $ clang -fPIC -shared -Os -Wl,--export=tree_sitter_blastfile \
       -Wl,--max-memory=4294967296 \
       -I editors/tree-sitter-blastfile/src \
