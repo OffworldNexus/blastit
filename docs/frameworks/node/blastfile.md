@@ -65,7 +65,7 @@ export const handler = createRequestListener({ build });
 
 ## The boot probe
 
-Before the listener binds, `blastit` loads the entry once in a contained probe view. Top-level side effects in your entry therefore run one extra time. The probe is bounded by `BLASTIT_PROBE_TIMEOUT_MS`, a clock-time limit in milliseconds that defaults to `120000`; a probe still loading at that limit is stopped, and the refusal names the setting. `blastit dev` with Vite skips the probe and loads the entry on the first request.
+Before the listener binds, `blastit` loads the entry once in a contained probe view. Top-level side effects in your entry therefore run one extra time. The probe is bounded by `BLASTIT_PROBE_TIMEOUT_MS`, a limit in milliseconds that defaults to `120000`; a probe still loading at that limit is stopped, and the refusal names the setting. `blastit dev` with Vite skips the probe and loads the entry on the first request.
 
 ```mermaid
 flowchart TB

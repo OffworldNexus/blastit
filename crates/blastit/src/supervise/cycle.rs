@@ -52,10 +52,14 @@ enum CycleStage {
     /// `Ctl::Reload` is out; wait for every view to be reaped.
     Draining,
     /// No view is left, and a probe checks the app the disk holds before the scheduler
-    /// is stopped (#537). The scheduler is still up but refuses every `SPAWN` while
-    /// `reloading` is set (`spawn.rs`), so a request for a route waits in its queue
-    /// until the probe's answer: a passing check stops the scheduler, a failing one
-    /// abandons the cycle and the previous version serves again.
+    /// is stopped (#537). The scheduler stays up but refuses every `SPAWN` while
+    /// `reloading` is set (`spawn.rs`), so a request for the route waits in the queue.
+    /// If the check passes, `DRAIN` follows at once and every request still queued is
+    /// answered `503` with `Retry-After` (the scheduler's `draining` reason); the
+    /// replacement serves what comes after. If the check refuses, the cycle is abandoned:
+    /// the last working version serves again, and a request that waited is served by a
+    /// fresh view once the route's spawn backoff (1 s) has passed. A request still queued
+    /// after `BLASTIT_QUEUE_TIMEOUT` is answered `503` either way.
     Checking,
     /// The scheduler was asked to stop; wait for it to be reaped.
     Stopping,
@@ -321,18 +325,24 @@ impl<'a> Supervisor<'a> {
     /// `reload.check` line once the probe runs, so a slow import is never silent; a probe
     /// that replaces an unfinished one for the same save is [`Self::recheck`].
     pub(super) fn ask_probe(&mut self, then: Then) {
-        self.run_check(then, true);
+        self.run_check(then, true, 0);
     }
 
-    /// Asks again within a check that was already announced: a save landed while its probe
-    /// ran, so the answer is void. It is the same check, and it prints no second line.
-    pub(super) fn recheck(&mut self, then: Then) {
-        self.run_check(then, false);
+    /// Asks again within a check that was already announced: the answer moved (a save
+    /// landed, or a file changed while the probe ran), so it is void. It is the same
+    /// check, `moves` counts its re-checks, and it prints no second line.
+    pub(super) fn recheck(&mut self, then: Then, moves: u8) {
+        self.run_check(then, false, moves);
     }
 
-    /// The one path both of [`Self::ask_probe`] and [`Self::recheck`] take.
-    fn run_check(&mut self, then: Then, announce: bool) {
+    /// The one path both of [`Self::ask_probe`] and [`Self::recheck`] take. The app files
+    /// are stamped only once a probe can run, and before the child is forked, so a write
+    /// the child makes during its import is always after the stamp.
+    fn run_check(&mut self, then: Then, announce: bool, moves: u8) {
         self.drop_probe();
+        if !self.probe_possible() {
+            return self.decide_unprobed(then);
+        }
         let checked = self.cycle_saves();
         let seen = self.snapshot_app();
         let Some(spawned) = self.spawn_probe() else {
@@ -341,7 +351,7 @@ impl<'a> Supervisor<'a> {
         if announce {
             self.notice(then.announcement().to_string());
         }
-        self.probe = Some(LoadProbe::started(spawned, then, checked, seen));
+        self.probe = Some(LoadProbe::started(spawned, then, checked, seen, moves));
         if let Some(cycle) = self.cycle.as_mut() {
             cycle.stage = CycleStage::Checking;
         }

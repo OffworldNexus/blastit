@@ -83,6 +83,26 @@ pub enum PermissionCause {
     Capability,
 }
 
+impl PermissionCause {
+    /// The word the JSON `cause` member carries.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Seccomp => "seccomp",
+            Self::Capability => "capability",
+        }
+    }
+
+    /// The cause a JSON `cause` word names; any other word is not a cause this
+    /// crate wrote, so the line is undecodable rather than inventing one.
+    pub fn parse(word: &str) -> Option<Self> {
+        Some(match word {
+            "seccomp" => Self::Seccomp,
+            "capability" => Self::Capability,
+            _ => return None,
+        })
+    }
+}
+
 /// The start of a save's Python load check in `blastit dev` (`reload.check`, `info`).
 ///
 /// One record per check, printed before the check waits on the app, so a slow import
@@ -104,26 +124,6 @@ impl ReloadCheck {
     /// The sentence, for example `live reload: checking that the Python app loads`.
     pub fn message(&self) -> &str {
         &self.message
-    }
-}
-
-impl PermissionCause {
-    /// The word the JSON `cause` member carries.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Seccomp => "seccomp",
-            Self::Capability => "capability",
-        }
-    }
-
-    /// The cause a JSON `cause` word names; any other word is not a cause this
-    /// crate wrote, so the line is undecodable rather than inventing one.
-    pub fn parse(word: &str) -> Option<Self> {
-        Some(match word {
-            "seccomp" => Self::Seccomp,
-            "capability" => Self::Capability,
-            _ => return None,
-        })
     }
 }
 

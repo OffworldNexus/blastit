@@ -16,11 +16,17 @@
 //! (#537, [`Then::Stop`]). The second check is what keeps the replacement's import from
 //! being the first to see a broken app.
 //!
-//! An answer covers the disk as it was when the probe was spawned. A save made while it
-//! ran is seen two ways: the stamps of the app files the reload watcher holds are
+//! An answer covers the disk as it was when the probe was spawned. A change made while
+//! it ran is seen two ways: the stamps of the app files the reload watcher holds are
 //! compared with their stamps at spawn, which does not wait for the watcher's debounce;
-//! and the deferred cycle saves are counted, for a file the watcher holds no stamp for.
-//! Either change asks again ([`Supervisor::ask_probe`]).
+//! and the deferred cycle saves are counted. Either change runs the check again
+//! ([`Supervisor::recheck`]), at most [`MAX_MOVED_RECHECKS`] times, after which the save
+//! is refused.
+//!
+//! Stated limits of that comparison: a file the watcher holds no stamp for is seen only
+//! through the deferred-save count, and only if the watcher reports it before the answer;
+//! and a rewrite that keeps the inode, the length and the mtime and ctime in one clock tick
+//! (a same-length write within the kernel's coarse tick) is not seen by the stamp at all.
 
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
@@ -60,6 +66,15 @@ const STDERR_CAP: usize = 8 * 1024;
 /// The sentence for a probe that refused but left no line behind.
 const SILENT_REFUSAL: &str = "the Python app did not load, so the save was not applied";
 
+/// How many times one save's check runs again because its answer moved: a file changed
+/// while the probe ran (the app's own import, or a save). The next moved answer after
+/// these refuses the save, so a file rewritten on every import cannot hold the cycle.
+pub(super) const MAX_MOVED_RECHECKS: u8 = 3;
+
+/// The refusal for a save whose answers kept moving ([`MAX_MOVED_RECHECKS`]).
+const KEPT_CHANGING: &str =
+    "the Python app kept changing while it was checked, so the save was not applied";
+
 /// A file's identity and change stamps: inode, length, then the mtime and the ctime, each
 /// as seconds and nanoseconds. Two equal stamps mean the file was neither written nor
 /// replaced in between. `None` is a file that cannot be stat'ed.
@@ -94,15 +109,15 @@ impl Then {
                 "live reload: checking that the Python app loads; the last working version still serves"
             }
             Self::Stop => {
-                "live reload: checking that the Python app still loads before the save is applied"
+                "live reload: checking that the Python app loads before the save is applied; requests for it wait until the check answers"
             }
         }
     }
 }
 
 /// A running probe: the child, its stderr (non-blocking), its clock, what its answer
-/// decides, and what the app files looked like when it was spawned. A build without
-/// `python` never starts one.
+/// decides, what the app files looked like when it was spawned, and how many times this
+/// save's check has already run again. A build without `python` never starts one.
 #[cfg_attr(not(feature = "python"), allow(dead_code))]
 pub(super) struct LoadProbe {
     pub(super) pid: Pid,
@@ -117,6 +132,8 @@ pub(super) struct LoadProbe {
     checked: usize,
     /// The stamps of the app files at spawn ([`Supervisor::snapshot_app`]).
     seen: Vec<(PathBuf, Stamp)>,
+    /// The re-checks of this save's check that came before this probe.
+    moves: u8,
 }
 
 /// What a probe that ended says about the save it checked.
@@ -129,20 +146,40 @@ enum Verdict {
 }
 
 impl Supervisor<'_> {
-    /// Spawns the probe when this boot can: a build with an interpreter, a pinned
-    /// runtime, and the descriptors a reload re-execs with. Returns the child, its
+    /// Whether a probe can be spawned in this boot: a reload that re-execs, a pinned
+    /// runtime, and the interpreter descriptors. Asked before the app files are stamped,
+    /// so a boot that cannot probe stamps nothing and spawns nothing.
+    #[cfg(feature = "python")]
+    pub(super) fn probe_possible(&self) -> bool {
+        self.reload_source.is_some()
+            && self.runtime.is_some()
+            && self
+                .adoption
+                .as_ref()
+                .is_some_and(|adoption| adoption.py_fds.is_some())
+    }
+
+    /// A build without `python` has no interpreter to load an app with: no probe.
+    #[cfg(not(feature = "python"))]
+    pub(super) fn probe_possible(&self) -> bool {
+        false
+    }
+
+    /// Spawns the probe when [`Self::probe_possible`] holds. Returns the child, its
     /// stderr and its clock; `None` (the save goes ahead at once, as it always did) when
-    /// there is no such boot or the spawn fails.
+    /// the spawn fails.
     #[cfg(feature = "python")]
     pub(super) fn spawn_probe(&self) -> Option<(Pid, OwnedFd, Duration)> {
+        if !self.probe_possible() {
+            return None;
+        }
         let source = self.reload_source.as_ref()?;
         let (lib, shim) = self.adoption.as_ref()?.py_fds.as_ref()?;
-        self.runtime.as_ref()?;
         let (pid, stderr) = spawn(source, (lib.as_raw_fd(), shim.as_raw_fd()), self.mask).ok()?;
         Some((pid, stderr, source.load_limit))
     }
 
-    /// A build without `python` has no interpreter to load an app with: no probe.
+    /// A build without `python` never spawns a probe.
     #[cfg(not(feature = "python"))]
     pub(super) fn spawn_probe(&self) -> Option<(Pid, OwnedFd, Duration)> {
         None
@@ -181,8 +218,9 @@ impl Supervisor<'_> {
     }
 
     /// Moves the probe along: a probe still running when its clock has run out is
-    /// killed. Once it has ended, a save that landed since it was spawned asks again;
-    /// otherwise its answer decides, through [`Then`].
+    /// killed. Once it has ended, a change since its spawn runs the check again, up to
+    /// [`MAX_MOVED_RECHECKS`] times; past that bound the save is refused. Otherwise the
+    /// answer decides, through [`Then`].
     pub(super) fn progress_probe(&mut self) {
         let Some(probe) = self.probe.as_mut() else {
             return;
@@ -200,6 +238,7 @@ impl Supervisor<'_> {
             then,
             checked,
             seen,
+            moves,
             ..
         }) = self.probe.take()
         else {
@@ -211,15 +250,26 @@ impl Supervisor<'_> {
         // The watcher reports a save only after its debounce, so the answer is checked
         // against the disk too: a file whose stamp moved since the spawn was read by a
         // different import than the one this answer describes.
-        let moved = seen.iter().any(|(path, before)| stamp(path) != *before);
-        if moved || self.cycle_saves() != checked {
-            self.recheck(then);
+        let moved = seen.iter().any(|(path, before)| stamp(path) != *before)
+            || self.cycle_saves() != checked;
+        if moved && moves < MAX_MOVED_RECHECKS {
+            self.recheck(then, moves + 1);
             return;
         }
-        let verdict = match exited {
-            Some(status) => judge(status, &captured),
-            None => Verdict::Refused(blastit_sys::not_loaded_refusal("Python app", limit)),
+        let verdict = if moved {
+            Verdict::Refused(KEPT_CHANGING.to_string())
+        } else {
+            match exited {
+                Some(status) => judge(status, &captured),
+                None => Verdict::Refused(blastit_sys::not_loaded_refusal("Python app", limit)),
+            }
         };
+        self.decide(then, verdict);
+    }
+
+    /// Acts on a probe's verdict: a drain goes on or is refused, a stop goes ahead or the
+    /// cycle is abandoned.
+    fn decide(&mut self, then: Then, verdict: Verdict) {
         match then {
             Then::Drain(pending) => match verdict {
                 Verdict::Proceed => self.drain_cycle(*pending),
@@ -249,6 +299,7 @@ impl LoadProbe {
         then: Then,
         checked: usize,
         seen: Vec<(PathBuf, Stamp)>,
+        moves: u8,
     ) -> Self {
         Self {
             pid,
@@ -260,6 +311,7 @@ impl LoadProbe {
             then,
             checked,
             seen,
+            moves,
         }
     }
 

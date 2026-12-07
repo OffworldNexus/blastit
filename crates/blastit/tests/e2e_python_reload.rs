@@ -275,6 +275,76 @@ fn a_save_that_never_finishes_loading_during_a_drain_is_refused_at_the_limit() {
     );
 }
 
+/// The lines a save appends to its own app: every import of the file rewrites it. The
+/// first three imports append a marker line, and the fourth appends a line that breaks
+/// the file, so the churn is bounded by the file itself and ends. The marker and the
+/// break are built at run time: a literal in the source would count itself (#538 review).
+fn rewriting_tail(app: &Path) -> String {
+    format!(
+        "\n_mark = \"# \" + \"tou\" + \"ched\"\n_text = open(\"{app}\").read()\n_n = _text.count(_mark)\nif _n < 4:\n    with open(\"{app}\", \"a\") as handle:\n        handle.write(_mark + \"\\n\" if _n < 3 else 'raise RuntimeError(\"bo\" + \"om\")\\n')\n",
+        app = app.display()
+    )
+}
+
+/// A drain-end check whose app rewrites its own file on every import never settles: the
+/// check runs again a bounded number of times, then refuses the save once. The boot stays
+/// up with the old app answering, and a later good save is applied (#537, #538 review).
+#[test]
+fn a_save_whose_app_keeps_changing_during_its_check_is_refused_once() {
+    let project = Project::new("reload-probe-churn");
+    let (mut running, release, holder) = boot_with_a_held_request(&project);
+    let entered = project.path("entered");
+    let app = project.path("app.py");
+
+    project.write("app.py", holding_app("one", &entered, &release));
+    running
+        .wait_event("dev.reload", wait::PATIENCE)
+        .unwrap_or_else(|err| panic!("the first save started no cycle: {err}"));
+
+    // The second save is deferred by the drain; its own import is the drain-end check.
+    project.write(
+        "app.py",
+        format!(
+            "{}{}",
+            holding_app("two", &entered, &release),
+            rewriting_tail(&app)
+        ),
+    );
+    std::thread::sleep(SETTLE);
+
+    std::fs::write(&release, b"released\n").expect("the release");
+    let held = holder
+        .join()
+        .expect("the held request's thread")
+        .expect("the held request is answered");
+    assert_eq!(
+        held.body, "old",
+        "the held request is answered by the old app"
+    );
+
+    output_names(&mut running, "kept changing");
+    assert_eq!(
+        text(&running).matches("kept changing").count(),
+        1,
+        "the churning save is refused exactly once:\n{}",
+        text(&running)
+    );
+    answers(&mut running, "old");
+    assert!(
+        running
+            .child
+            .try_wait()
+            .expect("the boot's state")
+            .is_none(),
+        "a save whose app keeps changing ends the boot:\n{}",
+        text(&running)
+    );
+
+    project.write("app.py", holding_app("later", &entered, &release));
+    answers(&mut running, "later");
+    running.terminate();
+}
+
 /// Boots the holding app as `old`, and holds one request inside its view. Returns the
 /// boot, the file that releases the held request, and the held request's thread.
 fn boot_with_a_held_request(

@@ -52,9 +52,9 @@ so nothing serves and the first request never sees the error. An app still loadi
 this message:
 
 ```text
-the Python app did not finish loading within 120000 ms (the limit:
-BLASTIT_PROBE_TIMEOUT_MS sets it, in milliseconds, 120000 by default), so it was stopped; raise
-BLASTIT_PROBE_TIMEOUT_MS if this app needs longer to start
+the Python app did not finish loading within 120000 ms (set by BLASTIT_PROBE_TIMEOUT_MS, in
+milliseconds; 120000 by default), so it was stopped; raise BLASTIT_PROBE_TIMEOUT_MS if this
+app needs longer to start
 ```
 
 The limit is in milliseconds, `120000` by default, the same one `entrypoint php` and
@@ -64,12 +64,17 @@ The limit is in milliseconds, `120000` by default, the same one `entrypoint php`
 
     A save that makes the app raise or never finish loading does not stop the session:
     `blastit dev` keeps serving the last version that loaded, prints the sentence as a warning
-    that ends "; the last working version still serves, and the next save that loads is
-    applied", and applies the next save that loads. While the check of a save made during a
-    reload runs, a request for the app waits in the queue; one that waits longer than
-    `BLASTIT_QUEUE_TIMEOUT` is answered `503`. After a failed check the last working version
-    serves again. Each save's check prints one `reload.check` line when it starts, so a slow
-    import is visible while it runs.
+    ending "; the last working version still serves, and the next save that loads is applied",
+    and applies the next save that loads. Each save's check starts with one `reload.check` line.
+
+    For an ordinary save the check runs while the last working version keeps serving, and nothing
+    queues. Only a save made while an earlier reload is still draining is checked with the views
+    stopped, so requests for the app wait in the queue: a pass answers each queued request `503`
+    (`draining`, with `Retry-After`) and the new app serves; a refusal serves the last working
+    version again. A request still waiting after `BLASTIT_QUEUE_TIMEOUT` gets `503`.
+
+    A check runs again when a file the app loads changes while it runs, at most three times;
+    after that the save is refused as "the Python app kept changing while it was checked".
 
 ## Static assets
 

@@ -46,7 +46,7 @@ a file and leaving `(unmatched)` for a path nothing claimed:
 | `manifest.warning` | the manifest is usable but has a problem | `message` |
 | `dev.reload` | `blastit dev` replaced every view after a save | `routes` (all of them), `files` (what changed), `reason` (`loaded`, `preload`, `blastfile`, `overflow`) |
 | `dev.reload.unavailable` | `blastit dev` could not watch anything at boot; the server serves | `errno`, `filesystem`, `cause` (`EPERM` only) |
-| `reload.check` | `blastit dev` started checking that a saved Python app loads, before it waits on the app | `message` (the sentence a reader sees: which check, and what requests do meanwhile) |
+| `reload.check` | `blastit dev` started checking that a saved Python app loads; for an ordinary save the last working version serves meanwhile, and only a drain-end check holds requests | `message` (the sentence a reader sees: which check, and what requests do meanwhile) |
 
 `dev.reload` is `info`: one reload of every view, never a subset. On any tracked
 change `routes` lists every route serving after the reload, `files` the absolute

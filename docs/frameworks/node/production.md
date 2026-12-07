@@ -31,7 +31,7 @@ flowchart TB
     probe -- yes --> serve(["serve"])
 ```
 
-The last step forks one contained view before the listener binds and waits for its `READY`. An entry with no usable export never reaches `READY`, so the boot is refused there rather than on the first request. The probe is bounded by `BLASTIT_PROBE_TIMEOUT_MS`, a clock-time limit in milliseconds that defaults to `120000`; a probe still loading at that limit is stopped, and the refusal names the setting.
+The last step forks one contained view before the listener binds and waits for its `READY`. An entry with no usable export never reaches `READY`, so the boot is refused there rather than on the first request. The probe is bounded by `BLASTIT_PROBE_TIMEOUT_MS`, a limit in milliseconds that defaults to `120000`; a probe still loading at that limit is stopped, and the refusal names the setting.
 
 ## The build follows your lockfile
 
