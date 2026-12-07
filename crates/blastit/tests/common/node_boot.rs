@@ -56,6 +56,20 @@ pub use node_app::{
     remove_tree, vite_served, write_project, write_vite_dev_blastfile,
 };
 
+/// A Node handler for a busy-view leg (`e2e_node_dev_queue_wait`, and the production twin in
+/// `e2e_prod_refusals`): `/slow` holds the view's only worker for five seconds, and every
+/// other path answers at once with `fast`.
+pub const BUSY_HANDLER: &str = r#"export default {
+  fetch: async (request) => {
+    const slow = request.url.endsWith('/slow')
+    if (slow) {
+      await new Promise((resolve) => setTimeout(resolve, 5000))
+    }
+    return new Response(slow ? 'slow' : 'fast', { headers: { 'content-type': 'text/plain' } })
+  },
+};
+"#;
+
 /// The binary cargo built for the suite that includes this module.
 pub const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 

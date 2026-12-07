@@ -53,6 +53,19 @@ impl NodeMode {
     }
 }
 
+/// Which Vite form a `blastit dev` boot runs, as stage 0 decided it (`ADR-0018` point 6).
+/// The bootstrap is told by a flag, never the environment, and words its boot line by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViteBoot<'a> {
+    /// A view with no entry, and Vite in `node_modules` beside the Blastfile (`#520`).
+    Shortcut,
+    /// The Blastfile's `entrypoint vite` (`#543`).
+    Declared {
+        /// The config it names, or `None` for Vite's own lookup in the working directory.
+        config: Option<&'a Path>,
+    },
+}
+
 /// The major of a `node --version` line (`v22.23.5` gives `22`), or `None` for
 /// anything else.
 #[must_use]
@@ -99,6 +112,9 @@ pub struct NodeRuntime {
     /// "<config>"`), absolute and already judged by stage 0. `None` is Vite's own lookup in
     /// the working directory.
     vite_config: Option<PathBuf>,
+    /// Whether the Vite boot is the `entrypoint vite` form ([`ViteBoot::Declared`]), not the
+    /// entry-less shortcut.
+    vite_declared: bool,
     privileges: Privileges,
     /// This boot's effective uid, read once when the runtime was prepared: the owner
     /// rule admits root and this uid, and no route's uid (`blastit_sys::pin`).
@@ -140,22 +156,22 @@ impl NodeRuntime {
         Self::prepare_objects(node, shim, Some(entry), identity, mode, None)
     }
 
-    /// The boot `entrypoint vite` gives `blastit dev` (`ADR-0018` point 6, `#543`): Vite
-    /// runs in the working directory, from `config` when one is named and from Vite's own
-    /// lookup when not. `config` is absolute; stage 0 has already judged that it exists
-    /// and sits inside the Blastfile's folder.
+    /// The boot a Vite view with no entry file gets in `blastit dev` (`ADR-0018` point 6): Vite
+    /// runs in the working directory. `form` says which one: [`ViteBoot::Shortcut`] (`#520`), or
+    /// [`ViteBoot::Declared`] for `entrypoint vite` (`#543`), whose config is absolute and already
+    /// judged by stage 0 (inside the Blastfile's folder), or Vite's own lookup when none is named.
     ///
     /// # Errors
     ///
-    /// As [`NodeRuntime::prepare`], without the entry's checks, and a `config` that is not
-    /// an absolute path.
+    /// As [`NodeRuntime::prepare`], without the entry's checks, and a declared `config` that is
+    /// not an absolute path.
     pub fn prepare_vite(
         node: &Path,
         shim: &Path,
         identity: BootIdentity,
-        config: Option<&Path>,
+        form: ViteBoot<'_>,
     ) -> Result<Self, NodeError> {
-        Self::prepare_objects(node, shim, None, identity, NodeMode::Vite, config)
+        Self::prepare_objects(node, shim, None, identity, NodeMode::Vite, Some(form))
     }
 
     fn prepare_objects(
@@ -164,12 +180,16 @@ impl NodeRuntime {
         entry: Option<&Path>,
         identity: BootIdentity,
         mode: NodeMode,
-        vite_config: Option<&Path>,
+        vite: Option<ViteBoot<'_>>,
     ) -> Result<Self, NodeError> {
         let BootIdentity {
             privileges,
             init_uid,
         } = identity;
+        let (vite_config, vite_declared) = match vite {
+            Some(ViteBoot::Declared { config }) => (config, true),
+            _ => (None, false),
+        };
         require_absolute("node", node)?;
         require_absolute("shim", shim)?;
         if let Some(config) = vite_config {
@@ -229,6 +249,7 @@ impl NodeRuntime {
             entry: entry.map(Path::to_path_buf),
             mode,
             vite_config: vite_config.map(Path::to_path_buf),
+            vite_declared,
             privileges,
             init_uid,
         })
@@ -313,6 +334,14 @@ impl NodeRuntime {
     #[must_use]
     pub fn vite_config(&self) -> Option<&Path> {
         self.vite_config.as_deref()
+    }
+
+    /// Whether a Vite boot is the `entrypoint vite` form ([`ViteBoot::Declared`]) rather than the
+    /// entry-less shortcut. The bootstrap receives it as `--vite-declared=1`, and words its boot
+    /// line by it.
+    #[must_use]
+    pub const fn vite_declared(&self) -> bool {
+        self.vite_declared
     }
 }
 

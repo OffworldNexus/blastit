@@ -34,5 +34,7 @@ mod spawn;
 pub use crate::error::NodeError;
 pub use crate::pin::group_or_other_writable;
 pub use crate::probe::await_ready;
-pub use crate::runtime::{BootIdentity, MIN_NODE_MAJOR, NodeMode, NodeRuntime, node_major};
+pub use crate::runtime::{
+    BootIdentity, MIN_NODE_MAJOR, NodeMode, NodeRuntime, ViteBoot, node_major,
+};
 pub use crate::spawn::{ForkedNodeView, NodeViewSpawn, child_env, fork_node_probe, fork_node_view};

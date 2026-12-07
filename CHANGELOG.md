@@ -7,6 +7,10 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** under `blastit dev`, a save made while a page's client modules are still loading now reaches the page like plain Vite; the hot set is reported when Vite loads a module, not when its request finishes (#580).
+- **Fixed:** under `blastit dev` with a Node view, a request queued for a busy view waits up to `BLASTIT_PROBE_TIMEOUT_MS` instead of answering `503 queue timeout` at `BLASTIT_QUEUE_TIMEOUT`; production keeps the queue timeout (#581).
+- **Fixed:** `blastit dev` with `entrypoint vite` now says so on its view line (`vite dev server in the view (entrypoint vite): Vite answers every request`) instead of `no entry`; the entry-less shortcut keeps `no entry` (#592).
+- **Added:** a guide for SvelteKit and React Router under `blastit dev`, from scaffold to running page, in the Node docs (#569).
 - **Fixed:** the first view fork right after a boot's load watchdog finished could be refused with `2 threads are alive` (a 503 that cleared on retry); the fork now waits briefly for the joined thread to leave before refusing, and a live thread is still refused.
 - **Changed:** the boot's visibility check ends its probe child through the one shared kill-and-reap, with a pid-recycle guard; a timed-out check may take up to 2 s longer to finish when the child is stuck in an uninterruptible syscall.
 - **Fixed:** a websocket's `request` event (every mode, not only `blastit dev`) reports the `101` it was accepted with, instead of `0`, which read as a failed request. A Vite HMR socket is one such socket. (#570)

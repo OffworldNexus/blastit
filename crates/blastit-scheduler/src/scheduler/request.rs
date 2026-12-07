@@ -51,6 +51,10 @@ pub(super) struct Request {
     /// for ever under [`FirstViewBound::Unbounded`], and the clock restarts
     /// whenever the route goes from no ready view to a ready one.
     pub(super) queued_since: Option<Instant>,
+    /// Set once the request is seen queued behind a busy route (`route_busy`). It
+    /// sticks: a reload hands the request back after its view has gone, and by then
+    /// the route looks idle, so the hand-back keeps the busy limit it was queued under.
+    pub(super) busy_queued: bool,
     /// Set when the request was handed to a view; the timeout runs from here.
     pub(super) dispatched_at: Option<Instant>,
     /// `dispatched_at + BLASTIT_REQUEST_TIMEOUT`.
@@ -197,6 +201,7 @@ impl Request {
             path_info: None,
             arrived,
             queued_since: None,
+            busy_queued: false,
             dispatched_at: None,
             deadline: None,
             status: 0,
