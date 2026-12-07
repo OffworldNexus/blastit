@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use super::DiscoveryError;
-use crate::DEFAULT_MINOR;
+use super::install::install_minor;
 
 /// What `pyvenv.cfg` states: the interpreter's `home`, the venv's minor and
 /// the release it names.
@@ -82,7 +82,7 @@ pub(super) fn python_home(
         command: command.to_owned(),
         path: interpreter.to_path_buf(),
         detail,
-        minor: DEFAULT_MINOR.to_owned(),
+        minor: install_minor(),
     };
     let resolved =
         std::fs::canonicalize(interpreter).map_err(|err| unresolvable(err.to_string()))?;

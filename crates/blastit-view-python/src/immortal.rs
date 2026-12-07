@@ -20,7 +20,7 @@
 //!   when that half wraps to zero; `Py_DECREF` skips an object whose count has
 //!   the sign bit set. `0xFFFFFFFF` is therefore never counted up and never
 //!   reaches zero: no write, no copy.
-//! * **3.14** splits the word into `ob_refcnt` (`u32` at offset 0),
+//! * **3.14 and 3.15** split the word into `ob_refcnt` (`u32` at offset 0),
 //!   `ob_overflow` (`u16` at 4) and `ob_flags` (`u16` at 6), and its own
 //!   `_Py_SetImmortalUntracked` writes `0xC0000000` and sets
 //!   `_Py_IMMORTAL_FLAGS` (bit 0) in `ob_flags`. Both halves are needed there,
@@ -46,7 +46,7 @@
 //!      drifts down by a unit per steal; the flag is what tells 3.14's stack
 //!      that the object it points at is already immortal.
 //!
-//! Anything else — 32-bit, big-endian, a CPython outside 3.12–3.14, or a
+//! Anything else — 32-bit, big-endian, a CPython outside 3.12–3.15, or a
 //! free-threaded build, whose counts live in `ob_ref_local` and
 //! `ob_ref_shared` instead — is **skipped with a warning** rather than
 //! half-done: the server starts and each view copies more of the preloaded
@@ -85,7 +85,7 @@ use pyo3::types::PyTuple;
 /// knows about the root's configuration document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Setting {
-    /// Immortalise wherever the marker is known — CPython 3.12 to 3.14, as
+    /// Immortalise wherever the marker is known — CPython 3.12 to 3.15, as
     /// [`supported`] decides — and skip it everywhere else. The default.
     Auto,
     /// The same interpreters as [`Setting::Auto`], asked for by an operator
@@ -101,7 +101,7 @@ pub enum Setting {
 /// (`UINT_MAX`) ([`marker`]).
 const CLASSIC_REFCNT: u32 = u32::MAX;
 
-/// The low-32-bit marker on CPython 3.14: `_Py_IMMORTAL_INITIAL_REFCNT`
+/// The low-32-bit marker on CPython 3.14 and 3.15: `_Py_IMMORTAL_INITIAL_REFCNT`
 /// (`3 << 30`), the count CPython's own `_Py_SetImmortalUntracked` writes
 /// ([`marker`]).
 const FLAGGED_REFCNT: u32 = 0xC000_0000;
@@ -143,10 +143,11 @@ pub struct Marker {
 /// paths (`_Py_INCREF_MORTAL`, `_Py_DECREF_MORTAL`) do not test immortality at
 /// all; the module docs work through both.
 ///
-/// Only 3.12–3.14 reach a write: [`supported`] refuses every other interpreter
-/// and [`decide`] turns the refusal into a skip. A version past 3.14, if it is
-/// ever accepted, gets 3.14's split word, which is the shape that version
-/// introduced.
+/// Only 3.12–3.15 reach a write: [`supported`] refuses every other interpreter
+/// and [`decide`] turns the refusal into a skip. 3.15 keeps 3.14's split word,
+/// which its headers and a real 3.15 object confirm (`tests/immortal_versions.rs`).
+/// A version past 3.15 stays refused until the same probe shows its layout, and
+/// only then does [`MAX_MINOR`] move.
 pub const fn marker(interpreter: &Interpreter) -> Marker {
     if interpreter.major > 3 || (interpreter.major == 3 && interpreter.minor >= 14) {
         Marker {
@@ -169,15 +170,16 @@ const BATCH: usize = 1024;
 
 /// What skipping the marker costs, appended to every [`Decision::Off`]: §9.2
 /// #6's copy of the shared heap, per view process.
-const SKIPPED_COST: &str = ", views will copy more of the preloaded heap";
+const SKIPPED_COST: &str = "views will copy more of the preloaded heap and use more memory";
 
 /// The first CPython minor whose marker blastit knows, on `3.x`.
 pub const MIN_MINOR: u8 = 12;
 
-/// The last CPython minor whose marker blastit knows, on `3.x`: written on
-/// 3.12, 3.13 and 3.14, the last of which writes its own split-word marker
-/// instead ([`marker`]).
-pub const MAX_MINOR: u8 = 14;
+/// The last CPython minor whose marker blastit knows, on `3.x`: 3.12 and 3.13
+/// write the count alone, and 3.14 and 3.15 write the split word instead
+/// ([`marker`]). Raise it only once a real interpreter of that minor confirms
+/// the layout, as `tests/immortal_versions.rs` does for 3.15.
+pub const MAX_MINOR: u8 = 15;
 
 /// The interpreter facts §9.2 #7's marker depends on.
 ///
@@ -227,37 +229,35 @@ pub struct Stats {
 pub fn supported(interpreter: &Interpreter) -> Result<(), String> {
     if interpreter.pointer_width != 64 {
         return Err(format!(
-            "heap immortalisation needs 64-bit CPython: this is a {}-bit one",
+            "heap sharing needs 64-bit CPython: this is a {}-bit one",
             interpreter.pointer_width
         ));
     }
     if !interpreter.little_endian {
-        return Err(
-            "heap immortalisation needs a little-endian CPython: the marker is the low 32 bits \
-             of the reference count, which is a 32-bit store only on a little-endian object"
-                .to_string(),
-        );
+        return Err("heap sharing needs a little-endian CPython".to_string());
     }
     if (interpreter.major, interpreter.minor) < (3, MIN_MINOR)
         || (interpreter.major, interpreter.minor) > (3, MAX_MINOR)
     {
+        let direction = if (interpreter.major, interpreter.minor) < (3, MIN_MINOR) {
+            "older"
+        } else {
+            "newer"
+        };
         return Err(format!(
-            "CPython {}.{}: §9.2 #7's immortal marker is known for 3.{MIN_MINOR} to 3.{MAX_MINOR} only",
+            "CPython {}.{} is {direction} than the versions Blastit supports for this (3.{MIN_MINOR} to 3.{MAX_MINOR})",
             interpreter.major, interpreter.minor
         ));
     }
     if interpreter.free_threaded {
         return Err(
-            "the free-threaded CPython build (Py_GIL_DISABLED) keeps its reference counts in \
-             ob_ref_local and ob_ref_shared, where §9.2 #7's marker means nothing"
+            "the free-threaded CPython (no-GIL) build is not supported for heap sharing"
                 .to_string(),
         );
     }
     if interpreter.trace_refs {
         return Err(
-            "a Py_TRACE_REFS CPython build (sys.getobjects) puts two pointers before ob_refcnt, \
-             so §9.2 #7's marker would land in the middle of that list"
-                .to_string(),
+            "a CPython build with reference tracing is not supported for heap sharing".to_string(),
         );
     }
     Ok(())
@@ -294,7 +294,7 @@ impl Decision {
 /// This is the whole policy, with no interpreter in sight, so every branch is
 /// unit-testable:
 ///
-/// | `BLASTIT_IMMORTALIZE` | 3.12–3.14 | anything else |
+/// | `BLASTIT_IMMORTALIZE` | 3.12–3.15 | anything else |
 /// |---|---|---|
 /// | `auto` (default) | on | off: the interpreter is unsupported |
 /// | `1` | on | off: the interpreter is unsupported |
@@ -310,11 +310,11 @@ impl Decision {
 pub fn decide(interpreter: &Interpreter, setting: Setting) -> Decision {
     if setting == Setting::Off {
         return Decision::Off(format!(
-            "BLASTIT_IMMORTALIZE=0: heap immortalisation is off{SKIPPED_COST}"
+            "heap sharing is off (BLASTIT_IMMORTALIZE=0): {SKIPPED_COST}"
         ));
     }
     if let Err(problem) = supported(interpreter) {
-        return Decision::Off(format!("{problem}{SKIPPED_COST}"));
+        return Decision::Off(format!("{problem}: {SKIPPED_COST}"));
     }
     Decision::On
 }
@@ -458,7 +458,7 @@ fn free_threaded(py: Python<'_>) -> bool {
 /// freed, so no later object can reuse its address.
 ///
 /// The marker is the one this interpreter reads ([`marker`]): `0xFFFFFFFF` on
-/// 3.12 and 3.13, `0xC0000000` plus `ob_flags`'s `_Py_IMMORTAL_FLAGS` on 3.14.
+/// 3.12 and 3.13, `0xC0000000` plus `ob_flags`'s `_Py_IMMORTAL_FLAGS` on 3.14 and 3.15.
 ///
 /// It is a **whole-interpreter** pass: `gc.get_objects()` is every tracked
 /// object in the process, so anything another thread allocates or holds while

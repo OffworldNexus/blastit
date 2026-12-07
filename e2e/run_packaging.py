@@ -213,6 +213,10 @@ def shim_probe() -> str:
     rows = languages.rows_in_channel(languages.load(), CHANNEL)
     python = " ".join(languages.versions_of(rows, "python"))
     php = " ".join(languages.versions_of(rows, "php"))
+    node = languages.node_package()
+    # `blastit-node` is offered only where the package manager's own nodejs is the
+    # declared major or later (`docs/install.sh`'s `node_package_major`): the probe
+    # reads the same thing, from dpkg or rpm, so the two cannot disagree.
     return f"""present=
 for minor in {python}; do
     if command -v "python$minor" >/dev/null 2>&1; then present="$present blastit-python-$minor"; fi
@@ -222,6 +226,8 @@ for minor in {php}; do
         if [ -e "$dir/libphp$minor.so" ]; then present="$present blastit-php-$minor"; break; fi
     done
 done
+node_major=$( ( if dpkg-query -W -f='${{Status}}' nodejs 2>/dev/null | grep -qx 'install ok installed'; then dpkg-query -W -f='${{Version}}' nodejs; else rpm -q --qf '%{{VERSION}}' nodejs; fi ) 2>/dev/null | sed 's/^[0-9]*://; s/\\..*//')
+case "$node_major" in '' | *[!0-9]*) ;; *) if [ "$node_major" -ge {node.min_major} ]; then present="$present {node.package}"; fi ;; esac
 printf '%s\\n' $present
 """
 
@@ -637,6 +643,8 @@ def from_environment(name: str) -> Path | None:
 
 def shim_path(package: str, machine: str) -> str:
     """`blastit-python-3.13` → `/usr/share/blastit/lib/libblastit_py313-<arch>-gnu.so`."""
+    if package == languages.node_package().package:
+        return f"/usr/share/blastit/lib/libblastit_node-{machine}-gnu.node"
     if package.startswith("blastit-python-"):
         stem = "py" + package.removeprefix("blastit-python-").replace(".", "")
     elif package.startswith("blastit-php-"):
@@ -1087,7 +1095,20 @@ def leg_package(
     name = f"blastit-pkg-{kind}-{os.getpid()}"
     port = PORTS.take()
     wsgi_port = PORTS.take() if "wsgi" in modes else None
-    publishes = [port] + ([wsgi_port] if wsgi_port is not None else [])
+    node_port = PORTS.take() if "node" in modes else None
+    publishes = [port] + [p for p in (wsgi_port, node_port) if p is not None]
+    # `nodesource-22` / `nodesource-24`: provision that NodeSource Node first (deb
+    # only: the NodeSource rows are the Debian-family legs), so the package's
+    # `nodejs (>= 22)` is satisfied by a real package the installer can see.
+    nodesource = next(
+        (
+            mode.removeprefix("nodesource-")
+            for mode in modes
+            if mode.startswith("nodesource-")
+        ),
+        "",
+    )
+    node_name = languages.node_package().package
     install_env = {
         "BLASTIT_DEB" if kind == "deb" else "BLASTIT_RPM": f"/pkg/{package.name}"
     }
@@ -1112,9 +1133,31 @@ def leg_package(
             (ROOT, "/src"),
             (FIXTURES / "fixture", "/fixture"),
             (FIXTURES / "fixture-wsgi", "/fixture-wsgi"),
+            (FIXTURES / "fixture-node", "/fixture-node"),
         ],
         publish=publishes,
     ) as box:
+        if nodesource:
+            checks.that(kind == "deb", f"nodesource-{nodesource} is a deb-only mode")
+            provisioned = box.exec(
+                [
+                    "sh",
+                    "-c",
+                    (
+                        "apt-get update -qq >/dev/null && apt-get install -y -qq "
+                        "--no-install-recommends ca-certificates curl gnupg >/dev/null"
+                        f" && curl -fsSL https://deb.nodesource.com/setup_{nodesource}.x"
+                        " | bash - >/dev/null && apt-get install -y -qq --no-install-recommends"
+                        " nodejs >/dev/null && node --version"
+                    ),
+                ],
+                timeout=1800,
+            )
+            checks.that(
+                provisioned.returncode == 0 and f"v{nodesource}." in provisioned.stdout,
+                f"NodeSource Node {nodesource} did not install in {image}: "
+                f"{tail(joined(provisioned), 12)}",
+            )
         if "wsgi" in modes:
             # The WSGI story's premise is a host with CPython 3.13: the installer
             # offers `blastit-python-3.13` only when `python3.13` exists, so the
@@ -1185,6 +1228,21 @@ def leg_package(
         # recommendation.
         files = whole_set_files(package)
         shim_files = dict(zip(expected_shim_names, files[1:]))
+        # `blastit-node` depends on nodejs >= 22 (#517). Where this image's own nodejs
+        # is below that, the set installs without it, and the package manager must
+        # refuse the node package by name (checked below). Where it is satisfied, the
+        # whole set is one transaction, as it always was.
+        node_file = shim_files[node_name]
+        to_install = (
+            [path for path in files if path != node_file]
+            if node_name not in runnable
+            else files
+        )
+        installed_shim_names = [
+            name
+            for name in expected_shim_names
+            if name != node_name or node_name in runnable
+        ]
         if kind == "deb":
             rest = box.exec(
                 [
@@ -1194,7 +1252,7 @@ def leg_package(
                     "--no-install-recommends",
                     *[
                         f"/pkg/{path.name}"
-                        for path in files
+                        for path in to_install
                         if path.name != package.name
                     ],
                 ],
@@ -1215,7 +1273,7 @@ def leg_package(
                     "install",
                     "-y",
                     "--setopt=install_weak_deps=False",
-                    *[f"/pkg/{path.name}" for path in files],
+                    *[f"/pkg/{path.name}" for path in to_install],
                 ],
                 timeout=1800,
             )
@@ -1224,9 +1282,42 @@ def leg_package(
                 "`dnf install -y --setopt=install_weak_deps=False` of the whole set "
                 f"exits {rest.returncode}: {tail(joined(rest), 14)}",
             )
+        if node_name not in runnable:
+            # The package manager must refuse the Node package by its dependency, and
+            # say so: this is the declared behaviour where the host has no Node 22.
+            wanted = "nodejs (>= 22)" if kind == "deb" else "nodejs >= 22"
+            refused = box.exec(
+                (
+                    [
+                        "apt-get",
+                        "install",
+                        "-y",
+                        "--no-install-recommends",
+                        f"/pkg/{node_file.name}",
+                    ]
+                    if kind == "deb"
+                    else [
+                        "dnf",
+                        "install",
+                        "-y",
+                        "--setopt=install_weak_deps=False",
+                        f"/pkg/{node_file.name}",
+                    ]
+                ),
+                timeout=900,
+            )
+            checks.that(
+                refused.returncode != 0 and wanted in joined(refused),
+                f"{node_name} was not refused by its `{wanted}` dependency in {image}: "
+                f"exit {refused.returncode}: {tail(joined(refused), 10)}",
+            )
+            print(
+                f"{kind} ({image}): {node_name} refused by `{wanted}`, as declared",
+                flush=True,
+            )
         packages = installed_packages(box, kind)
         payload = installed_files(box, kind, packages)
-        expected_names = {"blastit", *expected_shim_names}
+        expected_names = {"blastit", *installed_shim_names}
         checks.that(
             set(packages) == expected_names,
             f"{len(packages)} of {len(expected_names)} packages installed "
@@ -1239,7 +1330,7 @@ def leg_package(
             ),
         )
         expected_paths = set(CORE_SHARED) | {
-            shim_path(shim, machine) for shim in expected_shim_names
+            shim_path(shim, machine) for shim in installed_shim_names
         }
         shared = {path for path in payload if path.startswith("/usr/share/blastit/")}
         checks.that(
@@ -1343,8 +1434,11 @@ def leg_package(
             f"packages here are {sorted(expected_shim_names)}",
         )
         core_file = f"/pkg/{package.name}"
+        # The language shims only recommend their runtime; the Node package is the
+        # one shim with a hard relation, asserted on its own below.
+        language_shims = [name for name in expected_shim_names if name != node_name]
         if kind == "deb":
-            for shim in expected_shim_names:
+            for shim in language_shims:
                 deb = f"/pkg/{shim_files[shim].name}"
                 depends = box.exec(["dpkg-deb", "--field", deb, "Depends"]).stdout
                 names = {part.split("(")[0].strip() for part in depends.split(",")}
@@ -1371,7 +1465,7 @@ def leg_package(
                 f"core blastit Depends {core_depends.strip()!r} names a runtime",
             )
         else:
-            for shim in expected_shim_names:
+            for shim in language_shims:
                 rpm_file = f"/pkg/{shim_files[shim].name}"
                 requires = box.exec(["rpm", "-qpR", rpm_file]).stdout
                 checks.that(
@@ -1398,6 +1492,38 @@ def leg_package(
                 f"core blastit Requires {core_requires.strip()!r} names a runtime",
             )
 
+        if node_name in installed_shim_names:
+            # The one hard relation a shim has (#517): nodejs >= 22, and nothing that
+            # would let the package replace, provide or conflict with nodejs, or pull npm.
+            node_path = f"/pkg/{node_file.name}"
+            if kind == "deb":
+                node_header = box.exec(["dpkg-deb", "--field", node_path]).stdout
+                relation = next(
+                    (
+                        line
+                        for line in node_header.splitlines()
+                        if line.startswith("Depends:")
+                    ),
+                    "",
+                )
+                clashes = [
+                    line.split(":", 1)[0]
+                    for line in node_header.splitlines()
+                    if line.split(":", 1)[0] in ("Conflicts", "Provides", "Replaces")
+                ]
+                checks.that(
+                    "nodejs (>= 22)" in relation
+                    and not clashes
+                    and "npm" not in relation,
+                    f"{node_name} Depends {relation!r}, clashes {clashes}: it must depend "
+                    "on nodejs (>= 22) and name no conflict, provide or npm",
+                )
+            else:
+                requires = box.exec(["rpm", "-qpR", node_path]).stdout
+                checks.that(
+                    "nodejs >= 22" in requires and "npm" not in requires,
+                    f"{node_name} Requires {requires.strip()!r}: it must require nodejs >= 22",
+                )
         printed = box.exec(["blastit", "--version"])
         checks.that(
             printed.stdout.strip() == f"blastit {version}",
@@ -1512,6 +1638,44 @@ def leg_package(
             except LegFailure as failure:
                 checks.that(False, f"the package's WSGI view never served: {failure}")
 
+        if "node" in modes and node_name in installed_shim_names:
+            # `blastit dev` runs the packaged Node view: the host's node (on PATH) loads
+            # the installed addon and serves the hello-world handler (#517).
+            box.exec(
+                [
+                    "sh",
+                    "-c",
+                    "rm -rf /work/node && mkdir -p /work/node && cp -a /fixture-node/. /work/node/",
+                ]
+            )
+            # `blastit check` is not run here: it still requires a pytest suite on
+            # every non-static app (`crates/blastit/src/check/pytest.rs`), so a Node
+            # view cannot pass it on a host without pytest (a follow-up, #517). The
+            # formatter is the Node leg's static gate.
+            formatted = box.exec(
+                ["blastit", "fmt", "--check", "Blastfile"], workdir="/work/node"
+            )
+            checks.that(
+                formatted.returncode == 0,
+                f"`blastit fmt --check` on the Node fixture exits {formatted.returncode}: "
+                f"{tail(joined(formatted), 12)}",
+            )
+            box.exec(
+                [
+                    "sh",
+                    "-c",
+                    (
+                        f"cd /work/node && exec blastit dev --host 0.0.0.0 --port {node_port}"
+                        " --no-reload >/work/node.log 2>&1"
+                    ),
+                ],
+                env=dev_env,
+                detach=True,
+            )
+            try:
+                wait_for(node_port, "/", b"hello from the packaged node view")
+            except LegFailure as failure:
+                checks.that(False, f"the packaged Node view never served: {failure}")
         if checks.failures:
             print(tail(box.logs(80), 50), flush=True)
     return checks.done(f"{kind} ({image})")

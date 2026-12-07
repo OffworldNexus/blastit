@@ -20,32 +20,35 @@ $ blastit dev                     # serves the source on http://127.0.0.1:8080, 
 | SvelteKit with `@sveltejs/adapter-node` | `entrypoint vite` | `build/handler.js`, through the Node gate |
 | Anything else: React Router, Nuxt, SvelteKit without `adapter-node` | `entrypoint vite "<config>" "<target>"` | The target you name: a `.mjs`, `.js` or `.cjs` file is a server module, anything else a folder |
 
-Production reads no config file. A Vite front end whose build writes somewhere other than `dist/` is refused as missing `dist/index.html`, and the override names its folder. A project the convention cannot read is refused with one sentence that gives the override line to write ([Troubleshooting](troubleshooting.md#entrypoint-vite-refusals)).
+Production reads no config file. A Vite front end whose build writes somewhere other than `dist/` is refused: the refusal says `dist/index.html is missing` and hints the override line that names its folder. A project the convention cannot read is refused with one sentence that gives the override line to write ([Troubleshooting](troubleshooting.md#entrypoint-vite-refusals)).
 
 ## What a production boot checks
 
 Every check runs before anything listens. The output is chosen first, and only a server module reaches the Node checks.
 
+A folder build is checked for its `index.html` and its freshness, then served:
+
 ```mermaid
-flowchart TB
-    boot(["blastit boot"]) --> kind{"output: folder or server module?"}
-    kind -- folder --> fresh{"dist/index.html present and fresh?"}
+flowchart LR
+    folder(["folder build"]) --> fresh{"index.html present and fresh?"}
     fresh -- yes --> mount(["one static mount at /"])
     fresh -- no --> stop1(["refused: run the build"])
-    kind -- server module --> found{"node found in /usr/local/bin or /usr/bin?"}
-    found -- no --> stop2(["refused: no node"])
-    found -- yes --> owned{"root owns node, shim, entry and folders?"}
-    owned -- no --> stop3(["refused: owner or mode"])
-    owned -- yes --> version{"Node 22 or later?"}
-    version -- no --> stop4(["refused: too old"])
-    version -- yes --> fresh2{"server module present and fresh?"}
-    fresh2 -- no --> stop5(["refused: run the build"])
+```
+
+A server module passes the Node checks and a probe before it serves:
+
+```mermaid
+flowchart LR
+    server(["server module"]) --> node{"node 22+ found, root-owned?"}
+    node -- no --> stop2(["refused: node, owner or version"])
+    node -- yes --> fresh2{"module present and fresh?"}
+    fresh2 -- no --> stop3(["refused: run the build"])
     fresh2 -- yes --> probe{"probe view reports READY?"}
-    probe -- no --> stop6(["refused: view stopped"])
+    probe -- no --> stop4(["refused: view stopped"])
     probe -- yes --> serve(["serve"])
 ```
 
-A failed check exits `1` at boot, and `blastit check` exits `2` on a stale or missing build. A server module makes `check` run the project's pytest suite, so run `uv add --dev pytest` first ([Troubleshooting](troubleshooting.md)). A static folder runs no suite.
+A failed check exits `1` at boot, and `blastit check` exits `2` on a stale or missing build. A static folder runs no suite.
 
 For a server module, the last step forks one contained view before the listener binds and waits for its `READY`. An entry with no usable export never reaches `READY`, so the boot is refused there rather than on the first request. The probe is bounded by `BLASTIT_PROBE_TIMEOUT_MS`, a clock-time limit in milliseconds that defaults to `120000`; a probe still loading at that limit is stopped, and the refusal names the setting.
 
@@ -60,7 +63,7 @@ For a server module, the last step forks one contained view before the listener 
 | `bun.lock` or `bun.lockb` | `bun run build` |
 | `package-lock.json` | `npm run build` |
 
-A stale build is refused with the newest source it is older than, for example `dist/index.html is older than src/main.ts; run npm run build first`. The sources are `package.json`, the lockfile, `vite.config.*` and `src/`. A deploy that ships only the output is checked for existence only. A missing `scripts.build`, no lockfile, or several lockfiles that disagree are refused with the one piece to add; [Troubleshooting](troubleshooting.md) lists each sentence.
+A stale build is refused with the newest source it is older than, for example `dist/index.html is older than src/main.ts; run npm run build first`. The sources are `package.json`, the lockfile, `vite.config.*`, `index.html`, `src/` and `public/`. A deploy that ships only the output is checked for existence only. A missing `scripts.build`, no lockfile, or several lockfiles that disagree are refused with the one piece to add; [Troubleshooting](troubleshooting.md) lists each sentence.
 
 ## Node 22 or later
 

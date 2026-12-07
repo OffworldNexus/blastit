@@ -148,6 +148,7 @@ fn summary(event: &Event, color: bool) -> String {
         | EventKind::Ready(lifecycle)
         | EventKind::Shutdown(lifecycle) => lifecycle_summary(lifecycle),
         EventKind::ManifestWarning(info) => escape_inline(&info.message),
+        EventKind::ReloadCheck(info) => escape_inline(&info.message),
         EventKind::Runtime(info) => runtime_summary(info),
         // §4.9's frozen shape: the route column (no route, so `-`), then the
         // counts and the reason word.
@@ -233,6 +234,11 @@ fn runtime_summary(info: &Runtime) -> String {
             "python {}  environment {}",
             escape_inline(py.version()),
             escape_inline(py.environment())
+        ),
+        Runtime::Node(node) => format!(
+            "node {}  binary {}",
+            escape_inline(node.version()),
+            escape_inline(node.binary())
         ),
         Runtime::Static => "static  serving static assets only".to_owned(),
     }

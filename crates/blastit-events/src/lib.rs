@@ -61,7 +61,9 @@ mod sql;
 mod tests;
 
 pub use app::AppOutput;
-pub use dev::{DevReload, DevReloadUnavailable, PermissionCause, ReloadBoot, ReloadReason};
+pub use dev::{
+    DevReload, DevReloadUnavailable, PermissionCause, ReloadBoot, ReloadCheck, ReloadReason,
+};
 pub use json::{decode_json, encode_json, encode_json_into, restamp_json_into};
 pub use level::Level;
 pub use lifecycle::{Lifecycle, ManifestWarning};
@@ -123,6 +125,9 @@ pub enum EventKind {
     /// `blastit dev` could not watch anything at boot and serves without live
     /// reload (`ADR-0014`).
     DevReloadUnavailable(DevReloadUnavailable),
+    /// `blastit dev` started a save's Python load check, and says so before the check
+    /// waits on the app (`reload.check`, `info`).
+    ReloadCheck(ReloadCheck),
     /// `blastit dev` started live reload and marked this many directories
     /// (§4.7 `reload`).
     Reload(ReloadBoot),
@@ -149,6 +154,7 @@ impl EventKind {
             Self::Runtime(_) => "runtime",
             Self::DevReload(_) => "dev.reload",
             Self::DevReloadUnavailable(_) => "dev.reload.unavailable",
+            Self::ReloadCheck(_) => "reload.check",
             Self::Reload(_) => "reload",
         }
     }
@@ -189,7 +195,8 @@ impl EventKind {
             | Self::Shutdown(_)
             | Self::Runtime(_)
             | Self::DevReload(_)
-            | Self::Reload(_) => Level::Info,
+            | Self::Reload(_)
+            | Self::ReloadCheck(_) => Level::Info,
         }
     }
 }

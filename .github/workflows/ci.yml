@@ -11,6 +11,9 @@ name: CI
 # what root does in production, and it proves it in real containers instead of on
 # a runner that shares its kernel with the harness. `docs.yml` owns the page and
 # package-suite checks, so this file no longer duplicates them.
+#
+# A pull request that changes only the pages `paths-ignore` lists below skips this
+# file; a push to `develop` always runs all of it.
 
 # Runners are pinned, never `*-latest`. A runner-image bump is a deliberate PR
 # that re-checks every package pin in this file (the PHP 8.3 embed packages
@@ -21,6 +24,24 @@ on:
     branches: [develop]
   pull_request:
     branches: [develop]
+    # Internal records, the changelog and the root planning pages are read by no
+    # test here (checked across crates/, python/, e2e/, tools/ and scripts/).
+    # Public pages and README stay out of this list: `blastfile_format` parses
+    # every published Blastfile fence.
+    # keep identical in ci.yml, php-sapi.yml, py-sapi.yml
+    paths-ignore:
+      - "docs/design/**"
+      - "docs/decisions/**"
+      - "docs/research/**"
+      - "docs/knowledge/**"
+      - "docs/testing/**"
+      - "docs/VISION.md"
+      - "AGENTS.md"
+      - "ARCHITECTURE.md"
+      - "CHANGELOG.md"
+      - "RELEASING.md"
+      - "TESTING_PLAN.md"
+      - "zensical.toml"
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}

@@ -1,6 +1,6 @@
 # What a Node entry must export
 
-The entry is the one file `entrypoint node "<file>"` names. `blastit` imports it once and needs one thing from it: a function that answers a request, exported as `handler` or as `default`. Everything else is optional.
+The entry is the one file `entrypoint node "<file>"` names. `blastit` imports it once and needs one thing from it: a `(req, res)` function, or an object with `fetch(Request)`, exported as `handler` or `default`. Everything else is optional.
 
 **1. Write the entry.**
 
@@ -57,11 +57,11 @@ flowchart TB
     ds -- no --> stop
 ```
 
-An entry with no usable export never reports ready, so the boot exits `1` before anything listens. The refusal names the file and the exports it found:
+An entry with no usable export never reports ready, so the boot exits `1` before anything listens. The refusal is one of three sentences, each prefixed `Node entry "<path>": `:
 
-```text
-Node entry "<path>": exports "named"; add export function handler(req, res) or export default { fetch }
-```
+- `"handler" is not a (req, res) function or an object with fetch`: a `handler` or `default` export has the wrong shape, and the refusal names the key.
+- `exports nothing; add export function handler(req, res) or export default { fetch }`: the module has no exports.
+- `exports "named", "other"; add export function handler(req, res) or export default { fetch }`: the module exports names, and none is usable. The names are listed.
 
 !!! note "Top-level code runs one extra time"
 
@@ -72,11 +72,12 @@ Node entry "<path>": exports "named"; add export function handler(req, res) or e
 | Framework | What the build or your project holds | The export blastit serves | Production with `entrypoint vite` |
 |---|---|---|---|
 | SvelteKit with `adapter-node` | `build/handler.js`, written by `npm run build` | `handler` | The convention: `build/handler.js` through the Node gate |
-| React Router, Nitro | A three-line `server/handler.mjs` you own, which imports your build | `handler` | Refused by the convention: name your file with the override |
+| React Router | A three-line `server/handler.mjs` you own, which imports your build | `handler` | Refused by the convention: name your file with the override |
+| Nitro | Your build's server, which you name | your build's server export | Refused by the convention: name your file with the override |
 | Hono | `export default app`, an object with `fetch` | `default` | Refused by the convention: name your file with the override |
 | Vite, no server framework | No entry: the build is static files in `dist/` | none | `dist/` served as one static mount at `/`, with `index.html` as the fallback |
 
-The convention also refuses Nuxt, Next, Astro, Express, Fastify, Koa, Solid Start, TanStack Start and Remix, and each takes the override. The override line is in [Vite projects](blastfile.md#vite-projects).
+The convention also refuses Nitro, Nuxt, Next, Astro, Express, Fastify, Koa, Solid Start, TanStack Start and Remix, and each takes the override. The override line is in [Vite projects](blastfile.md#vite-projects).
 
 A view that takes a POST body needs a `body` clause (`body raw unvalidated` for a framework's own parsing; without one, a request with a body gets `413`).
 

@@ -165,6 +165,29 @@ for artifact in "${paths[@]}"; do
         artifact_status=1
     fi
 
+    # A Node-API addon (`libblastit_node-<arch>-<libc>.node`, `ADR-0018` §4) runs
+    # inside the host's `node`, which already provides the `napi_*` functions: it
+    # links no libnode (a second Node is a second runtime nothing can pin), and it
+    # must define the module entry point Node calls on load.
+    node="$(printf '%s\n' "$dynamic" | grep -E 'NEEDED.*libnode' || true)"
+    if [ -n "$node" ]; then
+        echo "error: $artifact links libnode, so it carries its own Node instead of the host's:" >&2
+        printf '  %s\n' "$node" >&2
+        echo "  fix: build the addon with napi-rs (crates/blastit-node-shim); its napi_* symbols" >&2
+        echo "  are resolved by the node that loads it, never by a linked libnode." >&2
+        artifact_status=1
+    fi
+    case "$artifact" in
+        *.node)
+            if ! readelf --dyn-syms -W "$artifact" 2>/dev/null \
+                | awk '$7 != "UND" && $NF == "napi_register_module_v1" { found = 1 } END { exit !found }'; then
+                echo "error: $artifact defines no napi_register_module_v1: Node cannot load it as an addon" >&2
+                echo "  fix: build it with make node-shim-release (the napi-rs module entry point)" >&2
+                artifact_status=1
+            fi
+            ;;
+    esac
+
     runpath="$(printf '%s\n' "$dynamic" | grep -E '\((RUNPATH|RPATH)\)' || true)"
     if [ "$allow_origin" -eq 1 ] && [ -n "$runpath" ]; then
         # Keep only the entries that are not purely `$ORIGIN`-relative.

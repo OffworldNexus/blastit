@@ -115,7 +115,7 @@ CRITICAL_SKIP_PATTERN := \#\[[[:space:]]*ignore|\bneeds_root[[:space:]]*\(|pytes
         rs-format rs-fmt rs-lint rs-doc rs-test rs-test-critical rs-no-python rs-no-default rs-feature-sets coverage \
         universal-smoke py-format py-lint test-critical docs-check docs-blocks-check docs-unit e2e e2e-prod e2e-root e2e-packaging \
         e2e-universal \
-        docs-serve docs-serve-stage docs-serve-check install uninstall php-sapi php-sapi-e2e py-sapi node-shim \
+        docs-serve docs-serve-stage docs-serve-check install uninstall php-sapi php-sapi-e2e py-sapi node-shim node-shim-release \
         rs-test-php rs-test-php-image php-suites python-runtime standalone standalone-glibc \
         zed-check \
         packages packages-test load-rig cargo-job-test
@@ -279,6 +279,9 @@ rs-no-default: ## Build feature-less binary and prove static mount refusal when 
 		echo "no-default build: 0 $$crate dependencies"; \
 	done
 	$(CARGO) test -p blastit-scheduler --locked --no-default-features --test static_feature_off
+	@# The Vite refusal of a build without Node (`#520`) is compiled only when `node` is off,
+	@# so this is the one gate that runs it.
+	$(STANDALONE_ENV) $(CARGO) test -p blastit --locked --no-default-features --test e2e_prod_refusals a_vite_project_is_refused_by_a_build_without_node_not_by_python -- --exact
 
 # The feature sets an archive can ship. A `cfg` that orphans an item shows up only
 # in the leaner sets, so each one must build and lint clean on its own. Clippy
@@ -303,7 +306,7 @@ universal-smoke: ## Debug binary + portable-ELF and the handoff suite (in fast-c
 	scripts/check-portable-elf.sh "$(CURDIR)/target/debug/blastit"
 	$(RUST_ENV) $(CARGO) test -p blastit --locked --features python --test e2e_cli
 
-standalone: py-sapi ## Package host standalone archive (release binary + both shim families + checksum)
+standalone: py-sapi node-shim-release ## Package host standalone archive (release binary + every shim family + checksum)
 	scripts/build-standalone.sh
 
 STANDALONE_ARCH ?= $(shell uname -m)
@@ -332,7 +335,7 @@ packages: py-sapi php-sapi ## Build the .deb + .rpm from a manylinux bundle (slo
 		--bundle "$(PACKAGES_PREFIX)" --out "$(PACKAGES_OUT)" \
 		--max-glibc "$(PACKAGES_SHIM_FLOOR)"
 
-# The output directory holds the seven-package set, so the glob must be the core
+# The output directory holds the nine-package set, so the glob must be the core
 # package: `*.deb` would hand `newest` a `blastit-python-3.13_…` shim.
 packages-test: ## The deb/rpm legs of `make e2e-packaging` for the packages under $(PACKAGES_OUT) (Docker, slow)
 	@set -eu; \
@@ -883,6 +886,7 @@ NODE_SHIM_CRATE := $(CURDIR)/crates/blastit-node-shim
 NODE_SHIM_OUT ?= $(CURDIR)/target/node-shim
 NODE_SHIM_ARCH ?= $(shell uname -m)
 NODE_SHIM_LIBC ?= $(shell if [ -e "/lib/ld-musl-$(NODE_SHIM_ARCH).so.1" ]; then echo musl; else echo gnu; fi)
+NODE_SHIM_FILE = libblastit_node-$(NODE_SHIM_ARCH)-$(NODE_SHIM_LIBC).node
 
 node-shim: ## Build the napi-rs Node view shim (libblastit_node-<arch>-<libc>.node) and test its codec
 	@set -eu; \
@@ -894,8 +898,29 @@ node-shim: ## Build the napi-rs Node view shim (libblastit_node-<arch>-<libc>.no
 	$(CARGO) build --manifest-path "$(NODE_SHIM_CRATE)/Cargo.toml" --locked --features node --target-dir "$(NODE_SHIM_OUT)/cargo"; \
 	install -d -m 0755 "$(NODE_SHIM_OUT)"; \
 	install -m 0644 "$(NODE_SHIM_OUT)/cargo/debug/libblastit_node_shim.so" \
-		"$(NODE_SHIM_OUT)/libblastit_node-$(NODE_SHIM_ARCH)-$(NODE_SHIM_LIBC).node"; \
-	echo "node-shim: $(NODE_SHIM_OUT)/libblastit_node-$(NODE_SHIM_ARCH)-$(NODE_SHIM_LIBC).node"
+		"$(NODE_SHIM_OUT)/$(NODE_SHIM_FILE)"; \
+	echo "node-shim: $(NODE_SHIM_OUT)/$(NODE_SHIM_FILE)"
+
+# The addon `make install` and the release archives ship (`#517`): the same crate,
+# built `--release`, written under the name `dev` and `check` look for. It runs no
+# test and needs no Node: building the addon is a Rust compile, and Node (>= 22) is
+# only needed to load it. The musl leg links dynamically, as the binary does
+# (`scripts/build-standalone.sh`): a static musl `cdylib` cannot be `dlopen`ed.
+node-shim-release: ## Build the release Node view shim that make install and the archives ship (no Node needed)
+	@set -eu; \
+	case "$(NODE_SHIM_ARCH)" in \
+		x86_64|aarch64) ;; \
+		*) echo "node-shim-release: unsupported architecture '$(NODE_SHIM_ARCH)' (supported: x86_64, aarch64)" >&2; exit 1 ;; \
+	esac; \
+	case "$(NODE_SHIM_LIBC)" in \
+		gnu|musl) ;; \
+		*) echo "node-shim-release: unsupported libc '$(NODE_SHIM_LIBC)' (supported: gnu, musl)" >&2; exit 1 ;; \
+	esac; \
+	if [ "$(NODE_SHIM_LIBC)" = musl ]; then export RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }-C target-feature=-crt-static"; fi; \
+	$(CARGO) build --release --manifest-path "$(NODE_SHIM_CRATE)/Cargo.toml" --locked --features node --target-dir "$(NODE_SHIM_OUT)/cargo"; \
+	install -d -m 0755 "$(NODE_SHIM_OUT)"; \
+	install -m 0644 "$(NODE_SHIM_OUT)/cargo/release/libblastit_node_shim.so" "$(NODE_SHIM_OUT)/$(NODE_SHIM_FILE)"; \
+	echo "node-shim-release: $(NODE_SHIM_OUT)/$(NODE_SHIM_FILE)"
 
 # --- ecosystem wrappers: the universal wheel and the Composer pin (`MB.42.3.3`) ----
 
@@ -1058,6 +1083,7 @@ install: ## Install a self-contained release bundle under PREFIX (default ~/.loc
 	$(STANDALONE_ENV) $(CARGO) build --release --locked -p blastit-lsp
 	$(MAKE) py-sapi
 	$(MAKE) php-sapi
+	$(MAKE) node-shim-release
 	@set -eu; \
 	umask 022; \
 	rm -rf "$(INSTALL_SHARE)"; \
@@ -1068,6 +1094,7 @@ install: ## Install a self-contained release bundle under PREFIX (default ~/.loc
 		[ -e "$$shim" ] || continue; \
 		install -m 0755 "$$shim" "$(INSTALL_LIBDIR)/"; \
 	done; \
+	install -m 0644 "$(NODE_SHIM_OUT)/$(NODE_SHIM_FILE)" "$(INSTALL_LIBDIR)/"; \
 	install -m 0644 LICENSE "$(INSTALL_SHARE)/LICENSE"; \
 	install -m 0644 python/blastit/*.py "$(INSTALL_PYDIR)/blastit/"; \
 	ln -sfn "../share/blastit/lib/blastit" "$(INSTALL_BINDIR)/blastit"; \
@@ -1087,7 +1114,7 @@ install: ## Install a self-contained release bundle under PREFIX (default ~/.loc
 			*libblastit_php*) php=$$((php + 1)) ;; \
 		esac; \
 	done; \
-	echo "install: capabilities: static always; python $$py shim(s); php $$php shim(s)"; \
+	echo "install: capabilities: static always; python $$py shim(s); php $$php shim(s); node addon for $(NODE_SHIM_ARCH)-$(NODE_SHIM_LIBC)"; \
 	[ "$$py" -gt 0 ] || echo "install: note: no CPython shim was built, so WSGI views cannot boot here (make py-sapi prints why)"; \
 	[ "$$php" -gt 0 ] || echo "install: note: no PHP shim was built, so [route.php] cannot boot here (make php-sapi prints why)"; \
 	echo "install: python package: $(INSTALL_PYDIR)/blastit (it belongs to this binary, not to your interpreter)"; \
@@ -1150,9 +1177,13 @@ umask-test: ## Build the shims under umask 0002 and 0022 and require identical m
 
 # The cargo lock and the target/debug tripwire of `scripts/cargo-job.sh` (#489): real
 # subprocesses against the real script in a scratch worktree root, no cargo inside.
+# `e2e/rust_cache_sweep.py` runs the reference host sweeper (`scripts/rust-cache-sweep`)
+# against the same kind of scratch tree: it keeps a running job's target, deletes an
+# idle one and never leaves its roots (#489).
 .PHONY: cargo-job-test
 
 fast-check: cargo-job-test
 
-cargo-job-test: ## Prove scripts/cargo-job.sh serialises jobs and reports a vanished target/debug (#489)
+cargo-job-test: ## Prove cargo-job.sh serialises jobs, names the sweeper in its tripwire, and rust-cache-sweep keeps a running job's target (#489)
 	$(UV) run --no-project e2e/cargo_job_lock.py
+	$(UV) run --no-project e2e/rust_cache_sweep.py

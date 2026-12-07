@@ -748,6 +748,33 @@ fn declared_vite_with_blastit_app_set_is_refused_by_dev() {
     );
 }
 
+/// A config that is a link to a file out of the project is refused, whatever folder the link
+/// sits in (`#543`): the root is the folder the real file sits in, and that must stay inside
+/// the project.
+#[test]
+fn declared_config_that_is_a_file_linked_outside_the_blastfile_is_refused_by_dev() {
+    let outside = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("node-vite-declared")
+        .join("outside-file");
+    remove_tree(&outside);
+    blastit_testkit::fs::create_dirs(&outside).expect("the folder outside the project");
+    fs::write(outside.join("vite.config.mjs"), SUBFOLDER_CONFIG).expect("the outside config");
+    let project = refusal_project(
+        "linked-file-outside",
+        SUBFOLDER_BLASTFILE,
+        &[
+            ("web/index.html", "<p>linked</p>\n"),
+            ("node_modules/vite/package.json", VITE_PACKAGE),
+        ],
+    );
+    std::os::unix::fs::symlink(
+        outside.join("vite.config.mjs"),
+        project.join("web/vite.config.mjs"),
+    )
+    .expect("a link to a file out of the project");
+    assert_dev_refuses(&project, &[], "outside the Blastfile's folder");
+}
+
 /// Asserts the `Content-Type` of `reply` starts with one of `want`.
 fn assert_type(reply: &Response, want: &[&str], what: &str, line: &str) {
     let got = reply.header("content-type").unwrap_or("");

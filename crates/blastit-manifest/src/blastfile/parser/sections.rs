@@ -114,14 +114,21 @@ impl<'a> Parser<'a> {
     /// target, both optional and in that order. Nothing else may end the line:
     /// a third path, a block or a word is refused where it stands.
     fn vite_paths(&mut self) -> Result<(), ManifestError> {
+        let mut paths = 0;
         if self.peek() == TokenKind::Str {
             self.bump()?;
+            paths += 1;
             if self.peek() == TokenKind::Str {
                 self.bump()?;
+                paths += 1;
             }
         }
         match self.peek() {
             TokenKind::Newline | TokenKind::Semi | TokenKind::RBrace | TokenKind::Eof => Ok(()),
+            // A `'…'` where a path belongs is the spelling, not a third path: say so.
+            TokenKind::RawStr if paths < 2 => {
+                Err(self.unexpected("a \"…\" path, in double quotes"))
+            }
             _ => Err(self.unexpected(VITE_LINE_END)),
         }
     }

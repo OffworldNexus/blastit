@@ -122,13 +122,12 @@ pub fn run(options: Options, colour: Colour) -> ! {
     };
     // `#543`: production resolves an `entrypoint vite` as stage 0 did, so this process forks
     // the same views and mounts. `dev` keeps the file as written: Vite runs from source there.
-    let manifest = if dev.is_none() {
-        match crate::stage0::resolve_production(&config.manifest_dir, manifest) {
-            Ok(manifest) => manifest,
+    let manifest = match dev {
+        Some(_) => manifest,
+        None => match crate::stage0::resolve_production(&config.manifest_dir, manifest) {
+            Ok((manifest, _)) => manifest,
             Err(message) => fail(&emitter, dev.as_ref(), &message),
-        }
-    } else {
-        manifest
+        },
     };
     // Warnings are stage 0's: it reads and validates the manifest first, and
     // printing them twice would be noise (§8.1).

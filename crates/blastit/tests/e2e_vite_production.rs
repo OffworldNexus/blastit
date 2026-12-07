@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, SystemTime};
 
-use blastit_testkit::{child, scratch::Scratch};
+use blastit_testkit::scratch::Scratch;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 
@@ -34,7 +34,7 @@ const VITE_PACKAGE: &str =
 
 /// The words a gate refusal uses. A check that passed the gate says none of them.
 const GATE_REFUSALS: [&str; 7] = [
-    "entrypoint vite",
+    "entrypoint vite:",
     "entrypoint node",
     "is missing",
     "is older than",
@@ -142,27 +142,6 @@ fn check(fixture: &Fixture) -> Output {
         .expect("run blastit check")
 }
 
-/// One production boot as the unprivileged caller the lab runs as: bounded, and expected to
-/// refuse before it reads the Blastfile. A root caller would serve, which is slice 3b's leg.
-fn production(fixture: &Fixture) -> Output {
-    assert_ne!(
-        rustix::process::geteuid().as_raw(),
-        0,
-        "this leg refuses as an unprivileged caller; run it as a normal user, and the root legs \
-         are `make e2e-root`"
-    );
-    let mut child = Command::new(BINARY)
-        .env_clear()
-        .env("PATH", fixture.dir.join("bin"))
-        .current_dir(&fixture.dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("run blastit");
-    child::output(&mut child, Duration::from_secs(20))
-}
-
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
@@ -208,7 +187,8 @@ fn a_missing_convention_build_names_the_file_and_the_npm_command() {
     let output = check(&fixture);
     assert_refused(
         &output,
-        "blastit check: dist/index.html is missing; run npm run build first",
+        "blastit check: dist/index.html is missing; run npm run build first; if your build writes \
+         elsewhere, name its folder: entrypoint vite \"vite.config.ts\" \"<folder>\"",
     );
     assert!(fixture.sentinels().is_empty(), "{:?}", fixture.sentinels());
 }
@@ -224,7 +204,10 @@ fn pnpm_and_yarn_lockfiles_each_name_their_own_build_command() {
         let output = check(&fixture);
         assert_refused(
             &output,
-            &format!("blastit check: dist/index.html is missing; run {command} first"),
+            &format!(
+                "blastit check: dist/index.html is missing; run {command} first; if your build \
+                 writes elsewhere, name its folder: entrypoint vite \"vite.config.ts\" \"<folder>\""
+            ),
         );
     }
 }
@@ -238,7 +221,8 @@ fn a_project_without_a_lockfile_names_the_lockfile_it_needs() {
         &output,
         "blastit check: dist/index.html is missing; add the lockfile your package manager writes \
          (pnpm-lock.yaml, yarn.lock, bun.lock or package-lock.json) beside the Blastfile, so \
-         blastit can name the build",
+         blastit can name the build; if your build writes elsewhere, name its folder: entrypoint \
+         vite \"vite.config.ts\" \"<folder>\"",
     );
 }
 
@@ -253,7 +237,8 @@ fn a_package_without_a_build_script_names_scripts_build() {
     assert_refused(
         &output,
         "blastit check: dist/index.html is missing; package.json has no scripts.build: add the \
-         script that writes the entry",
+         script that writes the entry; if your build writes elsewhere, name its folder: entrypoint \
+         vite \"vite.config.ts\" \"<folder>\"",
     );
 }
 
@@ -312,6 +297,144 @@ fn a_project_without_a_package_json_names_this_project() {
         &output,
         "blastit check: entrypoint vite: cannot tell where this project builds its server; name \
          it: entrypoint vite \"vite.config.ts\" \"build/server/handler.mjs\"",
+    );
+}
+
+#[test]
+fn a_folder_that_would_publish_the_project_is_refused_before_it_is_read() {
+    for (name, root, expected) in [
+        (
+            "publish-dot",
+            ".",
+            "blastit check: entrypoint vite: \".\" would publish the Blastfile's own folder, with its \
+             sources and package.json; name the folder your build writes, such as \"dist\"",
+        ),
+        (
+            "publish-modules",
+            "node_modules",
+            "blastit check: entrypoint vite: \"node_modules\" would publish node_modules, with every \
+             installed package; name the folder your build writes, such as \"dist\"",
+        ),
+        // The parser refuses a dotfile segment first, so the folder is never considered.
+        (
+            "publish-dotfile",
+            ".secrets",
+            "blastit check: manifest ./Blastfile: 1:1: entrypoint vite: must not contain a dotfile segment",
+        ),
+    ] {
+        let fixture = Fixture::new(
+            name,
+            &format!("entrypoint vite \"vite.config.ts\" \"{root}\"\n\nview site \"/*\" {{\n}}\n"),
+        );
+        fixture.project(VITE_PACKAGE, Some("package-lock.json"));
+        let output = check(&fixture);
+        assert_refused(&output, expected);
+    }
+}
+
+#[test]
+fn a_folder_link_out_of_the_project_is_refused() {
+    let fixture = Fixture::new(
+        "link-out",
+        "entrypoint vite \"vite.config.ts\" \"web\"\n\nview site \"/*\" {\n}\n",
+    );
+    fixture.project(VITE_PACKAGE, Some("package-lock.json"));
+    let outside = Fixture::new("link-target", VITE);
+    outside.write("index.html", "<!doctype html>\n");
+    std::os::unix::fs::symlink(&outside.dir, fixture.dir.join("web"))
+        .expect("link a folder out of the project");
+    let output = check(&fixture);
+    assert_refused(
+        &output,
+        "blastit check: entrypoint vite: web links outside the Blastfile's folder; the built output \
+         must be inside it",
+    );
+}
+
+#[test]
+fn a_build_older_than_index_html_is_refused() {
+    let fixture = Fixture::new("stale-index", VITE);
+    fixture.project(VITE_PACKAGE, Some("package-lock.json"));
+    fixture.aged("dist/index.html", "<!doctype html>\n", 120);
+    fixture.write("index.html", "<!doctype html>\n<title>new</title>\n");
+    let output = check(&fixture);
+    assert_refused(
+        &output,
+        "blastit check: dist/index.html is older than index.html; run npm run build first",
+    );
+}
+
+#[test]
+fn a_view_the_folder_does_not_serve_is_warned_on_check() {
+    let fixture = Fixture::new("dropped-view", VITE);
+    fixture.project(VITE_PACKAGE, Some("package-lock.json"));
+    fixture.write("dist/index.html", "<!doctype html>\n");
+    let output = check(&fixture);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_line(
+        &output,
+        "blastit check: warning: view \"site\" is not served: entrypoint vite serves the built \
+         folder \"dist\" at /",
+    );
+}
+
+#[test]
+fn a_package_json_that_lists_no_vite_says_so() {
+    let fixture = Fixture::new("no-vite", VITE);
+    fixture.project(
+        r#"{"devDependencies":{"typescript":"5.0.0"}}"#,
+        Some("package-lock.json"),
+    );
+    let output = check(&fixture);
+    assert_refused(
+        &output,
+        "blastit check: entrypoint vite: package.json lists no vite, so blastit has no Vite build to \
+         serve; name the output: entrypoint vite \"vite.config.ts\" \"build/server/handler.mjs\"",
+    );
+}
+
+#[test]
+fn a_nitro_project_is_refused_as_a_server_framework() {
+    let fixture = Fixture::new("nitro", VITE);
+    fixture.project(
+        r#"{"dependencies":{"nitropack":"2.0.0"},"devDependencies":{"vite":"6.0.0"}}"#,
+        Some("package-lock.json"),
+    );
+    let output = check(&fixture);
+    assert_refused(
+        &output,
+        "blastit check: entrypoint vite: cannot tell where nitropack builds its server; name it: \
+         entrypoint vite \"vite.config.ts\" \"build/server/handler.mjs\"",
+    );
+}
+
+#[test]
+fn the_config_named_is_the_one_vite_loads_first() {
+    // Vite's lookup order is js, mjs, ts, cjs, mts, cts: `vite.config.ts` beats `vite.config.cjs`.
+    let fixture = Fixture::new("config-order", VITE);
+    fixture.project(
+        r#"{"dependencies":{"react-router":"7.0.0"},"devDependencies":{"vite":"6.0.0"}}"#,
+        Some("package-lock.json"),
+    );
+    fixture.write("vite.config.cjs", "module.exports = {};\n");
+    fixture.write("vite.config.ts", "export default {};\n");
+    let output = check(&fixture);
+    assert_refused(
+        &output,
+        "blastit check: entrypoint vite: cannot tell where react-router builds its server; name it: \
+         entrypoint vite \"vite.config.ts\" \"build/server/handler.mjs\"",
+    );
+}
+
+#[test]
+fn an_oversize_package_json_is_refused_by_name() {
+    let fixture = Fixture::new("oversize-package", VITE);
+    fixture.aged("package.json", &" ".repeat((1 << 20) + 1), 300);
+    let output = check(&fixture);
+    assert_refused(
+        &output,
+        "blastit check: entrypoint vite: package.json is larger than 1 MiB; a file this size is not a \
+         package manifest, so check it",
     );
 }
 
@@ -464,18 +587,21 @@ fn a_user_static_mount_below_the_root_stays_beside_the_vite_folder() {
         "entrypoint vite\n\nstatic \"/assets\" {\n    root \"public\"\n}\n\nview site \"/*\" {\n}\n",
     );
     fixture.project(VITE_PACKAGE, Some("package-lock.json"));
-    fixture.write("dist/index.html", "<!doctype html>\n");
+    // `public/` is copied into the build, so it is written before the build it belongs to.
     fixture.write("public/app.js", "console.log(1);\n");
+    fixture.write("dist/index.html", "<!doctype html>\n");
     let output = check(&fixture);
     assert_gates_passed(&output);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
 }
 
-// --- no project code runs in production or in check --------------------------------------
+// --- no project code runs in check (the root legs prove production) ------------------------
 
 #[test]
-fn no_project_code_runs_in_production_or_check() {
+fn no_project_code_runs_in_check() {
     // The config and the build script each record that they ran. Nothing runs either one.
+    // An unprivileged production boot stops at its capability gate before it reads the
+    // Blastfile, so it proves nothing here; the root legs boot production with a planted config.
     let fixture = Fixture::new("no-js", VITE);
     let config_sentinel = fixture.dir.join("sentinels").join("config-ran");
     let build_sentinel = fixture.dir.join("sentinels").join("build-ran");
@@ -492,19 +618,15 @@ fn no_project_code_runs_in_production_or_check() {
         ),
     );
 
-    // A refused build: the check and the production boot both refuse, and neither ran code.
+    // A refused build: the check refuses, and it ran no code.
     let refused = check(&fixture);
     assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
-    let boot = production(&fixture);
-    assert_ne!(boot.status.code(), Some(0), "{}", stderr(&boot));
     assert!(fixture.sentinels().is_empty(), "{:?}", fixture.sentinels());
 
-    // An accepted build: the folder is fresh, the check passes, and the boot still refuses.
+    // An accepted build: the folder is fresh, the check passes, and it still ran no code.
     fixture.write("dist/index.html", "<!doctype html>\n");
     let accepted = check(&fixture);
     assert_eq!(accepted.status.code(), Some(0), "{}", stderr(&accepted));
-    let boot = production(&fixture);
-    assert_ne!(boot.status.code(), Some(0), "{}", stderr(&boot));
     assert!(fixture.sentinels().is_empty(), "{:?}", fixture.sentinels());
     assert!(!config_sentinel.exists() && !build_sentinel.exists());
 }
@@ -737,6 +859,8 @@ fn a_root_boot_serves_a_vite_folder_as_one_static_mount() {
     install_and_build(&node, project.path());
     // A dotfile in the built folder: the static mount must refuse it, not serve it.
     fs::write(project.path().join("dist/.env"), "SECRET=hunter2\n").expect("a dotfile in dist");
+    let imported = project.path().join("config-imported");
+    plant_config(project.path(), "vite.config.js", &imported);
     let binary = StagedBinary::new("vanilla");
     let boot = serve(&binary, project.path(), None);
 
@@ -765,6 +889,37 @@ fn a_root_boot_serves_a_vite_folder_as_one_static_mount() {
         !dotfile.body.contains("hunter2"),
         "the dotfile's contents never reach the client"
     );
+    // The project's own files are not published. An unknown path falls back to index.html (the
+    // SPA rule), so the check is that the package manifest's text never reaches the client.
+    let package = boot.get("/package.json");
+    assert!(
+        !package.body.contains("devDependencies"),
+        "package.json is not served: {}",
+        package.body
+    );
+    assert!(
+        !imported.exists(),
+        "production imported the planted vite config"
+    );
+}
+
+/// Overwrites the project's Vite config, after the build, with one that writes `sentinel` when
+/// it is imported. The file is dated an hour back: a config newer than the build is a source, so
+/// the boot would refuse the build as stale. Production never imports it.
+#[cfg(all(feature = "python", feature = "node"))]
+fn plant_config(project: &Path, name: &str, sentinel: &Path) {
+    let body = format!(
+        "import fs from \"node:fs\";\nfs.writeFileSync({:?}, \"ran\");\nexport default {{}};\n",
+        sentinel.display().to_string()
+    );
+    let path = project.join(name);
+    fs::write(&path, body).expect("the planted config");
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .expect("open the planted config")
+        .set_modified(SystemTime::now() - Duration::from_secs(3600))
+        .expect("date the planted config");
 }
 
 #[cfg(all(feature = "python", feature = "node"))]
@@ -807,6 +962,8 @@ fn a_root_boot_serves_a_sveltekit_adapter_node_app_on_get_and_post() {
         project.path().join("build/handler.js").is_file(),
         "adapter-node wrote build/handler.js"
     );
+    let imported = project.path().join("config-imported");
+    plant_config(project.path(), "vite.config.js", &imported);
     let binary = StagedBinary::new("sveltekit");
     let boot = serve(&binary, project.path(), Some(&node.path()));
     let port = boot.port;
@@ -851,6 +1008,10 @@ fn a_root_boot_serves_a_sveltekit_adapter_node_app_on_get_and_post() {
         "name=grace",
     );
     assert_eq!(foreign.status, 403, "SvelteKit's CSRF check still runs");
+    assert!(
+        !imported.exists(),
+        "production imported the planted vite config"
+    );
 }
 
 #[cfg(all(feature = "python", feature = "node"))]

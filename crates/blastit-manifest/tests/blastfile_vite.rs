@@ -63,6 +63,11 @@ fn the_vite_config_refuses_escapes_absolute_paths_backslashes_and_wrong_endings(
             "pasted.php",
             "must end in .js, .mjs, .cjs, .ts, .mts or .cts",
         ),
+        (
+            "web/.secret/pasted.ts",
+            "must not contain a dotfile segment",
+        ),
+        (".env.ts", "must not contain a dotfile segment"),
     ] {
         let source = format!("entrypoint vite \"{path}\"\n");
         let errors = Manifest::from_blastfile_str(&source).expect_err("the config is refused");
@@ -87,6 +92,8 @@ fn the_vite_target_refuses_escapes_absolute_paths_and_backslashes() {
         ("/srv/pasted.js", "must be a relative path"),
         ("", "must be a relative path"),
         ("build\\\\pasted", "must not contain \\"),
+        (".secret/pasted.js", "must not contain a dotfile segment"),
+        ("web/.env", "must not contain a dotfile segment"),
     ] {
         let source = format!("entrypoint vite \"web/vite.config.ts\" \"{target}\"\n");
         let errors = Manifest::from_blastfile_str(&source).expect_err("the target is refused");
@@ -100,6 +107,25 @@ fn the_vite_target_refuses_escapes_absolute_paths_and_backslashes() {
             !rendered.contains("pasted"),
             "the path is never echoed: {rendered}"
         );
+    }
+}
+
+/// A `'…'` path is the raw spelling, which a vite line does not take: the sentence says the
+/// path needs double quotes, rather than naming the end of the line as the problem (`#543`).
+#[test]
+fn a_vite_path_in_single_quotes_says_it_needs_double_quotes() {
+    for source in [
+        "entrypoint vite 'web/vite.config.ts'\n",
+        "entrypoint vite \"web/vite.config.ts\" 'build/handler.js'\n",
+    ] {
+        let errors =
+            Manifest::from_blastfile_str(source).expect_err("a single-quoted path is refused");
+        let rendered = errors.errors()[0].to_string();
+        assert!(
+            rendered.contains("a \"…\" path, in double quotes"),
+            "{source:?}: {rendered}"
+        );
+        assert!(!rendered.contains("the end of the line"), "{rendered}");
     }
 }
 

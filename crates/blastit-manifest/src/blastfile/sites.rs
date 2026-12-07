@@ -72,6 +72,11 @@ fn site(cst: &Cst, source: &str, starts: &[u32], warning: &ManifestWarning) -> P
             .map_or(Position::NONE, |token| {
                 token_position(cst, source, starts, token)
             }),
+        ManifestWarning::ViewNotServed { view, .. } => view_named(cst, view)
+            .and_then(|node| cst.first_token(node))
+            .map_or(Position::NONE, |token| {
+                token_position(cst, source, starts, token)
+            }),
         ManifestWarning::EntrypointNotReached { entry } => cst
             .entrypoint()
             .filter(|node| {

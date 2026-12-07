@@ -159,6 +159,13 @@ pub fn run(host: &Host, options: &CheckOptions, colour: Colour) -> u8 {
     }
 }
 
+/// What `check` says for an `entrypoint node` file, in place of the pytest install
+/// hint: the suite it would run, why nothing ran, and the command that works today.
+/// The `blastit check: ` head comes from `run`, so the sentence does not repeat it.
+const NODE_CHECK_REFUSAL: &str = "the check suite runs Python tests (pytest), but this app's \
+     entrypoint is Node, and Node has no test runner yet, so nothing ran: run blastit dev to \
+     serve it";
+
 /// One `blastit check` run.
 ///
 /// # Errors
@@ -180,7 +187,10 @@ fn execute(host: &Host, options: &CheckOptions, colour: Colour) -> Result<u8, St
         })?;
     // `#543`: `check` judges the file the server would serve, so it resolves `entrypoint vite`
     // as the boot does, before the routing table and the gates read it.
-    let manifest = resolve_production(&config.manifest_dir, manifest)?;
+    let (manifest, resolved) = resolve_production(&config.manifest_dir, manifest)?;
+    for warning in &resolved {
+        eprintln!("blastit check: warning: {warning}");
+    }
     // The routing table is built here, not only inside the engine: the same
     // table resolves each observed request to its route (`resolve_targets`), so
     // a pattern that cannot compile fails before pytest starts.
@@ -247,6 +257,15 @@ fn execute(host: &Host, options: &CheckOptions, colour: Colour) -> Result<u8, St
             emit_report(&Report::all_static(&manifest), true)?;
         }
         return Ok(CLEAN);
+    }
+
+    // `ADR-0018` point 9: the suite `check` runs is pytest, and a Node file has no
+    // Python entrypoint to run it with. It comes after the Node gate above, so a
+    // binary, version, shim or build problem is still named first; a Node app that
+    // clears every one of them gets this sentence, and exit `2` with nothing run.
+    // The runtime directory, the proxies and pytest are not started.
+    if manifest.node().is_some() {
+        return Err(NODE_CHECK_REFUSAL.to_string());
     }
 
     let mut runtime = CheckRoot::create()?;

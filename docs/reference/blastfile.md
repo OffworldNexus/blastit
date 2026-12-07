@@ -134,6 +134,8 @@ entrypoint vite "web/vite.config.ts"
 entrypoint vite "web/vite.config.ts" "build/handler.js"
 ```
 
+The config must end in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`. No path in the file may have a dotfile segment (`.secrets`, `.env`), and the parser refuses one at boot. A server module's contract is in [What a Node entry must export](../frameworks/node/entry.md).
+
 Without a target, production reads the output from `package.json` and the lockfile: a Vite front
 end is `dist/`, served as one static mount at `/`, and SvelteKit with `adapter-node` is
 `build/handler.js`. The target is the one override, and it names the output, never the build

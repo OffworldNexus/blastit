@@ -1,6 +1,6 @@
 # Node troubleshooting
 
-Find the sentence you see in the table, then apply its fix. A boot refusal exits `1` before anything listens, and `blastit check` exits `2` on a stale or missing build. Boot and build sentences omit the `blastit` prefix; `blastit check` prints them after `blastit check:`. The view's own lines keep their `blastit view:` prefix.
+Find the sentence you see in the table, then apply its fix. A production boot prints `blastit: <sentence>` and exits `1` before anything listens. `blastit check` prints `blastit check: <sentence>` and exits `2` on a stale or missing build. The view's own lines keep their `blastit view:` prefix.
 
 ```mermaid
 flowchart LR
@@ -9,12 +9,12 @@ flowchart LR
     seen -->|"on a request"| live["live view: websocket, 502"]
 ```
 
-## Boot and build refusals
+## Production refusals: `blastit: <sentence>`, exit 1
 
 | Symptom (the sentence) | Cause | Fix |
 |---|---|---|
 | ``blastit dev: manifest ./Blastfile: 3:12: expected `python` or `php`, found `node` `` | This `blastit` is 0.2.1 or earlier: `entrypoint node` and `entrypoint vite` are listed under Unreleased in the CHANGELOG, after 0.2.1. | Use a build from after that release; `blastit --version` says which build you have. |
-| `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable: run make node-shim, or install the release archive that ships it` | The shim is missing from beside `blastit`. | No archive ships it today. Build it with `make node-shim`, which writes it under `target/node-shim/`, then copy the file beside `blastit`, owned by root and not group- or other-writable. |
+| `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable: install the blastit-node package (apt-get or dnf install blastit-node; it needs Node 22 or later) or the release archive, which both ship it; from a source checkout run make install` | The shim is missing from beside `blastit`. | Releases after 0.2.1 ship it in the `blastit-node` package and the release archive. From a source checkout `make install` stages it beside `blastit`; with 0.2.1, build it with `make node-shim`, then copy the file beside `blastit`, owned by root and not group- or other-writable. |
 | `node at /usr/bin/node is v20.11.0; Node 22 or later is required: install Node 22 or later, or set BLASTIT_NODE to a Node 22+ binary` | The `node` found is older than 22. | Install Node 22, 24 or 26, or point `BLASTIT_NODE` at one. |
 | ``node at /usr/bin/node did not print a Node version for `--version`: install Node 22 or later, or set BLASTIT_NODE to its path`` | The file found is not a Node binary. | Point `BLASTIT_NODE` at a real Node binary. |
 | `BLASTIT_NODE: /opt/node does not exist or is not an executable file; point it at Node 22 or later` | The path is wrong, or the file lacks an execute bit. | Correct the path, or `chmod +x` it. |
@@ -42,7 +42,7 @@ flowchart LR
 | ``Node entry "<path>": exports "named"; add export function handler(req, res) or export default { fetch }`` | The entry exports no `handler` or `default` that blastit serves. | Export `handler` or `default`, as in [Vite & Node](index.md). |
 | ``Node entry "<path>": "handler" is not a (req, res) function or an object with fetch`` | `handler` or `default` exists but has the wrong shape. | Make it a `(req, res)` function or an object with `fetch`. |
 | ``Node entry "<path>": exports nothing; add export function handler(req, res) or export default { fetch }`` | The entry has no exports. | Add an export. |
-| ``Node entry "<path>": the Node app did not finish loading within 120000 ms (BLASTIT_PROBE_TIMEOUT_MS, a clock-time limit in milliseconds, default 120000), so it was stopped; raise BLASTIT_PROBE_TIMEOUT_MS if this app needs longer to start`` | The entry's top-level code takes longer than the limit to load in the probe view. | Raise `BLASTIT_PROBE_TIMEOUT_MS`, or make the top-level code load faster; it runs once at boot. |
+| ``Node entry "<path>": the Node app did not finish loading within 120000 ms (set by BLASTIT_PROBE_TIMEOUT_MS, in milliseconds; 120000 by default), so it was stopped; raise BLASTIT_PROBE_TIMEOUT_MS if this app needs longer to start`` | The entry's top-level code takes longer than the limit to load in the probe view. | Raise `BLASTIT_PROBE_TIMEOUT_MS`, or make the top-level code load faster; it runs once at boot. |
 | ``Node entry "<path>": the view stopped (<status>) before it reported READY while loading the entry; its own error is not copied here, so run `node <entry file>` from the project to see what it prints`` | The probe view exited while loading. | Run `node <entry file>` from the project to see its error. |
 | `entry /srv/app/dist/server/handler.mjs was replaced after boot (its contents or metadata changed (ctime)); restart blastit so the pins are taken again` | The file changed after blastit pinned it. | Restart `blastit`. |
 | `the node binary (/usr/bin/node) has an access ACL that can grant write; run setfacl -b` | Production found an access ACL on the `node` binary. | Run `setfacl -b` on it. |
@@ -75,11 +75,18 @@ The sentence is the boot's, and `blastit check` prints it after `blastit check:`
 
 | Symptom (the sentence) | Cause | Fix |
 |---|---|---|
-| `dist/index.html is missing; run npm run build first` | The folder the convention names is not built. The command follows the lockfile: `npm run build`, `pnpm run build`, `yarn build` or `bun run build`. | Run the build command the sentence names. |
-| `dist/index.html is missing; package.json has no scripts.build: add the script that writes the entry` | `package.json` has no `scripts.build`. | Add the script. |
-| `dist/index.html is missing; add the lockfile your package manager writes (pnpm-lock.yaml, yarn.lock, bun.lock or package-lock.json) beside the Blastfile, so blastit can name the build` | No lockfile sits beside the Blastfile. | Add the lockfile your package manager writes. |
-| `dist/index.html is older than src/main.ts; run npm run build first` | A source is newer than the built output, and the sentence names it. | Rebuild and redeploy the new output. |
-| `entrypoint vite: cannot tell where express builds its server; name it: entrypoint vite "vite.config.js" "build/server/handler.mjs"` | A server framework (here `express`) is in `package.json`, or there is no `package.json` (the sentence then says `this project`). | Write the override line the sentence prints, with your config and the file your build writes. |
+| `dist/index.html is missing; run npm run build first; if your build writes elsewhere, name its folder: entrypoint vite "<config>" "<folder>"` | The folder the convention names is not built, or your build writes its output to another folder (custom outDir). The command follows the lockfile: `npm run build`, `pnpm run build`, `yarn build` or `bun run build`. | Run the build command the sentence names, or name the folder your build writes with the override line the sentence ends with. |
+| `dist/index.html is missing; package.json has no scripts.build: add the script that writes the entry` (ends with the same hint as the row above) | `package.json` has no `scripts.build`. | Add the script. |
+| `dist/index.html is missing; add the lockfile your package manager writes (pnpm-lock.yaml, yarn.lock, bun.lock or package-lock.json) beside the Blastfile, so blastit can name the build` (ends with the same hint) | No lockfile sits beside the Blastfile. | Add the lockfile your package manager writes. |
+| `dist/index.html is missing; pnpm-lock.yaml and package-lock.json disagree on the build command: keep one lockfile beside the Blastfile` | Two lockfiles name different build commands. | Keep one lockfile. |
+| `build/client/index.html is missing; add a package.json beside the Blastfile with a scripts.build that builds the entry` | An override folder is not built, and there is no `package.json` to name its build. | Add a `package.json` with a `scripts.build`. |
+| `build/client/index.html is missing; package.json is not valid JSON: fix it, then run the build` | An override folder is not built, and `package.json` does not parse. | Fix the JSON. |
+| `dist/index.html is older than src/main.ts; run npm run build first` | A source is newer than the built output, and the sentence names it. `index.html` and `public/` count as sources too. | Rebuild and redeploy the new output. |
+| `entrypoint vite: cannot tell where express builds its server; name it: entrypoint vite "vite.config.js" "build/server/handler.mjs"` | A server framework (here `express`) is in `package.json`, and the sentence names it. `this project` means `package.json` is missing or is not valid JSON. | Write the override line the sentence prints, with your config and the file your build writes. |
+| `entrypoint vite: package.json lists no vite, so blastit has no Vite build to serve; name the output: entrypoint vite "vite.config.ts" "build/server/handler.mjs"` | `package.json` names neither Vite nor a server framework. | Add `vite` as a dependency, or write the override line the sentence prints. |
+| `manifest ./Blastfile: 1:1: entrypoint vite: must end in .js, .mjs, .cjs, .ts, .mts or .cts` | The config the Blastfile names has another ending. | Name a Vite config file with one of those endings. |
+| `entrypoint vite: "." would publish the Blastfile's own folder, with its sources and package.json; name the folder your build writes, such as "dist"` (also `node_modules`, and a folder holding `package.json`, the Blastfile or `node_modules`) | The override names a folder that holds the project's own files, which production never publishes. | Name the folder your build writes. |
+| `blastit check: warning: view "site" is not served: entrypoint vite serves the built folder "dist" at /` (a boot prints the same sentence as a manifest warning) | A folder build has no process for its views: the mount answers every path instead. | Expected. Serve the views through a server module with `entrypoint node`, or remove them. |
 | `entrypoint vite: static "/" conflicts with the built folder dist, which entrypoint vite serves at /; remove one of them` | The Blastfile declares a `static "/"` mount. | Remove one of the two. |
 | `build/handler.js is missing; run npm run build first` | SvelteKit with `adapter-node`: its server is not built. | Run the build. |
 | `build/client/index.html is missing; run pnpm run build first` | The override folder is not built. | Run the build the lockfile names. |

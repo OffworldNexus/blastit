@@ -27,6 +27,11 @@ use blastit_testkit::{child, scratch::Scratch};
 #[path = "common/ports.rs"]
 mod ports;
 
+/// Running the installed copy the refusal test makes, with the retry on `ETXTBSY`.
+#[path = "common/exec.rs"]
+#[allow(dead_code)]
+mod exec;
+
 use ports::{boot_on_free_port, output_lost_the_port};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
@@ -204,10 +209,55 @@ fn run_dev_for(fixture: &Fixture, env: &[(&str, &str)], within: Duration) -> Out
     )
 }
 
+/// An installed `blastit` whose Node view shim is not beside it. The copy sits in a
+/// directory with no `target` ancestor, so the `target/node-shim` search that `dev`
+/// and `check` make for a source build finds nothing, and the refusal names the
+/// package, the archive and the source-checkout fix.
+#[test]
+fn an_installed_blastit_without_its_shim_names_the_package_and_the_archive() {
+    let fixture = Fixture::new("no-shim");
+    let installed = Scratch::private(&std::env::temp_dir(), "e2e-node-refusals", "installed");
+    if installed
+        .path()
+        .ancestors()
+        .any(|dir| dir.file_name() == Some(std::ffi::OsStr::new("target")))
+    {
+        eprintln!("skipped: the temporary directory sits under a target/ directory");
+        return;
+    }
+    let copy = installed.path().join("bin/blastit");
+    blastit_testkit::fs::create_dirs(copy.parent().expect("a parent directory"))
+        .expect("create the install");
+    fs::copy(BINARY, &copy).expect("copy the binary");
+    let libc = if cfg!(target_env = "musl") {
+        "musl"
+    } else {
+        "gnu"
+    };
+    let shim = format!("libblastit_node-{}-{libc}.node", std::env::consts::ARCH);
+    let check = exec::output(
+        Command::new(&copy)
+            .arg("check")
+            .env_clear()
+            .env("PATH", fixture.dir.join("empty"))
+            .env("BLASTIT_NODE", fixture.node22())
+            .current_dir(&fixture.dir)
+            .stdin(Stdio::null()),
+    )
+    .expect("run the installed blastit");
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert_line(
+        &check,
+        &format!(
+            "{CHECK}no Node view shim ({shim}) beside the blastit executable: install the blastit-node package (apt-get or dnf install blastit-node; it needs Node 22 or later) or the release archive, which both ship it; from a source checkout run make install"
+        ),
+    );
+}
+
 #[test]
 fn a_host_without_node_names_blastit_node_in_check_and_dev() {
     let fixture = Fixture::new("missing");
-    let line = "no node found on PATH: install Node 22 or later, or set BLASTIT_NODE to its path";
+    let line = "no node found on PATH: install Node 22 or later (NodeSource packages it), or set BLASTIT_NODE to its path";
     let check = blastit(&fixture, "check", &[]);
     assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
     assert_line(&check, &format!("{CHECK}{line}"));
@@ -226,11 +276,10 @@ fn a_node_older_than_22_is_refused_by_version_and_names_blastit_node() {
     let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &stub)]);
     assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
     let text = stderr(&check);
+    let floor = "is v20.0.0; Node 22 or later is required: install Node 22 or later (NodeSource packages it), or set BLASTIT_NODE to a Node 22+ binary";
     assert!(
         text.lines()
-            .any(|line| line.starts_with(&format!("{CHECK}node at "))
-                && line.contains("is v20.0.0; Node 22 or later is required")
-                && line.contains("BLASTIT_NODE")),
+            .any(|line| line.starts_with(&format!("{CHECK}node at ")) && line.ends_with(floor)),
         "{text}"
     );
 
@@ -261,7 +310,7 @@ fn a_relative_path_entry_is_never_searched() {
     assert_line(
         &check,
         &format!(
-            "{CHECK}no node found on PATH: install Node 22 or later, or set BLASTIT_NODE to its path"
+            "{CHECK}no node found on PATH: install Node 22 or later (NodeSource packages it), or set BLASTIT_NODE to its path"
         ),
     );
 }
@@ -308,6 +357,25 @@ fn a_node_22_or_later_passes_the_gate_and_the_view_is_forked_from_the_pins() {
             "{version}: the probe forks the view from the pinned stub and refuses it:\n{out}"
         );
     }
+}
+
+/// `ADR-0018` point 9: `check` runs pytest, and a Node file has no Python entrypoint
+/// to run it. The one sentence says so, names only what works today, and exits `2`
+/// with nothing run, where the pytest install hint used to be.
+#[test]
+fn check_on_a_node_file_says_it_ran_nothing_and_names_dev_not_a_pytest_install() {
+    const SENTENCE: &str = "the check suite runs Python tests (pytest), but this app's entrypoint is Node, and Node has no test runner yet, so nothing ran: run blastit dev to serve it";
+    let fixture = Fixture::new("check-node-no-pytest");
+    fixture.built_project(Some("pnpm-lock.yaml"));
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
+    assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
+    assert!(check.stdout.is_empty(), "{}", stderr(&check));
+    assert_line(&check, &format!("{CHECK}{SENTENCE}"));
+    let text = stderr(&check);
+    assert!(
+        !text.contains("uv ") && !text.contains("pip") && !text.contains("install pytest"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -856,7 +924,7 @@ fn a_dangling_node_link_is_refused_by_name_and_never_panics() {
     assert_line(
         &check,
         &format!(
-            "{CHECK}no node found on PATH: {shown} is a dangling symbolic link to {}; install Node 22 or later, or set BLASTIT_NODE to its path",
+            "{CHECK}no node found on PATH: {shown} is a dangling symbolic link to {}; install Node 22 or later (NodeSource packages it), or set BLASTIT_NODE to its path",
             gone.display()
         ),
     );

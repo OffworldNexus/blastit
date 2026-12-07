@@ -296,10 +296,11 @@ pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
     };
     // `#543`: an `entrypoint vite` is served from the output its build left, found by
     // convention, before any gate reads the file. Nothing here runs the project's code.
-    let manifest = match resolve_production(&config.manifest_dir, manifest) {
-        Ok(manifest) => manifest,
+    let (manifest, resolved) = match resolve_production(&config.manifest_dir, manifest) {
+        Ok(resolved) => resolved,
         Err(message) => fail(&emitter, &message),
     };
+    let warnings: Vec<_> = warnings.into_iter().chain(resolved).collect();
     // `R13`: `BLASTIT_APP` is required unless the file answers every request
     // itself (§9.5). The manifest is parsed first, because that is a property of
     // the file, not of the environment — and a missing `./Blastfile` is still
