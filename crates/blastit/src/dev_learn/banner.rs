@@ -49,9 +49,11 @@ pub fn banner(
 /// The banner's one row per served thing: a `view` per declared route and a
 /// `static` row per mount, in three aligned columns.
 ///
-/// A route with no method list answers every method, and the table says `*` the
-/// same way the front end does. A `static` mount is not a route (§9.5) — it owns
-/// no uid and starts no process — but it answers requests, so a banner that
+/// A route with no method list answers every method the front end lets through
+/// (the method rule in `docs/design/blastfile-dsl.md`), and the table says so in
+/// words (`any method`), the same on every runtime: the manifest decides the
+/// methods, not the view's language. A `static` mount is not a route (§9.5) — it
+/// owns no uid and starts no process — but it answers requests, so a banner that
 /// listed only views named a tree it was not serving. The columns are as wide as
 /// their widest cell, so one route reads `  view  home  GET, HEAD  /` and a file
 /// with mounts lines up under it.
@@ -62,8 +64,9 @@ fn serving_table(manifest: &Manifest) -> String {
         let methods = match route.methods() {
             Some(methods) => methods.join(", "),
             // A view with no method list answers every method the front end
-            // lets through (§8.4), and the banner says so the same way.
-            None => "*".to_string(),
+            // lets through (`docs/design/blastfile-dsl.md`). `*` is a glob to a
+            // newcomer, so the banner names it in words.
+            None => "any method".to_string(),
         };
         rows.push((
             "view".to_string(),
