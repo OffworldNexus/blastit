@@ -186,7 +186,12 @@ impl Scheduler {
             };
             request.queued_since = None;
             request.dispatched_at = Some(now);
-            request.deadline = Some(now + self.cfg.request_timeout);
+            request.deadline = Some(
+                now + self
+                    .cfg
+                    .dispatch_timeout
+                    .unwrap_or(self.cfg.request_timeout),
+            );
             request.view = Some((key, id));
             request.slots = true;
             (

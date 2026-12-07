@@ -1,9 +1,11 @@
 //! Vite's HMR socket as a browser reads it, for the Vite legs: the `vite-hmr` upgrade,
 //! Vite's `connected` greeting, and a real save of one source file that is repeated
 //! until Vite reports that file (its own `update` or `full-reload` message naming it).
-//! After that a fresh `GET` shows the saved text. `e2e_node_vite.rs` and
-//! `e2e_node_hmr_frameworks.rs` share it, on every Node under test.
+//! After that a fresh `GET` shows the saved text, and the module graph a browser walks from
+//! the page's entry is `200` JavaScript throughout, reaching Vite's optimized dependencies.
+//! `e2e_node_vite.rs` and `e2e_node_hmr_frameworks.rs` share it, on every Node under test.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::thread::sleep;
@@ -140,4 +142,159 @@ pub fn await_served(boot: &Boot, path: &str, marker: &str, line: &str) {
         );
         sleep(Duration::from_millis(200));
     }
+}
+
+/// The most modules one walk may fetch: a graph this large is a failure, not a long run.
+const MAX_MODULES: usize = 400;
+/// How long one module request of a walk may wait. A request Vite holds (a dependency
+/// optimizer that was never started) fails the walk here, not the leg's whole budget.
+const WALK_READ: Duration = Duration::from_secs(30);
+/// Where Vite writes the dependencies it optimized, under the project root.
+const OPTIMIZED: &str = "/node_modules/.vite/deps/";
+
+/// Walks the module graph a browser loads from `entries`, depth first, fetching each module
+/// once: it answers `200` JavaScript, and its absolute-path imports (static, `export … from`
+/// and `import()`) are fetched next. With `expects_optimized_deps`, the walk must reach a
+/// module of Vite's optimized dependencies, since the app imports one.
+pub fn walk_module_graph(
+    boot: &Boot,
+    entries: &[String],
+    expects_optimized_deps: bool,
+    line: &str,
+) {
+    let mut stack: Vec<String> = entries.iter().rev().cloned().collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut optimized = false;
+    while let Some(url) = stack.pop() {
+        if !seen.insert(url.clone()) {
+            continue;
+        }
+        assert!(
+            seen.len() <= MAX_MODULES,
+            "{line}: the module graph exceeds {MAX_MODULES} modules (at {url})"
+        );
+        let reply = boot.try_get(&url, WALK_READ).unwrap_or_else(|| {
+            panic!(
+                "{line}: GET {url} did not answer within {WALK_READ:?}:\n{}",
+                boot.log()
+            )
+        });
+        assert_eq!(reply.status, 200, "{line}: GET {url}: {}", boot.log());
+        let kind = reply.header("content-type").unwrap_or("");
+        assert!(
+            kind.starts_with("text/javascript") || kind.starts_with("application/javascript"),
+            "{line}: {url} is served as {kind:?}, not JavaScript"
+        );
+        optimized |= url.starts_with(OPTIMIZED);
+        for next in specifiers(&reply.body).into_iter().rev() {
+            if !seen.contains(&next) {
+                stack.push(next);
+            }
+        }
+    }
+    assert!(
+        !expects_optimized_deps || optimized,
+        "{line}: the module graph from {entries:?} reaches no {OPTIMIZED} module:\n{}",
+        boot.log()
+    );
+}
+
+/// The module URLs an html page loads: each `<script type="module">`'s `src` (in either
+/// quote), and the absolute-path modules its inline module text imports, read by
+/// [`specifiers`] and with its limits. A `<script>` tag with no closing `>` ends the scan.
+pub fn page_module_urls(html: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    let mut rest = html;
+    while let Some(at) = rest.find("<script") {
+        let tag_on = &rest[at..];
+        let Some(close) = tag_on.find('>') else {
+            break;
+        };
+        let tag = &tag_on[..close];
+        let text_on = &tag_on[close + 1..];
+        let text_len = text_on.find("</script>").unwrap_or(text_on.len());
+        if tag.contains("type=\"module\"") || tag.contains("type='module'") {
+            if let Some(src) =
+                src_attribute(tag).filter(|src| src.starts_with('/') && !src.starts_with("//"))
+            {
+                urls.push(src.to_owned());
+            }
+            urls.extend(specifiers(&text_on[..text_len]));
+        }
+        rest = &text_on[text_len..];
+    }
+    urls
+}
+
+/// The `src` of a `<script>` tag, written in double or single quotes.
+fn src_attribute(tag: &str) -> Option<&str> {
+    ['"', '\''].into_iter().find_map(|quote| {
+        tag.split_once(format!(" src={quote}").as_str())
+            .and_then(|(_, after)| after.split_once(quote))
+            .map(|(src, _)| src)
+    })
+}
+
+/// The absolute-path modules `source` imports, in the forms a browser requests them:
+/// `import … from "/x"`, `import "/x"`, `export … from "/x"` and `import("/x")`, each in
+/// double or single quotes.
+///
+/// This is a hand-rolled scan, not a JavaScript parser (no lexer dependency), and it has
+/// known limits: it misses an import list with a string module name
+/// (`import {"a-b" as c} from "/x"`), a dynamic `import()` whose argument is a variable or a
+/// template literal, and a specifier that is not a plain quoted string. A module it misses
+/// is not walked, so a leg that needs one must name it in its own list.
+fn specifiers(source: &str) -> Vec<String> {
+    let bytes = source.as_bytes();
+    let mut found = Vec::new();
+    for keyword in ["import", "export"] {
+        for (at, _) in source.match_indices(keyword) {
+            let after = at + keyword.len();
+            let glued_before = at > 0 && is_word(bytes[at - 1]);
+            let glued_after = bytes.get(after).is_some_and(|&b| is_word(b));
+            if glued_before || glued_after {
+                continue;
+            }
+            let rest = source[after..].trim_start();
+            let spec = if keyword == "import" && rest.starts_with('(') {
+                quoted(rest[1..].trim_start())
+            } else if keyword == "import" && rest.starts_with(['"', '\'']) {
+                quoted(rest)
+            } else {
+                from_clause(rest)
+            };
+            if let Some(spec) = spec.filter(|spec| spec.starts_with('/') && !spec.starts_with("//"))
+            {
+                found.push(spec.to_owned());
+            }
+        }
+    }
+    found
+}
+
+/// Whether `b` can continue an identifier, or is a `.` (so `import.meta` is not an import).
+fn is_word(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$' | b'.')
+}
+
+/// The module of a `from "…"` clause that `rest` (the text after `import`/`export`) starts
+/// with, when the clause holds only names, `*`, commas and braces before its `from`. A
+/// clause with a string module name (`{"a-b" as c}`) is not read (see [`specifiers`]).
+fn from_clause(rest: &str) -> Option<&str> {
+    let end = rest.find(|c: char| !(c.is_alphanumeric() || " \t\r\n,{}*$_".contains(c)))?;
+    let (names, module) = rest.split_at(end);
+    if names.trim_end().ends_with("from") {
+        quoted(module)
+    } else {
+        None
+    }
+}
+
+/// The text inside the quotes `text` opens with, when it opens with one. Both quote
+/// characters are read, but an escaped quote ends the text early (`"a\"b"` reads as `a\`):
+/// see [`specifiers`] for the limits of this scan.
+fn quoted(text: &str) -> Option<&str> {
+    let quote = text.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+    let body = &text[1..];
+    body.find(quote).map(|end| &body[..end])
 }

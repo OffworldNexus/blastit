@@ -11,7 +11,9 @@
 //! * `GET /` is the app's page, `200 text/html`, and its real text is in the
 //!   server-rendered html;
 //! * for an app that says so, a path it does not have is `404`;
-//! * the page's client module is `200` JavaScript through Vite;
+//! * the page's client module is `200` JavaScript through Vite, and the module graph a
+//!   browser walks from the page (its module scripts, for React Router) is `200` JavaScript
+//!   throughout and reaches Vite's optimized dependencies;
 //! * Vite's HMR socket (`vite-hmr`) answers `connected`, and a real save of one source
 //!   file of the app is reported by Vite's own `update` or `full-reload` naming that
 //!   file;
@@ -67,6 +69,8 @@ struct Framework {
     replacement: &'static str,
     /// Whether `GET` of a path the app does not have is `404`.
     unknown_page_404: bool,
+    /// Whether the walk starts from the module scripts of `GET /` (rather than `page_module`).
+    html_entries: bool,
 }
 
 /// The official SvelteKit scaffold's root page, `src/routes/+page.svelte`
@@ -80,6 +84,7 @@ const SVELTEKIT_SCAFFOLD: Framework = Framework {
     anchor: "Welcome to SvelteKit",
     replacement: "E2E-EDIT-{n} Welcome to SvelteKit",
     unknown_page_404: true,
+    html_entries: false,
 };
 
 /// React Router's official home route, which renders the `Welcome` component. The page's
@@ -93,6 +98,7 @@ const REACT_ROUTER: Framework = Framework {
     anchor: "What&apos;s next?",
     replacement: "E2E-EDIT-{n} What&apos;s next?",
     unknown_page_404: false,
+    html_entries: true,
 };
 
 #[test]
@@ -121,6 +127,7 @@ fn serves_and_reports_an_edit(framework: &Framework) {
         |boot, line| {
             assert_dev_shape(boot, line);
             serves_the_page(boot, framework, line);
+            walks_the_graph(boot, framework, line);
             reports_an_edit(boot, framework, line);
         },
     );
@@ -190,6 +197,22 @@ fn serves_the_page(boot: &Boot, framework: &Framework, line: &str) {
             boot.log()
         );
     }
+}
+
+/// The module graph a browser loads from the page: from the module scripts of `GET /` (React
+/// Router's entry is in its server-rendered html), else from the page's client module.
+fn walks_the_graph(boot: &Boot, framework: &Framework, line: &str) {
+    let entries = if framework.html_entries {
+        let urls = vite_hmr::page_module_urls(&boot.get("/").body);
+        assert!(
+            !urls.is_empty(),
+            "{line}: GET / names no module script to load"
+        );
+        urls
+    } else {
+        vec![framework.page_module.to_owned()]
+    };
+    vite_hmr::walk_module_graph(boot, &entries, true, line);
 }
 
 /// The hot edit. The source file is requested first, so it is in Vite's module graph;

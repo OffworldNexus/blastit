@@ -50,6 +50,8 @@ flowchart LR
 
 With Vite, Vite's middleware runs first on every request. A request Vite does not answer reaches the entry the `Blastfile` names, if it names one. The entry loads on the first request it receives, not at boot. A named entry whose file is missing answers `404`, and the file is picked up on the next request once it exists, with no restart. A file that exists but fails to load answers `500`, and the next request retries the load.
 
+In a `blastit dev` boot that has a Node view, a dispatched request may take up to `BLASTIT_PROBE_TIMEOUT_MS` (default 120 s) instead of `BLASTIT_REQUEST_TIMEOUT`; every route of that boot, not only the Node one, gets that longer wait, and production keeps `BLASTIT_REQUEST_TIMEOUT`.
+
 | Symptom | Cause |
 |---|---|
 | `/` answers `500` with `blastit dev: the entry "dist/server/handler.mjs" did not load; the error is in this terminal.` | The entry file exists and loading it threw. The terminal line `blastit view: the entry did not load:` names the error. |
