@@ -20,12 +20,19 @@
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 use blastit_sys::{ExitStatus, Fork, Pid, end_probe, fork_unchecked, pipe};
 
 /// How long a grandchild may take to be seen as ended after its group is killed.
 const WITHIN: Duration = Duration::from_secs(2);
+
+/// What a host without a runnable `/bin/sleep` is told. Without it the grandchild
+/// `_exit(127)`s at once, and every "it ended" check below would pass for nothing.
+const NEED_SLEEP: &str = "/bin/sleep is not an executable file, so the probe test has no \
+     grandchild to start: install coreutils (Debian/Ubuntu: `apt install coreutils`; \
+     Alpine: `apk add coreutils`)";
 
 /// `/bin/sleep 600`, spelled before the fork so the child only passes pointers.
 struct SleepArgv {
@@ -36,6 +43,9 @@ struct SleepArgv {
 
 impl SleepArgv {
     fn new() -> Self {
+        let runnable = std::fs::metadata("/bin/sleep")
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0);
+        assert!(runnable, "{NEED_SLEEP}");
         let path = std::ffi::CString::new("/bin/sleep").expect("no NUL");
         let arg = std::ffi::CString::new("600").expect("no NUL");
         let pointers = [path.as_ptr(), arg.as_ptr(), std::ptr::null()];
@@ -126,6 +136,28 @@ fn ended_within(pid: i32, within: Duration) -> bool {
     }
 }
 
+/// Waits until `pid` is running `/bin/sleep` (state `S`, in its `nanosleep`), so the
+/// kill that follows has a live grandchild to take down. A grandchild whose `execv`
+/// failed `_exit(127)`s and waits as a zombie: that is the missing-binary case, and it
+/// panics with the install line rather than reading as "ended".
+fn await_sleeping(pid: i32) {
+    let pid = u32::try_from(pid).expect("a positive pid");
+    let deadline = Instant::now() + WITHIN;
+    loop {
+        let state = blastit_testkit::proc::state(pid);
+        match state {
+            Some('S') => return,
+            None | Some('Z') => panic!("{NEED_SLEEP} (grandchild {pid} ended before it slept)"),
+            Some(_) => {}
+        }
+        assert!(
+            Instant::now() < deadline,
+            "grandchild {pid} never went to sleep within {WITHIN:?} (last state {state:?}: R running, S sleeping)"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Kills a process a case started and may have left running.
 struct Leftover(i32);
 
@@ -152,6 +184,7 @@ fn end_probe_kills_the_group_and_the_grandchild_it_started() {
         .expect("the leader reports its grandchild");
     let grandchild = i32::from_ne_bytes(bytes);
     let _leftover = Leftover(grandchild);
+    await_sleeping(grandchild);
 
     assert_eq!(
         end_probe(leader, Duration::ZERO),
