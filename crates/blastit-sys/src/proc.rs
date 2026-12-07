@@ -138,6 +138,43 @@ fn not_a_number() -> io::Error {
     .into()
 }
 
+/// How many one-millisecond steps [`fork`] waits for a joined thread to leave
+/// the count: about a tenth of a second, enough for the kernel to finish
+/// `release_task`, and far below any boot's own waits.
+const SETTLE_STEPS: u32 = 100;
+
+/// The thread count [`fork`] acts on: [`thread_count`], re-read for up to
+/// `SETTLE_STEPS` milliseconds while it is not 1, so a joined thread the kernel
+/// has not released yet is not taken for a live one.
+///
+/// It returns the last count it read, so a process that really has a second
+/// thread is refused with the number it had. It allocates nothing and calls only
+/// `nanosleep` and the same `/proc` read as [`thread_count`], so it is as safe as
+/// [`fork`]'s own check in a process that is about to fork.
+fn settled_thread_count() -> io::Result<usize> {
+    let mut threads = thread_count()?;
+    let mut steps = 0;
+    while threads != 1 && steps < SETTLE_STEPS {
+        nap_one_millisecond();
+        threads = thread_count()?;
+        steps += 1;
+    }
+    Ok(threads)
+}
+
+/// Sleeps for one millisecond with `nanosleep`, which is async-signal-safe. A
+/// sleep cut short by a signal returns early, which the settle loop tolerates:
+/// it counts steps, not time.
+fn nap_one_millisecond() {
+    let pause = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 1_000_000,
+    };
+    // SAFETY: `pause` is a valid `timespec` that lives across the call, and a
+    // null remainder pointer is allowed when the caller does not need one.
+    unsafe { libc::nanosleep(&pause, std::ptr::null_mut()) };
+}
+
 /// The result of a successful [`fork`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fork {
@@ -165,6 +202,14 @@ impl Fork {
 /// This function checks [`thread_count`] first and fails with
 /// [`Error::NotSingleThreaded`] instead of forking.
 ///
+/// **A joined thread can still be counted.** `pthread_join` returns once the
+/// thread's code has finished, but the kernel drops that thread from the thread
+/// group only after the joiner is woken (`release_task`). A `/proc/self/status`
+/// read straight after a join can therefore still show it: the stage-1 load
+/// watchdog joins its thread and then forks a view. So the count is re-read every
+/// millisecond for up to `SETTLE_STEPS` before this refuses. The wait is bounded,
+/// and a thread that is really alive is still refused once it has run out.
+///
 /// On success the child gets `Fork::Child` and the parent gets
 /// `Fork::Parent(pid)`. The child must only do async-signal-safe work until it
 /// has replaced its address space or restored the state it needs; see the
@@ -175,7 +220,7 @@ impl Fork {
 /// async-signal-safe. It is sound only because this fork saw exactly one thread
 /// (ARCHITECTURE.md §2.1); see the `child` module documentation.
 pub fn fork() -> io::Result<Fork> {
-    let threads = thread_count()?;
+    let threads = settled_thread_count()?;
     if threads != 1 {
         return Err(Error::NotSingleThreaded { threads }.into());
     }

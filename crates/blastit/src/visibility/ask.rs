@@ -6,7 +6,7 @@ use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use blastit_sys::{Fork, Pid, pipe};
+use blastit_sys::{Fork, end_probe, pipe};
 
 use super::types::{DroppedTo, Target};
 use super::wire::{read_answer, write_answer};
@@ -143,8 +143,8 @@ pub enum Spoken {
 ///
 /// [`TimedOut`], when the child did not answer before [`PROBE_TIMEOUT`]: the
 /// caller refuses rather than ask the same hung filesystem for the mode bits. The
-/// child is killed and reaped without blocking; what is left of it, if anything,
-/// is init's own supervisor's to reap.
+/// child is ended by [`blastit_sys::end_probe`]: killed at once on a timeout, and
+/// given the rest of its budget to exit by itself after an answer.
 pub fn probe(
     targets: &[Target],
     uid: u32,
@@ -173,39 +173,16 @@ pub fn probe(
         Ok(Fork::Parent(pid)) => {
             drop(write_end);
             let answer = read_answer(read_end.as_raw_fd(), targets, deadline);
-            reap(pid, deadline);
+            // An answer means the child is on its way out, so it keeps the rest of the
+            // budget; a timeout means it is stuck, and it is killed at once.
+            let grace = if answer.is_ok() {
+                deadline.saturating_duration_since(Instant::now())
+            } else {
+                Duration::ZERO
+            };
+            let _ = end_probe(pid, grace);
             answer
         }
         Err(_) => Ok(Spoken::NoProbe),
     }
-}
-
-/// Reaps the probe child, without ever blocking the boot for longer than the
-/// deadline it was given.
-///
-/// `waitpid(WNOHANG)` until the deadline, then `SIGKILL` and one last
-/// non-blocking wait: a child that is still inside a syscall cannot be waited
-/// for at all, and init's own supervisor reaps whatever is left.
-fn reap(pid: Pid, deadline: Instant) {
-    loop {
-        if reap_once(pid) {
-            return;
-        }
-        if Instant::now() >= deadline {
-            // SAFETY: `kill` takes a pid and a signal number.
-            unsafe { libc::kill(pid.as_raw(), libc::SIGKILL) };
-            reap_once(pid);
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-/// One `waitpid(WNOHANG)`: true when the child is gone.
-fn reap_once(pid: Pid) -> bool {
-    let mut status = 0;
-    // SAFETY: `waitpid` writes one status word into `status`, and the child is
-    // this process's own.
-    let waited = unsafe { libc::waitpid(pid.as_raw(), &mut status, libc::WNOHANG) };
-    waited == pid.as_raw() || waited == -1
 }
