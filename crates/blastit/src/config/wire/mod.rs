@@ -60,6 +60,9 @@ struct WireConfig {
     /// `ADR-0018` §4: the Node binary and shim stage 0 resolved, or `null`.
     #[serde(default)]
     node: Option<NodeWire>,
+    /// `ADR-0018` point 6, #520: the Blastfile's views are served by Vite with no entry.
+    #[serde(default)]
+    node_entryless: bool,
     /// The application environment stage 0 prepared: the one stage 1 execs views with.
     #[serde(default)]
     app_env: BTreeMap<String, String>,
@@ -160,6 +163,7 @@ impl WireConfig {
             Some(python) => Some(python.into_handoff()?),
         };
         config.node_handoff = self.node.map(NodeWire::into_handoff);
+        config.node_entryless = self.node_entryless;
         config.app_env = self.app_env;
         config.script_name = self.script_name.0;
         config.log_format = self.log_format.0;

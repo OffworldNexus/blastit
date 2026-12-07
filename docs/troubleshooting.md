@@ -32,7 +32,7 @@ Symptom → fix. Read the [`boot` and `sql.denied` events](reference/log-events.
 | `is a symbolic link owned by uid N; only root or init's uid (X) may own it` | a link or folder on a deployed path belongs to another uid: as root, `chown -h root <link>` (a folder: `chown root <folder>`), then start again; [release layout](deploy/release-layout.md) |
 | `is the uid the layout hands out` | the service uid collides with `BLASTIT_UID_BASE + 1…3` or a route's uid |
 | `memory: … is above BLASTIT_MEM_HIGH_WATERMARK` | `blastit dev` stops rather than serve `503`s: the memory the kernel cannot reclaim is over the knob. Free memory, or raise `BLASTIT_MEM_HIGH_WATERMARK` |
-| `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable: run make node-shim, or install the release archive that ships it` | build it with `make node-shim` and copy it beside the real `blastit` file; no archive ships it. Every other Node refusal is on [Node troubleshooting](frameworks/node/troubleshooting.md) |
+| `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable: install the blastit-node package (apt-get or dnf install blastit-node; it needs Node 22 or later) or the release archive, which both ship it; from a source checkout run make install` | install the `blastit-node` package or the release archive (releases after 0.2.1), or run `make install` from a source checkout. Every other Node refusal is on [Node troubleshooting](frameworks/node/troubleshooting.md) |
 
 ## The wrong `blastit` answers
 

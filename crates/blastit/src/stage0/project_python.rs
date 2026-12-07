@@ -105,7 +105,8 @@ pub(super) fn boot(
     manifest: &Manifest,
     boot: Boot,
 ) -> Result<Option<PythonBoot>, String> {
-    if !plan(config, manifest) {
+    // `#520`: a Vite view with no entry is Node's, so no interpreter is searched for.
+    if config.node_entryless || !plan(config, manifest) {
         return Ok(None);
     }
     let env = discovery_env(boot);

@@ -44,20 +44,32 @@ pub(crate) fn node_refusal(
     manifest: &Manifest,
     scope: NodeScope,
 ) -> Result<NodeGate, String> {
-    let Some(node) = manifest.node() else {
-        return Ok(NodeGate::default());
+    // `#520`: a `blastit dev` Vite view with no entry has no entry file to check, but its
+    // views still need the Node binary and the shim, so the gate resolves both.
+    let entry = match manifest.node() {
+        Some(node) => Some(node.entry.as_str()),
+        None if config.node_entryless => None,
+        None => return Ok(NodeGate::default()),
     };
     let found = resolve(config.node.as_deref(), scope)?;
     let shim = locate_shim(scope)?;
     if scope == NodeScope::Deployment {
-        provenance(config, &found, &node.entry)?;
+        provenance(config, &found, entry)?;
         object_is_protected(current_uid(), "the node shim", &shim)?;
     }
     let version = require_version(&found)?;
-    if scope != NodeScope::Development {
-        build::check(&config.manifest_dir, &node.entry)?;
+    if let Some(entry) = entry
+        && scope != NodeScope::Development
+    {
+        build::check(&config.manifest_dir, entry)?;
     }
-    let advisory = advisory(scope, &config.manifest_dir.join(&node.entry), &shim);
+    let advisory = advisory(
+        scope,
+        entry
+            .map(|entry| config.manifest_dir.join(entry))
+            .as_deref(),
+        &shim,
+    );
     Ok(NodeGate {
         handoff: Some(NodeHandoff {
             binary: found.binary,
@@ -77,12 +89,12 @@ pub(crate) fn node_refusal(
 ///
 /// The `node` binary is not listed: its rule is root's alone (`ADR-0018` §4), and
 /// production enforces it while `dev` and `check` admit it silently.
-fn advisory(scope: NodeScope, entry: &Path, shim: &Path) -> Option<String> {
+fn advisory(scope: NodeScope, entry: Option<&Path>, shim: &Path) -> Option<String> {
     if scope == NodeScope::Deployment {
         return None;
     }
     let mut pinned = vec![("shim", shim)];
-    if entry.is_file() {
+    if let Some(entry) = entry.filter(|entry| entry.is_file()) {
         pinned.push(("entry", entry));
     }
     let writable: Vec<(&str, &Path, u32)> = pinned
@@ -162,12 +174,13 @@ fn locate_shim(scope: NodeScope) -> Result<PathBuf, String> {
 ///
 /// An entry that does not exist yet is left to the freshness check, which names
 /// the build to run; inspecting it here would print a less useful refusal.
-fn provenance(config: &Config, found: &Located, entry: &str) -> Result<(), String> {
+fn provenance(config: &Config, found: &Located, entry: Option<&str>) -> Result<(), String> {
     let init_uid = current_uid();
     binary_is_protected(init_uid, found)?;
     tree_is_protected(init_uid, &config.manifest_dir)?;
-    let entry_path = config.manifest_dir.join(entry);
-    if entry_path.exists() {
+    if let Some(entry_path) = entry.map(|entry| config.manifest_dir.join(entry))
+        && entry_path.exists()
+    {
         tree_is_protected(init_uid, &entry_path)?;
     }
     Ok(())

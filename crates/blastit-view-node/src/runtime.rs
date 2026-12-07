@@ -92,7 +92,8 @@ pub struct NodeRuntime {
     /// `None` in [`NodeMode::Vite`]: Vite loads the entry, and its edits are the
     /// developer's to make.
     entry_pin: Option<Pin>,
-    entry: PathBuf,
+    /// `None` for a Vite boot with no entry file (`prepare_without_entry`).
+    entry: Option<PathBuf>,
     mode: NodeMode,
     privileges: Privileges,
     /// This boot's effective uid, read once when the runtime was prepared: the owner
@@ -132,14 +133,54 @@ impl NodeRuntime {
         identity: BootIdentity,
         mode: NodeMode,
     ) -> Result<Self, NodeError> {
+        Self::prepare_objects(node, shim, Some(entry), identity, mode)
+    }
+
+    /// The boot with no entry file (`ADR-0018` point 6, #520): `blastit dev` on a
+    /// project whose Blastfile names no entry, in `mode`, which must be
+    /// [`NodeMode::Vite`]: a served view has nothing to import, so it is refused here.
+    /// Vite answers every request, so no file of the application is pinned or named.
+    ///
+    /// # Errors
+    ///
+    /// As [`NodeRuntime::prepare`], without the entry's checks; a served view names an
+    /// entry, so `mode` of [`NodeMode::Serve`] is refused.
+    pub fn prepare_without_entry(
+        node: &Path,
+        shim: &Path,
+        identity: BootIdentity,
+        mode: NodeMode,
+    ) -> Result<Self, NodeError> {
+        Self::prepare_objects(node, shim, None, identity, mode)
+    }
+
+    fn prepare_objects(
+        node: &Path,
+        shim: &Path,
+        entry: Option<&Path>,
+        identity: BootIdentity,
+        mode: NodeMode,
+    ) -> Result<Self, NodeError> {
         let BootIdentity {
             privileges,
             init_uid,
         } = identity;
         require_absolute("node", node)?;
         require_absolute("shim", shim)?;
-        require_absolute("entry", entry)?;
-        check_entry_name(entry)?;
+        match entry {
+            Some(entry) => {
+                require_absolute("entry", entry)?;
+                check_entry_name(entry)?;
+            }
+            None if mode == NodeMode::Serve => {
+                return Err(NodeError::Refused {
+                    what: "entry",
+                    path: PathBuf::new(),
+                    reason: "a served view names no entry".to_owned(),
+                });
+            }
+            None => {}
+        }
 
         let node_pin = Pin::record("node", node, privileges, WriteRule::Binary, init_uid)?;
         let node_object =
@@ -150,15 +191,15 @@ impl NodeRuntime {
             })?;
         let shim_pin = Pin::record("shim", shim, privileges, WriteRule::GroupAndOther, init_uid)?;
         let shim_object = shim_pin.sealed_copy(SHIM_MEMFD_NAME)?;
-        let entry_pin = match mode {
-            NodeMode::Serve => Some(Pin::record(
+        let entry_pin = match (mode, entry) {
+            (NodeMode::Serve, Some(entry)) => Some(Pin::record(
                 "entry",
                 entry,
                 privileges,
                 WriteRule::GroupAndOther,
                 init_uid,
             )?),
-            NodeMode::Vite => None,
+            _ => None,
         };
         let source = bootstrap::compose().map_err(|reason| NodeError::Refused {
             what: "bootstrap",
@@ -177,7 +218,7 @@ impl NodeRuntime {
             shim_pin,
             bootstrap,
             entry_pin,
-            entry: entry.to_path_buf(),
+            entry: entry.map(Path::to_path_buf),
             mode,
             privileges,
             init_uid,
@@ -193,10 +234,10 @@ impl NodeRuntime {
     ///
     /// The refusal the entry's identity check gives, as for the boot's own pin.
     pub fn repin_entry(&mut self) -> Result<(), NodeError> {
-        if let Some(pin) = self.entry_pin.as_mut() {
+        if let (Some(pin), Some(entry)) = (self.entry_pin.as_mut(), self.entry.as_deref()) {
             *pin = Pin::record(
                 "entry",
-                &self.entry,
+                entry,
                 self.privileges,
                 WriteRule::GroupAndOther,
                 self.init_uid,
@@ -251,10 +292,11 @@ impl NodeRuntime {
         self.mode
     }
 
-    /// The path of the application entry the bootstrap imports.
+    /// The path of the application entry the bootstrap imports, or `None` for a Vite boot
+    /// with no entry file.
     #[must_use]
-    pub fn entry_path(&self) -> &Path {
-        &self.entry
+    pub fn entry_path(&self) -> Option<&Path> {
+        self.entry.as_deref()
     }
 }
 

@@ -74,7 +74,7 @@ The view never parses HTTP. `http` does that under its own uid, and the view rec
 | You use | Status |
 |---|---|
 | `export default { fetch }` or `export function handler(req, res)` | Yes, through the [handler contract](blastfile.md#the-handler-contract) |
-| Vite 6+ in `node_modules` and a `vite.config.*` beside a handler entry | Yes, inside `blastit dev`, with hot reload ([dev.md](dev.md)). A client-only app (`index.html` and `src/main.js`, no server entry) is not served. |
+| Vite 6+ in `node_modules`, beside a `vite.config.*` or an `index.html`, with or without a handler entry | Yes, inside `blastit dev`, from source with hot reload ([dev.md](dev.md)). A minimal Blastfile (`view site "/*" {` and `}`) serves a Vite client app with no entry. SvelteKit and React Router: same Blastfile, tested without a build. |
 | `export function upgrade(req, socket, head)` | Yes, for `ws` and `@hono/node-ws` ([websockets.md](websockets.md)) |
 | An app that calls `listen()` | Blastit serves the entry's `handler` or `default` through the route; a port the app opens itself is not a Blastit route. Without `egress any` the view cannot create an IPv4 or IPv6 socket, so `listen()` fails |
 | `blastit check` | Runs the Node gate (binary, version, fresh build), then your pytest suite |

@@ -22,6 +22,7 @@ use crate::child::Privileges;
 use crate::config::Config;
 use crate::dev_learn::Dev;
 use crate::py::PyForkHooks;
+use crate::stage0::vite_project;
 use crate::stage1::ViewChildPlans;
 use crate::supervise::{Forked, view_home, view_nproc};
 
@@ -163,7 +164,10 @@ impl NodeBoot {
 
     /// The boot probe's refusal sentence: the entry's path and why it did not boot.
     fn refusal(&self, reason: &dyn std::fmt::Display) -> String {
-        format!("Node entry {:?}: {reason}", self.runtime.entry_path())
+        match self.runtime.entry_path() {
+            Some(entry) => format!("Node entry {entry:?}: {reason}"),
+            None => format!("Node view: {reason}"),
+        }
     }
 
     /// [`NodeBoot::probe`] for the boot's first Node slot, built from what stage 1
@@ -291,10 +295,31 @@ pub fn bind(
     plans: &ViewChildPlans,
     dev: Option<&Dev>,
 ) -> Result<Option<NodeBoot>, String> {
-    let Some(node) = manifest.node() else {
-        return Ok(None);
+    // The file's `entrypoint node`, if it names one. A `blastit dev` Vite view with no entry
+    // (`config.node_entryless`) is a Node boot too, with no entry file (`ADR-0018` point 6).
+    let named = match manifest.node() {
+        Some(node) => Some(node.entry.as_str()),
+        None if config.node_entryless => None,
+        None => return Ok(None),
     };
-    let refuse = |err: &dyn std::fmt::Display| format!("entrypoint node {:?}: {err}", node.entry);
+    let refuse = |err: &dyn std::fmt::Display| match named {
+        Some(entry) => format!("entrypoint node {entry:?}: {err}"),
+        None => format!("node view: {err}"),
+    };
+    let project = absolute(&config.manifest_dir).map_err(|err| refuse(&err))?;
+    // `ADR-0018` point 6: Vite runs only under `dev`, and only where the project
+    // installs it. A production or `check` boot is `Serve` by construction.
+    let mode = if dev.is_some() && vite_project(&project) {
+        NodeMode::Vite
+    } else {
+        NodeMode::Serve
+    };
+    // Only Vite can answer a view with no entry: a served view has nothing to import.
+    if config.node_entryless && (dev.is_none() || mode != NodeMode::Vite) {
+        return Err(refuse(
+            &"the Blastfile names no entrypoint, and only `blastit dev` on a project with Vite installed can answer that",
+        ));
+    }
     let handoff = config
         .node_handoff
         .as_ref()
@@ -305,25 +330,22 @@ pub fn bind(
         .get(first_slot)
         .copied()
         .ok_or_else(|| refuse(&"this boot has no view child plan for it"))?;
-    let project = absolute(&config.manifest_dir).map_err(|err| refuse(&err))?;
-    let entry = absolute(&project.join(&node.entry)).map_err(|err| refuse(&err))?;
+    let entry = named
+        .map(|entry| absolute(&project.join(entry)).map_err(|err| refuse(&err)))
+        .transpose()?;
     let binary = absolute(&handoff.binary).map_err(|err| refuse(&err))?;
     let shim = absolute(&handoff.shim).map_err(|err| refuse(&err))?;
-    // `ADR-0018` point 6: Vite runs only under `dev`, and only where the project
-    // installs it. A production or `check` boot is `Serve` by construction.
-    let mode = if dev.is_some() && vite_project(&project) {
-        NodeMode::Vite
-    } else {
-        NodeMode::Serve
-    };
     // The boot's own uid, read at this composition point (the same euid stage 0 saw:
     // `execve` keeps it), and passed in: the Node view never asks the process for it.
     let identity = BootIdentity {
         privileges,
         init_uid: crate::stage0::current_uid(),
     };
-    let runtime = NodeRuntime::prepare_in_mode(&binary, &shim, &entry, identity, mode)
-        .map_err(|err| refuse(&err))?;
+    let runtime = match &entry {
+        Some(entry) => NodeRuntime::prepare_in_mode(&binary, &shim, entry, identity, mode),
+        None => NodeRuntime::prepare_without_entry(&binary, &shim, identity, mode),
+    }
+    .map_err(|err| refuse(&err))?;
     Ok(Some(NodeBoot {
         runtime,
         first_slot,
@@ -335,17 +357,6 @@ pub fn bind(
         project,
         mode,
     }))
-}
-
-/// Whether the project has Vite installed beside its `Blastfile` and a
-/// `vite.config.*` (`ADR-0018` point 6). The version is the bootstrap's to check
-/// (it names the version it found), so this asks only for the files.
-fn vite_project(project: &Path) -> bool {
-    const CONFIGS: [&str; 6] = ["js", "mjs", "cjs", "ts", "mts", "cts"];
-    project.join("node_modules/vite/package.json").is_file()
-        && CONFIGS
-            .iter()
-            .any(|ext| project.join(format!("vite.config.{ext}")).is_file())
 }
 
 impl From<ForkedNodeView> for Forked {

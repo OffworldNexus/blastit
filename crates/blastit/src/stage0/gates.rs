@@ -20,6 +20,10 @@ pub(crate) use php::php_boot_gate;
 mod node;
 #[cfg(feature = "node")]
 pub(crate) use node::node_refusal;
+mod vite;
+#[cfg(feature = "node")]
+pub(crate) use vite::vite_project;
+pub(crate) use vite::{entryless_vite, vite_refusal};
 
 /// Which caller asks the Node gate, so each one finds the binary and checks the
 /// build as `ADR-0018` §4 and §6 say: `blastit` searches the fixed directories,
@@ -221,7 +225,8 @@ pub(crate) fn no_python_support(
              run a build with --features python"
         ));
     }
-    if runs_own_executors(manifest) {
+    // `#520`: a `blastit dev` Vite view with no entry needs no interpreter: its views are Node's.
+    if runs_own_executors(manifest) || config.node_entryless {
         return None;
     }
     if let Some(app) = config.app.as_deref() {

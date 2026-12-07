@@ -222,10 +222,14 @@ impl<'a> NodeExec<'a> {
             runtime.bootstrap_arg(),
             format!("--view-fd={view_fd}"),
             format!("--shim-fd={}", runtime.shim_fd().as_raw_fd()),
-            format!("--entry={}", runtime.entry_path().display()),
             format!("--mode={}", mode.flag()),
             format!("--frame-max={frame_max}"),
         ];
+        words.extend(
+            runtime
+                .entry_path()
+                .map(|entry| format!("--entry={}", entry.display())),
+        );
         if let Some((fd, source)) = report {
             words.push(format!("--report={fd}:{source}"));
         }

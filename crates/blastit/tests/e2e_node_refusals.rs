@@ -647,6 +647,33 @@ fn dev_never_checks_the_prebuilt_entry_because_vite_builds_it() {
     );
 }
 
+/// `#520`: Vite is installed beside a Blastfile of one view and no entry, but the project has
+/// no `vite.config.*` and no `index.html`, so Vite has nothing to serve. The refusal names what
+/// was found and what to add, and never a Python, `BLASTIT_APP` or WSGI sentence.
+#[test]
+fn a_vite_install_with_nothing_to_serve_names_the_missing_entry_not_the_app() {
+    let fixture = Fixture::new("vite-nothing");
+    fs::write(fixture.dir.join("Blastfile"), "view site \"/*\" {\n}\n").expect("the Blastfile");
+    fixture.file(
+        "node_modules/vite/package.json",
+        "{ \"version\": \"8.4.1\" }\n",
+        0,
+    );
+    let dev = run_dev(&fixture, &[("BLASTIT_NODE", &fixture.node22())]);
+    assert_eq!(exit(&dev), Some(1), "{}", stderr(&dev));
+    let line = "found Vite in node_modules beside the Blastfile, but there is no vite.config.* or \
+                index.html for it to serve; add a vite.config.js (or an index.html), or name a \
+                server file with entrypoint node \"<file>\"";
+    assert_line(&dev, &format!("{DEV}{line}"));
+    let text = format!("{}{}", stderr(&dev), String::from_utf8_lossy(&dev.stdout));
+    for word in ["Python", "BLASTIT_APP", "WSGI"] {
+        assert!(
+            !text.contains(word),
+            "{word} is named for a Vite project: {text}"
+        );
+    }
+}
+
 /// Whether a stdout line is the `ready` event: `<time> INFO  ready …`.
 fn is_ready_event(line: &str) -> bool {
     let words: Vec<&str> = line.split_whitespace().collect();

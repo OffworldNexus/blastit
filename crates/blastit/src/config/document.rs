@@ -82,6 +82,7 @@ impl Config {
             .map(|(key, value)| (key.clone(), Value::from(value.as_str())))
             .collect();
         object.insert("app_env".into(), Value::Object(app_env));
+        object.insert("node_entryless".into(), Value::Bool(self.node_entryless));
         // `ADR-0018` §4: the Node binary and shim stage 0 resolved. A path is not a
         // secret, and the environment cannot carry it across the barrier.
         object.insert(
