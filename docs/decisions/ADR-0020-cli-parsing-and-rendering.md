@@ -1,6 +1,6 @@
 # ADR-0020: clap Parses, `blastit-term` Renders, and Nothing Else Writes to the Terminal
 
-- **Status:** Proposed
+- **Status:** Accepted (strategist, 2026-12-07). The six on-screen forms stay pending owner decision #617.
 - **Date:** 2026-12-07
 - **Node:** #610. It unblocks #609 (help and parser) and #608 (log sources, the check sentence), and gives #614 its exception display model.
 - **Owner:** architect

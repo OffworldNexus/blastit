@@ -1,5 +1,5 @@
 ---
-status: In review
+status: Accepted
 owner: architect
 issue: "#610"
 adr: ADR-0020
