@@ -32,6 +32,11 @@
 #   * `blastit-lsp` and the per-minor CPython shims are compiled **inside** the
 #     manylinux image, because they must meet the `2_28` floor the wheel claims
 #     (built on a developer host they need `GLIBC_2.34`).
+#   * the Node view addon `libblastit_node-<arch>-<libc>.node` (`make
+#     node-shim-release`, `ADR-0018` §4) is staged for the wheel's own `(arch,
+#     libc)` on both paths, in the same image as `blastit-lsp` on the manylinux
+#     path. `blastit dev` loads it from beside `_bin/blastit`, so a wheel without
+#     it refuses every `entrypoint node` view; it is required, not optional.
 #
 # Which CPython minors those are is `packaging/languages.tsv`'s answer, read
 # through its one loader (`packaging/languages.sh --py-minors --channel
@@ -264,7 +269,7 @@ requested_py_minors() {
 blob_dir=${blob_dir:-target/wheel-blobs}
 install -d -m 0755 "$blob_dir"
 blob_abs=$(cd "$blob_dir" && pwd)
-rm -f "$blob_abs"/blastit-lsp "$blob_abs"/libblastit_*.so
+rm -f "$blob_abs"/blastit-lsp "$blob_abs"/libblastit_*.so "$blob_abs"/libblastit_node-*.node
 
 case "$require_shims" in
     ""|none|py|all) ;;
@@ -290,18 +295,32 @@ stage_shims() {
 }
 
 # Every embedded ELF meets the wheel's floor, or this wheel is not shippable: a
-# `manylinux_2_28` tag on a file that needs 2.34 is a lie `pip` cannot detect.
+# `manylinux_2_28` tag on a file that needs 2.34 is a lie `pip` cannot detect. The
+# Node addon is measured with the shims: it is an ELF `pip` installs too.
 check_blob_floors() {
     local floor=$1 shim
     [ -n "$floor" ] || return 0
-    for shim in "$blob_abs"/*.so; do
+    for shim in "$blob_abs"/*.so "$blob_abs"/*.node; do
         [ -f "$shim" ] || continue
         scripts/check-portable-elf.sh --max-glibc "$floor" "$shim" >/dev/null || {
             echo "error: $(basename "$shim") outgrew the wheel's glibc floor ($floor)" >&2
-            echo "  build it inside the builder image (\`make py-sapi\` there, whose glibc is the floor this wheel claims)" >&2
+            echo "  build it inside the builder image (\`make py-sapi\` / \`make node-shim-release\` there, whose glibc is the floor this wheel claims)" >&2
             exit 1
         }
     done
+}
+
+# `ADR-0018` §4: a wheel carries the Node view addon of its own `(arch, libc)`, and
+# `blastit dev` refuses an `entrypoint node` view without it beside `_bin/blastit`.
+# Both paths build it with `make node-shim-release` and install it at 0644 — it is
+# `dlopen`ed by the host's node, never executed.
+assert_node_shim() {
+    local want_arch=$1 want_libc=$2 addon="libblastit_node-$1-$2.node"
+    if [ ! -f "$blob_abs/$addon" ]; then
+        echo "error: $addon is not staged in $blob_abs: a wheel must carry the Node view addon for its own target" >&2
+        echo "  build it: make node-shim-release NODE_SHIM_ARCH=$want_arch NODE_SHIM_LIBC=$want_libc" >&2
+        exit 1
+    fi
 }
 
 assert_shims() {
@@ -552,11 +571,20 @@ DOCKER
             ( cd /src && make py-sapi PY_MINORS="${shim_words# }" PY_SAPI_OUT="$BLOB_DIR" \
                 PY_SAPI_ARCH='"${arch}"' PY_SAPI_LIBC=gnu PY_SAPI_REQUIRE_ALL=1 \
                 ${shim_env[@]+"${shim_env[@]}"} )
+            # The Node view addon (`ADR-0018` §4) is compiled for this image'"'"'s glibc
+            # floor into a per-floor directory under the target, and only its file
+            # goes into the staged set: `$BLOB_DIR` receives the `.node` and nothing
+            # else. It is a `dlopen`ed library, so it travels at 0644.
+            ( cd /src && make node-shim-release \
+                NODE_SHIM_OUT="/src/target/manylinux_'"${manylinux_ver}"'/node-shim" \
+                NODE_SHIM_ARCH='"${arch}"' NODE_SHIM_LIBC=gnu )
+            install -m 0644 "/src/target/manylinux_'"${manylinux_ver}"'/node-shim/libblastit_node-'"${arch}"'-gnu.node" "$BLOB_DIR/"
             maturin build --release --out /wheel-out \
                 --interpreter "'"$container_py"'" \
                 --compatibility "manylinux_'"${manylinux_ver}"'" \
                 --features blastit/python
         '
+    assert_node_shim "$arch" gnu
 else
     mkdir -p "$out_dir"
     rm -f "$out_dir"/blastit-*.whl
@@ -591,6 +619,13 @@ if [[ -z ${wheel_platform:-} ]]; then
     cargo build --release --locked -p blastit-lsp
     install -m 0755 target/release/blastit-lsp "$blob_abs/blastit-lsp"
     stage_shims "$host_arch" "$host_libc"
+    # The Node view addon for this host's `(arch, libc)` (`ADR-0018` §4), built by
+    # `make node-shim-release` (no Node needed to compile it) under `target/`, and
+    # staged at 0644 beside the binary. `make` sets the musl link flags itself.
+    make node-shim-release NODE_SHIM_OUT="$root/target/wheel-node-shim" \
+        NODE_SHIM_ARCH="$host_arch" NODE_SHIM_LIBC="$host_libc"
+    install -m 0644 "$root/target/wheel-node-shim/libblastit_node-$host_arch-$host_libc.node" "$blob_abs/"
+    assert_node_shim "$host_arch" "$host_libc"
     # A musl host can compile its own CPython shims (no `--target`: the default
     # triple *is* musl, so `NEEDED` names `libc.musl-<arch>.so.1`), and
     # `make py-sapi` asserts the artifact contract on each one and fails closed
@@ -696,7 +731,8 @@ for required in blastit/_bin/blastit blastit/_bin/blastit-lsp \
 done
 # One ELF per install (`MB.56.1.2.2`): the credentials-holding role is
 # `_bin/blastit --role=dbproxy`, so `_bin/` is an exact allow-list — `blastit`,
-# `blastit-lsp` and the per-ABI shims — and any other member is refused below,
+# `blastit-lsp`, the per-ABI shims and the Node view addon — and any other member
+# is refused below,
 # by name, once the archive's own member list is read. Every ELF the repacked
 # wheel carries is measured on the *file in the wheel* (`MB.17`, `MB.42.3.3`):
 # zero `libpython`/`libphp` `DT_NEEDED`, no `RUNPATH` into this machine's uv
@@ -744,10 +780,14 @@ with zipfile.ZipFile(wheel) as archive:
         ):
             members.append(name)
             continue
+        if member.startswith("libblastit_node-") and member.endswith(".node"):
+            members.append(name)
+            continue
         problems.append(
             f"{name}: `{prefix}` holds exactly the wheel's payload — `blastit` (every "
-            "role, the credentials-holding one as `--role=dbproxy`), `blastit-lsp` "
-            "and the shims (`libblastit_py*.so`, `libblastit_php*.so`)"
+            "role, the credentials-holding one as `--role=dbproxy`), `blastit-lsp`, "
+            "the shims (`libblastit_py*.so`, `libblastit_php*.so`) and the Node view "
+            "addon (`libblastit_node-*.node`)"
         )
     if not members:
         problems.append(f"{wheel} carries nothing under {prefix}")
@@ -772,16 +812,19 @@ with zipfile.ZipFile(wheel) as archive:
     wanted = {prefix + "blastit", prefix + "blastit-lsp"}
     if staged.is_dir():
         wanted |= {prefix + path.name for path in staged.glob("libblastit_*.so")}
+        wanted |= {prefix + path.name for path in staged.glob("libblastit_node-*.node")}
     for name in sorted(wanted):
         info = infos.get(name)
         if info is None:
             problems.append(f"{name}: staged for the repack, and this wheel does not carry it")
             continue
         mode = (info.external_attr >> 16) & 0o777
-        if mode != 0o755:
+        # The Node addon is `dlopen`ed by node, never executed: it travels 0644.
+        expected = 0o644 if name.endswith(".node") else 0o755
+        if mode != expected:
             problems.append(
-                f"{name}: mode {mode:o}, not 755 — pip drops a wheel's modes, so a "
-                "program or shim that travels 644 cannot run"
+                f"{name}: mode {mode:o}, not {expected:o} — pip drops a wheel's modes, "
+                "so a program or library that travels with the wrong mode cannot run"
             )
 
     # The tag of the *repacked* wheel: `py3-none-<platform>`, the promise that one

@@ -1733,6 +1733,7 @@ def leg_wheel(scratch: Path, wheel: Path, version: str) -> str:
                 (wheel.parent, "/wheels"),
                 (FIXTURES / "fixture", "/fixture"),
                 (FIXTURES / "fixture-wsgi", "/fixture-wsgi"),
+                (FIXTURES / "fixture-node", "/fixture-node"),
             ],
             publish=[port],
             environment={"PIP_DISABLE_PIP_VERSION_CHECK": "1", "PIP_NO_CACHE_DIR": "1"},
@@ -1763,6 +1764,24 @@ def leg_wheel(scratch: Path, wheel: Path, version: str) -> str:
                 installed.returncode == 0,
                 f"`pip install` of {wheel.name} in {image} exits "
                 f"{installed.returncode}: {tail(joined(installed), 14)}",
+            )
+            # The Node view addon travels beside `_bin/blastit` (`ADR-0018` §4): the
+            # installed binary loads it from there.
+            addon = box.exec(
+                [
+                    "python",
+                    "-c",
+                    (
+                        "import pathlib, blastit\n"
+                        "print(*(pathlib.Path(blastit.__file__).parent / '_bin')"
+                        ".glob('libblastit_node-*.node'))"
+                    ),
+                ]
+            )
+            checks.that(
+                addon.returncode == 0 and "libblastit_node-" in addon.stdout,
+                f"the wheel in {image} carries no libblastit_node-*.node beside "
+                f"_bin/blastit: {tail(joined(addon), 6)}",
             )
             printed = box.exec(["blastit", "--version"])
             checks.that(
@@ -1831,6 +1850,29 @@ def leg_wheel(scratch: Path, wheel: Path, version: str) -> str:
                     checks.that(
                         False, f"the wheel served no WSGI view on {minor}: {failure}"
                     )
+            # These images carry no Node, so `blastit dev` on an `entrypoint node`
+            # project must refuse about Node itself, never about a missing addon.
+            box.exec(
+                [
+                    "sh",
+                    "-c",
+                    "rm -rf /work/node && mkdir -p /work/node && cp -a /fixture-node/. /work/node/",
+                ]
+            )
+            refused = box.exec(
+                ["blastit", "dev", "--no-reload"],
+                workdir="/work/node",
+                env=dev_env,
+                timeout=120,
+            )
+            text = joined(refused)
+            checks.that(
+                refused.returncode != 0
+                and ("no node found" in text or "Node 22" in text)
+                and "no Node view shim" not in text,
+                f"`blastit dev` on an entrypoint node project in {image} did not refuse "
+                f"about Node (exit {refused.returncode}): {tail(text, 8)}",
+            )
             if checks.failures:
                 print(tail(box.logs(80), 50), flush=True)
     return checks.done(f"wheel py3-none ({', '.join(minor for minor, _ in images)})")
