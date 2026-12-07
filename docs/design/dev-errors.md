@@ -1,5 +1,5 @@
 ---
-status: In review
+status: Accepted (strategist, 2026-12-07; #651 choices pending, §1.5)
 owner: architect
 issue: "#616"
 adr: ADR-0021

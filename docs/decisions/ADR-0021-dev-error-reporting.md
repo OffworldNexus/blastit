@@ -1,6 +1,6 @@
 # ADR-0021: Errors Travel as a Request-Tagged `NOTE` Frame and Become One `error` Event, Owned by the Scheduler; the Dev Layers Exist Only in the Dev Composition
 
-- **Status:** Proposed
+- **Status:** Accepted (strategist, 2026-12-07). The terminal view, the browser layer and framework pages stay pending owner decision #651 (design §1.5).
 - **Date:** 2026-12-07
 - **Node:** #616. The evidence is #614 (branch `614-errors-matrix` @ `2f3dfa12`). This builds on ADR-0020 (`blastit-term`, `Row`/`Trace`) and **supersedes in part ADR-0020 decision 8 and `cli-ux.md` §5.10, R15, the §1.2 exception example and the S3 row**, on six points:
   1. the event name: `error`, with `kind: exception`;
