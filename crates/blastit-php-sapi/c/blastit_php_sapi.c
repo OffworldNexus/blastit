@@ -43,7 +43,9 @@
 #include <php_main.h>
 #include <php_variables.h>
 #include <SAPI.h>
+#include <Zend/zend_exceptions.h>
 #include <Zend/zend_stream.h>
+#include <main/php_globals.h>
 #include <main/php_output.h>
 
 #include <stdlib.h>
@@ -500,6 +502,117 @@ int32_t blastit_php_file_sink_install(void *ctx,
     bt_file_included = included;
 
     return 0;
+}
+
+/* The compile-only check (#643). PHP's own message for a refused compile: the
+ * exception the compile threw (a ParseError carries its `line`), else the fatal
+ * `php_error_cb` recorded. Runs before the request shuts down, which frees both. */
+static void bt_lint_copy(char *dst, size_t cap, const char *src, size_t len)
+{
+    size_t n = len < cap - 1 ? len : cap - 1;
+
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+static void bt_lint_describe(char *message, size_t cap, int64_t *line)
+{
+    zval rv;
+    zval *text;
+    zval *where;
+
+    if (EG(exception) != NULL) {
+        text = zend_read_property(zend_ce_exception, EG(exception), "message",
+                                  sizeof("message") - 1, 1, &rv);
+        if (text != NULL && Z_TYPE_P(text) == IS_STRING) {
+            bt_lint_copy(message, cap, Z_STRVAL_P(text), Z_STRLEN_P(text));
+        }
+        where = zend_read_property(zend_ce_exception, EG(exception), "line",
+                                   sizeof("line") - 1, 1, &rv);
+        if (where != NULL && Z_TYPE_P(where) == IS_LONG) {
+            *line = (int64_t)Z_LVAL_P(where);
+        }
+        zend_clear_exception();
+        return;
+    }
+    if (PG(last_error_message) != NULL) {
+        bt_lint_copy(message, cap, ZSTR_VAL(PG(last_error_message)),
+                     ZSTR_LEN(PG(last_error_message)));
+        *line = (int64_t)PG(last_error_lineno);
+    }
+}
+
+/* The request shutdown of a lint, in its own frame: a second `zend_try` in
+ * `blastit_php_lint` itself is a `longjmp` target the first one's locals are
+ * clobbered by (-Wclobbered). Nothing here can fail the verdict already decided. */
+static void bt_lint_finish(void)
+{
+    zend_try {
+        php_request_shutdown(NULL);
+    } zend_catch {
+        /* Nothing left to unwind. */
+    } zend_end_try();
+}
+
+/* `blastit_php_lint`: compiles one file and never runs it. `php_lint_script`
+ * compiles and then destroys the op_array, so no opcode of the file executes: a
+ * top-level write, `require` or `throw` cannot happen. The shim's `bt_current` stays
+ * NULL, so any output PHP prints while compiling goes nowhere.
+ *
+ * Returns 0 when the file compiles; 1 when it does not, with PHP's message in
+ * `message` (at most `message_cap - 1` bytes) and the line it names in `line` (0
+ * when it names none); -1 for a caller bug (the worker is not started, or a null
+ * argument); -2 when the request could not start, which says nothing about the file. */
+int32_t blastit_php_lint(const char *path, char *message, size_t message_cap, int64_t *line)
+{
+    zend_file_handle handle;
+    volatile int started = 0;
+    volatile int compiled = 0;
+    volatile int bailed = 0;
+    /* `volatile`: written after the first `zend_try` and read after the second, which
+     * is the case -Wclobbered warns about. */
+    volatile int32_t verdict = -1;
+
+    if (!bt_started || path == NULL || message == NULL || message_cap == 0 || line == NULL) {
+        return -1;
+    }
+    if (bt_current != NULL) {
+        return -1;
+    }
+    message[0] = '\0';
+    *line = 0;
+
+    zend_first_try {
+        if (php_request_startup() == SUCCESS) {
+            started = 1;
+            memset(&handle, 0, sizeof(handle));
+            zend_stream_init_filename(&handle, path);
+            handle.primary_script = 1;
+            compiled = (php_lint_script(&handle) == SUCCESS) ? 1 : 0;
+            zend_destroy_file_handle(&handle);
+        } else {
+            bailed = 1;
+        }
+    } zend_catch {
+        bailed = 1;
+    } zend_end_try();
+
+    if (!started) {
+        return -2;
+    }
+    if (compiled && !bailed && EG(exception) == NULL) {
+        verdict = 0;
+    } else {
+        bt_lint_describe(message, message_cap, line);
+        if (message[0] == '\0') {
+            bt_lint_copy(message, message_cap, "the file does not compile",
+                         sizeof("the file does not compile") - 1);
+        }
+        verdict = 1;
+    }
+    bt_lint_finish();
+
+    return verdict;
 }
 
 int32_t blastit_php_worker_init(const blastit_php_config_v1 *cfg)

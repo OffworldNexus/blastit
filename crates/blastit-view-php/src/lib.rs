@@ -53,6 +53,7 @@
 #![forbid(unsafe_code)]
 
 pub mod discovery;
+pub mod lint;
 pub mod pinning;
 pub mod probe;
 pub mod spawn;

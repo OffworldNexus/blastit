@@ -16,8 +16,9 @@ use crate::child::Deadline;
 use blastit_manifest::Manifest;
 
 use super::Supervisor;
-use super::load_probe::{LoadProbe, Pending, Then};
+use super::load_probe::{LoadProbe, Pending};
 use super::retry::Deferred;
+use super::then::Then;
 
 /// Where one reload cycle is (§4.6 steps 3–6).
 ///
@@ -123,9 +124,8 @@ impl<'a> Supervisor<'a> {
             self.reload_everything(files, reason);
             return;
         }
-        // A Node check is running: the cycle waits for its verdict, then replays (#643).
-        #[cfg(feature = "node")]
-        if self.node_probe_running() {
+        // An app check is running: the cycle waits for its verdict, then replays (#643).
+        if self.app_probe_running() {
             self.hold_cycle(files, reason);
             return;
         }
@@ -355,13 +355,14 @@ impl<'a> Supervisor<'a> {
         if self.shutting_down {
             return;
         }
-        // A Node check is never dropped for a cycle: the cycle waits for its verdict (#643).
-        #[cfg(feature = "node")]
-        let then = if self.node_probe_running() {
+        // An app check (a Node probe, a PHP compile) is never dropped for a cycle: the cycle
+        // waits for its verdict (#643). Both are feature-independent, so a PHP-only build holds
+        // a Blastfile cycle the same way.
+        let then = if self.app_probe_running() {
             match then {
                 Then::Drain(pending) => return self.hold_cycle(&pending.files, pending.reason),
-                // A cycle that drains its views never starts beside a Node check (`begin_cycle`
-                // holds it), so this arm is unreachable; it is kept so nothing is dropped.
+                // A draining cycle never reaches here beside a check: `begin_cycle` holds it, so
+                // `Stop` is kept only so that no decision is dropped.
                 Then::Stop => return,
                 reload => reload,
             }
@@ -369,13 +370,10 @@ impl<'a> Supervisor<'a> {
             then
         };
         self.drop_probe();
-        // A Node boot's saves and cycles are checked by its own probe view (`node_check.rs`).
-        #[cfg(feature = "node")]
-        let then = if self.node_check_applies() {
-            return self.run_node_check(then, announce, moves);
-        } else {
-            then
-        };
+        // An entry with a check of its own (a Node probe view, a PHP compile) runs it (`app_check.rs`).
+        if self.app_check_applies() {
+            return self.run_app_check(then, announce, moves);
+        }
         if !self.probe_possible() {
             return self.decide_unprobed(then);
         }
@@ -398,6 +396,7 @@ impl<'a> Supervisor<'a> {
         match then {
             Then::Drain(pending) => self.drain_cycle(*pending),
             Then::Stop => self.finish_drain(),
+            Then::Lint(save) => self.publish_reload(&save.files, save.reason),
             #[cfg(feature = "node")]
             Then::Reload(save) => self.reload_unprobed(*save),
         }

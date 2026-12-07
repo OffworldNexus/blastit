@@ -155,6 +155,18 @@ pub type RequestFn =
 pub type FileIncludedFn =
     unsafe extern "C" fn(ctx: *mut c_void, path: *const c_char, len: usize) -> i32;
 
+/// `int32_t blastit_php_lint(const char *path, char *message, size_t message_cap,
+/// int64_t *line)`.
+///
+/// **Optional and additive**: a shim from before the addition exports no
+/// `blastit_php_lint`, and the caller reports the check as having no answer.
+pub type LintFn = unsafe extern "C" fn(
+    path: *const c_char,
+    message: *mut c_char,
+    message_cap: usize,
+    line: *mut i64,
+) -> i32;
+
 /// `int32_t blastit_php_file_sink_install(void *ctx, included)`.
 ///
 /// **Optional and additive**: a shim that does not export it reports no files,

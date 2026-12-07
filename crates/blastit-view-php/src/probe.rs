@@ -239,13 +239,9 @@ fn probe_child(
         // anything the boot set up, and it has no signal contract of its own.
         mask: None,
     };
-    if let Err(message) = blastit_sys::child::enter(plan) {
-        fail(&message);
-    }
-    if let Err(err) = set_view_environment(&binding.view_tmp) {
-        fail(&format!("HOME/TMPDIR: {err}"));
-    }
-    match load_and_shut_down(binding) {
+    match run_contained(plan, binding, |loaded| {
+        Ok((loaded.php_version().to_owned(), loaded.ini_opened_path()))
+    }) {
         Ok((version, ini)) => {
             // The one report this child sends back, after the module started and
             // before it exits: the version it loaded and the `php.ini` PHP
@@ -264,21 +260,24 @@ fn probe_child(
     }
 }
 
-/// Loads the pinned pair, starts the module, and shuts it down again: the whole
-/// of what `ADR-0010` §3 asks a probe to prove.
+/// The sequence every `libphp` child of a boot runs after its fork (`ADR-0010` §3), shared by
+/// the boot probe and a save's compile check so both are contained alike: the child's `enter`
+/// (its group, identity, filter and mask, all in `plan`), `HOME`/`TMPDIR`, then the pinned pair
+/// loaded and started, `work` on the running module, and the module shut down again.
 ///
-/// [`blastit_php_sapi::Loaded::load`] is the ABI check
-/// (`blastit_php_abi_version() == 1`) and the minor check
-/// (`blastit_php_minor()` against the host's `php_version()`), so a pair that
-/// disagrees never reaches `worker_init`; `worker_init` is what proves the
-/// module and the INI lockdown actually start on this host.
+/// [`blastit_php_sapi::Loaded::load`] is the ABI check and the minor check, so a pair that
+/// disagrees never reaches `worker_init`; `worker_init` is what proves the module and the INI
+/// lockdown start on this host. `work` runs between `worker_init` and `worker_shutdown`, the
+/// only window in which PHP's own globals (the `php.ini` it opened) are meaningful.
 ///
-/// The `php.ini` is read between `worker_init` and `worker_shutdown`, which is
-/// the only window in which PHP's own global is meaningful: it is the file
-/// `php_init_config()` opened, and `None` when it opened none. The
-/// version is the loaded library's own `php_version()`, the full `"8.4.27"` the
-/// line reports.
-fn load_and_shut_down(binding: &PhpBinding) -> Result<(String, Option<String>), String> {
+/// An `Err` is the child's refusal, and the caller exits with it.
+pub(crate) fn run_contained<T>(
+    plan: ChildPlan,
+    binding: &PhpBinding,
+    work: impl FnOnce(&mut blastit_php_sapi::Loaded) -> Result<T, String>,
+) -> Result<T, String> {
+    blastit_sys::child::enter(plan)?;
+    set_view_environment(&binding.view_tmp).map_err(|err| format!("HOME/TMPDIR: {err}"))?;
     let mut loaded = blastit_php_sapi::Loaded::load(
         SharedObject::Fd(binding.libphp.as_raw_fd()),
         SharedObject::Fd(binding.shim.as_raw_fd()),
@@ -287,17 +286,16 @@ fn load_and_shut_down(binding: &PhpBinding) -> Result<(String, Option<String>), 
     loaded
         .worker_init(&binding.ini, &binding.view_tmp)
         .map_err(|err| err.to_string())?;
-    let version = loaded.php_version().to_owned();
-    let ini = loaded.ini_opened_path();
+    let answer = work(&mut loaded);
     loaded.worker_shutdown();
-    Ok((version, ini))
+    answer
 }
 
 /// The parent's half of the child's own `setpgid(0, 0)`, for the fork's race.
 ///
 /// `EACCES`/`ESRCH` mean the child already did it or has exited, which is the
 /// answer this asked for, so the error is discarded on purpose.
-fn join_group(pid: Pid) {
+pub(crate) fn join_group(pid: Pid) {
     if let Some(raw) = rustix_pid(pid) {
         let _ = rustix::process::setpgid(Some(raw), Some(raw));
     }

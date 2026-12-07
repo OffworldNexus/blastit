@@ -29,10 +29,10 @@ impl<'a> Supervisor<'a> {
 
     /// The all-views transaction for `files`: one event, then `Ctl::Reload`.
     pub(super) fn reload_everything(&mut self, files: &[PathBuf], reason: ReloadReason) {
-        // A Node save is checked first: its views restart only once the app loads (#643).
-        #[cfg(feature = "node")]
-        if self.node_check_applies() {
-            return self.reload_node(files, reason);
+        // A save of an entry with a check (Node: its views restart only once the app loads;
+        // PHP: its compile is checked, and the reload goes on either way) is checked first (#643).
+        if self.app_check_applies() {
+            return self.reload_app(files, reason);
         }
         #[cfg(feature = "node")]
         self.repin_node_entry();

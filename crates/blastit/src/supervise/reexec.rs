@@ -15,6 +15,9 @@ impl<'a> Supervisor<'a> {
     /// An `execve` that returns is fatal: there is no event loop left to rebuild,
     /// and a half-started reload must never keep serving.
     pub(super) fn exec_cycle(&mut self, cycle: Cycle) -> ! {
+        // No probe child may outlive this image: the replacement would not know it, and the
+        // child's answer would describe a save the replacement has already read (#643).
+        self.end_live_probe();
         let Cycle { handoff, since, .. } = cycle;
         // A copy, so no borrow of `self` lives across the `fail` calls below.
         let Some(source) = self.reload_source.clone() else {

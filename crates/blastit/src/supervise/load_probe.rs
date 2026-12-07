@@ -31,6 +31,11 @@
 //! A Node save (#643) is checked the same way, by a probe view polled from the loop
 //! ([`Watch::Node`], `node_check.rs`): its verdict is `READY` or a refusal, and its
 //! clock is the same limit.
+//!
+//! A PHP save (#643) is checked by a compile-only child ([`Watch::Php`], `app_check.rs`,
+//! `blastit-view-php`'s `lint`). Its verdict is advisory: a file that does not compile
+//! is one warning, and the reload goes on. Only a child that answers decides anything;
+//! a crash, a failed load and the limit say nothing, so they never warn.
 
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
@@ -41,7 +46,9 @@ use blastit_events::ReloadReason;
 use blastit_manifest::Manifest;
 use blastit_sys::{ExitStatus, Pid, Signal};
 #[cfg(feature = "node")]
-use blastit_view_node::{Check, ProbeWatch};
+use blastit_view_node::Check;
+#[cfg(feature = "php")]
+use blastit_view_php::lint::LintVerdict;
 use rustix::io::Errno;
 #[cfg(feature = "python")]
 use std::os::fd::AsRawFd;
@@ -49,10 +56,9 @@ use std::os::fd::AsRawFd;
 use crate::child::Deadline;
 
 use super::Supervisor;
-#[cfg(feature = "node")]
-use super::node_check::NodeSave;
 #[cfg(feature = "python")]
 use super::probe_spawn;
+use super::then::{Then, Watch};
 
 /// The probe's exit status when the app did not load: its one sentence is on stderr.
 pub(crate) const REFUSED: i32 = 3;
@@ -94,49 +100,6 @@ pub(super) struct Pending {
     pub(super) files: Vec<PathBuf>,
     pub(super) reason: ReloadReason,
     pub(super) retried: bool,
-}
-
-/// What a probe's answer does, once it has ended.
-pub(super) enum Then {
-    /// A save not yet applied: its cycle drains when the app loads, and the save is
-    /// refused when it does not.
-    Drain(Box<Pending>),
-    /// A draining cycle whose views are all gone: its scheduler is stopped when the app
-    /// loads, and the cycle is abandoned when it does not (#537).
-    Stop,
-    /// A Node save: its views restart when the app loads, and the save is refused when it
-    /// does not (#643).
-    #[cfg(feature = "node")]
-    Reload(Box<NodeSave>),
-}
-
-impl Then {
-    /// The check's start line: what the developer can expect while the check runs.
-    pub(super) fn announcement(&self, app: &str) -> String {
-        match self {
-            Self::Drain(_) => format!(
-                "live reload: checking that the {app} loads; the last working version still serves"
-            ),
-            Self::Stop => format!(
-                "live reload: checking that the {app} loads before the save is applied; requests for it wait until the check answers"
-            ),
-            #[cfg(feature = "node")]
-            Self::Reload(_) => format!(
-                "live reload: checking that the {app} loads; the last working version still serves"
-            ),
-        }
-    }
-}
-
-/// What a probe is read through: a Python probe's stderr, or a Node view's channel and
-/// pipes (#643). Either is polled from the loop; neither is waited on.
-#[cfg_attr(not(feature = "python"), allow(dead_code))]
-pub(super) enum Watch {
-    /// A Python probe: its stderr, non-blocking, and the tail of what it wrote so far.
-    Python { stderr: OwnedFd, captured: Vec<u8> },
-    /// A Node view's boot probe, polled by the view crate.
-    #[cfg(feature = "node")]
-    Node(Box<ProbeWatch>),
 }
 
 /// A running probe: what it is read through, its clock, what its answer decides, what the
@@ -259,8 +222,7 @@ impl Supervisor<'_> {
     pub(super) fn progress_probe(&mut self) {
         let Some(probe) = self.probe.as_mut() else {
             // A save held while a check ran is owed its check now that none runs (#643).
-            #[cfg(feature = "node")]
-            self.start_pending_node_check();
+            self.start_pending_app_check();
             return;
         };
         let decided = probe.capture();
@@ -269,6 +231,7 @@ impl Supervisor<'_> {
             return;
         }
         let app = probe.app();
+        let lint = probe.is_lint();
         #[cfg(feature = "node")]
         let node = probe.is_node();
         let Some(LoadProbe {
@@ -303,12 +266,21 @@ impl Supervisor<'_> {
             return;
         }
         let verdict = if moved {
-            Verdict::Refused(kept_changing(app))
+            // A compile check whose file kept moving says nothing: the next save runs its own.
+            if lint {
+                Verdict::Proceed
+            } else {
+                Verdict::Refused(kept_changing(app))
+            }
         } else if let Some(verdict) = decided {
             verdict
         } else {
             match (exited, watch) {
                 (Some(status), Watch::Python { captured, .. }) => judge(status, &captured),
+                // A compile check that ended or hit its limit without an answer is inconclusive.
+                #[cfg(feature = "php")]
+                (_, Watch::Php(_)) => Verdict::Proceed,
+                #[cfg(feature = "node")]
                 (Some(_), _) => Verdict::Refused(
                     "the Node app ended the process while it was loading".to_string(),
                 ),
@@ -324,8 +296,7 @@ impl Supervisor<'_> {
             verdict => verdict,
         };
         self.decide(then, verdict);
-        #[cfg(feature = "node")]
-        self.start_pending_node_check();
+        self.start_pending_app_check();
     }
 
     /// Acts on a probe's verdict: a drain goes on or is refused, a stop goes ahead or the
@@ -340,6 +311,14 @@ impl Supervisor<'_> {
                 Verdict::Proceed => self.finish_drain(),
                 Verdict::Refused(sentence) => self.abandon_refused_cycle(&sentence),
             },
+            // A compile check is advisory: a file that does not compile is one warning, and the
+            // reload goes on either way (#643).
+            Then::Lint(save) => {
+                if let Verdict::Refused(sentence) = verdict {
+                    self.warn(sentence);
+                }
+                self.publish_reload(&save.files, save.reason);
+            }
             #[cfg(feature = "node")]
             Then::Reload(save) => match verdict {
                 Verdict::Proceed => self.publish_checked(*save),
@@ -389,6 +368,8 @@ impl LoadProbe {
             Watch::Python { .. } => "Python app",
             #[cfg(feature = "node")]
             Watch::Node(_) => "Node app",
+            #[cfg(feature = "php")]
+            Watch::Php(_) => "PHP entry",
         }
     }
 
@@ -396,6 +377,7 @@ impl LoadProbe {
     /// has no verdict until it ends; a Node probe is polled, and its verdict comes as soon
     /// as the view decides it.
     fn capture(&mut self) -> Option<Verdict> {
+        #[cfg(any(feature = "node", feature = "php"))]
         let exited = self.exited;
         match &mut self.watch {
             Watch::Python { stderr, captured } => {
@@ -408,6 +390,11 @@ impl LoadProbe {
                 Check::Ready => Some(Verdict::Proceed),
                 Check::Refused(sentence) => Some(Verdict::Refused(sentence)),
             },
+            #[cfg(feature = "php")]
+            Watch::Php(watch) => watch.poll(exited).map(|verdict| match verdict {
+                LintVerdict::Refused(sentence) => Verdict::Refused(sentence),
+                LintVerdict::Compiles | LintVerdict::Inconclusive => Verdict::Proceed,
+            }),
         }
     }
 }

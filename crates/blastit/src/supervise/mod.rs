@@ -26,6 +26,7 @@
 //! init is single-threaded and holds the GIL for the whole loop: nothing else
 //! could want it, and the zygote needs it to fork.
 
+mod app_check;
 mod children;
 mod ctl;
 mod cycle;
@@ -45,6 +46,7 @@ mod reload;
 mod retry;
 mod shutdown;
 mod spawn;
+mod then;
 
 use children::ChildTable;
 use cycle::Cycle;
@@ -269,9 +271,8 @@ pub struct Supervisor<'a> {
     cycle: Option<Cycle>,
     /// The load probe of a save that is being checked before it drains anything.
     probe: Option<load_probe::LoadProbe>,
-    /// The Node saves a check holds back (`node_check.rs`, #643).
-    #[cfg(feature = "node")]
-    node_saves: node_check::NodeSaves,
+    /// The saves an app check (Node probe, PHP compile check) holds back (`app_check.rs`).
+    app_saves: app_check::AppSaves,
     /// Whether the dev policy channel is left in a state this image cannot
     /// trust, so no later save may report a swap it did not get (§4.6 step 2).
     ///
@@ -423,8 +424,7 @@ impl<'a> Supervisor<'a> {
             adoption,
             cycle: None,
             probe: None,
-            #[cfg(feature = "node")]
-            node_saves: node_check::NodeSaves::default(),
+            app_saves: app_check::AppSaves::default(),
             policy_out_of_step: AtomicBool::new(false),
             boot_pairs: parts.boot_pairs,
             reloading: false,

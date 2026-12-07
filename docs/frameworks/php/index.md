@@ -81,7 +81,9 @@ A regular file under `public/` is served first, every other path reaches the fro
 worker and carries an `ETag`; a `.env` never ships inside `public/`. Vite's hashed output takes one
 `immutable "/build/assets/*"` line in the same block ([Laravel](laravel.md)).
 
-## Learn the grants
+## Dev reloads and grants
+
+`blastit dev` compiles the entry (`public/index.php`) on each save and never runs it. A compile error there is one warning naming the file and PHP's error, and requests answer `500` until a save that compiles. A file the entry includes, or a failure at runtime, is not checked: that request fails.
 
 `blastit dev` refuses at boot, naming the root, the `libphp` or the shim. Start `blastit dev --learn`,
 send every route, stop it with ++ctrl+c++, read `git diff`, and run `blastit fmt`.
@@ -118,11 +120,6 @@ Blastit reads the real `DATABASE_URL` or `DB_*` from its own environment and han
 socket URL, or local `DB_HOST`, `DB_PORT`, `DB_USERNAME` and `DB_DATABASE` with `DB_PASSWORD`
 removed, so the real password never enters the app's `.env`. `$pdo->prepare()` binds a value only
 when the driver prepares it server-side; an emulated prepare inlines it.
-
-## Route uids
-
-Route uids are `BLASTIT_UID_BASE + 1000 + i` — `21000`, `21001`, … — each with `gid == uid` and no
-supplementary groups, so a directory a view writes must be owned by that uid or carry its ACL.
 
 ## Where next
 

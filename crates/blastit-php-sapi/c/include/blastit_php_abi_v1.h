@@ -201,6 +201,19 @@ int32_t blastit_php_request(const blastit_php_request_v1 *req,
 int32_t blastit_php_file_sink_install(void *ctx,
                                       int32_t (*included)(void *, const char *, size_t));
 
+/**
+ * Optional, additive: a compile-only check of one file (#643). PHP compiles
+ * `path` and never runs it, so nothing the file would do at top level happens.
+ *
+ * Returns 0 when it compiles; 1 when it does not, with PHP's own message in
+ * `message` (truncated to `message_cap - 1` bytes, NUL-terminated) and the line
+ * it names in `*line` (0 when it names none); -1 for a caller bug (the worker is
+ * not initialised, or an argument is NULL); -2 when no request could start. A
+ * shim without the symbol cannot answer, and the caller reports that as "no
+ * answer", never as a refusal of the file.
+ */
+int32_t blastit_php_lint(const char *path, char *message, size_t message_cap, int64_t *line);
+
 #ifdef __cplusplus
 }
 #endif

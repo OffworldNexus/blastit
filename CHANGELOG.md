@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** under `blastit dev`, a save that leaves the PHP entry uncompilable is one warning naming the error, and the save is applied either way (#643).
 - **Fixed:** under `blastit dev` with a Node view, a save that does not load is refused before any view restarts: the last working version keeps serving and one warning says why, naming the entry, instead of the view answering `502` until the next save (#643).
 - **Fixed:** `blastit dev` finds a Vite hoisted to the workspace root of an npm, pnpm, yarn or bun monorepo (looked for up to the workspace root only, dev only) (#578).
 - **Fixed:** a websocket is logged `101` only once `blastit` has written the `101` to the client. An upgrade whose `101` never reached the client is logged with status `0` and no `101`, and its view is closed `1011` (#584).

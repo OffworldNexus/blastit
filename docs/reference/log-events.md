@@ -47,7 +47,7 @@ a file and leaving `(unmatched)` for a path nothing claimed:
 | `manifest.warning` | the manifest is usable but has a problem | `message` |
 | `dev.reload` | `blastit dev` reloaded views after a save: every view, or the ones a Vite module reached (`hot`) | `routes` (every route serving after the reload, or the views a `hot` change reached), `files` (what changed), `reason` (`loaded`, `preload`, `blastfile`, `overflow`, `hot`) |
 | `dev.reload.unavailable` | `blastit dev` could not watch anything at boot; the server serves | `errno`, `filesystem`, `cause` (`EPERM` only) |
-| `reload.check` | `blastit dev` started checking that a saved Python or Node app loads; for an ordinary save the last working version serves meanwhile, and only a drain-end check holds requests | `message` (the sentence a reader sees: which check, and what requests do meanwhile) |
+| `reload.check` | `blastit dev` started checking that a saved Python or Node app loads, or a saved PHP entry compiles; for a Python or Node save the last working version serves meanwhile, and only a drain-end check holds requests; a PHP save is applied either way | `message` (the sentence a reader sees: which check, and what requests do meanwhile) |
 
 `dev.reload` is `info`: one reload of every view, never a subset, except a `hot`
 change (below). On any tracked change, `routes` lists every route serving after the reload and `files` the
@@ -66,7 +66,7 @@ and no `process.spawned` follows it.
 `errno` is the symbolic name (`"EPERM"`), and `filesystem` the filesystem type (`"xfs"`). `cause` is set only on an
 `"EPERM"` whose reason the process shows, as `"seccomp"` or `"capability"`.
 `--no-reload` emits neither, `blastit check` and `blastit test` never watch, and
-production has no reload at all. `reload.check` is `info`: one line when a save's Python load check starts, and none for a re-check of the same save.
+production has no reload at all. `reload.check` is `info`: one line when a save's Python, Node or PHP check starts, and none for a re-check of the same save.
 
 `outcome` is one of `ok`, `unmatched`, `queue_full`, `queue_timeout`, `timeout`,
 `view_died`, `bailed`, `client_gone`, `debt_cap`. `debt_cap` is a request whose flow spent its debt cap
@@ -149,6 +149,7 @@ apart; a `null` `php_ini` prints `php.ini none`, and `static` is followed by
 
 - `manifest.warning` for `unrestricted`, `egress any`, a `postgres` store that no view or trait reaches, an unused `trait`, or an `entrypoint php` that no view reaches.
 - `manifest.warning` for a `raw` body: both shapes in `blastit dev`, and only the acknowledged `body raw unvalidated` in production.
+- `manifest.warning` for a `blastit dev` save that leaves a PHP entry uncompilable or a Node app unloadable (`message` names the file or entry and the error).
 - `dev.reload.unavailable`.
 
 ## What is never logged

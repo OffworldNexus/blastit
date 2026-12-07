@@ -46,7 +46,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::abi::{
-    AbiVersionFn, ConfigV1, FileSinkInstallFn, IniOpenedPathFn, MinorFn, OUTCOME_BAILOUT,
+    AbiVersionFn, ConfigV1, FileSinkInstallFn, IniOpenedPathFn, LintFn, MinorFn, OUTCOME_BAILOUT,
     OUTCOME_OK, RequestFn, RequestV1, ResultV1, SinkV1, WorkerInitFn, WorkerShutdownFn,
 };
 use crate::toolchain::{Minor, SUPPORTED_MINORS, supported_minors_sentence};
@@ -342,7 +342,7 @@ pub struct Loaded {
     /// `libphp`'s handle. Never closed once a module startup has run.
     libphp: *mut c_void,
     /// The shim's handle; closed only when the load itself failed after it.
-    shim: *mut c_void,
+    pub(crate) shim: *mut c_void,
     /// What `php_version()` reported, e.g. `"8.4.27"`.
     host_version: String,
     /// The shim's minor, already checked against [`Loaded::host_version`].
@@ -352,7 +352,7 @@ pub struct Loaded {
     worker_shutdown: WorkerShutdownFn,
     request: RequestFn,
     /// Set by [`Loaded::worker_init`]. A request before it is a caller bug.
-    initialized: bool,
+    pub(crate) initialized: bool,
     /// The file sink this process's shim was handed, or `None`
     /// when nothing is installed.
     ///
@@ -738,6 +738,24 @@ impl Loaded {
             let _ = unsafe { install(core::ptr::null_mut(), None) };
         }
         drop(sink);
+    }
+
+    /// Resolves `blastit_php_lint` on **this** shim's handle, `None` for a shim that
+    /// predates it (the compile check itself is `lint.rs`).
+    pub(crate) fn lint_symbol(&self) -> Option<LintFn> {
+        if self.shim.is_null() {
+            return None;
+        }
+        // SAFETY: `self.shim` is a live `dlopen` handle until `Drop`, and the name is a
+        // `c"…"` literal.
+        let symbol = unsafe { dlsym(self.shim, c"blastit_php_lint".as_ptr()) };
+        if symbol.is_null() {
+            let _ = dl_error();
+            return None;
+        }
+        // SAFETY: the pointer comes from the shim's own `dlsym`, and its signature is
+        // the one `abi::LintFn` mirrors from the header.
+        Some(unsafe { core::mem::transmute::<*mut c_void, LintFn>(symbol) })
     }
 
     /// Runs `php_module_startup` with this worker's INI lockdown.
