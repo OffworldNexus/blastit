@@ -559,6 +559,7 @@ const SVELTEKIT_DECLARED: Scaffold = Scaffold {
     chain: &["/src/routes/+page.svelte"],
     anchor: "Welcome to SvelteKit",
     replacement: "E2E-EDIT-{n} Welcome to SvelteKit",
+    deps: true,
 };
 
 /// The SvelteKit scaffold under `entrypoint vite`: `GET /` is its page through Vite, the
@@ -653,6 +654,8 @@ fn declared_serves_from_source(scaffold: &Scaffold) {
         |dir| restore_with(scaffold.app, dir, DECLARED_BLASTFILE),
         |boot, line| {
             serves_the_page(boot, scaffold, line);
+            let entry = scaffold.chain[0].to_owned();
+            vite_hmr::walk_module_graph(boot, &[entry], scaffold.deps, line);
             serves_the_public_file_and_404(boot, line);
             serves_a_client_route_as_the_page(boot, scaffold, line);
             keeps_what_is_outside_what_is_served(boot, line);
