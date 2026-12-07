@@ -1177,9 +1177,13 @@ umask-test: ## Build the shims under umask 0002 and 0022 and require identical m
 
 # The cargo lock and the target/debug tripwire of `scripts/cargo-job.sh` (#489): real
 # subprocesses against the real script in a scratch worktree root, no cargo inside.
+# `e2e/rust_cache_sweep.py` runs the reference host sweeper (`scripts/rust-cache-sweep`)
+# against the same kind of scratch tree: it keeps a running job's target, deletes an
+# idle one and never leaves its roots (#489).
 .PHONY: cargo-job-test
 
 fast-check: cargo-job-test
 
-cargo-job-test: ## Prove scripts/cargo-job.sh serialises jobs and reports a vanished target/debug (#489)
+cargo-job-test: ## Prove cargo-job.sh serialises jobs, names the sweeper in its tripwire, and rust-cache-sweep keeps a running job's target (#489)
 	$(UV) run --no-project e2e/cargo_job_lock.py
+	$(UV) run --no-project e2e/rust_cache_sweep.py
