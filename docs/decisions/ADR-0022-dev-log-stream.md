@@ -15,7 +15,7 @@ The owner widened #616 from errors to **all** of the app's output in dev. He ask
 - no line attributed to a request;
 - no double output between a logged traceback and Blastit's error entry.
 
-His standing rule: Blastit never slows, blocks, holds or reorders the app in dev.
+His standing rule: Blastit never takes the app offline, and never pauses, holds, delays or reorders it in dev.
 
 The captures showed:
 - one Flask session is about 140 rows today, 96 of them `WARN app.output`;
@@ -52,7 +52,7 @@ The captures showed:
    - **Init always drains every pipe** and only appends to a bounded sink queue. The sink writes the terminal or the JSON stdout with non-blocking writes on its own file description (`/proc/self/fd/1` with `O_NONBLOCK`, or `MSG_DONTWAIT` on a socket). So a paused pager or an XOFF never fills the raw pipes, and never blocks the app's direct writes.
    - **Bounds**, in the scheduler and in init:
      - app output lines: 1 MiB, the oldest dropped with one `app.output.dropped`;
-     - rows, errors and lifecycle events: 4 MiB, the oldest dropped with one `log.dropped`. This happens only after app lines are gone and the reader has stalled that long.
+     - rows, errors and lifecycle events: 4 MiB, the oldest dropped with one `log.dropped`. This happens only after app lines are gone, and after a stall of about 15,000 rows. It is a dev-only memory safety rule: it drops only lines Blastit has not yet written, it never drops, delays or refuses a request, and it never touches the app.
    - These dropping sinks are dev only; production keeps its blocking writes and logs everything.
    - There is no backpressure from logs onto the app, no rate limit on `OUT`, and no timer.
 3. **Order is arrival order at the one writer.**
