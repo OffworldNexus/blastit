@@ -271,12 +271,12 @@ pub struct SchedulerConfig {
     /// is [`FirstViewBound::Unbounded`].
     pub request_timeout: Duration,
     /// The wall clock of a request dispatched to a view, from dispatch to its
-    /// answer: past it the request gets a `504` (`expire_requests`). Production
-    /// sets it equal to `request_timeout`. A `blastit dev` boot with a Node view
-    /// raises it to the probe limit, for every route of that boot. Read only at
-    /// view dispatch; static reads, spawns, drains and leaving views keep
-    /// `request_timeout`.
-    pub dispatch_timeout: Duration,
+    /// answer: past it the request gets a `504` (`expire_requests`). `None` is
+    /// `request_timeout`, which production uses. `Some` is a dispatched request's
+    /// own limit, read only at view dispatch; static reads, spawns, drains and
+    /// leaving views always keep `request_timeout`. A `blastit dev` boot with a
+    /// Node view sets it to the probe limit, for every route of that boot.
+    pub dispatch_timeout: Option<Duration>,
     /// `BLASTIT_STUCK_THREADS`: overdue threads before a view is recycled.
     pub stuck_threads: u32,
     /// `BLASTIT_VIEW_SPAWN=eager`: spawn every view at startup.
@@ -351,7 +351,7 @@ impl Default for SchedulerConfig {
             fair_queuing: false,
             fair: FairConfig::default(),
             request_timeout: Duration::from_secs(30),
-            dispatch_timeout: Duration::from_secs(30),
+            dispatch_timeout: None,
             stuck_threads: 4,
             eager_spawn: false,
             idle_timeout: Duration::from_secs(600),

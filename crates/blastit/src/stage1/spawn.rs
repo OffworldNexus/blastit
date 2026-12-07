@@ -66,7 +66,6 @@ pub(super) fn scheduler_config(
         fair_queuing: config.fair_queuing,
         fair: config.fair_config(),
         request_timeout: config.request_timeout,
-        dispatch_timeout: config.request_timeout,
         stuck_threads: config.stuck_threads,
         eager_spawn: config.view_spawn == crate::config::SpawnMode::Eager,
         idle_timeout: config.view_idle_timeout,

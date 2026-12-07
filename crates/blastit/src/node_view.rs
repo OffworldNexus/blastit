@@ -39,7 +39,7 @@ pub(crate) const VIEW_NOFILE: u64 = 1024;
 /// raised, not refused. The wait is bounded by that limit, not unbounded. The raise applies
 /// to every route of the boot, not only the Node one. Production never calls this.
 pub(crate) fn dev_patience(mut cfg: SchedulerConfig, load_limit: Duration) -> SchedulerConfig {
-    cfg.dispatch_timeout = cfg.dispatch_timeout.max(load_limit);
+    cfg.dispatch_timeout = Some(cfg.request_timeout.max(load_limit));
     cfg
 }
 
