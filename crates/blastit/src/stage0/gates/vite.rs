@@ -51,7 +51,7 @@ fn vite_installed(project: &Path) -> bool {
 }
 
 /// The `vite.config.*` file a project root holds, if any, in Vite's own lookup order.
-fn vite_config_in(project: &Path) -> Option<PathBuf> {
+pub(super) fn vite_config_in(project: &Path) -> Option<PathBuf> {
     const CONFIGS: [&str; 6] = ["js", "mjs", "cjs", "ts", "mts", "cts"];
     CONFIGS
         .iter()

@@ -66,7 +66,7 @@ use crate::host::Host;
 use crate::logs::{Colour, Emitter};
 #[cfg(feature = "php")]
 use crate::stage0::php_boot_gate;
-use crate::stage0::{NodeScope, node_refusal};
+use crate::stage0::{NodeScope, node_refusal, resolve_production};
 use crate::stage0::{is_static_only, static_app_refusal, static_root_permission};
 #[cfg(feature = "php")]
 use blastit_view_php::discovery::{PhpBoot, PhpShimScope};
@@ -178,6 +178,9 @@ fn execute(host: &Host, options: &CheckOptions, colour: Colour) -> Result<u8, St
                 crate::config::display_path(&config.manifest)
             )
         })?;
+    // `#543`: `check` judges the file the server would serve, so it resolves `entrypoint vite`
+    // as the boot does, before the routing table and the gates read it.
+    let manifest = resolve_production(&config.manifest_dir, manifest)?;
     // The routing table is built here, not only inside the engine: the same
     // table resolves each observed request to its route (`resolve_targets`), so
     // a pattern that cannot compile fails before pytest starts.

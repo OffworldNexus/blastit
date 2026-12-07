@@ -643,7 +643,7 @@ e2e-root: python-runtime php-sapi node-shim ## The uid-0 legs (per-view uids, wr
 	install -d -m 0755 "$(E2E_ROOT_TMPDIR)"; \
 	status=0; \
 	$(RUST_ENV) $(E2E_ROOT_RUNNER_VAR)="sudo --non-interactive env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin TMPDIR=$(E2E_ROOT_TMPDIR) PYO3_PYTHON=$(PYO3_BIN) PYTHONHOME=$(PYO3_PREFIX) LD_LIBRARY_PATH=$(PYO3_LIBDIR) $(E2E_ROOT_NODE_ENV)" \
-		$(CARGO) test -p blastit --locked --features python --test e2e_prod_refusals --test e2e_prod_provenance -- --ignored --test-threads=1 --nocapture || status=$$?; \
+		$(CARGO) test -p blastit --locked --features python --test e2e_prod_refusals --test e2e_prod_provenance --test e2e_vite_production -- --ignored --test-threads=1 --nocapture || status=$$?; \
 	sudo --non-interactive find "$(E2E_ROOT_TMPDIR)" -xdev ! -type l -exec chmod a+rX {} + || { echo "e2e-root: cannot make $(E2E_ROOT_TMPDIR) readable by the runner" >&2; [ "$$status" -ne 0 ] || status=1; }; \
 	exit "$$status"
 

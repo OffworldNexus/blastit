@@ -58,6 +58,7 @@ pub(crate) use gates::no_php_support;
 pub(crate) use gates::no_python_support;
 #[cfg(feature = "php")]
 pub(crate) use gates::php_boot_gate;
+pub(crate) use gates::resolve_production;
 pub(crate) use gates::{NodeScope, node_refusal};
 pub(crate) use gates::{
     app_rule, is_static_only, raw_ingress_gate, static_app_refusal, static_root_permission,
@@ -292,6 +293,12 @@ pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
     let (manifest, warnings) = match Manifest::parse_blastfile(&source, config.uid_base) {
         Ok(parsed) => parsed,
         Err(errors) => fail(&emitter, &errors.to_string()),
+    };
+    // `#543`: an `entrypoint vite` is served from the output its build left, found by
+    // convention, before any gate reads the file. Nothing here runs the project's code.
+    let manifest = match resolve_production(&config.manifest_dir, manifest) {
+        Ok(manifest) => manifest,
+        Err(message) => fail(&emitter, &message),
     };
     // `R13`: `BLASTIT_APP` is required unless the file answers every request
     // itself (§9.5). The manifest is parsed first, because that is a property of
