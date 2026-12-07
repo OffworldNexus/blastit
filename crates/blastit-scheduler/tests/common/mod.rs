@@ -682,7 +682,7 @@ impl World {
                             ));
                         }
                     }
-                    Ctl::Drain | Ctl::Spawned { .. } | Ctl::Exited { .. } => {}
+                    Ctl::Drain | Ctl::ReloadDrain | Ctl::Spawned { .. } | Ctl::Exited { .. } => {}
                 }
             }
         });

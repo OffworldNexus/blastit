@@ -16,12 +16,10 @@ use blastit_sys::node_binary::binary_refusal;
 use blastit_view_node::group_or_other_writable;
 
 use super::provenance::{object_is_protected, tree_is_protected};
-use super::{NodeGate, NodeScope};
+use super::{NodeGate, NodeScope, build};
 use crate::config::{Config, NodeHandoff};
 use crate::host::{Claim, Provenance};
 use crate::stage0::current_uid;
-
-mod build;
 
 /// The oldest Node a boot accepts: 22, 24 and 26 are the supported lines
 /// (`ADR-0018` §4).

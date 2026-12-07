@@ -55,6 +55,8 @@ impl Scheduler {
             lru: 0,
             draining: false,
             drain_deadline: None,
+            reload_drain: false,
+            reload_pending: false,
             ws_closing: BTreeSet::new(),
             next_gc: fair_queuing.then(|| Instant::now() + FAIR_GC_INTERVAL),
             derived_view_cap: None,
@@ -124,8 +126,10 @@ impl Scheduler {
         // A drained socket holds no slot, so `slots` alone would let the run end
         // before http has written its close. The sockets http still owes a
         // `WS_DISCONNECT` for are waited for, and the drain deadline bounds it.
+        // A reload's queue is not waited for: it is handed back on the way out.
+        let queue_idle = self.queue.is_empty() || self.reload_drain;
         let idle = self.slots == 0
-            && self.queue.is_empty()
+            && queue_idle
             && self.learn_fallback_queue.is_empty()
             && !self.learn_fallback_busy
             && self.ws_closing.is_empty();

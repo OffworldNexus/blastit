@@ -252,6 +252,26 @@ pub struct NodePolicy {
     pub entry: String,
 }
 
+/// The `entrypoint vite` spelling: Vite's config and the production target.
+///
+/// `config` is the Vite config file, relative to the Blastfile's folder and
+/// exactly as written; the folder it sits in is Vite's root. `None` means no
+/// path was written and Vite's own config lookup runs in the Blastfile's
+/// folder. `target` is the production target, exactly as written: a built
+/// server file (`.mjs`, `.js`, `.cjs`) or a folder of built static files.
+/// The grammar writes a `target` only after a `config`, so `target` is `Some`
+/// only when `config` is.
+///
+/// Both spellings are checked at parse time, in the lowering, and blastit never
+/// runs Vite itself: stage 0 interprets the two paths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VitePolicy {
+    /// The Vite config file as written, or `None` for Vite's own lookup.
+    pub config: Option<String>,
+    /// The production target as written, or `None` when none was named.
+    pub target: Option<String>,
+}
+
 /// The fixed reason for a root that is a file: the design pins the phrases so a
 /// test never depends on `strerror` (`R2`).
 pub(super) const NOT_A_DIRECTORY: &str = "not a directory";

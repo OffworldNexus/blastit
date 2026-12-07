@@ -728,7 +728,7 @@ forks whom). `B` is `BLASTIT_UID_BASE`.
 | # | Channel | Type | Created by | Ends | Carries |
 |---|---|---|---|---|---|
 | ① | `http.chan` | `socketpair(AF_UNIX, SOCK_STREAM)` | init | http ↔ scheduler | request/response frames, muxed by `stream_id` |
-| ② | `ctl.chan` | `socketpair(AF_UNIX, SOCK_STREAM)` | init | init ↔ scheduler | `SPAWN`, `SPAWNED`+fd (`SCM_RIGHTS`), `RETIRE`, `EXITED`, `DRAIN`, `RELOAD` |
+| ② | `ctl.chan` | `socketpair(AF_UNIX, SOCK_STREAM)` | init | init ↔ scheduler | `SPAWN`, `SPAWNED`+fd (`SCM_RIGHTS`), `RETIRE`, `EXITED`, `DRAIN`, `RELOAD`, `RELOAD_DRAIN` |
 | ③ | `view.chan` | `socketpair(AF_UNIX, SOCK_STREAM)`, one per view process | init, at spawn | scheduler ↔ view | request/response frames, muxed by `req_id`; `DONE` |
 | ④ | pg sockets | named Unix sockets, one per (view, store) with a grant, in `/run/blastit/views/<uid>/` (`0700`), each `0600` and owned by the view uid, `SO_PASSCRED` set | init (stage 0), then inherited by dbproxy | one view → dbproxy | PostgreSQL wire protocol; identity = which listener, checked against `SCM_CREDENTIALS` |
 | ⑤ | upstream | TCP (+TLS) | dbproxy | dbproxy → PostgreSQL | PostgreSQL wire protocol, real role |
@@ -774,7 +774,9 @@ the loaded-file datagram and the one request-target decoder are
 | websocket, towards the app | `WS_CONNECT {REQ_HEAD fields, subprotocols}` (`0x0E`), `WS_RECV {kind u8, data bytes32}` (`0x10`: text `0`, bytes `1`, or pong `4`, which `http` relays only when it answers the view's outstanding ping), `WS_DISCONNECT {code u16}` (`0x12`) |
 | websocket, towards the client | `WS_ACCEPT {subprotocol, headers}` (`0x0F`), `WS_SEND {kind u8, data bytes32}` (`0x11`: text `0`, bytes `1`, close `2` with `code u16` and a reason of at most 123 bytes, or ping `3` with at most 125 bytes, which `http` writes as RFC 6455 opcode `0x9`). Each `kind` is valid in its own direction only; any other value, or a ping or pong over 125 bytes, is a decode error (ADR-0018 point 8) |
 | both ways | `WINDOW {bytes}`: flow-control credit for this stream's body or websocket `data` (see below) |
+| scheduler → http | `RETRY {wait_ms u32}` (`0x13`): a request the scheduler never dispatched during a reload's drain, handed back with the wait its queue timeout has left. `http` sends the kept request again to the replacement on the same stream, or answers `503` with `Retry-After` (§4.6); a websocket upgrade is never handed back |
 | `ctl.chan`, init → scheduler | `RELOAD` (`0x45`), empty payload, id 0: every view reloads together (§3) |
+| `ctl.chan`, init → scheduler | `RELOAD_DRAIN` (`0x46`), empty payload, id 0: the drain of a reload cycle. Unserved requests are handed back as `RETRY`, not refused; `DRAIN` (`0x44`) stays the shutdown drain, which answers `503` (§3) |
 
 `RESP_END` and `RESP_END_COST` are one frame kind with two wire forms: a view
 that measured what the request cost it sends the second, one that has nothing
@@ -1605,7 +1607,8 @@ manifest buys.
 | view process dies | scheduler answers its in-flight requests with `502`; the next request respawns it |
 | view thread exceeds `BLASTIT_REQUEST_TIMEOUT` | client gets `504`; the slot stays held until the thread exits; recycle once too many threads are stuck |
 | queue full, or queue wait exceeds `BLASTIT_QUEUE_TIMEOUT` | `503` with `Retry-After` |
-| a `DRAIN` (a `blastit dev` save, or `SIGTERM`) finds no worker left for a queued request | `503` with `Retry-After` (body `draining`), at once; a dispatched request finishes on its view |
+| a `DRAIN` (`SIGTERM`) finds no worker left for a queued request | `503` with `Retry-After` (body `draining`), at once; a dispatched request finishes on its view |
+| a reload's drain (a `blastit dev` save) finds no worker left for a queued request | handed back to `http` (`RETRY`), which sends it again to the replacement within the wait the queue timeout left; `503` with `Retry-After` only when that wait ends or the request streamed its body |
 | a proxy at `BLASTIT_PROXY_<NAME>_MAX_CONNECTIONS` | the new connection is refused (`53300`, too many connections), which surfaces as a DB error in the view |
 | http, scheduler or dbproxy dies | fail fast: init kills everything and exits non-zero, and the platform restarts the container |
 | `SIGTERM` to PID 1 | http stops accepting and finishes in-flight requests until `BLASTIT_GRACEFUL_TIMEOUT`, then `SIGTERM` → `SIGKILL` to everyone, then exit |

@@ -64,6 +64,7 @@ impl core::fmt::Debug for Frame {
             Self::Cost { cpu_ns } => f.debug_struct("Cost").field("cpu_ns", cpu_ns).finish(),
             Self::Ready => f.write_str("Ready"),
             Self::Window { bytes } => f.debug_struct("Window").field("bytes", bytes).finish(),
+            Self::Retry { wait_ms } => f.debug_struct("Retry").field("wait_ms", wait_ms).finish(),
             Self::WsConnect { head, subprotocols } => f
                 .debug_struct("WsConnect")
                 .field("head", head)

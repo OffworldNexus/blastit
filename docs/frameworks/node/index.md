@@ -1,6 +1,6 @@
 # Vite & Node
 
-A Vite-built app runs as one Node view, next to your Python, PHP and static views. `blastit` serves the handler your build writes. `blastit dev` serves your source on one URL, with Vite running inside that view.
+A Vite-built app runs as one Node view, next to your Python, PHP and static views. `blastit` serves what your build writes: a folder of static files for a Vite front end, or the handler a server framework builds. `blastit dev` serves your source on one URL, with Vite running inside that view.
 
 ## Three steps
 
@@ -60,6 +60,8 @@ $ curl -i http://127.0.0.1:8080/
 
 The body is `hello from your handler`. In a project with Vite, the first request takes a few seconds while Vite starts inside the view.
 
+A Vite project needs no handler file: `entrypoint vite` names it, and [Vite projects](blastfile.md#vite-projects) gives the forms. What the handler export must look like is in [What a Node entry must export](entry.md).
+
 ## How a request flows
 
 ```mermaid
@@ -74,14 +76,15 @@ The view never parses HTTP. `http` does that under its own uid, and the view rec
 | You use | Status |
 |---|---|
 | `export default { fetch }` or `export function handler(req, res)` | Yes, through the [handler contract](blastfile.md#the-handler-contract) |
-| Vite 6+ in `node_modules`, beside a `vite.config.*` or an `index.html`, with or without a handler entry | Yes, inside `blastit dev`, from source with hot reload ([dev.md](dev.md)). A minimal Blastfile (`view site "/*" {` and `}`) serves a Vite client app with no entry. SvelteKit and React Router: same Blastfile, tested without a build. |
+| Vite 6+ in `node_modules`, beside a `vite.config.*` or an `index.html`, with or without a handler entry | Yes, inside `blastit dev`, from source with hot reload ([dev.md](dev.md)). `entrypoint vite` names the project, and production serves its build ([production.md](production.md)). A minimal Blastfile (`view site "/*" {` and `}`) serves a Vite client app with no entry. SvelteKit and React Router: same Blastfile, tested without a build. |
 | `export function upgrade(req, socket, head)` | Yes, for `ws` and `@hono/node-ws` ([websockets.md](websockets.md)) |
 | An app that calls `listen()` | Blastit serves the entry's `handler` or `default` through the route; a port the app opens itself is not a Blastit route. Without `egress any` the view cannot create an IPv4 or IPv6 socket, so `listen()` fails |
 | `blastit check` | Runs the Node gate (binary, version, fresh build), then your pytest suite |
 
 ## Where next
 
-- [The Blastfile for Node](blastfile.md): a fuller Blastfile, the handler contract and the boot probe.
+- [What a Node entry must export](entry.md): the handler, the `upgrade` export and the boot probe, in one place.
+- [The Blastfile for Node](blastfile.md): a fuller Blastfile, the Vite forms and the boot probe.
 - [blastit dev and hot reload](dev.md): Vite inside the view, and what a save does.
 - [Websockets](websockets.md): the `upgrade` export, heartbeats and close codes.
 - [Production](production.md): the prebuilt handler and the checks before it binds.

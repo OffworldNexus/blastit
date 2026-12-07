@@ -33,6 +33,25 @@ use crate::logs::Emitter;
 /// How long killed components get to be reaped before init leaves anyway.
 const REAP_BUDGET: Duration = Duration::from_secs(2);
 
+/// How long the boot waits for the joined watchdog to leave the thread count.
+const SETTLE_THREADS: Duration = Duration::from_millis(100);
+
+/// Waits, for at most [`SETTLE_THREADS`], until the joined watchdog leaves the thread
+/// count (#545).
+///
+/// The kernel counts a joined thread in `/proc/self/status` for a few milliseconds
+/// more. The first fork after the load is then refused by `fork`'s single-thread check
+/// for a thread that is already gone, which a replacement hit with its first `SPAWN`:
+/// the requests it was handed back. A thread that stays is still refused by `fork`.
+fn settle_threads() {
+    let deadline = Instant::now() + SETTLE_THREADS;
+    while matches!(blastit_sys::thread_count(), Ok(threads) if threads > 1)
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// What the watchdog needs to refuse or stop a boot, all borrowed from the boot.
 pub(super) struct LoadWatch<'a> {
     /// Where the refusal and the shutdown events go.
@@ -72,6 +91,7 @@ impl LoadWatch<'_> {
         let consumed = watched.map_err(|_| {
             "the load watchdog panicked while the app loaded; restart blastit".to_string()
         })?;
+        settle_threads();
         for signal in consumed {
             let _ = kill(Pid::current(), signal);
         }
