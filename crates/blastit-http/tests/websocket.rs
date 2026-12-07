@@ -470,6 +470,8 @@ async fn accepted(
         .await;
     let head = client.head().await;
     assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+    // The `101` is on the wire, so http says the socket is open.
+    assert_eq!(sched.next().await, (id, Frame::WsOpened));
     (client, id, head)
 }
 
@@ -1083,6 +1085,8 @@ async fn a_view_close_to_a_client_that_stopped_reading_ends_within_the_close_wai
         assert_ne!(read, 0, "closed before the 101");
         head.extend_from_slice(&buf[..read]);
     }
+    // The `101` was written, so http says the socket is open before anything else.
+    assert_eq!(sched.next().await, (id, Frame::WsOpened));
     // A 125-byte frame fills the pipe; the close frame then has three bytes free.
     let payload = vec![7u8; 123];
     sched

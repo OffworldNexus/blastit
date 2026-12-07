@@ -59,6 +59,7 @@ mod split;
 mod sql;
 #[cfg(test)]
 mod tests;
+mod websocket;
 
 pub use app::AppOutput;
 pub use dev::{
@@ -78,6 +79,7 @@ pub use runtime::{PhpRuntime, Runtime};
 pub use source::{Component, Stream};
 pub use split::split_app_output;
 pub use sql::{SqlDenied, SqlKind};
+pub use websocket::WebSocketOpen;
 
 /// Largest encoded event, in bytes.
 ///
@@ -92,6 +94,9 @@ pub const MAX_EVENT_BYTES: usize = 2048;
 pub enum EventKind {
     /// The routing decision and the outcome of a request.
     Request(RequestInfo),
+    /// A websocket the client has its `101` for: the socket is open (ADR-0018
+    /// point 8). The `request` event for the same upgrade follows at its close.
+    WebSocket(WebSocketOpen),
     /// A statement the database proxy refused.
     SqlDenied(SqlDenied),
     /// A connection to a proxy was refused.
@@ -139,6 +144,7 @@ impl EventKind {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Request(_) => "request",
+            Self::WebSocket(_) => "websocket",
             Self::SqlDenied(_) => "sql.denied",
             Self::PgRefused(_) => "pg.refused",
             Self::HttpRejected(_) => "http.rejected",
@@ -187,7 +193,8 @@ impl EventKind {
                 }
             }
             Self::ProcessUnowned(_) => Level::Warn,
-            Self::HttpRejected(_)
+            Self::WebSocket(_)
+            | Self::HttpRejected(_)
             | Self::ProcessSpawned(_)
             | Self::ProcessRetired(_)
             | Self::ProcessCap(_)

@@ -204,6 +204,9 @@ where
                 .await;
             return Ok(false);
         }
+        // The client has its `101`: the scheduler may now log the socket as open
+        // (ADR-0018 point 8). Sent only on a write that succeeded.
+        let _ = stream.send_frame(Frame::WsOpened).await;
         let budget = self.budget.reservation();
         run_session(&mut self.io, stream, self.cfg, budget).await;
         Ok(false)

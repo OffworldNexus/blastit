@@ -42,7 +42,7 @@ impl Scheduler {
         // stream's phase (ADR-0018 point 8).
         let websocket = matches!(
             frame,
-            Frame::WsRecv(_) | Frame::WsPong(_) | Frame::WsDisconnect { .. }
+            Frame::WsRecv(_) | Frame::WsPong(_) | Frame::WsDisconnect { .. } | Frame::WsOpened
         ) || (matches!(frame, Frame::ReqBody(_) | Frame::ReqEnd)
             && self.ws_phase(id).is_some());
         if websocket {
@@ -98,7 +98,8 @@ impl Scheduler {
             Frame::WsConnect { .. }
             | Frame::WsRecv(_)
             | Frame::WsPong(_)
-            | Frame::WsDisconnect { .. } => self.ws_violation(key, id),
+            | Frame::WsDisconnect { .. }
+            | Frame::WsOpened => self.ws_violation(key, id),
             Frame::Ready => self.view_ready(key),
             Frame::Done { outcome } => self.view_done(key, id, outcome),
             Frame::RespEnd => self.view_end(key, id, None),
