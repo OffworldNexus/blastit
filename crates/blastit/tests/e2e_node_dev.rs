@@ -904,7 +904,10 @@ fn sveltekit_hot_edits_show_on_the_next_get_in_the_same_view_on_every_node_line(
             "{line}: one save"
         );
         let reload = &reloads_of(boot, "hot.js")[0];
-        assert_eq!(reload["reason"], "loaded", "{line}");
+        assert_eq!(
+            reload["reason"], "hot",
+            "{line}: a Vite module refreshes in place"
+        );
         assert_eq!(reload["routes"], serde_json::json!(["site"]), "{line}");
         assert_eq!(reloads_of(boot, "Hot.svelte").len(), 1, "{line}: one save");
         // F1: the view still starts in the project root.

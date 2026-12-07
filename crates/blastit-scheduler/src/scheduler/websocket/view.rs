@@ -6,6 +6,10 @@ use blastit_frame::{RespHead, WsOutput};
 use super::super::*;
 use super::{WS_FAULT, WsPhase, spent_by};
 
+/// The status an accepted upgrade is answered with, and so the one its `request`
+/// event reports: `http` writes it when the view accepts (RFC 6455 §4.2.2).
+const SWITCHING_PROTOCOLS: u16 = 101;
+
 impl Scheduler {
     /// A `RESP_HEAD` before the accept. A `3xx`–`5xx` head is the refusal, an
     /// ordinary answer that ends the upgrade. A `1xx` or `2xx` head would be the
@@ -27,8 +31,9 @@ impl Scheduler {
         self.forward_head(stream_id, head)
     }
 
-    /// `WS_ACCEPT` from a view: the handshake's answer reaches http, the stream
-    /// gives back its worker slot, and `BLASTIT_REQUEST_TIMEOUT` stops.
+    /// `WS_ACCEPT` from a view: the handshake's answer reaches http, the request is
+    /// answered `101` (its `request` event reports that status), the stream gives
+    /// back its worker slot, and `BLASTIT_REQUEST_TIMEOUT` stops.
     ///
     /// The subprotocol must be empty or one the client offered, byte for byte,
     /// and every header must be one `http` can write on the `101`. A violation,
@@ -66,6 +71,7 @@ impl Scheduler {
         )?;
         self.set_ws_phase(stream_id, WsPhase::Open);
         if let Some(request) = self.requests.get_mut(&stream_id) {
+            request.status = SWITCHING_PROTOCOLS;
             request.deadline = None;
             if request.slots {
                 request.slots = false;
