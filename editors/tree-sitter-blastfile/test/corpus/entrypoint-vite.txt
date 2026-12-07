@@ -1,0 +1,38 @@
+==================
+entrypoint vite with no path leaves Vite's config lookup to the Blastfile's folder
+==================
+
+entrypoint vite
+
+---
+
+(source_file
+  (entrypoint_decl
+    (language)))
+
+==================
+entrypoint vite names a config file whose folder is the Vite root
+==================
+
+entrypoint vite "web/vite.config.ts"
+
+---
+
+(source_file
+  (entrypoint_decl
+    (language)
+    (string)))
+
+==================
+entrypoint vite names a config file and the production target
+==================
+
+entrypoint vite "web/vite.config.ts" "build/handler.js"
+
+---
+
+(source_file
+  (entrypoint_decl
+    (language)
+    (string)
+    (string)))

@@ -22,7 +22,7 @@ use crate::child::Privileges;
 use crate::config::Config;
 use crate::dev_learn::Dev;
 use crate::py::PyForkHooks;
-use crate::stage0::vite_project;
+use crate::stage0::{vite_project, vite_root};
 use crate::stage1::ViewChildPlans;
 use crate::supervise::{Forked, view_home, view_nproc};
 
@@ -319,10 +319,22 @@ pub fn bind(
         Some(entry) => format!("entrypoint node {entry:?}: {err}"),
         None => format!("node view: {err}"),
     };
-    let project = absolute(&config.manifest_dir).map_err(|err| refuse(&err))?;
+    // `#543`: `entrypoint vite` names its own Vite root (the config's folder) and config; the
+    // Blastfile's folder is the root of every other Node boot.
+    let declared = manifest
+        .vite()
+        .map(|vite| {
+            vite_root(&config.manifest_dir, vite.config.as_deref()).map_err(|err| refuse(&err))
+        })
+        .transpose()?;
+    let project = match &declared {
+        Some(root) => root.folder.clone(),
+        None => absolute(&config.manifest_dir).map_err(|err| refuse(&err))?,
+    };
     // `ADR-0018` point 6: Vite runs only under `dev`, and only where the project
-    // installs it. A production or `check` boot is `Serve` by construction.
-    let mode = if dev.is_some() && vite_project(&project) {
+    // installs it (a file that names `entrypoint vite` was checked by stage 0). A
+    // production or `check` boot is `Serve` by construction.
+    let mode = if dev.is_some() && (declared.is_some() || vite_project(&project)) {
         NodeMode::Vite
     } else {
         NodeMode::Serve
@@ -354,9 +366,12 @@ pub fn bind(
         privileges,
         init_uid: crate::stage0::current_uid(),
     };
+    // No entry means Vite answers every request (`node_entryless`), which is a Vite boot by
+    // the refusal above; its config is the `entrypoint vite` file, when one is named.
+    let vite_config = declared.as_ref().and_then(|root| root.config.clone());
     let runtime = match &entry {
         Some(entry) => NodeRuntime::prepare_in_mode(&binary, &shim, entry, identity, mode),
-        None => NodeRuntime::prepare_without_entry(&binary, &shim, identity, mode),
+        None => NodeRuntime::prepare_vite(&binary, &shim, identity, vite_config.as_deref()),
     }
     .map_err(|err| refuse(&err))?;
     Ok(Some(NodeBoot {

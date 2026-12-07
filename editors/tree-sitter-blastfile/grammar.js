@@ -47,7 +47,12 @@ module.exports = grammar({
     ),
 
     app_decl: $ => seq('app', $.string),
-    entrypoint_decl: $ => seq('entrypoint', $.language, $.string, optional($.block)),
+    // `vite` takes an optional config path and an optional production target,
+    // and no block. It is aliased to `language`, so it highlights like the others.
+    entrypoint_decl: $ => seq('entrypoint', choice(
+      seq($.language, $.string, optional($.block)),
+      seq(alias('vite', $.language), optional(seq($.string, optional($.string)))),
+    )),
     language: $ => choice('python', 'php', 'node'),
     store_decl: $ => seq('postgres', optional($.name), choice($.env_var, $.block)),
     env_var: $ => /\$[A-Z_][A-Z0-9_]*/,

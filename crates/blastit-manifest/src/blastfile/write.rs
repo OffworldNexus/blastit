@@ -233,6 +233,7 @@ pub(crate) fn expected(edits: &BlastfileEdits, manifest: &Manifest) -> Manifest 
     .with_mounts(manifest.mounts().to_vec())
     .with_php(manifest.php().cloned())
     .with_node(manifest.node().cloned())
+    .with_vite(manifest.vite().cloned())
 }
 
 /// The routes of `manifest`, grouped by the view that produced them.
@@ -271,7 +272,10 @@ fn first_difference(edited: &Manifest, expected: &Manifest) -> &'static str {
         "the stores"
     } else if edited.mounts() != expected.mounts() {
         "the static mounts"
-    } else if edited.php() != expected.php() || edited.node() != expected.node() {
+    } else if edited.php() != expected.php()
+        || edited.node() != expected.node()
+        || edited.vite() != expected.vite()
+    {
         "the entrypoint"
     } else {
         "the top-level keys"

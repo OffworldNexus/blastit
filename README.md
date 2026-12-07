@@ -96,12 +96,14 @@ $ blastit dev                   # open the URL it prints
 ```
 
 ```text title="Blastfile"
+entrypoint vite
+
 view site "/*" {
 }
 ```
 
 The React app runs from source on that one URL, with HMR through Vite's socket and no second port.
-`npm run build` writes `dist/` for a `static` mount in production; the entry rules and the production build are in [Vite & Node](https://offworldnexus.github.io/blastit/frameworks/node/).
+`npm run build` writes `dist/`, and `blastit` serves that folder in production with no Node: the production build and the entry rules are in [Vite & Node](https://offworldnexus.github.io/blastit/frameworks/node/).
 
 ## What `blastit check` prints
 

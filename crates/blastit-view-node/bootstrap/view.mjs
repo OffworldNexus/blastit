@@ -19,7 +19,9 @@
 // `--mode=vite` (blastit dev, ADR-0018 point 6) runs Vite in middleware mode in
 // this process: every request passes through `vite.middlewares` first, and the
 // entry is loaded through Vite's module graph on a request Vite passes on. Vite
-// is imported in that mode only; `serve` never reaches `startVite`.
+// is imported in that mode only; `serve` never reaches `startVite`. The working
+// directory is Vite's root, and `--vite-config=<file>` (`entrypoint vite "<config>"`,
+// #543) names the config Vite loads from it; without the flag Vite finds its own.
 
 import net from 'node:net';
 import { EventEmitter, once } from 'node:events';
@@ -121,7 +123,19 @@ const hmrServer = new EventEmitter();
 process.env.PROTOCOL_HEADER = SCHEME_HEADER;
 // `serve` imports the entry before READY, so its startup code runs first. `vite`
 // imports Vite instead and leaves the entry to Vite (see loadViteApp).
-const vite = flags.mode === 'vite' ? await startVite(root) : null;
+// The Vite config file a `blastit dev` boot names (`entrypoint vite "<config>"`, #543), absolute,
+// or `undefined` for Vite's own lookup in `root`.
+const viteConfig = flags['vite-config'];
+// A Vite boot that does not start is the view's one line and an exit, like every other refusal
+// here: a malformed package.json or a failed createServer is not an unhandled rejection.
+let vite = null;
+if (flags.mode === 'vite') {
+  try {
+    vite = await startVite(root, viteConfig);
+  } catch (err) {
+    fatal(`vite did not start: ${String(err?.message ?? err).split('\n')[0]}`);
+  }
+}
 // The no-entry answers and the dev failure sentences (`entryless.mjs`), once Vite runs.
 const entryless = vite === null
   ? null
@@ -337,7 +351,7 @@ function endStream(id, outcome) {
 // `vite.middlewares` is still the one stack every request enters.
 // `watch: null` runs no watcher; the `fs` allow-list is strict, and `.env*` is
 // denied beside Vite's own deny list.
-async function startVite(root) {
+async function startVite(root, configFile) {
   const manifest = JSON.parse(readFileSync(join(root, 'node_modules/vite/package.json'), 'utf8'));
   if (!(Number(String(manifest.version).split('.')[0]) >= 6)) {
     fatal(`vite ${manifest.version} is installed; blastit dev needs vite 6 or later`);
@@ -351,6 +365,8 @@ async function startVite(root) {
   process.stderr.write(`  ${'vite'.padEnd(10)} starting in the view\n`);
   const server = await createServer({
     root,
+    // The config the Blastfile names, when it names one; otherwise Vite's own lookup in `root`.
+    ...(configFile === undefined ? {} : { configFile }),
     appType: 'custom',
     clearScreen: false,
     logLevel: 'warn',

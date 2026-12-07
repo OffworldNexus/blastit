@@ -84,11 +84,25 @@ pub fn edit_until_reported(
     replacement: impl Fn(usize) -> String,
     line: &str,
 ) -> String {
+    edit_until_reported_in(&boot.project, boot, socket, url, anchor, replacement, line)
+}
+
+/// [`edit_until_reported`] for a Vite root that is not the boot's project folder: `root` is
+/// the folder `url` is under (`#543`, a config in a subfolder makes that folder the root).
+pub fn edit_until_reported_in(
+    root: &Path,
+    boot: &Boot,
+    socket: &mut Socket,
+    url: &str,
+    anchor: &str,
+    replacement: impl Fn(usize) -> String,
+    line: &str,
+) -> String {
     let file = Path::new(url)
         .file_name()
         .and_then(|name| name.to_str())
         .expect("a file name");
-    let path = boot.project.join(&url[1..]);
+    let path = root.join(&url[1..]);
     let original = fs::read_to_string(&path).expect("the module to edit");
     assert!(
         original.contains(anchor),

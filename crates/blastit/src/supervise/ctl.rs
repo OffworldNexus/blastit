@@ -68,7 +68,8 @@ impl<'a> Supervisor<'a> {
         };
         match write_ctl(ctl, &bytes, Deadline::after(SEND_CTL_TIMEOUT)) {
             Ok(()) => {}
-            Err(err) if !ctl_failure_is_fatal(self.shutting_down, self.reloading, &err) => {}
+            Err(err)
+                if !ctl_failure_is_fatal(self.shutting_down, self.scheduler_stopping(), &err) => {}
             Err(err) => self.ctl_fail(&err),
         }
     }
@@ -169,8 +170,8 @@ fn wait_for_room(fd: BorrowedFd<'_>, deadline: Deadline) -> Result<(), CtlWriteE
 ///   peer *is* a dead scheduler init must not pretend is alive, and a scheduler
 ///   that took nothing for [`SEND_CTL_TIMEOUT`] is treated as dead whenever it
 ///   happens: that budget is what keeps init from wedging with it (§8).
-fn ctl_failure_is_fatal(shutting_down: bool, reloading: bool, error: &CtlWriteError) -> bool {
-    !((shutting_down || reloading) && error.peer_gone())
+fn ctl_failure_is_fatal(shutting_down: bool, stopping: bool, error: &CtlWriteError) -> bool {
+    !((shutting_down || stopping) && error.peer_gone())
 }
 
 /// Whether `raw` errno says the scheduler's end of `ctl.chan` is gone.
