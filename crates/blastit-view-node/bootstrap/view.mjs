@@ -22,6 +22,7 @@
 // is imported in that mode only; `serve` never reaches `startVite`. The working
 // directory is Vite's root, and `--vite-config=<file>` (`entrypoint vite "<config>"`,
 // #543) names the config Vite loads from it; without the flag Vite finds its own.
+// `--vite-declared=1` says the Blastfile declares that Vite form, which words the boot line.
 
 import net from 'node:net';
 import { EventEmitter, once } from 'node:events';
@@ -126,6 +127,9 @@ process.env.PROTOCOL_HEADER = SCHEME_HEADER;
 // The Vite config file a `blastit dev` boot names (`entrypoint vite "<config>"`, #543), absolute,
 // or `undefined` for Vite's own lookup in `root`.
 const viteConfig = flags['vite-config'];
+// Whether the Blastfile declares the Vite form (`entrypoint vite`, #543), which words the boot line:
+// the spawn sends `--vite-declared=1` only then, and the entry-less shortcut (#520) sends nothing.
+const viteDeclared = flags['vite-declared'] === '1';
 // A Vite boot that does not start is the view's one line and an exit, like every other refusal
 // here: a malformed package.json or a failed createServer is not an unhandled rejection.
 // The project files Vite's load hook named, waiting for their report: a file is reported
@@ -243,7 +247,10 @@ sock.write(encodeReady());
 if (vite === null) {
   process.stderr.write(`blastit view: serving the ${chosen.name} export\n`);
 } else if (entryFile === undefined) {
-  process.stderr.write('blastit view: vite dev server in the view; no entry: Vite answers every request\n');
+  const form = viteDeclared
+    ? 'vite dev server in the view (entrypoint vite): Vite answers every request'
+    : 'vite dev server in the view; no entry: Vite answers every request';
+  process.stderr.write(`blastit view: ${form}\n`);
 } else {
   process.stderr.write('blastit view: vite dev server in the view; the entry loads on the first request Vite passes on\n');
 }

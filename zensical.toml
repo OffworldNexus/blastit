@@ -50,6 +50,7 @@ nav = [
       { "The Blastfile for Node" = "frameworks/node/blastfile.md" },
       { "What a Node entry must export" = "frameworks/node/entry.md" },
       { "Dev and hot reload" = "frameworks/node/dev.md" },
+      { "SvelteKit and React Router" = "frameworks/node/scaffolds.md" },
       { "Websockets" = "frameworks/node/websockets.md" },
       { "Production" = "frameworks/node/production.md" },
       { "Ownership rules" = "frameworks/node/security.md" },
