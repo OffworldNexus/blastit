@@ -138,7 +138,13 @@ fn fork_child(
             "the view's mode is not the mode its boot was prepared in",
         ));
     }
-    runtime.verify_pins().map_err(io::Error::other)?;
+    // A boot probe checks the entry a save names, not the pin the views run from: that
+    // pin moves only once the probe is ready (`NodeRuntime::commit_entry`).
+    let verified = match group {
+        ChildGroup::Shared => runtime.verify_pins(),
+        ChildGroup::Own => runtime.verify_objects(),
+    };
+    verified.map_err(io::Error::other)?;
     let (view_end, scheduler_end) = blastit_sys::socketpair_stream()?;
     let (stdout_read, stdout_write) = blastit_sys::pipe()?;
     let (stderr_read, stderr_write) = blastit_sys::pipe()?;

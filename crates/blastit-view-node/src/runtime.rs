@@ -139,6 +139,14 @@ pub struct NodeRuntime {
     init_uid: u32,
 }
 
+/// The entry's identity as a save records it, before the save is known to load (#643).
+///
+/// [`NodeRuntime::record_entry`] makes it and [`NodeRuntime::commit_entry`] takes it into
+/// the boot's pin. A refused save drops it, and the views keep the pin they had.
+pub struct EntryRecord {
+    pin: Option<Pin>,
+}
+
 impl NodeRuntime {
     /// Pins `node`, the shim and the entry, copies the shim into a sealed memory file from
     /// its verified descriptor, and seals the bootstrap in memory.
@@ -292,16 +300,38 @@ impl NodeRuntime {
     ///
     /// The refusal the entry's identity check gives, as for the boot's own pin.
     pub fn repin_entry(&mut self) -> Result<(), NodeError> {
-        if let (Some(pin), Some(entry)) = (self.entry_pin.as_mut(), self.entry.as_deref()) {
-            *pin = Pin::record(
+        let record = self.record_entry()?;
+        self.commit_entry(record);
+        Ok(())
+    }
+
+    /// Records the entry's identity now, without changing the pin the views run from. A
+    /// save's check (#643) takes this before its probe loads the entry, so the identity
+    /// the views are later pinned to is the one the probe read.
+    ///
+    /// # Errors
+    ///
+    /// The refusal the entry's identity check gives, as for the boot's own pin.
+    pub fn record_entry(&self) -> Result<EntryRecord, NodeError> {
+        let pin = match (self.entry_pin.is_some(), self.entry.as_deref()) {
+            (true, Some(entry)) => Some(Pin::record(
                 "entry",
                 entry,
                 self.privileges,
                 WriteRule::GroupAndOther,
                 self.init_uid,
-            )?;
+            )?),
+            _ => None,
+        };
+        Ok(EntryRecord { pin })
+    }
+
+    /// Makes a recorded entry the pin the views run from. Only a save that loads is
+    /// committed: a refused save drops its record, and the previous pin stays.
+    pub fn commit_entry(&mut self, record: EntryRecord) {
+        if let (Some(slot), Some(pin)) = (self.entry_pin.as_mut(), record.pin) {
+            *slot = pin;
         }
-        Ok(())
     }
 
     /// Re-checks every pin the boot holds by name: `node`, the shim and the entry. A view
@@ -312,12 +342,23 @@ impl NodeRuntime {
     ///
     /// [`NodeError::Replaced`] for the first object that changed.
     pub fn verify_pins(&self) -> Result<(), NodeError> {
-        self.node_pin.verify()?;
-        self.shim_pin.verify()?;
+        self.verify_objects()?;
         if let Some(pin) = &self.entry_pin {
             pin.verify()?;
         }
         Ok(())
+    }
+
+    /// Re-checks `node` and the shim only. A boot probe checks the entry a save names, so
+    /// it cannot be held to the entry pin the views run from; that pin moves only on
+    /// [`NodeRuntime::commit_entry`].
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::Replaced`] for the first object that changed.
+    pub fn verify_objects(&self) -> Result<(), NodeError> {
+        self.node_pin.verify()?;
+        self.shim_pin.verify()
     }
 
     /// The pinned `node` descriptor: the fork keeps it, and the exec runs it.

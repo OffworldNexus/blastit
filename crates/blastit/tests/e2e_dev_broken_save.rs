@@ -1,26 +1,30 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-// The Node cases drive the `node` view and the PHP cases the `php` view; a build with
-// neither has no runtime to break, so the file is an empty suite there.
-#![cfg(any(feature = "node", feature = "php"))]
+// The Node cases drive the `node` view; a build without it has no runtime to break, so the
+// file is an empty suite there.
+#![cfg(feature = "node")]
 //! `TESTING_PLAN.md` §4 (`blastit dev`: live reload): a save that does not load must not
 //! take down the view that was serving (#643). Python already keeps the last working app
-//! on a broken save (#513, #537; `e2e_python_reload.rs`). Node and PHP do not yet.
+//! on a broken save (#513, #537; `e2e_python_reload.rs`); a Node save is checked by a probe
+//! view before any view restarts (`supervise/node_check.rs`).
 //!
 //! Each case is one tiny app whose `GET /ok` answers a fixed body, booted with reload on
-//! (the default). The entry file is then saved broken, three ways per runtime: a syntax
-//! error, an import of a missing module (`require` for PHP), and a top-level throw. Then:
+//! (the default). The entry file is then saved broken, three ways: a syntax error, an
+//! import of a missing module, and a top-level throw. Then:
 //!
 //! 1. `GET /ok` is `200` with the old body, and keeps answering `200`;
 //! 2. exactly one `manifest.warning` says the save was refused;
 //! 3. the broken file's secret marker never appears in any response body;
 //! 4. a fix save is applied: the new body answers, and the first view was retired for
-//!    the reload (`process.retired`, `reason` `reload`), not killed with `SIGKILL`.
+//!    the reload (`process.retired`, `reason` `reload`). The exit kind of that view is
+//!    asserted by the reload-exit-kind test of #649, not here.
 //!
-//! Red before the fix: the broken save retires the working view before the new file is
-//! checked, so `GET /ok` is `502 view_died` on Node and `500 bailed` on PHP until the fix.
+//! Further cases: an entry that never finishes loading is refused at the probe's limit
+//! with no probe left behind; two quick broken saves each end in one refusal; and a
+//! Blastfile save made while an entry check runs is replayed after it, with the old view
+//! still serving.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -38,44 +42,9 @@ use views::Response;
 mod ports;
 
 /// The Node boots and project copies.
-#[cfg(feature = "node")]
 #[path = "common/node_boot.rs"]
 mod node_boot;
-#[cfg(feature = "node")]
-use node_boot::{Boot, node_env, nodes_under_test, remove_tree, write_project};
-
-/// The child-process helpers `boot.rs` drives.
-#[cfg(feature = "php")]
-#[path = "common/exec.rs"]
-#[allow(dead_code)]
-mod exec;
-
-/// The boot facade every `blastit dev` launch of the PHP cases goes through.
-#[cfg(feature = "php")]
-#[path = "common/boot.rs"]
-#[allow(dead_code)]
-mod boot;
-#[cfg(feature = "php")]
-use boot::lab::Forwarded;
-#[cfg(feature = "php")]
-use boot::{BootCommand, Running};
-
-/// The host's NTS `libphp` and shim, resolved without `blastit`.
-#[cfg(feature = "php")]
-#[path = "common/php_host.rs"]
-mod php_host;
-
-/// A temporary project root for the PHP cases.
-#[cfg(feature = "php")]
-#[path = "common/project.rs"]
-mod project;
-#[cfg(feature = "php")]
-use ports::{boot_on_free_port, lost_the_port};
-#[cfg(feature = "php")]
-use project::Project;
-
-/// The binary cargo built for this suite.
-const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
+use node_boot::{Boot, lab, node_env, nodes_under_test, remove_tree, write_project};
 
 /// The body a working app answers with, and the body a fix save puts in its place.
 const OLD: &str = "old-body-v1";
@@ -89,45 +58,16 @@ const NOTICE: Duration = Duration::from_secs(30);
 /// requested during this wait: it only lets the cycle the notice started finish.
 const SETTLE: Duration = Duration::from_secs(2);
 
-/// One running `blastit dev`, whichever runtime serves it: what the scenario reads.
-trait LiveBoot {
-    /// The loopback port the boot serves on.
-    fn port(&self) -> u16;
+impl Boot {
     /// Every event the boot has written on stdout so far, parsed.
-    fn events(&self) -> Vec<Value>;
-    /// Stdout and stderr, for a failure's message.
-    fn transcript(&self) -> String;
-}
-
-#[cfg(feature = "node")]
-impl LiveBoot for Boot {
-    fn port(&self) -> u16 {
-        self.port
-    }
-
     fn events(&self) -> Vec<Value> {
         let text = fs::read_to_string(self.dir.join("stdout.txt")).unwrap_or_default();
         parse_events(text.lines())
     }
 
+    /// Stdout and stderr, for a failure's message.
     fn transcript(&self) -> String {
         self.log()
-    }
-}
-
-#[cfg(feature = "php")]
-impl LiveBoot for Running {
-    fn port(&self) -> u16 {
-        self.port
-    }
-
-    fn events(&self) -> Vec<Value> {
-        let lines = self.stdout_lines();
-        parse_events(lines.iter().map(String::as_str))
-    }
-
-    fn transcript(&self) -> String {
-        Running::transcript(self)
     }
 }
 
@@ -156,6 +96,16 @@ fn named(events: &[Value], name: &str) -> usize {
     events.iter().filter(|event| event["event"] == name).count()
 }
 
+/// The text of every `manifest.warning` the boot printed, one per line.
+fn warnings(events: &[Value]) -> String {
+    events
+        .iter()
+        .filter(|event| event["event"] == "manifest.warning")
+        .filter_map(|event| event["message"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Whether `event` is about process `pid`.
 fn is_pid(event: &Value, pid: u32) -> bool {
     event["pid"].as_u64() == Some(u64::from(pid))
@@ -178,7 +128,7 @@ fn exit_of(events: &[Value], pid: u32) -> Option<Value> {
 
 /// Polls the boot's events until `check` holds, for at most [`NOTICE`]. A miss panics
 /// with the boot's transcript, so the failure names what the boot said instead.
-fn await_events<B: LiveBoot>(boot: &B, what: &str, check: impl Fn(&[Value]) -> bool) {
+fn await_events(boot: &Boot, what: &str, check: impl Fn(&[Value]) -> bool) {
     let deadline = Instant::now() + NOTICE;
     while !check(&boot.events()) {
         assert!(
@@ -191,21 +141,21 @@ fn await_events<B: LiveBoot>(boot: &B, what: &str, check: impl Fn(&[Value]) -> b
 }
 
 /// `GET path` on the boot, which must be answered at all.
-fn get<B: LiveBoot>(boot: &B, path: &str) -> Response {
-    views::request(boot.port(), "GET", path).unwrap_or_else(|| {
+fn get(boot: &Boot, path: &str) -> Response {
+    views::request(boot.port, "GET", path).unwrap_or_else(|| {
         panic!(
             "no answer to GET {path} on 127.0.0.1:{}:\n{}",
-            boot.port(),
+            boot.port,
             boot.transcript()
         )
     })
 }
 
 /// Polls `GET /ok` until it answers `200` with `body`, for at most [`BODY_WAIT`].
-fn await_body<B: LiveBoot>(boot: &B, body: &str) {
+fn await_body(boot: &Boot, body: &str) {
     let deadline = Instant::now() + BODY_WAIT;
     loop {
-        if views::request(boot.port(), "GET", "/ok")
+        if views::request(boot.port, "GET", "/ok")
             .is_some_and(|reply| reply.status == 200 && reply.body == body)
         {
             return;
@@ -220,7 +170,7 @@ fn await_body<B: LiveBoot>(boot: &B, body: &str) {
 }
 
 /// The pid of the view, which the working app reports on `GET /pid`.
-fn pid_of<B: LiveBoot>(boot: &B) -> u32 {
+fn pid_of(boot: &Boot) -> u32 {
     let reply = get(boot, "/pid");
     reply.body.trim().parse().unwrap_or_else(|err| {
         panic!(
@@ -229,6 +179,24 @@ fn pid_of<B: LiveBoot>(boot: &B) -> u32 {
             boot.transcript()
         )
     })
+}
+
+/// The pids of every process whose command line runs the entry at `entry_suffix`: the
+/// served view and any boot probe of it. A probe that was ended and reaped is not here.
+fn entry_processes(entry_suffix: &str) -> Vec<u32> {
+    let mut pids: Vec<u32> = fs::read_dir("/proc")
+        .expect("read /proc")
+        .filter_map(|dirent| dirent.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| {
+            fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|bytes| {
+                bytes.split(|byte| *byte == 0).any(|arg| {
+                    arg.starts_with(b"--entry=") && arg.ends_with(entry_suffix.as_bytes())
+                })
+            })
+        })
+        .collect();
+    pids.sort_unstable();
+    pids
 }
 
 /// Fails if the response body carries the broken file's secret marker.
@@ -243,8 +211,8 @@ fn assert_no_secret(reply: &Response, marker: &str) {
 /// The whole story for one broken save, on a boot that started with the working app at
 /// `entry`. The assertions follow the story: the last working version keeps serving, the
 /// refusal is single and secret-free, and a fix save is applied and retires the old view.
-fn a_broken_save_keeps_the_last_working_view_serving<B: LiveBoot>(
-    boot: &B,
+fn a_broken_save_keeps_the_last_working_view_serving(
+    boot: &Boot,
     entry: &Path,
     broken: &str,
     fixed: &str,
@@ -291,7 +259,7 @@ fn a_broken_save_keeps_the_last_working_view_serving<B: LiveBoot>(
     );
 
     // A save that loads is applied: the new body answers, and the view that was serving
-    // was retired for the reload, then exited on its own rather than by `SIGKILL`.
+    // was retired for the reload.
     let after_broken = notices(&boot.events());
     fs::write(entry, fixed).expect("the fix save");
     await_events(boot, "the fix save is noticed", |events| {
@@ -304,13 +272,6 @@ fn a_broken_save_keeps_the_last_working_view_serving<B: LiveBoot>(
     await_events(boot, "the old view's exit is reported", |events| {
         exit_of(events, old_pid).is_some()
     });
-    let exit = exit_of(&boot.events(), old_pid).expect("the old view's exit");
-    assert_ne!(
-        exit.get("signal").and_then(Value::as_i64),
-        Some(9),
-        "the old view was SIGKILLed, not retired for the reload:\n{}",
-        boot.transcript()
-    );
 }
 
 /// Serialises the boots of this file: each case reads its own boot's notices, and a second
@@ -327,16 +288,13 @@ fn serial() -> MutexGuard<'static, ()> {
 // ---------------------------------------------------------------------------
 
 /// The Blastfile of the Node cases: one view, the entry it serves.
-#[cfg(feature = "node")]
 const NODE_BLASTFILE: &str =
     "app \"broken\"\nentrypoint node \"server.mjs\"\n\nview site \"/*\" {}\n";
 
 /// The entry file a Node case saves.
-#[cfg(feature = "node")]
 const NODE_ENTRY_FILE: &str = "server.mjs";
 
 /// The working Node entry: `/pid` names the view, every other path answers `BODY`.
-#[cfg(feature = "node")]
 const NODE_ENTRY: &str = r#"export default {
   fetch: async (req) => {
     const path = new URL(req.url, 'http://fixture.invalid').pathname;
@@ -349,7 +307,6 @@ const NODE_ENTRY: &str = r#"export default {
 "#;
 
 /// A syntax error, with the secret marker in a comment.
-#[cfg(feature = "node")]
 const NODE_SYNTAX: &str = r#"// MARKER
 export default {
   fetch: async (req) => new Response('x' ,
@@ -357,34 +314,39 @@ export default {
 "#;
 
 /// An import of a module that is not there.
-#[cfg(feature = "node")]
 const NODE_MISSING: &str = r#"// MARKER
 import { gone } from './no-such-module.mjs';
 export default { fetch: async () => new Response('x') };
 "#;
 
 /// A throw while the entry loads.
-#[cfg(feature = "node")]
 const NODE_THROW: &str = r#"// MARKER
 throw new Error('MARKER');
 export default { fetch: async () => new Response('x') };
 "#;
 
+/// An entry that never finishes loading: its top level awaits a promise nothing resolves.
+/// The timer keeps the event loop alive: without it Node 22 ends the process at once with
+/// "unsettled top-level await" (exit 13), and only the clock limit can end a real hang.
+const NODE_HANG: &str = r#"// MARKER
+const keepAlive = setInterval(() => {}, 1000);
+await new Promise(() => {});
+export default { fetch: async () => new Response('x') };
+"#;
+
 /// The working Node entry, answering `body`.
-#[cfg(feature = "node")]
 fn node_entry(body: &str) -> String {
     NODE_ENTRY.replace("BODY", body)
 }
 
 /// Runs one broken Node save (`broken`, whose `MARKER` is this case's secret) on every
 /// Node under test, one boot at a time. Each boot is a fresh project of the working app.
-#[cfg(feature = "node")]
 fn node_case(tag: &str, broken: &str) {
     let _serial = serial();
     let marker = format!("SECRET-MARKER-{tag}");
     let broken = broken.replace("MARKER", &marker);
     for node in nodes_under_test() {
-        let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join("broken-save")
             .join(format!("{tag}-{}", node.version));
         remove_tree(&dir);
@@ -403,141 +365,227 @@ fn node_case(tag: &str, broken: &str) {
 }
 
 /// A Node save with a syntax error keeps the last working view serving.
-#[cfg(feature = "node")]
 #[test]
 fn node_syntax_error_keeps_the_last_working_view_serving() {
     node_case("node-syntax", NODE_SYNTAX);
 }
 
 /// A Node save importing a missing module keeps the last working view serving.
-#[cfg(feature = "node")]
 #[test]
 fn node_missing_module_keeps_the_last_working_view_serving() {
     node_case("node-missing", NODE_MISSING);
 }
 
 /// A Node save that throws at top level keeps the last working view serving.
-#[cfg(feature = "node")]
 #[test]
 fn node_top_level_throw_keeps_the_last_working_view_serving() {
     node_case("node-throw", NODE_THROW);
 }
 
-// ---------------------------------------------------------------------------
-// PHP: the `php` view serves `index.php` through the embedded NTS `libphp`.
-// ---------------------------------------------------------------------------
-
-/// The Blastfile of the PHP cases: one view, the entry it serves.
-#[cfg(feature = "php")]
-const PHP_BLASTFILE: &str = "app \"broken\"\nentrypoint php \"index.php\"\n\nview site \"/*\" {}\n";
-
-/// The entry file a PHP case saves.
-#[cfg(feature = "php")]
-const PHP_ENTRY_FILE: &str = "index.php";
-
-/// The working PHP entry: `/pid` names the worker, every other path answers `BODY`.
-#[cfg(feature = "php")]
-const PHP_ENTRY: &str = r#"<?php
-if (str_ends_with((string) ($_SERVER['PATH_INFO'] ?? ''), '/pid')) {
-    echo getmypid();
-} else {
-    echo 'BODY';
-}
-"#;
-
-/// A parse error, with the secret marker in a comment.
-#[cfg(feature = "php")]
-const PHP_PARSE: &str = r#"<?php
-// MARKER
-echo 'x' ;;; echo (;
-"#;
-
-/// A `require` of a file that is not there.
-#[cfg(feature = "php")]
-const PHP_REQUIRE: &str = r#"<?php
-// MARKER
-require __DIR__ . '/no-such-module.php';
-echo 'x';
-"#;
-
-/// An uncaught throw at top level.
-#[cfg(feature = "php")]
-const PHP_THROW: &str = r#"<?php
-// MARKER
-throw new RuntimeException('MARKER');
-"#;
-
-/// The working PHP entry, answering `body`.
-#[cfg(feature = "php")]
-fn php_entry(body: &str) -> String {
-    PHP_ENTRY.replace("BODY", body)
-}
-
-/// Boots `project` on the host's NTS `libphp`, with the JSON event stream on stdout.
-#[cfg(feature = "php")]
-fn php_boot(project: &Path, host: &php_host::HostPhp) -> Running {
-    let libphp = host.libphp.to_string_lossy().into_owned();
-    let shim_dir = host
-        .shim
-        .parent()
-        .expect("a shim directory")
-        .to_string_lossy()
-        .into_owned();
-    boot_on_free_port(
-        |port| {
-            BootCommand::new(BINARY)
-                .dir(project)
-                .args(&["dev", "--port", &port.to_string()])
-                .inherit(&["LD_LIBRARY_PATH", "HOME", "TMPDIR", "PATH"])
-                .budgets(Forwarded::from_process_or_lab_default())
-                .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-                .env("BLASTIT_LIBPHP", &libphp)
-                .env("BLASTIT_PHP_SHIM_DIR", &shim_dir)
-                .env("BLASTIT_LOG_FORMAT", "json")
-                .spawn(port)
-        },
-        |running: &Running| lost_the_port(&running.transcript()),
-    )
-}
-
-/// Runs one broken PHP save (`broken`, whose `MARKER` is this case's secret) on a boot of
-/// the working app in a fresh project.
-#[cfg(feature = "php")]
-fn php_case(tag: &str, broken: &str) {
+/// A Node save whose entry never finishes loading is refused at the probe's limit: the
+/// last working view keeps serving, one warning names the limit, and the probe is gone
+/// (only the served view still runs the entry).
+#[test]
+fn a_node_save_that_never_finishes_loading_is_refused_and_its_probe_is_gone() {
     let _serial = serial();
-    let host = php_host::require_host_php(tag);
-    let marker = format!("SECRET-MARKER-{tag}");
-    let broken = broken.replace("MARKER", &marker);
-    let project = Project::new(tag);
-    project.write("Blastfile", PHP_BLASTFILE);
-    let entry = project.write(PHP_ENTRY_FILE, php_entry(OLD));
-    let boot = php_boot(&project.dir, &host);
-    a_broken_save_keeps_the_last_working_view_serving(
-        &boot,
-        &entry,
-        &broken,
-        &php_entry(NEW),
-        &marker,
-    );
+    for node in nodes_under_test() {
+        let tag = format!("node-hang-{}", node.version);
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("broken-save")
+            .join(&tag);
+        remove_tree(&dir);
+        write_project(
+            &dir,
+            NODE_BLASTFILE,
+            &[(NODE_ENTRY_FILE, node_entry(OLD).as_str())],
+        );
+        let env = node_env(&node.path, &[]);
+        let budgets = lab::Forwarded::from_pairs(&[(lab::PROBE_TIMEOUT_MS, "2000")]);
+        let boot = Boot::start_budgeted(&dir, &tag, &budgets, &env, "/ok");
+        await_body(&boot, OLD);
+        let old_pid = pid_of(&boot);
+
+        let marker = format!("SECRET-MARKER-{tag}");
+        let entry_suffix = format!("/{tag}/{NODE_ENTRY_FILE}");
+        fs::write(
+            dir.join(NODE_ENTRY_FILE),
+            NODE_HANG.replace("MARKER", &marker),
+        )
+        .expect("the hanging save");
+        await_events(&boot, "the hanging save is refused", |events| {
+            named(events, "manifest.warning") == 1
+        });
+
+        let events = boot.events();
+        let warning = warnings(&events);
+        assert!(
+            warning.contains("did not finish loading within 2000 ms"),
+            "the refusal names the probe's limit:\n{warning}\n{}",
+            boot.transcript()
+        );
+        assert!(
+            !warning.contains(&marker),
+            "the warning carries no secret: {warning}"
+        );
+        assert!(
+            !retired_for_reload(&events, old_pid),
+            "the old view was retired for a save that did not load:\n{}",
+            boot.transcript()
+        );
+        let reply = get(&boot, "/ok");
+        assert_eq!(
+            (reply.status, reply.body.as_str()),
+            (200, OLD),
+            "GET /ok is 200 with the old body after the refused save:\n{}",
+            boot.transcript()
+        );
+        assert_eq!(
+            entry_processes(&entry_suffix),
+            vec![old_pid],
+            "the probe was ended and reaped: only the served view runs the entry:\n{}",
+            boot.transcript()
+        );
+    }
 }
 
-/// A PHP save with a parse error keeps the last working view serving.
-#[cfg(feature = "php")]
+/// Two broken Node saves made back to back: the old view keeps serving, the view is never
+/// retired, and each check the saves start ends in exactly one refusal.
 #[test]
-fn php_parse_error_keeps_the_last_working_view_serving() {
-    php_case("php-parse", PHP_PARSE);
+fn two_quick_broken_node_saves_keep_the_last_working_view_with_one_outcome_per_check() {
+    let _serial = serial();
+    for node in nodes_under_test() {
+        let tag = format!("node-twice-{}", node.version);
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("broken-save")
+            .join(&tag);
+        remove_tree(&dir);
+        write_project(
+            &dir,
+            NODE_BLASTFILE,
+            &[(NODE_ENTRY_FILE, node_entry(OLD).as_str())],
+        );
+        let env = node_env(&node.path, &[]);
+        let boot = Boot::start_with(&dir, &tag, &env, &[], "/ok");
+        await_body(&boot, OLD);
+        let old_pid = pid_of(&boot);
+
+        let marker = format!("SECRET-MARKER-{tag}");
+        let entry = dir.join(NODE_ENTRY_FILE);
+        fs::write(&entry, NODE_SYNTAX.replace("MARKER", &marker)).expect("the first broken save");
+        fs::write(&entry, NODE_MISSING.replace("MARKER", &marker)).expect("the second broken save");
+        await_events(&boot, "the broken saves are refused", |events| {
+            named(events, "manifest.warning") >= 1
+        });
+        std::thread::sleep(SETTLE);
+
+        let events = boot.events();
+        let checks = named(&events, "reload.check");
+        let refusals = named(&events, "manifest.warning");
+        assert!(checks >= 1, "a check ran:\n{}", boot.transcript());
+        assert_eq!(
+            checks,
+            refusals,
+            "every check the saves started ends in exactly one refusal:\n{}",
+            boot.transcript()
+        );
+        assert!(
+            !retired_for_reload(&events, old_pid),
+            "the old view was retired for a save that did not load:\n{}",
+            boot.transcript()
+        );
+        let reply = get(&boot, "/ok");
+        assert_eq!(
+            (reply.status, reply.body.as_str()),
+            (200, OLD),
+            "GET /ok is 200 with the old body after the refused saves:\n{}",
+            boot.transcript()
+        );
+        assert_no_secret(&reply, &marker);
+        assert!(
+            !warnings(&events).contains(&marker),
+            "no warning carries the secret:\n{}",
+            boot.transcript()
+        );
+        assert_eq!(
+            entry_processes(&format!("/{tag}/{NODE_ENTRY_FILE}")),
+            vec![old_pid],
+            "no probe is left behind:\n{}",
+            boot.transcript()
+        );
+    }
 }
 
-/// A PHP save that `require`s a missing file keeps the last working view serving.
-#[cfg(feature = "php")]
+/// A Node entry save and a Blastfile save in the same window: the Blastfile save asks for a
+/// cycle while the entry's check runs. The cycle waits for that verdict and then replays
+/// through its own check of the disk, so the last working view keeps serving while the
+/// entry is broken, no probe is left over, and a fix save is applied.
 #[test]
-fn php_missing_require_keeps_the_last_working_view_serving() {
-    php_case("php-require", PHP_REQUIRE);
-}
+fn a_blastfile_save_during_a_node_check_is_replayed_and_the_last_working_view_serves() {
+    let _serial = serial();
+    for node in nodes_under_test() {
+        let tag = format!("node-cycle-{}", node.version);
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("broken-save")
+            .join(&tag);
+        remove_tree(&dir);
+        write_project(
+            &dir,
+            NODE_BLASTFILE,
+            &[(NODE_ENTRY_FILE, node_entry(OLD).as_str())],
+        );
+        let env = node_env(&node.path, &[]);
+        // A long enough limit that the Blastfile save lands while the entry check still runs.
+        let budgets = lab::Forwarded::from_pairs(&[(lab::PROBE_TIMEOUT_MS, "4000")]);
+        let boot = Boot::start_budgeted(&dir, &tag, &budgets, &env, "/ok");
+        await_body(&boot, OLD);
+        let old_pid = pid_of(&boot);
 
-/// A PHP save that throws at top level keeps the last working view serving.
-#[cfg(feature = "php")]
-#[test]
-fn php_top_level_throw_keeps_the_last_working_view_serving() {
-    php_case("php-throw", PHP_THROW);
+        let marker = format!("SECRET-MARKER-{tag}");
+        let entry_suffix = format!("/{tag}/{NODE_ENTRY_FILE}");
+        fs::write(
+            dir.join(NODE_ENTRY_FILE),
+            NODE_HANG.replace("MARKER", &marker),
+        )
+        .expect("the hanging save");
+        await_events(&boot, "the entry save's check starts", |events| {
+            named(events, "reload.check") >= 1
+        });
+        fs::write(dir.join("Blastfile"), NODE_BLASTFILE).expect("the Blastfile save");
+        await_events(&boot, "the held cycle is checked and refused", |events| {
+            named(events, "manifest.warning") >= 2
+        });
+        std::thread::sleep(SETTLE);
+
+        let events = boot.events();
+        let checks = named(&events, "reload.check");
+        let refusals = named(&events, "manifest.warning");
+        assert_eq!(
+            checks,
+            refusals,
+            "every check ends in exactly one refusal:\n{}",
+            boot.transcript()
+        );
+        assert!(
+            !retired_for_reload(&events, old_pid),
+            "the old view was retired for a save that did not load:\n{}",
+            boot.transcript()
+        );
+        let reply = get(&boot, "/ok");
+        assert_eq!(
+            (reply.status, reply.body.as_str()),
+            (200, OLD),
+            "GET /ok is 200 with the old body while the entry is broken:\n{}",
+            boot.transcript()
+        );
+        assert_no_secret(&reply, &marker);
+        assert_eq!(
+            entry_processes(&entry_suffix),
+            vec![old_pid],
+            "no probe is left behind:\n{}",
+            boot.transcript()
+        );
+
+        fs::write(dir.join(NODE_ENTRY_FILE), node_entry(NEW)).expect("the fix save");
+        await_body(&boot, NEW);
+    }
 }

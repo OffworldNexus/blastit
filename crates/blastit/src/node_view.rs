@@ -17,7 +17,8 @@ use blastit_scheduler::{RouteInfo, SchedulerConfig};
 use blastit_sys::SignalMask;
 use blastit_view::spawn::{ForkProtocol, Forker, SpawnContext};
 use blastit_view_node::{
-    BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn, ViteBoot,
+    BootIdentity, EntryRecord, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn, ProbeWatch,
+    ViteBoot,
 };
 
 use crate::child::Privileges;
@@ -192,6 +193,12 @@ impl NodeBoot {
         }
     }
 
+    /// A save's check refusal, named by the entry the way a boot refusal names it
+    /// (`Node entry "<path>": …`).
+    pub(crate) fn named_refusal(&self, sentence: &str) -> String {
+        self.refusal(&sentence)
+    }
+
     /// [`NodeBoot::probe`] for the boot's first Node slot, built from what stage 1
     /// holds when it calls this: no supervisor exists yet, so the slot's identity,
     /// filter and limits are the ones every later `SPAWN` of that slot gets.
@@ -260,6 +267,42 @@ impl NodeBoot {
     /// [`NodeRuntime::repin_entry`]).
     pub(crate) fn repin_entry(&mut self) -> Result<(), String> {
         self.runtime.repin_entry().map_err(|err| err.to_string())
+    }
+
+    /// The first Node view slot: the one a save's check probes the entry for (#643).
+    pub(crate) fn first_slot(&self) -> usize {
+        self.first_slot
+    }
+
+    /// Whether a save's entry is checked by a probe view. A Vite boot loads the entry on its
+    /// own, so it has no entry pin to check (`ADR-0018` point 6).
+    pub(crate) fn probes_entry(&self) -> bool {
+        self.mode == NodeMode::Serve
+    }
+
+    /// Records the entry as a save names it, without changing the pin the views run from
+    /// (#643). The refusal is one sentence, naming the entry.
+    pub(crate) fn record_entry(&self) -> Result<EntryRecord, String> {
+        self.runtime
+            .record_entry()
+            .map_err(|err| self.refusal(&err))
+    }
+
+    /// Makes a recorded entry the one the views are pinned to, once the app has loaded.
+    pub(crate) fn commit_entry(&mut self, record: EntryRecord) {
+        self.runtime.commit_entry(record);
+    }
+
+    /// Forks the probe view a save's check polls (#643), under `slot`'s identity and filter.
+    /// The probe leads its own process group, so ending it takes everything it started.
+    ///
+    /// # Errors
+    ///
+    /// Whatever the fork refuses with.
+    pub(crate) fn start_probe(&self, slot: NodeSlot<'_>) -> io::Result<ProbeWatch> {
+        let route = slot.info.name.clone();
+        self.fork_view(slot, ForkFor::Probe)
+            .map(|view| ProbeWatch::start(view, &route))
     }
 
     fn fork(

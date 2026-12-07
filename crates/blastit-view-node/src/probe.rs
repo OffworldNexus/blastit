@@ -8,6 +8,11 @@
 //! The probe waits under the same clock limit the PHP probe does,
 //! `BLASTIT_PROBE_TIMEOUT_MS` (`ADR-0010` §3).
 //!
+//! A save's check (#643) cannot wait: the supervisor's loop owns the process. It
+//! holds a [`ProbeWatch`] instead and polls it once per tick. Both forms read the
+//! same channel and pipes, quote the same line ([`refusal`]) and end the view the
+//! same way, so the verdict is written once.
+//!
 //! While it waits, the probe keeps the view's stdout and stderr open and reads both,
 //! so a top-level write neither meets a closed pipe nor blocks on a full one. The
 //! refusal quotes at most one line: the first `blastit view: ` line the bootstrap
@@ -21,7 +26,7 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::time::{Duration, Instant};
 
-use blastit_sys::{ExitStatus, end_probe, not_loaded_refusal};
+use blastit_sys::{ExitStatus, Pid, end_probe, not_loaded_refusal};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::io::Errno;
 
@@ -48,6 +53,10 @@ const TAIL_QUIET: Duration = Duration::from_millis(50);
 /// The most time the probe spends reading a view's stderr after the view ended.
 const TAIL_BUDGET: Duration = Duration::from_millis(250);
 
+/// The most reads one poll makes of a view's pipes, so a view that writes faster
+/// than the supervisor polls cannot hold the loop.
+const PUMP_STEPS: usize = 64;
+
 /// Waits up to `within` for the view's `READY`, then ends the view.
 ///
 /// Any bytes on `view.chan` mean the entry loaded and its export was accepted:
@@ -62,43 +71,182 @@ const TAIL_BUDGET: Duration = Duration::from_millis(250);
 /// The reason the view never reported `READY`: its exit status and the sentence
 /// the bootstrap wrote, or that it outlived `within`.
 pub fn await_ready(view: ForkedNodeView, route: &str, within: Duration) -> Result<(), String> {
-    let ForkedNodeView {
-        pid,
-        scheduler_end,
-        stdout,
-        stderr,
-        ..
-    } = view;
-    let mut pipes = Pipes {
-        stdout: Some(stdout),
-        stderr: Some(stderr),
-        tail: Vec::new(),
-    };
-    match watch(&scheduler_end, &mut pipes, within) {
-        Verdict::Ready => {
+    let mut watch = ProbeWatch::start(view, route);
+    let pid = watch.pid;
+    let deadline = Instant::now() + within;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
             end_probe(pid, Duration::ZERO);
-            Ok(())
+            return Err(not_loaded_refusal("Node app", within));
         }
-        Verdict::Closed => {
-            drain_after_end(&mut pipes);
-            let status = end_probe(pid, EXIT_GRACE);
-            Err(refusal(route, status, &pipes.tail))
-        }
-        Verdict::Silent => {
-            end_probe(pid, Duration::ZERO);
-            Err(not_loaded_refusal("Node app", within))
-        }
-        Verdict::Failed(reason) => {
-            end_probe(pid, Duration::ZERO);
-            Err(format!("the view's channel could not be read: {reason}"))
+        match watch.look(left) {
+            Seen::Busy | Seen::Quiet => {}
+            Seen::Ready => {
+                end_probe(pid, Duration::ZERO);
+                return Ok(());
+            }
+            Seen::Closed => {
+                drain_after_end(&mut watch.pipes);
+                let status = end_probe(pid, EXIT_GRACE);
+                return Err(refusal(route, status, &watch.pipes.tail));
+            }
+            Seen::Failed(reason) => {
+                end_probe(pid, Duration::ZERO);
+                return Err(channel_refusal(&reason));
+            }
         }
     }
 }
 
-enum Verdict {
+/// A Node view's boot probe, polled instead of waited on (#643). It owns the view's
+/// channel and pipes; ending the view is the caller's (`end_probe`, on the pid
+/// [`ProbeWatch::pid`] names).
+pub struct ProbeWatch {
+    pid: Pid,
+    channel: OwnedFd,
+    pipes: Pipes,
+    route: String,
+    /// When the view closed its channel. Its exit is then waited for, [`EXIT_GRACE`].
+    closed_at: Option<Instant>,
+}
+
+/// What one poll of a [`ProbeWatch`] found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Check {
+    /// Nothing is decided yet.
+    Pending,
+    /// The view reported `READY`: the entry loaded and its export was accepted.
     Ready,
+    /// The view did not load the entry: the refusal sentence [`await_ready`] gives.
+    Refused(String),
+}
+
+impl ProbeWatch {
+    /// Takes over a freshly forked probe view. Nothing is read until the first poll.
+    #[must_use]
+    pub fn start(view: ForkedNodeView, route: &str) -> Self {
+        let ForkedNodeView {
+            pid,
+            scheduler_end,
+            stdout,
+            stderr,
+            ..
+        } = view;
+        Self {
+            pid,
+            channel: scheduler_end,
+            pipes: Pipes {
+                stdout: Some(stdout),
+                stderr: Some(stderr),
+                tail: Vec::new(),
+            },
+            route: route.to_owned(),
+            closed_at: None,
+        }
+    }
+
+    /// The probe view's pid. The caller ends the view with `end_probe` and reaps it.
+    #[must_use]
+    pub fn pid(&self) -> Pid {
+        self.pid
+    }
+
+    /// Looks once, without waiting. `exited` is the status the caller has already
+    /// reaped for the view, if it has one. A view whose channel closed is refused as
+    /// soon as it has exited (its status is quoted), or once `EXIT_GRACE` has passed.
+    pub fn poll(&mut self, exited: Option<ExitStatus>) -> Check {
+        if self.closed_at.is_none() {
+            for _ in 0..PUMP_STEPS {
+                match self.look(Duration::ZERO) {
+                    Seen::Busy => {}
+                    Seen::Quiet => break,
+                    Seen::Ready => return Check::Ready,
+                    Seen::Closed => {
+                        self.closed_at = Some(Instant::now());
+                        break;
+                    }
+                    Seen::Failed(reason) => return Check::Refused(channel_refusal(&reason)),
+                }
+            }
+        }
+        let Some(since) = self.closed_at else {
+            return Check::Pending;
+        };
+        self.pump_outputs();
+        if exited.is_some() || since.elapsed() >= EXIT_GRACE {
+            return Check::Refused(refusal(&self.route, exited, &self.pipes.tail));
+        }
+        Check::Pending
+    }
+
+    /// One poll of the channel and both pipes, waiting up to `wait` for any of them.
+    fn look(&mut self, wait: Duration) -> Seen {
+        let mut buf = [0_u8; 4096];
+        let fds = [
+            Some(self.channel.as_fd()),
+            self.pipes.stdout.as_ref().map(AsFd::as_fd),
+            self.pipes.stderr.as_ref().map(AsFd::as_fd),
+        ];
+        let [chan, out, err] = match readable(&fds, wait) {
+            Ok(ready) => ready,
+            Err(err) => return Seen::Failed(err.to_string()),
+        };
+        if chan {
+            match rustix::io::read(&self.channel, &mut buf) {
+                Ok(0) => return Seen::Closed,
+                Ok(_) => return Seen::Ready,
+                Err(Errno::INTR | Errno::AGAIN) => {}
+                Err(errno) => return Seen::Failed(errno.to_string()),
+            }
+        }
+        if out {
+            pump(&mut self.pipes.stdout, &mut buf, None);
+        }
+        if err {
+            pump(&mut self.pipes.stderr, &mut buf, Some(&mut self.pipes.tail));
+        }
+        if out || err { Seen::Busy } else { Seen::Quiet }
+    }
+
+    /// Reads what the view has written to its pipes, without waiting, once the
+    /// channel is closed. At most [`PUMP_STEPS`] reads.
+    fn pump_outputs(&mut self) {
+        let mut buf = [0_u8; 4096];
+        for _ in 0..PUMP_STEPS {
+            let fds = [
+                None,
+                self.pipes.stdout.as_ref().map(AsFd::as_fd),
+                self.pipes.stderr.as_ref().map(AsFd::as_fd),
+            ];
+            let [_, out, err] = match readable(&fds, Duration::ZERO) {
+                Ok(ready) => ready,
+                Err(_) => return,
+            };
+            if !out && !err {
+                return;
+            }
+            if out {
+                pump(&mut self.pipes.stdout, &mut buf, None);
+            }
+            if err {
+                pump(&mut self.pipes.stderr, &mut buf, Some(&mut self.pipes.tail));
+            }
+        }
+    }
+}
+
+/// What one look at a view found, before any verdict.
+enum Seen {
+    /// Something was read from a pipe, and nothing else is decided.
+    Busy,
+    /// Nothing was ready.
+    Quiet,
+    /// The view wrote `READY`.
+    Ready,
+    /// The view closed its channel.
     Closed,
-    Silent,
+    /// The channel could not be read.
     Failed(String),
 }
 
@@ -113,45 +261,9 @@ struct Pipes {
     tail: Vec<u8>,
 }
 
-/// Polls the channel and both pipes together until one of them says something, or
-/// `within` has passed.
-fn watch(channel: &OwnedFd, pipes: &mut Pipes, within: Duration) -> Verdict {
-    let deadline = Instant::now() + within;
-    let mut buf = [0_u8; 4096];
-    loop {
-        let now = Instant::now();
-        if now >= deadline {
-            return Verdict::Silent;
-        }
-        let fds = [
-            Some(channel.as_fd()),
-            pipes.stdout.as_ref().map(AsFd::as_fd),
-            pipes.stderr.as_ref().map(AsFd::as_fd),
-        ];
-        let [chan, out, err] = match readable(&fds, deadline - now) {
-            Ok(ready) => ready,
-            Err(err) => return Verdict::Failed(err.to_string()),
-        };
-        if chan {
-            match rustix::io::read(channel, &mut buf) {
-                Ok(0) => return Verdict::Closed,
-                Ok(_) => return Verdict::Ready,
-                Err(Errno::INTR | Errno::AGAIN) => {}
-                Err(errno) => return Verdict::Failed(errno.to_string()),
-            }
-        }
-        if out {
-            pump(&mut pipes.stdout, &mut buf, None);
-        }
-        if err {
-            pump(&mut pipes.stderr, &mut buf, Some(&mut pipes.tail));
-        }
-    }
-}
-
-/// Waits up to `within` for any of `fds` to be readable or hung up, and says which.
+/// Waits up to `wait` for any of `fds` to be readable or hung up, and says which.
 /// A `None` slot is not polled.
-fn readable(fds: &[Option<BorrowedFd<'_>>; 3], within: Duration) -> io::Result<[bool; 3]> {
+fn readable(fds: &[Option<BorrowedFd<'_>>; 3], wait: Duration) -> io::Result<[bool; 3]> {
     let mut polls = Vec::with_capacity(fds.len());
     let mut slots = Vec::with_capacity(fds.len());
     for (slot, fd) in fds.iter().enumerate() {
@@ -161,8 +273,8 @@ fn readable(fds: &[Option<BorrowedFd<'_>>; 3], within: Duration) -> io::Result<[
         }
     }
     let timespec = Timespec {
-        tv_sec: within.as_secs().min(i64::MAX as u64) as _,
-        tv_nsec: within.subsec_nanos() as _,
+        tv_sec: wait.as_secs().min(i64::MAX as u64) as _,
+        tv_nsec: wait.subsec_nanos() as _,
     };
     let mut ready = [false; 3];
     match rustix::event::poll(&mut polls, Some(&timespec)) {
@@ -239,6 +351,11 @@ fn refusal(route: &str, status: Option<ExitStatus>, stderr: &[u8]) -> String {
         "the view {how} before it reported READY while loading the entry; its own error is \
          not copied here, so run `node <entry file>` from the project to see what it prints"
     )
+}
+
+/// The refusal for a channel that could not be read at all.
+fn channel_refusal(reason: &str) -> String {
+    format!("the view's channel could not be read: {reason}")
 }
 
 fn clip(line: &str) -> String {

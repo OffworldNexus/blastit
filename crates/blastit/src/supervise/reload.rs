@@ -28,7 +28,19 @@ impl<'a> Supervisor<'a> {
     }
 
     /// The all-views transaction for `files`: one event, then `Ctl::Reload`.
-    fn reload_everything(&mut self, files: &[PathBuf], reason: ReloadReason) {
+    pub(super) fn reload_everything(&mut self, files: &[PathBuf], reason: ReloadReason) {
+        // A Node save is checked first: its views restart only once the app loads (#643).
+        #[cfg(feature = "node")]
+        if self.node_check_applies() {
+            return self.reload_node(files, reason);
+        }
+        #[cfg(feature = "node")]
+        self.repin_node_entry();
+        self.publish_reload(files, reason);
+    }
+
+    /// One `dev.reload` for the save, the PHP re-pins a restart needs, and `Ctl::Reload`.
+    pub(super) fn publish_reload(&mut self, files: &[PathBuf], reason: ReloadReason) {
         let routes: Vec<String> = self.routes.iter().map(|route| route.name.clone()).collect();
         self.emit_reload(&routes, files, reason);
         // The file every worker will run was just saved, so the
@@ -38,17 +50,13 @@ impl<'a> Supervisor<'a> {
         // which is `500` for a save that is exactly what dev promises to serve.
         #[cfg(feature = "php")]
         self.repin_php_bindings();
-        // The same for a Node view's entry (`ADR-0018` point 6): the restarted views
-        // pin what is saved now, and a refusal is one warning with the old pin kept.
-        #[cfg(feature = "node")]
-        self.repin_node_entry();
         self.send_ctl(&Ctl::Reload);
     }
 
     /// Re-records a Node boot's entry after a save (`ADR-0018` point 6). A refusal
     /// is one `manifest.warning`, and the old pin keeps refusing the path.
     #[cfg(feature = "node")]
-    fn repin_node_entry(&mut self) {
+    pub(super) fn repin_node_entry(&mut self) {
         if self.dev.is_none() || self.reload.is_none() {
             return;
         }

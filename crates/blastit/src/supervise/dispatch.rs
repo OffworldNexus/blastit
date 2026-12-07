@@ -207,7 +207,7 @@ impl<'a> Supervisor<'a> {
                 // is one every view's heap already holds (§4.5, §4.6). The cycle
                 // runs in every build that can re-exec (`reload_source`).
                 Effect::Reload(fire) if fire.needs_cycle() && self.reload_source.is_some() => {
-                    self.begin_cycle(&fire);
+                    self.begin_cycle(&fire.files, fire.reason);
                 }
                 Effect::Reload(fire) => self.reload_all(&fire),
                 // Only Vite module-graph files of Node views changed: the views

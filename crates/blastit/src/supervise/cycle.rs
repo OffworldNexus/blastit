@@ -13,7 +13,6 @@ use blastit_frame::Ctl;
 use blastit_sys::{Pid, Signal, kill};
 
 use crate::child::Deadline;
-use crate::dev_reload;
 use blastit_manifest::Manifest;
 
 use super::Supervisor;
@@ -106,7 +105,7 @@ impl<'a> Supervisor<'a> {
     /// Feature-independent: a `blastit dev` build without `python` runs the same
     /// cycle. Only the compile check of a changed Python source is `python`-only
     /// ([`Self::changed_sources_compile`]).
-    pub(super) fn begin_cycle(&mut self, fire: &dev_reload::Fire) {
+    pub(super) fn begin_cycle(&mut self, files: &[PathBuf], reason: ReloadReason) {
         // One cycle at a time (§4.6). A save that lands while this cycle drains
         // is deferred by the dispatcher, not restarted here: an abandoned drain
         // replays it once (`retry.rs`), and a drain that lands sees its mtime
@@ -121,10 +120,16 @@ impl<'a> Supervisor<'a> {
             return;
         }
         if self.reload_source.is_none() {
-            self.reload_all(fire);
+            self.reload_everything(files, reason);
             return;
         }
-        self.start_cycle(&fire.files, fire.reason, false);
+        // A Node check is running: the cycle waits for its verdict, then replays (#643).
+        #[cfg(feature = "node")]
+        if self.node_probe_running() {
+            self.hold_cycle(files, reason);
+            return;
+        }
+        self.start_cycle(files, reason, false);
     }
 
     /// Validates the Blastfile and `files`, then starts the drain of a cycle
@@ -350,7 +355,27 @@ impl<'a> Supervisor<'a> {
         if self.shutting_down {
             return;
         }
+        // A Node check is never dropped for a cycle: the cycle waits for its verdict (#643).
+        #[cfg(feature = "node")]
+        let then = if self.node_probe_running() {
+            match then {
+                Then::Drain(pending) => return self.hold_cycle(&pending.files, pending.reason),
+                // A cycle that drains its views never starts beside a Node check (`begin_cycle`
+                // holds it), so this arm is unreachable; it is kept so nothing is dropped.
+                Then::Stop => return,
+                reload => reload,
+            }
+        } else {
+            then
+        };
         self.drop_probe();
+        // A Node boot's saves and cycles are checked by its own probe view (`node_check.rs`).
+        #[cfg(feature = "node")]
+        let then = if self.node_check_applies() {
+            return self.run_node_check(then, announce, moves);
+        } else {
+            then
+        };
         if !self.probe_possible() {
             return self.decide_unprobed(then);
         }
@@ -360,7 +385,7 @@ impl<'a> Supervisor<'a> {
             return self.decide_unprobed(then);
         };
         if announce {
-            self.notice(then.announcement().to_string());
+            self.notice(then.announcement("Python app"));
         }
         self.probe = Some(LoadProbe::started(spawned, then, checked, seen, moves));
         if let Some(cycle) = self.cycle.as_mut() {
@@ -369,10 +394,12 @@ impl<'a> Supervisor<'a> {
     }
 
     /// The decision a probe would have taken, for a save that cannot be probed.
-    fn decide_unprobed(&mut self, then: Then) {
+    pub(super) fn decide_unprobed(&mut self, then: Then) {
         match then {
             Then::Drain(pending) => self.drain_cycle(*pending),
             Then::Stop => self.finish_drain(),
+            #[cfg(feature = "node")]
+            Then::Reload(save) => self.reload_unprobed(*save),
         }
     }
 
