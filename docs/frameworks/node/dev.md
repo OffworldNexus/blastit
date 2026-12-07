@@ -13,11 +13,13 @@ Vite runs only in `blastit dev`, and only when both conditions hold:
 
 An older Vite stops the boot. The message names the version you have, for example `vite 5.4.0 is installed; blastit dev needs vite 6 or later`. Without Vite, the view serves the entry as it is, and a `Blastfile` with views and no entry is refused ([troubleshooting](troubleshooting.md#dev-with-vite)).
 
+With `entrypoint vite` the file says so, and its refusals name the path: a Vite that is not installed beside the config, or a config that does not exist, stops the boot with exit `1`. [Troubleshooting](troubleshooting.md#entrypoint-vite-refusals) lists each sentence.
+
 `npm init -y` writes a CommonJS package. Vite then warns about an ESM `vite.config.js`, so set `"type": "module"` in `package.json`.
 
 ## A Vite app from source
 
-A client-only app needs no server file and no build:
+A client-only app needs no server file and no build. `entrypoint vite` on its own line names the project; without it, Vite is still found beside the Blastfile:
 
 ```console
 $ npm create vite@latest my-app -- --template react
@@ -30,7 +32,9 @@ view site "/*" {
 }
 ```
 
-The `Blastfile` declares views and no `entrypoint` and no `app`, so Vite answers every request: `index.html` transformed with the HMR client, the modules, and the files of `public/`. A path with no extension that asks for a page (`Accept` with `text/html` or `*/*`) gets that `index.html`, so deep links work.
+With the keyword, the file is `entrypoint vite` and the same view. `entrypoint vite "web/vite.config.ts"` names a config in another folder, and that folder becomes Vite's root. In `blastit dev` the production target is ignored.
+
+Without an `entrypoint`, the `Blastfile` declares views and no `app`, so Vite answers every request: `index.html` transformed with the HMR client, the modules, and the files of `public/`. A path with no extension that asks for a page (`Accept` with `text/html` or `*/*`) gets that `index.html`, so deep links work.
 
 ```mermaid
 flowchart LR
@@ -45,6 +49,8 @@ flowchart LR
 ## Requests
 
 With Vite, Vite's middleware runs first on every request. A request Vite does not answer reaches the entry the `Blastfile` names, if it names one. The entry loads on the first request it receives, not at boot. A named entry whose file is missing answers `404`, and the file is picked up on the next request once it exists, with no restart. A file that exists but fails to load answers `500`, and the next request retries the load.
+
+In a `blastit dev` boot that has a Node view, a dispatched request may take up to `BLASTIT_PROBE_TIMEOUT_MS` (default 120 s) instead of `BLASTIT_REQUEST_TIMEOUT`; every route of that boot, not only the Node one, gets that longer wait, and production keeps `BLASTIT_REQUEST_TIMEOUT`.
 
 | Symptom | Cause |
 |---|---|

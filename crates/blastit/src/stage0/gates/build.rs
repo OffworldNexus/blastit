@@ -66,7 +66,7 @@ pub(super) fn check(dir: &Path, entry: &str) -> Result<(), String> {
 /// freshness answer computed without it would be a guess.
 fn newest_source(dir: &Path) -> Result<Option<(String, SystemTime)>, String> {
     let mut files: Vec<PathBuf> = Vec::new();
-    let mut names: Vec<&str> = vec!["package.json"];
+    let mut names: Vec<&str> = vec!["package.json", "index.html"];
     names.extend(LOCKFILES.iter().map(|(name, _)| *name));
     names.extend(VITE_CONFIGS);
     for name in names {
@@ -75,15 +75,16 @@ fn newest_source(dir: &Path) -> Result<Option<(String, SystemTime)>, String> {
             files.push(path);
         }
     }
-    let src = dir.join("src");
-    match std::fs::metadata(&src) {
-        Ok(meta) if meta.is_dir() => {
-            let mut seen = BTreeSet::new();
-            walk(dir, &src, &mut files, &mut seen)?;
+    // `public/` is copied into the build, so a change there makes the build stale too.
+    let mut seen = BTreeSet::new();
+    for tree in ["src", "public"] {
+        let root = dir.join(tree);
+        match std::fs::metadata(&root) {
+            Ok(meta) if meta.is_dir() => walk(dir, &root, &mut files, &mut seen)?,
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(unreadable(dir, &root, &error)),
         }
-        Ok(_) => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(unreadable(dir, &src, &error)),
     }
     Ok(files
         .into_iter()

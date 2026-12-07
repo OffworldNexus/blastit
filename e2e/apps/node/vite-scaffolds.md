@@ -29,7 +29,7 @@ Generated with sv 1.7.1 (npm 12.2.3, Node v26.14.0). The lock pins @sveltejs/kit
 
 ### The SvelteKit overlay (`sveltekit/`)
 
-`e2e/apps/node/sveltekit/` holds only the routes and modules the SvelteKit legs need: `src/routes/{hello,pid,cwd,echo,big,env,form,hot,hot-page}` and `src/lib/{Hot.svelte,hot.js}`. It has no `package.json`, lock, config, `Blastfile` or `app.html`. The legs copy the scaffold, install its lock with `npm ci`, copy the overlay over it, and write the Blastfile they boot (`crates/blastit/tests/common/node_app.rs`). The overlay is never a second package. Its imports use `#lib/…`, the scaffold's own import map: SvelteKit 3.5 has no `$lib` alias.
+`e2e/apps/node/sveltekit/` holds only the routes and modules the SvelteKit legs need: `src/routes/{hello,pid,cwd,echo,big,env,form,hot,hot-page}` and `src/lib/{Hot.svelte,hot.js}`. It has no `package.json`, lock, config, `Blastfile` or `app.html`. The legs copy the scaffold, install its lock with `npm ci`, copy the overlay over it, and write the Blastfile they boot (`crates/blastit/tests/common/node_app.rs`). The uid-0 leg `a_root_boot_serves_a_sveltekit_adapter_node_app_on_get_and_post` (`crates/blastit/tests/e2e_vite_production.rs`) builds the same two layers in the same order, then boots the built `build/handler.js` as root under `entrypoint vite`. The overlay is never a second package. Its imports use `#lib/…`, the scaffold's own import map: SvelteKit 3.5 has no `$lib` alias.
 
 ## React Router scaffold (`react-router-scaffold/`)
 

@@ -120,6 +120,15 @@ pub fn run(options: Options, colour: Colour) -> ! {
         Ok(parsed) => parsed,
         Err(errors) => fail(&emitter, dev.as_ref(), &errors.to_string()),
     };
+    // `#543`: production resolves an `entrypoint vite` as stage 0 did, so this process forks
+    // the same views and mounts. `dev` keeps the file as written: Vite runs from source there.
+    let manifest = match dev {
+        Some(_) => manifest,
+        None => match crate::stage0::resolve_production(&config.manifest_dir, manifest) {
+            Ok((manifest, _)) => manifest,
+            Err(message) => fail(&emitter, dev.as_ref(), &message),
+        },
+    };
     // Warnings are stage 0's: it reads and validates the manifest first, and
     // printing them twice would be noise (§8.1).
     //
@@ -287,6 +296,14 @@ pub fn run(options: Options, colour: Colour) -> ! {
     let mask = signals.previous_mask();
 
     let sched_cfg = scheduler_config(&config, &manifest, limits, memory, learn);
+    // `blastit dev` with a Node view: its first answer may take the whole load limit
+    // (`node_view::dev_patience`). Production and a Node-less boot keep the timeout.
+    #[cfg(feature = "node")]
+    let sched_cfg = if dev.is_some() && node.is_some() {
+        crate::node_view::dev_patience(sched_cfg, probe_timeout)
+    } else {
+        sched_cfg
+    };
 
     // Production drops each component to its layout uid before it serves;
     // `dev` runs every role as the caller, so there is nobody to drop to and

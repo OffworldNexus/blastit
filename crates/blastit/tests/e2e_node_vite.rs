@@ -24,7 +24,9 @@
 //! * Vite's HMR socket: the `vite-hmr` upgrade is answered, `{"type":"connected"}`
 //!   arrives, and after a real edit of the module the page uses, Vite's own `update` or
 //!   `full-reload` naming that file arrives on the socket, and a fresh `GET` of the
-//!   module shows the edit.
+//!   module shows the edit;
+//! * the module graph a browser walks from the entry is `200` JavaScript throughout, and
+//!   reaches Vite's optimized dependencies when the app has any.
 //!
 //! The Blastfile is the one [`BLASTFILE`] names: one view and no entry, so `blastit dev`
 //! answers every request through Vite alone (`ADR-0018` point 6). The same Blastfile is
@@ -97,6 +99,8 @@ struct Scaffold {
     /// What the edit puts in its place; `{n}` is the save's number, so each save is a
     /// different text and a fresh `GET` can show which one is served.
     replacement: &'static str,
+    /// Whether the app imports a dependency Vite optimizes (its graph reaches `deps`).
+    deps: bool,
 }
 
 const VANILLA: Scaffold = Scaffold {
@@ -104,6 +108,7 @@ const VANILLA: Scaffold = Scaffold {
     chain: &["/src/main.js", "/src/counter.js"],
     anchor: "Count is ",
     replacement: "E2E-EDIT-{n} Count is ",
+    deps: false,
 };
 
 const VANILLA_TS: Scaffold = Scaffold {
@@ -111,6 +116,7 @@ const VANILLA_TS: Scaffold = Scaffold {
     chain: &["/src/main.ts", "/src/counter.ts"],
     anchor: "Count is ",
     replacement: "E2E-EDIT-{n} Count is ",
+    deps: false,
 };
 
 const REACT: Scaffold = Scaffold {
@@ -118,6 +124,7 @@ const REACT: Scaffold = Scaffold {
     chain: &["/src/main.jsx", "/src/App.jsx"],
     anchor: "Count is {count}",
     replacement: "E2E-EDIT-{n} Count is {count}",
+    deps: true,
 };
 
 const REACT_TS: Scaffold = Scaffold {
@@ -125,6 +132,7 @@ const REACT_TS: Scaffold = Scaffold {
     chain: &["/src/main.tsx", "/src/App.tsx"],
     anchor: "Count is {count}",
     replacement: "E2E-EDIT-{n} Count is {count}",
+    deps: true,
 };
 
 const VUE: Scaffold = Scaffold {
@@ -132,6 +140,7 @@ const VUE: Scaffold = Scaffold {
     chain: &["/src/main.js", "/src/App.vue"],
     anchor: "<HelloWorld />",
     replacement: "<HelloWorld />\n  <p>E2E-EDIT-{n}</p>",
+    deps: true,
 };
 
 const SVELTE: Scaffold = Scaffold {
@@ -139,6 +148,7 @@ const SVELTE: Scaffold = Scaffold {
     chain: &["/src/main.js", "/src/App.svelte", "/src/lib/Counter.svelte"],
     anchor: "Count is {count}",
     replacement: "E2E-EDIT-{n} Count is {count}",
+    deps: true,
 };
 
 #[test]
@@ -186,6 +196,8 @@ fn serves_from_source(scaffold: &Scaffold) {
         |project| restore(scaffold.app, project),
         |boot, line| {
             serves_the_page(boot, scaffold, line);
+            let entry = scaffold.chain[0].to_owned();
+            vite_hmr::walk_module_graph(boot, &[entry], scaffold.deps, line);
             serves_the_public_file_and_404(boot, line);
             serves_a_client_route_as_the_page(boot, scaffold, line);
             keeps_what_is_outside_what_is_served(boot, line);
@@ -547,6 +559,7 @@ const SVELTEKIT_DECLARED: Scaffold = Scaffold {
     chain: &["/src/routes/+page.svelte"],
     anchor: "Welcome to SvelteKit",
     replacement: "E2E-EDIT-{n} Welcome to SvelteKit",
+    deps: true,
 };
 
 /// The SvelteKit scaffold under `entrypoint vite`: `GET /` is its page through Vite, the
@@ -641,6 +654,8 @@ fn declared_serves_from_source(scaffold: &Scaffold) {
         |dir| restore_with(scaffold.app, dir, DECLARED_BLASTFILE),
         |boot, line| {
             serves_the_page(boot, scaffold, line);
+            let entry = scaffold.chain[0].to_owned();
+            vite_hmr::walk_module_graph(boot, &[entry], scaffold.deps, line);
             serves_the_public_file_and_404(boot, line);
             serves_a_client_route_as_the_page(boot, scaffold, line);
             keeps_what_is_outside_what_is_served(boot, line);
@@ -773,80 +788,6 @@ fn declared_config_that_is_a_file_linked_outside_the_blastfile_is_refused_by_dev
     )
     .expect("a link to a file out of the project");
     assert_dev_refuses(&project, &[], "outside the Blastfile's folder");
-}
-
-/// The sentence production and `check` give a declared `entrypoint vite` until slice 3 serves
-/// it (`#543`, temporary). Its quotes are JSON-escaped on stdout, so the text is read unescaped.
-const PRODUCTION_VITE_SENTENCE: &str = "entrypoint vite: this blastit serves Vite only under blastit dev; run blastit dev, or name a built handler with entrypoint node \"<file>\"";
-
-/// Production refuses a declared `entrypoint vite` (`#543`, temporary): it serves no Vite, so
-/// the file has no executor, and nothing listens. An unprivileged production boot stops at its
-/// capability gate before the manifest is read, so the sentence is asserted through `blastit
-/// check`, which runs the same manifest gate unprivileged; a root run names it on production's
-/// own stream too.
-#[test]
-fn production_refuses_a_declared_vite_entrypoint() {
-    let project = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("node-vite")
-        .join("production-declared");
-    copy_tree(&Path::new(APPS).join(VANILLA.app), &project);
-    write_project(&project, DECLARED_BLASTFILE, &[]);
-    let port = ports::free_port();
-    let mut child = std::process::Command::new(node_boot::BINARY)
-        .current_dir(&project)
-        .env_clear()
-        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
-        .env("HOME", std::env::var_os("HOME").unwrap_or_default())
-        .env("PORT", port.to_string())
-        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("run blastit");
-    let collected = blastit_testkit::child::collect(&mut child, REFUSAL_BOUND);
-    let stdout = String::from_utf8_lossy(&collected.stdout);
-    let stderr = String::from_utf8_lossy(&collected.stderr);
-    let code = collected.status.and_then(|status| status.code());
-    assert!(
-        code.is_some_and(|code| code != 0),
-        "production served a declared vite entrypoint (exit {code:?}):\n{stdout}{stderr}"
-    );
-    assert!(
-        !stdout.contains("\"event\":\"ready\""),
-        "nothing is served: {stdout}"
-    );
-    assert!(
-        TcpStream::connect(("127.0.0.1", port)).is_err(),
-        "a refused boot left something listening on port {port}"
-    );
-    if rustix::process::geteuid().as_raw() == 0 {
-        let text = format!("{stdout}{stderr}").replace("\\\"", "\"");
-        assert!(
-            text.contains(PRODUCTION_VITE_SENTENCE),
-            "production names the refusal:\n{text}"
-        );
-    }
-
-    let check = std::process::Command::new(node_boot::BINARY)
-        .arg("check")
-        .current_dir(&project)
-        .env_clear()
-        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
-        .env("HOME", std::env::var_os("HOME").unwrap_or_default())
-        .output()
-        .expect("run blastit check");
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&check.stdout),
-        String::from_utf8_lossy(&check.stderr)
-    )
-    .replace("\\\"", "\"");
-    assert!(!check.status.success(), "check passed:\n{text}");
-    assert!(
-        text.contains(PRODUCTION_VITE_SENTENCE),
-        "check names the refusal:\n{text}"
-    );
 }
 
 /// Asserts the `Content-Type` of `reply` starts with one of `want`.

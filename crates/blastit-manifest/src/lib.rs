@@ -114,6 +114,7 @@ pub use model::{
     BodyOwner, Executor, Grant, Group, Manifest, PgGrant, PhpPolicy, Protocol, Proxy, ProxyName,
     QuerySite, Route, StaticMount, StaticPolicy,
 };
+pub use model::{NodePolicy, VitePolicy};
 pub use routing::{Match, MountTable, RoutingTable};
 pub use uid::UidLayout;
 

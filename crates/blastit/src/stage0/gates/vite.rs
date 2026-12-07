@@ -51,8 +51,8 @@ fn vite_installed(project: &Path) -> bool {
 }
 
 /// The `vite.config.*` file a project root holds, if any, in Vite's own lookup order.
-fn vite_config_in(project: &Path) -> Option<PathBuf> {
-    const CONFIGS: [&str; 6] = ["js", "mjs", "cjs", "ts", "mts", "cts"];
+pub(super) fn vite_config_in(project: &Path) -> Option<PathBuf> {
+    const CONFIGS: [&str; 6] = ["js", "mjs", "ts", "cjs", "mts", "cts"];
     CONFIGS
         .iter()
         .map(|ext| project.join(format!("vite.config.{ext}")))
@@ -154,15 +154,6 @@ pub(crate) fn vite_root(manifest_dir: &Path, written: Option<&str>) -> Result<Vi
     Ok(ViteRoot {
         folder,
         config: Some(config),
-    })
-}
-
-/// TEMPORARY (`#543`, PR A): production and `check` do not serve `entrypoint vite` yet, so a
-/// declared one is refused by name before any listener binds. Slice 3 replaces this function
-/// and its two call sites; nothing else depends on it.
-pub(crate) fn production_vite_refusal(manifest: &Manifest) -> Option<String> {
-    manifest.vite().map(|_| {
-        "entrypoint vite: this blastit serves Vite only under blastit dev; run blastit dev, or name a built handler with entrypoint node \"<file>\"".to_string()
     })
 }
 
