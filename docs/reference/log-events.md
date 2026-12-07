@@ -42,7 +42,7 @@ a file and leaving `(unmatched)` for a path nothing claimed:
 | `process.unowned` | a view with no request open whose unowned CPU (CPU no flow was charged) reached `BLASTIT_FQ_MAX_DEBT`, checked when its idle time reaches `BLASTIT_FQ_DEBT_TTL` | `pid`, `unowned_ns`, `cap_ns`, `action` (`recycled` in production, `warned` in `dev`) |
 | `app.output` | the app or a library printed something | `stream`, `line`, `part`, `parts` |
 | `boot`, `ready`, `shutdown` | the server's lifecycle | see below |
-| `runtime` | what the entrypoint resolved to, at boot and after a change that alters it | `entrypoint` (`php`, `python`, `static`), and only the fields its row lists — see below |
+| `runtime` | what the entrypoint resolved to, at boot and after a change that alters it | `entrypoint` (`php`, `python`, `node`, `static`), and only the fields its row lists — see below |
 | `manifest.warning` | the manifest is usable but has a problem | `message` |
 | `dev.reload` | `blastit dev` replaced every view after a save | `routes` (all of them), `files` (what changed), `reason` (`loaded`, `preload`, `blastfile`, `overflow`) |
 | `dev.reload.unavailable` | `blastit dev` could not watch anything at boot; the server serves | `errno`, `filesystem`, `cause` (`EPERM` only) |
@@ -116,14 +116,16 @@ serving. A resolved runtime is not a problem.
 |---|---|
 | `php` | `version` (`"8.5.4"`), `libphp` (the resolved path), `php_ini` (the file opened, or `null` when none is) |
 | `python` | `version` (`"3.14.0"`), `environment` (the environment **actually serving**: an activated `$VIRTUAL_ENV` when its `pyvenv.cfg` makes it a venv — `dev`/`check` only — else the project `.venv`'s root, else the interpreter prefix) |
+| `node` | `version` (`"22.11.0"`, without the `v`), `binary` (the `node` executable the boot runs, every link followed) |
 | `static` | `entrypoint` only: no language runtime is loaded |
 
 A field a row does not list is absent from the object, never `null`. Blastit
 strips `PHPRC` and `PHP_INI_SCAN_DIR` from the view's environment, so `php_ini`
 is the file actually opened. `pretty` prints the entrypoint and `version`, then
-the labelled fields `libphp`, `php.ini` and `environment`, two spaces apart; a
-`null` `php_ini` prints `php.ini none`, and `static` is followed by
-`serving static assets only`.
+the entrypoint's own labelled field (`libphp`, `php.ini`, `environment` or `binary`), two spaces
+apart; a `null` `php_ini` prints `php.ini none`, and `static` is followed by
+`serving static assets only`. A `node` line reads, for example,
+`node 22.11.0  binary /usr/bin/node`.
 
 `runtime` is never `warn`: `warn` is a separate event and means something needs
 attention — `manifest.warning` (`unrestricted`, `egress any`, a `postgres` store

@@ -55,6 +55,10 @@ pub struct NodeHandoff {
     /// symbolic link on the way to the file, a link to a directory included. `None`
     /// when the path named the file itself (`#420`).
     pub link: Option<PathBuf>,
+    /// What `node --version` printed, without its `v` (`22.11.0`): the version
+    /// the boot's `runtime` line names. The gate asked for it once, so no later
+    /// stage runs `node` a second time to learn it.
+    pub version: String,
 }
 
 impl PythonHandoff {

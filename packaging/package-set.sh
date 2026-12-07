@@ -5,6 +5,7 @@
 #   packaging/package-set.sh --names         # one package name per line
 #   packaging/package-set.sh --shims         # <package> <TAB> <shim glob>
 #   packaging/package-set.sh --rows          # the table, verbatim
+#   packaging/package-set.sh --node          # the Node package's declaration (key=value)
 #   packaging/package-set.sh --version       # the workspace version (`Cargo.toml`)
 #   packaging/package-set.sh --check         # the table itself (see the note below)
 #
@@ -42,11 +43,13 @@
 #   name <TAB> kind <TAB> shim-glob <TAB> deb-runtime <TAB> rpm-runtime
 #
 # `kind` is `core` (the interpreter-free server, the LSP binary, `LICENSE` and
-# the pure-Python package) or `shim` (exactly one `libblastit_*.so`). `(none)`
-# is the literal spelling for "no shim", "no runtime package" and "no runtime
-# recommendation" — an empty field is invisible in a shell table and reads as a
-# mistake. Both runtime columns are the `Recommends:` value, never a `Depends:`
-# or `Requires:`.
+# the pure-Python package) or `shim` (exactly one `libblastit_*.so`, or the Node
+# addon `libblastit_node-*.node`). `(none)` is the literal spelling for "no shim",
+# "no runtime package" and "no runtime recommendation" — an empty field is
+# invisible in a shell table and reads as a mistake. For a language row both
+# runtime columns are the `Recommends:` value. The Node row's are `nodejs`, and
+# that is a hard `Depends:`/`Requires:` (`BLASTIT_NODE_MIN_MAJOR`), spelled by
+# `blastit_node_deb_depends` and `blastit_node_rpm_requires`, never by a column.
 #
 # The split is per **interpreter minor**, because that is the dependency a host
 # actually has: a machine installs `blastit` plus `blastit-php-8.4`, and that shim
@@ -64,13 +67,28 @@ set -euo pipefail
 BLASTIT_PACKAGE_SET_SOURCED=1
 BLASTIT_PACKAGE_SET_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
-# What a `stable` release promises: the core package, CPython 3.13/3.14/3.15 and
-# the four PHP shims (`MB.75`). A stable set that is not this count means a row
-# changed channel without this file's knowledge.
-BLASTIT_PACKAGE_STABLE_COUNT=8
+# What a `stable` release promises: the core package, CPython 3.13/3.14/3.15, the
+# four PHP shims and the Node view package (`MB.75`, #517). A stable set that is not
+# this count means a row changed channel without this file's knowledge.
+BLASTIT_PACKAGE_STABLE_COUNT=9
+
+# The Node view package (#517): a fixed, row-less shim declared here and nowhere
+# else. It is not a `languages.tsv` row, because its relation is a HARD dependency
+# on the host's Node, not an interpreter minor that is only recommended: an
+# `entrypoint node` view cannot run without a Node >= `BLASTIT_NODE_MIN_MAJOR`.
+# One addon serves every Node version (N-API is ABI-stable), so the package is per
+# architecture and libc, never per Node. `crates/blastit/src/stage0/gates/node.rs`
+# (`MIN_MAJOR`) refuses a Node below the same major at boot; the two must agree.
+# Never `Conflicts:`/`Provides:`/`Replaces:` nodejs, never bundles Node, never
+# depends on `npm`. Debian's own `nodejs` is below 22 on bookworm/trixie/22.04/24.04,
+# so apt refuses the package there with the dependency message (acceptable).
+BLASTIT_NODE_PACKAGE=blastit-node
+BLASTIT_NODE_SHIM_GLOB='libblastit_node-*-gnu.node'
+BLASTIT_NODE_RUNTIME=nodejs
+BLASTIT_NODE_MIN_MAJOR=22
 
 # The version rows are derived from the canonical TSV (`MB.67`); this file only
-# adds the row-less core package `blastit` on top of them.
+# adds the row-less core package `blastit` and the Node package on top of them.
 # shellcheck source=./languages.sh
 source "$BLASTIT_PACKAGE_SET_ROOT/packaging/languages.sh"
 
@@ -105,9 +123,33 @@ blastit_package_version() {
     blastit_workspace_version
 }
 
-# All five fields, in declaration order (core first).
+# The Node package's row, in the five-field shape a language row has. Its runtime
+# columns name `nodejs`, but that is a HARD relation (`blastit_node_deb_depends`,
+# `blastit_node_rpm_requires`), never the `Recommends:` a language row carries.
+blastit_node_row() {
+    printf '%s\tshim\t%s\t%s\t%s\n' "$BLASTIT_NODE_PACKAGE" "$BLASTIT_NODE_SHIM_GLOB" \
+        "$BLASTIT_NODE_RUNTIME" "$BLASTIT_NODE_RUNTIME"
+}
+
+# The hard dependency on a Node the addon can load, in each format's spelling.
+blastit_node_deb_depends() {
+    printf '%s (>= %s)' "$BLASTIT_NODE_RUNTIME" "$BLASTIT_NODE_MIN_MAJOR"
+}
+
+blastit_node_rpm_requires() {
+    printf '%s >= %s' "$BLASTIT_NODE_RUNTIME" "$BLASTIT_NODE_MIN_MAJOR"
+}
+
+# All five fields, in declaration order (core first, the Node package last).
 blastit_package_rows() {
     blastit_language_rows
+    blastit_node_row
+}
+
+# Every row regardless of channel: the channel validator's view.
+blastit_package_all_rows() {
+    blastit_language_all_rows
+    blastit_node_row
 }
 
 # Field `$2` of every row (`$1` is ignored so a call reads like
@@ -203,8 +245,8 @@ validate_table() {
         { echo "package-set: $core core packages, one blastit ships the binary" >&2; problems=$((problems + 1)); }
     [ "$language_rows" -gt 0 ] ||
         { echo "package-set: packaging/languages.tsv declares no language rows" >&2; problems=$((problems + 1)); }
-    [ "$rows" -eq "$((1 + language_rows))" ] ||
-        { echo "package-set: $rows packages, but packaging/languages.tsv declares $language_rows language rows plus the one core package" >&2; problems=$((problems + 1)); }
+    [ "$rows" -eq "$((2 + language_rows))" ] ||
+        { echo "package-set: $rows packages, but packaging/languages.tsv declares $language_rows language rows plus the core package and $BLASTIT_NODE_PACKAGE" >&2; problems=$((problems + 1)); }
     [ "$problems" -eq 0 ]
 }
 
@@ -223,9 +265,9 @@ validate_channels() {
     stable_names=$(with_channel stable blastit_package_names)
     nightly_names=$(with_channel nightly blastit_package_names)
     distinct=$(printf '%s\n%s\n' "$stable_names" "$nightly_names" | sort -u | grep -c '')
-    total=$(blastit_language_all_rows | cut -f1 | sort -u | grep -c '')
+    total=$(blastit_package_all_rows | cut -f1 | sort -u | grep -c '')
     [ "$distinct" -eq "$total" ] ||
-        { echo "package-set: the two channels name $distinct packages, but packaging/languages.tsv declares $total (core included)" >&2; problems=$((problems + 1)); }
+        { echo "package-set: the two channels name $distinct packages, but packaging/languages.tsv and $BLASTIT_NODE_PACKAGE declare $total (core included)" >&2; problems=$((problems + 1)); }
     [ "$(printf '%s\n' "$stable_names" | grep -c '')" -eq "$BLASTIT_PACKAGE_STABLE_COUNT" ] ||
         { echo "package-set: stable names $(printf '%s\n' "$stable_names" | grep -c '') packages, but a release promises $BLASTIT_PACKAGE_STABLE_COUNT (check the channels column in packaging/languages.tsv)" >&2; problems=$((problems + 1)); }
     [ "$problems" -eq 0 ]
@@ -236,18 +278,20 @@ validate_channels() {
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     _usage() {
         cat >&2 <<'USAGE'
-usage: packaging/package-set.sh [--channel stable|nightly] --names|--rows|--shims|--version|--check
+usage: packaging/package-set.sh [--channel stable|nightly] --names|--rows|--shims|--node|--version|--check
 
   --channel CH the release channel the set is derived for: stable (the default)
              or nightly. `--check` validates both channels whatever this is.
-  --names   the binary package names, one per line (core first; language
-            versions come from packaging/languages.tsv)
+  --names   the binary package names, one per line (core first, the Node package
+            last; language versions come from packaging/languages.tsv)
   --rows    name<TAB>kind<TAB>shim-glob<TAB>deb-runtime<TAB>rpm-runtime
   --shims   <package><TAB><glob> for every package that ships a shim
+  --node    the Node package as key=value lines: name, glob, runtime, min_major,
+            deb_depends, rpm_requires (the generators read this)
   --version the workspace version a set is built at: Cargo.toml's
             `[workspace.package] version`, through scripts/version.sh
   --check   validate both channels of this table and packaging/languages.tsv,
-            and that `stable` is the promised 8 packages; the generated
+            and that `stable` is the promised 9 packages; the generated
             scripts/rpm/blastit.spec has its own gate, `scripts/rpm/gen_spec.py
             --check`, run by `scripts/platform_matrix.py --check`
 
@@ -278,7 +322,7 @@ USAGE
                 _usage
                 exit 0
                 ;;
-            --names | --rows | --shims | --version | --check)
+            --names | --rows | --shims | --node | --version | --check)
                 command=$1
                 shift
                 ;;
@@ -312,6 +356,15 @@ USAGE
         --shims)
             validate_table || exit 1
             blastit_package_shims
+            ;;
+        --node)
+            validate_table || exit 1
+            printf 'name=%s\n' "$BLASTIT_NODE_PACKAGE"
+            printf 'glob=%s\n' "$BLASTIT_NODE_SHIM_GLOB"
+            printf 'runtime=%s\n' "$BLASTIT_NODE_RUNTIME"
+            printf 'min_major=%s\n' "$BLASTIT_NODE_MIN_MAJOR"
+            printf 'deb_depends=%s\n' "$(blastit_node_deb_depends)"
+            printf 'rpm_requires=%s\n' "$(blastit_node_rpm_requires)"
             ;;
         --check)
             validate_channels || exit 1

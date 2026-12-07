@@ -643,16 +643,21 @@ fn dev_starts_a_node_another_uid_can_write_without_a_line_about_it() {
         let reply = boot.get("/");
         assert_eq!(reply.status, 200, "mode {mode:o}: {}", boot.log());
         assert_eq!(reply.body, "hello from your handler", "mode {mode:o}");
-        let shown = copy.display().to_string();
+        let shown = fs::canonicalize(&copy)
+            .expect("the copy's canonical path")
+            .display()
+            .to_string();
+        // The `runtime` line names the binary on purpose (`ADR-0018` §8.1: what the
+        // boot runs). Every other line, advisories included, must stay silent.
         let named: Vec<String> = boot
             .log()
             .lines()
-            .filter(|line| line.contains(&shown))
+            .filter(|line| line.contains(&shown) && !line.contains("\"event\":\"runtime\""))
             .map(str::to_owned)
             .collect();
         assert!(
             named.is_empty(),
-            "mode {mode:o}: no line names the binary: {named:?}\n{}",
+            "mode {mode:o}: no line but `runtime` names the binary: {named:?}\n{}",
             boot.log()
         );
     }
@@ -982,6 +987,107 @@ fn hono_entry_edits_restart_the_view_where_no_vite_is_installed_on_every_node_li
         assert_ne!(after, before, "{line}");
         assert_eq!(reloads_of(boot, "handler.mjs").len(), 1, "{line}");
     });
+}
+
+/// A Node app's `Blastfile` and handler in `CARGO_TARGET_TMPDIR/<test>`, with `extra`
+/// (a static mount) written before its one view.
+fn runtime_project(test: &str, extra: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(test);
+    blastit_testkit::fs::create_dirs(&dir).expect("the runtime project");
+    fs::write(
+        dir.join("Blastfile"),
+        format!(
+            "app \"site\"\n\nentrypoint node \"handler.mjs\"\n\n{extra}view site \"/*\" {{}}\n"
+        ),
+    )
+    .expect("the Blastfile");
+    fs::write(
+        dir.join("handler.mjs"),
+        "export default {\n  fetch: () => new Response(\"hello from node\", { headers: { \"content-type\": \"text/plain\" } }),\n};\n",
+    )
+    .expect("the handler");
+    dir
+}
+
+/// The `runtime` line of each Node boot in `dir` names `node`, the version and the
+/// binary the gate resolved (`ADR-0018` §8.1): the pretty line a person reads, and
+/// the JSON event, which carry the same facts.
+fn assert_runtime_names_node(dir: &Path) {
+    let nodes = nodes_under_test();
+    let pretty = BootSpec {
+        tag: "runtime-pretty",
+        env: &[("BLASTIT_LOG_FORMAT", "pretty")],
+        args: &[],
+        ready: "/",
+    };
+    Boot::on_each_node(
+        &nodes,
+        dir,
+        &pretty,
+        |_| {},
+        |boot, node| {
+            let version = node.version.trim_start_matches('v');
+            let binary = fs::canonicalize(&node.path).expect("the node under test");
+            let want = format!("node {version}  binary {}", binary.display());
+            let line = boot
+                .log()
+                .lines()
+                .find(|line| line.contains(" runtime "))
+                .unwrap_or_default()
+                .to_owned();
+            assert!(
+                line.ends_with(&want),
+                "{}: the runtime line is {line:?}, not {want:?}:\n{}",
+                node.version,
+                boot.log()
+            );
+        },
+    );
+    let json = BootSpec {
+        tag: "runtime-json",
+        env: &[],
+        args: &[],
+        ready: "/",
+    };
+    Boot::on_each_node(
+        &nodes,
+        dir,
+        &json,
+        |_| {},
+        |boot, node| {
+            let version = node.version.trim_start_matches('v');
+            let binary = fs::canonicalize(&node.path).expect("the node under test");
+            let runtime = events_named(boot, "runtime");
+            assert_eq!(runtime.len(), 1, "{}: {}", node.version, boot.log());
+            assert_eq!(runtime[0]["entrypoint"], "node", "{}", node.version);
+            assert_eq!(runtime[0]["version"], version, "{}", node.version);
+            assert_eq!(
+                runtime[0]["binary"],
+                binary.display().to_string(),
+                "{}",
+                node.version
+            );
+        },
+    );
+}
+
+/// `ADR-0018` §8.1: a Node app's boot says `node`, not `static`, on its first line.
+#[test]
+fn a_node_boot_names_node_its_version_and_binary_on_the_runtime_line() {
+    assert_runtime_names_node(&runtime_project("node-dev-runtime-line", ""));
+}
+
+/// A Node view beside a static mount is still a Node boot: the static mount does not
+/// change what runs, so the line still names `node`.
+#[test]
+fn a_node_view_beside_static_mounts_still_names_node_on_the_runtime_line() {
+    let dir = runtime_project(
+        "node-dev-runtime-static",
+        "static \"/assets\" {\n    root \"public\"\n}\n\n",
+    );
+    blastit_testkit::fs::create_dirs(&dir.join("public")).expect("the static root");
+    fs::write(dir.join("public/hello.txt"), "static\n").expect("the static file");
+    assert_runtime_names_node(&dir);
 }
 
 /// The inotify watches a process holds, from `/proc/<pid>/fdinfo`: every inotify

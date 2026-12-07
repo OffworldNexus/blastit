@@ -24,9 +24,12 @@ use crate::abi::encode_py_minor;
 use crate::py_slug;
 
 mod error;
+mod install;
 mod minor;
 
 pub use self::error::DiscoveryError;
+pub use self::install::Pins;
+pub(crate) use self::install::install_minor;
 
 use self::minor::{minor_of, python_home, read_pyvenv};
 
@@ -168,11 +171,12 @@ pub fn discover(
         });
     }
     if !SUPPORTED_MINORS.contains(&minor) {
-        return Err(DiscoveryError::UnsupportedMinor {
-            command: command.to_owned(),
-            found: format!("3.{minor}"),
-            interpreter,
-        });
+        return Err(unsupported_minor(
+            command,
+            minor,
+            &interpreter,
+            manifest_dir,
+        ));
     }
     let sys_path = sys_path(venv.as_deref(), minor);
     let libpython = libpython(&python_home, minor, command)?;
@@ -186,6 +190,26 @@ pub fn discover(
         libpython,
         shim: shim(env, minor, command)?,
     })
+}
+
+/// The refusal for a CPython minor no WSGI view can run on (§2.3).
+///
+/// `manifest_dir` is read for a pin (see [`Pins`]), so the fix names the files
+/// that would bring the project back to a supported minor, and only those.
+#[must_use]
+pub fn unsupported_minor(
+    command: &str,
+    minor: u32,
+    interpreter: &Path,
+    manifest_dir: &Path,
+) -> DiscoveryError {
+    let found = format!("3.{minor}");
+    DiscoveryError::UnsupportedMinor {
+        command: command.to_owned(),
+        pins: Pins::read(manifest_dir, &found),
+        found,
+        interpreter: interpreter.to_path_buf(),
+    }
 }
 
 /// The per-minor shim file name: `libblastit_<slug>-<arch>-<libc>.so`.

@@ -19,6 +19,10 @@
 #   * `libblastit_py3<digits>-<arch>-<libc>.so` — one CPython shim per declared
 #     minor this leg built, so a WSGI view boots out of the box instead of
 #     asking the operator to copy one in (`MB.47.2`).
+#   * `libblastit_node-<arch>-<libc>.node` — the Node-API view addon for this
+#     target, one per `{x86_64, aarch64} x {gnu, musl}` (`ADR-0018` §4). Required:
+#     it is built by `make node-shim-release` (inside the builder image for the gnu
+#     floor), staged 0644, and refused if it links libnode or the wrong libc.
 #   * `LICENSE`, and `SHA256SUMS` over everything in the archive.
 #
 # **Both shim families are staged beside the binary.** The `blastit-py-sapi`
@@ -46,6 +50,7 @@
 # Usage: scripts/build-standalone.sh [--out DIR] [--target TRIPLE]
 #                                   [--shim-dir DIR] [--require-shims N]
 #                                   [--py-shim-dir DIR] [--require-py-shims N]
+#                                   [--node-shim-dir DIR]
 #                                   [--max-glibc 2_28] [--builder-image IMAGE]
 set -euo pipefail
 
@@ -56,6 +61,7 @@ out="dist"
 target=""
 shim_dir="${PHP_SAPI_OUT:-$root/target/php-sapi}"
 py_shim_dir="${PY_SAPI_OUT:-$root/target/py-sapi}"
+node_shim_dir="${NODE_SHIM_OUT:-$root/target/node-shim}"
 require_shims=0
 # A tarball with no CPython shim cannot serve a WSGI view, and that refusal
 # belongs to the build rather than to a user's first request (`MB.47.2`). The
@@ -72,9 +78,10 @@ while [ "$#" -gt 0 ]; do
         --require-shims) require_shims=$2; shift 2 ;;
         --py-shim-dir) py_shim_dir=$2; shift 2 ;;
         --require-py-shims) require_py_shims=$2; shift 2 ;;
+        --node-shim-dir) node_shim_dir=$2; shift 2 ;;
         --max-glibc) max_glibc=$2; shift 2 ;;
         --builder-image) builder_image=$2; shift 2 ;;
-        *) echo "usage: $0 [--out DIR] [--target TRIPLE] [--shim-dir DIR] [--require-shims N] [--py-shim-dir DIR] [--require-py-shims N] [--max-glibc 2_28] [--builder-image IMAGE]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--out DIR] [--target TRIPLE] [--shim-dir DIR] [--require-shims N] [--py-shim-dir DIR] [--require-py-shims N] [--node-shim-dir DIR] [--max-glibc 2_28] [--builder-image IMAGE]" >&2; exit 2 ;;
     esac
 done
 
@@ -447,7 +454,42 @@ if [ "$py_shims" -lt "$require_py_shims" ]; then
     echo "  \`scripts/build-standalone-in-image.sh\` runs \`make py-sapi\` before it stages)" >&2
     exit 1
 fi
-shim_lines="$php_floor_lines$py_floor_lines"
+# The Node view's addon (`ADR-0018` §4): one file per target, named for its arch and
+# libc, and required. An `entrypoint node` view is served by the host's `node`
+# loading this file, so an archive without it cannot serve one and is refused here,
+# at build time, not at the first request. `make node-shim-release` builds it.
+node_shim_base="libblastit_node-$arch-$libc.node"
+node_shim="$node_shim_dir/$node_shim_base"
+if [ ! -f "$node_shim" ]; then
+    echo "error: no $node_shim_base in $node_shim_dir: this artifact must carry it for \`entrypoint node\`" >&2
+    echo "  build it first: make node-shim-release (or scripts/build-standalone-in-image.sh," >&2
+    echo "  which builds it inside the builder image before it stages)" >&2
+    exit 1
+fi
+assert_shim_target "$node_shim"
+# The same ELF contract as the binary: no libnode, no RUNPATH, and the module entry
+# point Node calls on load; the glibc ceiling, when the archive states one, too.
+scripts/check-portable-elf.sh ${max_glibc:+--max-glibc "$max_glibc"} "$node_shim"
+install -m 0644 "$node_shim" "$stage/$name/$node_shim_base"
+if [ -n "$musl" ]; then
+    node_floor_note="musl (no glibc; needs \`libgcc\`)"
+else
+    node_floor=$(
+        readelf --version-info "$node_shim" \
+            | sed -n 's/.*Name: GLIBC_\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' \
+            | sort -V \
+            | tail -n 1
+    )
+    node_floor_note="glibc ${node_floor:-none} or newer"
+fi
+echo "build-standalone: $node_shim_base for $arch-$libc from $node_shim_dir"
+node_contents="- \`$node_shim_base\` — Node-API view addon (\`entrypoint node\`)
+"
+node_floor_lines="- Node \`$node_shim_base\` — $node_floor_note
+"
+node_needs="An \`entrypoint node\` view runs the host's \`node\`, version 22 or later: production looks in \`/usr/local/bin\` and \`/usr/bin\`, \`blastit dev\` searches \`PATH\`, and \`BLASTIT_NODE\` names the binary outright. This archive ships the addon (\`$node_shim_base\`), not Node itself."
+
+shim_lines="$php_floor_lines$py_floor_lines$node_floor_lines"
 
 # The minors this archive can actually serve, from the staged basenames, sorted.
 py_minor_list=""
@@ -545,7 +587,7 @@ build of this binary to install instead.
 ## Contents
 
 - \`blastit\` — the server (\`blastit [--preset NAME]\` for a production boot, \`blastit dev\`, \`blastit check\`)
-$php_contents$py_contents- \`LICENSE\`, \`SHA256SUMS\` (verify with \`sha256sum -c SHA256SUMS\`)
+$php_contents$py_contents$node_contents- \`LICENSE\`, \`SHA256SUMS\` (verify with \`sha256sum -c SHA256SUMS\`)
 
 ## Try it
 
@@ -563,6 +605,8 @@ $wsgi_try
 $requirements
 
 $wsgi_contract
+
+$node_needs
 
 Each shim is \`dlopen\`ed, so the loader applies its version needs as well: a
 shim's floor is its runtime distribution's (PHP or CPython), not this archive's.
