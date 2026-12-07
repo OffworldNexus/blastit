@@ -115,6 +115,7 @@ yourself. Load skills `issue-tracker`, `dispatch` and `git-workflow` first.
    `ssh` rules exist to inspect or clean up a rig droplet by id; never delete anything else in the account. Droplets are created only by `make load-rig`, never with `doctl` by hand.
    `make` serialises every cargo command of a worktree through `scripts/cargo-job.sh` (tests included). It does not cover a build followed by a later recipe that reads `target/debug/blastit` (`rs-no-python`, `universal-smoke`, `test-critical`); a bare `cargo` bypasses it.
    A `TRIPWIRE: target/debug` or `target/debug/blastit vanished` line, or `.cargo-job.log`, is the evidence to post on #489.
+6. **DX gate before hardening:** a hardening, security or edge-case task starts only while the conductor's DX gate is PASS for every README runtime (conductor Boot step 9). If it is red, do not run Start step 3 or the Task loop: report `BLOCKER: DX gate red: <runtime>`.
 
 ## Start
 
@@ -166,7 +167,8 @@ Take the next open sub-issue whose blockers are closed (skip `owner:human`):
    `gh pr create --base develop --head <n>-<slug> --title "<epic title>" --body-file <f>` with
    `Closes #<n>` and the list of task issues. Add `--draft` only when more tasks remain; a
    standalone task or bug is opened ready, since its gate is this task's checks.
-7. Comment `Done in <sha>: <≤ 5 lines>. <checks>.` on the task and close it. Each `FOLLOWUPS` line
+7. For a docs or DX task, the acceptance includes a **clean-room run**: the README's first example, run from an empty directory as an ordinary user, no `sudo`, on this branch. Its command and output tail go on the task issue first.
+   Then comment `Done in <sha>: <≤ 5 lines>. <checks>.` on the task and close it. Each `FOLLOWUPS` line
    becomes a new `status:triage` issue.
 
 ## Epic gate
@@ -178,7 +180,7 @@ When every sub-issue is closed:
    goes red, record the same `flake-evidence` comment on the epic issue before any rerun: the first
    failing assertion, the last 20 stderr lines of that run, and `uptime`.
 2. Make sure the user-visible change has its lines under `## Unreleased` in `CHANGELOG.md`.
-3. Update the PR body (what changed for users, how it was verified, the tasks), `gh pr ready`, and
+3. Before `gh pr ready`, a docs or DX epic must have every clean-room run on its task issues (run any that is missing). Update the PR body (what changed for users, how it was verified, the tasks), `gh pr ready`, and
    relabel the epic `status:review`. The conductor merges it once CI is green
    (`.opencode/bin/merge-pr`); merging closes the epic. If CI goes red, you are resumed to fix it.
 4. Never bump the version. If this epic completes a sub-release (`0.2.2`, …), report

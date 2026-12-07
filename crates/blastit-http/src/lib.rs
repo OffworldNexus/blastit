@@ -142,7 +142,7 @@ pub use crate::reason::canonical_reason;
 pub use crate::response::{ResponseDefect, validate as validate_response_head};
 #[cfg(unix)]
 pub use crate::server::serve;
-pub use crate::server::{Server, TcpAcceptor, serve_with};
+pub use crate::server::{FLUSH_GRACE, Server, TcpAcceptor, serve_with};
 pub use blastit_frame::INITIAL_WINDOW;
 
 /// Where the front end sends its structured events (ARCHITECTURE.md §8.1).

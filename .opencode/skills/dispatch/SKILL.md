@@ -22,6 +22,8 @@ description: How Blastit orchestrators spawn subagents. Covers the routing table
 | `strategist` | **expensive** (Opus) | Owns the milestones' exit criteria and `docs/VISION.md`; milestone gates, design acceptance, replans. | `planner`, `researcher`, `review-arch`, `review-ux`, `writer`, `implementer`, `visual-checker`, `explore` |
 | `expert` | **expensive** (Opus) | Last resort when cheap attempts fail on a hard bug or cross-cutting surgery. | `explore`, `researcher` |
 
+**Priority:** the DX gate lead (`lead` with `EPIC=` the `DX gate` issue; docs lead + `implementer`) runs before any hardening or security lead and outranks it (`dx-first` §5, conductor Boot step 9).
+
 ## Brief template (parent -> child)
 
 Children start with **zero context**; do not ask leaf agents to load skills. Keep briefs <= 35

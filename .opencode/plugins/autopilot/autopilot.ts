@@ -9,6 +9,10 @@
  * A user Esc (`session.execution.interrupted` with reason "user") cancels the pending nudge and silences the
  * conductor until its next outcome.
  *
+ * Limits: no nudge while a descendant of the conductor (a child, grandchild, ...) is busy, because that child's
+ * report wakes the conductor anyway; and at least NUDGE_FLOOR_MS between two nudges, whatever the progress marker
+ * says. The 5 s fast path is reserved for the first nudge once the floor has passed.
+ *
  * Ownership: an instance only handles sessions whose location is exactly its own checkout. The owner's copy and a
  * worktree's copy of this plugin are both loaded into one server, so each session is handled by one instance.
  *
@@ -26,10 +30,41 @@ const run = promisify(execFile)
 const AGENT = "conductor"
 const GH_TIMEOUT_MS = 30_000
 const GH_MAX_BUFFER = 8 * 1024 * 1024
+
+/** Runs `cmd args` in `cwd` and resolves to its stdout; rejects when the command fails. */
+export type Exec = (cmd: string, args: string[], cwd: string) => Promise<string>
+
+/** Timers for the nudges; tests replace them to fire a nudge on demand. */
+export interface Timer {
+  set(fn: () => unknown, ms: number): unknown
+  clear(handle: unknown): void
+}
+
+/** Collaborators the Autopilot needs from its environment; production defaults are the real ones. */
+export interface Deps {
+  clock: () => number
+  exec: Exec
+  timer: Timer
+}
+
+const execCommand: Exec = async (cmd, args, cwd) => {
+  const { stdout } = await run(cmd, args, { cwd, timeout: GH_TIMEOUT_MS, maxBuffer: GH_MAX_BUFFER })
+  return stdout
+}
+
+const realTimer: Timer = {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+}
 /** Delay before the next nudge, indexed by consecutive nudges without progress (last repeats). */
 const IDLE_BACKOFF_MS = [5_000, 2 * 60_000, 10 * 60_000, 30 * 60_000]
 const FAILURE_BACKOFF_MS = 60_000
 export const WATCHDOG_IDLE_MS = 15 * 60_000
+export const NUDGE_FLOOR_MS = 10 * 60_000
+/** Parent chains longer than this are treated as not reaching the conductor (guards against cycles). */
+const MAX_PARENT_DEPTH = 32
+/** A busy child older than this no longer counts, so a lost end event cannot freeze the loop. */
+export const CHILD_BUSY_MAX_MS = 2 * 60 * 60_000
 
 type Outcome = "succeeded" | "failed" | "interrupted"
 
@@ -41,13 +76,20 @@ interface Tracker {
 
 interface Session {
   busy: boolean
+  /** A child (or deeper descendant) of this checkout's conductor. Only busy descendants keep their entry. */
+  descendant?: boolean
+  /** Its descendant status could not be looked up: counted as busy until its end event (fail closed). */
+  unknown?: boolean
+  /** When its latest execution started (clock ms); a busy child older than CHILD_BUSY_MAX_MS stops counting. */
+  startedAt?: number
+  parentID?: string
   /** Bumped by a user interrupt and on dispose: a nudge or schedule started under an older epoch does nothing. */
   epoch: number
   outcome?: Outcome
   idleSince?: number
   lastNudgeAt?: number
   lastWatchCheckAt?: number
-  pending?: ReturnType<typeof setTimeout>
+  pending?: unknown
   tracker: Tracker
 }
 
@@ -78,14 +120,27 @@ export class Autopilot {
   private lastSkip = ""
   private disposed = false
 
+  private readonly clock: () => number
+  private readonly exec: Exec
+  private readonly timer: Timer
+
   constructor(
     private readonly ctx: AutopilotCtx,
     private readonly root: string,
-    private readonly clock: () => number = Date.now,
-  ) {}
+    deps: Partial<Deps> = {},
+  ) {
+    this.clock = deps.clock ?? Date.now
+    this.exec = deps.exec ?? execCommand
+    this.timer = deps.timer ?? realTimer
+  }
 
   private get stateDir(): string {
     return join(this.root, ".opencode", "state")
+  }
+
+  /** Sessions with a map entry (the conductor and busy children). Diagnostics and tests. */
+  get trackedSessions(): number {
+    return this.sessions.size
   }
 
   /** False once the checkout is gone; the caller then stops the watchdog. */
@@ -112,6 +167,49 @@ export class Autopilot {
     return s
   }
 
+  private inRoot(info: SessionInfo): boolean {
+    const dir = info.location?.directory
+    return dir !== undefined && resolve(dir) === resolve(this.root)
+  }
+
+  /** The top-level conductor of this checkout (the session whose outcomes drive the loop). */
+  private isOwnConductor(info: SessionInfo | undefined): boolean {
+    return info !== undefined && !info.parentID && info.agent === AGENT && this.inRoot(info)
+  }
+
+  /**
+   * Walks the parentID chain from `sessionID`: true when its top-level session is this checkout's conductor, false
+   * when it is not, undefined when a lookup failed (unknown).
+   */
+  private async descendsFromConductor(sessionID: string): Promise<boolean | undefined> {
+    let current: string | undefined = sessionID
+    for (let depth = 0; current !== undefined && depth < MAX_PARENT_DEPTH; depth++) {
+      const info = await this.lookup(current)
+      if (!info) return undefined
+      if (!info.parentID) return this.isOwnConductor(info)
+      current = info.parentID
+    }
+    return false
+  }
+
+  /**
+   * Busy descendants of this checkout's conductor, plus busy sessions whose status is unknown (failed lookup).
+   * A busy entry older than CHILD_BUSY_MAX_MS stops counting and, if it is a known descendant, its entry is dropped.
+   */
+  private busyChildren(): number {
+    const now = this.clock()
+    let count = 0
+    for (const [id, s] of this.sessions) {
+      if (!s.busy || !(s.descendant || s.unknown)) continue
+      if (now - (s.startedAt ?? now) >= CHILD_BUSY_MAX_MS) {
+        if (s.descendant) this.sessions.delete(id)
+        continue
+      }
+      count += 1
+    }
+    return count
+  }
+
   private async flag(): Promise<string> {
     try {
       return (await readFile(join(this.stateDir, "AUTOPILOT"), "utf8")).trim()
@@ -122,8 +220,7 @@ export class Autopilot {
 
   private async output(cmd: string, args: string[]): Promise<string | undefined> {
     try {
-      const { stdout } = await run(cmd, args, { cwd: this.root, timeout: GH_TIMEOUT_MS, maxBuffer: GH_MAX_BUFFER })
-      return stdout.trim()
+      return (await this.exec(cmd, args, this.root)).trim()
     } catch (error) {
       await this.log(`${cmd} ${args[0]} unavailable: ${String(error).split("\n")[0]}`)
       return undefined
@@ -185,7 +282,7 @@ export class Autopilot {
 
   private cancel(s: Session): void {
     s.epoch += 1
-    clearTimeout(s.pending)
+    this.timer.clear(s.pending)
     s.pending = undefined
   }
 
@@ -205,11 +302,8 @@ export class Autopilot {
 
   /** A session event from the bus (`type` is one of the subscribed `session.execution.*` types). */
   async onExecution(type: string, sessionID: string, reason?: string): Promise<void> {
+    if (type === "session.execution.started") return this.onStarted(sessionID)
     const s = this.session(sessionID)
-    if (type === "session.execution.started") {
-      s.busy = true
-      return
-    }
     const terminal: Outcome | undefined = type.endsWith(".succeeded")
       ? "succeeded"
       : type.endsWith(".failed")
@@ -219,6 +313,12 @@ export class Autopilot {
           : undefined
     if (!terminal) return
     s.busy = false
+    s.unknown = false
+    if (s.descendant) {
+      // A child's end never nudges: its report wakes the conductor. Its entry goes, so the map stays small.
+      this.sessions.delete(sessionID)
+      return this.log(`skipped ${sessionID}: child session of ${s.parentID}`)
+    }
     s.idleSince = this.clock()
     const userEsc = terminal === "interrupted" && reason === "user"
     if (userEsc) this.cancel(s)
@@ -229,6 +329,7 @@ export class Autopilot {
     this.lastSkip = ""
 
     const info = await this.lookup(sessionID)
+    if (info && !this.isOwnConductor(info)) this.sessions.delete(sessionID)
     if (this.disposed || !info) return
     const dir = info.location?.directory
     if (dir === undefined) return this.log(`skipped ${sessionID}: session has no location`)
@@ -247,6 +348,36 @@ export class Autopilot {
     await this.schedule(sessionID, s, `${outcome} execution`, epoch)
   }
 
+  /**
+   * A session started. Records a busy child of this checkout's conductor (the only kind that holds nudges back);
+   * any other session leaves no entry.
+   */
+  private async onStarted(sessionID: string): Promise<void> {
+    const s = this.session(sessionID)
+    s.busy = true
+    s.startedAt = this.clock()
+    const info = await this.lookup(sessionID)
+    if (this.disposed) return
+    // Fail closed: without a lookup the session may be a child, so it counts as busy until its end event.
+    if (!info) {
+      s.unknown = true
+      return
+    }
+    s.unknown = false
+    if (this.isOwnConductor(info)) return
+    const descends = info.parentID ? await this.descendsFromConductor(info.parentID) : false
+    if (descends === undefined) {
+      s.unknown = true
+      return
+    }
+    if (descends) {
+      s.descendant = true
+      s.parentID = info.parentID
+      return
+    }
+    this.sessions.delete(sessionID)
+  }
+
   /** Called every minute by index.ts. Nudges the last conductor only when it has been idle 15 min with work left. */
   async watchdog(): Promise<void> {
     if (this.disposed) return
@@ -256,6 +387,8 @@ export class Autopilot {
     if (!id) return this.skip("watchdog: no conductor turn recorded yet")
     const s = this.session(id)
     if (s.busy) return this.skip(`watchdog: ${id} is busy`)
+    const children = this.busyChildren()
+    if (children > 0) return this.skip(`${children} child sessions busy`)
     if (s.outcome === "interrupted") return this.skip(`watchdog: ${id} was interrupted by the user`)
     if (s.pending) return this.skip(`watchdog: a nudge for ${id} is already scheduled`)
     const now = this.clock()
@@ -270,18 +403,24 @@ export class Autopilot {
   }
 
   private async schedule(sessionID: string, s: Session, why: string, epoch: number): Promise<void> {
+    const children = this.busyChildren()
+    if (children > 0) return this.skip(`${children} child sessions busy`)
     const marker = await this.progressMarker()
     if (this.disposed || s.epoch !== epoch) return
     s.tracker.idleWithoutProgress = marker === s.tracker.lastMarker ? s.tracker.idleWithoutProgress + 1 : 0
     s.tracker.lastMarker = marker
-    const delay =
+    const backoff =
       s.tracker.failures > 0
         ? FAILURE_BACKOFF_MS * Math.min(s.tracker.failures, 10)
         : IDLE_BACKOFF_MS[Math.min(s.tracker.idleWithoutProgress, IDLE_BACKOFF_MS.length - 1)]
-    clearTimeout(s.pending)
-    s.pending = setTimeout(() => {
-      this.fire(sessionID, s, epoch).catch((error: unknown) => console.error("[blastit-autopilot] fire failed", error))
-    }, delay)
+    // The floor counts from the last nudge that fired, whatever the progress marker says.
+    const sinceFloor = s.lastNudgeAt === undefined ? 0 : NUDGE_FLOOR_MS - (this.clock() - s.lastNudgeAt)
+    const delay = Math.max(backoff, sinceFloor)
+    this.timer.clear(s.pending)
+    s.pending = this.timer.set(
+      () => this.fire(sessionID, s, epoch).catch((error: unknown) => console.error("[blastit-autopilot] fire failed", error)),
+      delay,
+    )
     await this.log(
       `nudge ${sessionID} in ${Math.round(delay / 1000)}s (${why}; nudges without progress: ${s.tracker.idleWithoutProgress})`,
     )
@@ -293,9 +432,19 @@ export class Autopilot {
     s.pending = undefined
     try {
       if (s.busy) return await this.log(`skipped nudge ${sessionID}: busy when due`)
-      if ((await this.flag()) !== "on") return await this.log(`skipped nudge ${sessionID}: AUTOPILOT is off`)
-      if (this.disposed || s.epoch !== epoch) return
+      const children = this.busyChildren()
+      if (children > 0) return await this.skip(`${children} child sessions busy`)
+      // Set before the first await: a schedule that runs while the flag is read already sees the floor.
+      const previous = s.lastNudgeAt
       s.lastNudgeAt = this.clock()
+      if ((await this.flag()) !== "on") {
+        s.lastNudgeAt = previous
+        return await this.log(`skipped nudge ${sessionID}: AUTOPILOT is off`)
+      }
+      if (this.disposed || s.epoch !== epoch) {
+        s.lastNudgeAt = previous
+        return
+      }
       await this.ctx.session.prompt({ sessionID: sessionID as never, text: this.nudgeText(s) })
       this.lastSkip = ""
       await this.log(`nudged ${sessionID}`)
@@ -321,7 +470,7 @@ export class Autopilot {
     this.disposed = true
     for (const s of this.sessions.values()) {
       s.epoch += 1
-      clearTimeout(s.pending)
+      this.timer.clear(s.pending)
       s.pending = undefined
     }
   }
