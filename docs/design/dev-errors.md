@@ -14,6 +14,12 @@ builds-on: "#614 (reproduction matrix), #610 / ADR-0020 (CLI strategy, blastit-t
     "still waiting" row are removed (ADR-0021, Amendment). The browser page is decided
     from the response head, with no hold.
 
+!!! note "Extended by #667 (ADR-0022): the log stream"
+    The human dev log is now a **log stream**: all of the app's output in a classified
+    lane between request rows, with chronology annotations and an error tree under its
+    request row (§12). §12 replaces the human layout of §1.2 and §5.1; the `error`
+    event, the NOTE, provenance and production are unchanged.
+
 When something fails under `blastit dev`, the developer gets **one `error` event**.
 It says the same things, in the same shape, on every runtime:
 - what failed;
@@ -64,6 +70,8 @@ The #614 overview found worse elsewhere:
 - an error after the head is sent is logged as `200`.
 
 ### 1.2 After: layer 1, the log
+
+*The human layout below is superseded by §12 (the log stream). The JSON content stays as written.*
 
 The layout follows ADR-0020: time, level (5 columns), event name (23 columns), then the
 detail. Under that layout:
@@ -432,6 +440,9 @@ the view is what hid the Node sync throw (#614 finding 2).
 
 ### 5.1 Layer 1: the log (always)
 
+*The human layout below is superseded by §12 (the log stream). The JSON content stays as
+written.*
+
 The `error` row is a `Row` + `Trace` of ADR-0020. Its parts, in order:
 - **Head:** `ERROR error  <request> → <route>  <status>  <Class>: <message>`.
 - **App frames:** `at <function>  <file>:<line>`, innermost first.
@@ -730,3 +741,441 @@ pass.
 - [MAJOR] The dx steps. **Fixed:** two terminals and a named app.
 - [MAJOR] Vocabulary. **Fixed:** the `serving` table and the hint table.
 - [MINOR] Counts and the capture row, the cli-ux R-number references, the Vite API names, the ASCII glyphs (ADR-0021), the layer/choice naming, the `refusal` kind on the dx page, the Draft note removed in S5, the dead link, the story wording and section names, Host-header validation, and S5 blocked by `blastit-term`: **all fixed**.
+
+## 12. The log stream (#667, ADR-0022)
+
+The owner widened the design from errors to **all of the app's output** in dev.
+- Request rows stay as they are.
+- Between them, everything the app writes is shown in a **lane** on the left, under a mark coloured by class: grey for output and info, orange for warnings and unlabelled stderr, red for errors.
+- Annotations make the order of arrival visible.
+- **Nothing is attributed to a request, and nothing is reordered:** the order is the order of arrival at the one writer.
+
+This section replaces the human layout of §1.2 and §5.1. The `error` event, NOTE, provenance and production (§3–§6) are unchanged. The standing rule applies throughout: Blastit never takes the app offline, and never pauses, holds, delays or reorders it in dev.
+
+**Prototype.** Branch `667-log-stream-proto` @ `6d9bc10b`, `docs/spikes/667-log-stream/` (README: how to read every file).
+- **What ran.** The real binary served Flask, Django (with and without a `django.request` handler), structlog, loguru, raw Node, pino and winston, SvelteKit, Express, plain PHP and Monolog. uvicorn was captured standalone, because FastAPI is ASGI.
+- **How it was drawn.** The binary's JSON events were drawn by a stand-in renderer, `tools/logview.py`, in **arrival order**, at 80 and 120 columns, in dark, light and ASCII.
+- **Simulations, all labelled.**
+  - Where the design has a hook (an uncaught exception, a standard-library `logging` record, loguru's sink, PHP's error callback, Node's `console.error`), the stand-in turns a printed traceback into a tree under the **very next** row of its view, and only if that row is a 5xx; otherwise it is discarded. This simulates the adapter's request-tagged NOTE. Blastit never joins by route or position.
+  - Two `*-sim-adapter` casts fill data gaps that only the adapters close: Django with DEBUG off, and a raw Node `throw`.
+- **Python chains.** The decision table was run on real exception objects (`lab/chain_lab.py`, `casts/python-chains.txt`).
+
+### 12.1 Before and after
+
+Today (`casts/flask-today`): one Flask session is about 140 rows, 96 of them
+`WARN app.output`, with one row per traceback line. Here is the proposal for the same
+run, at 80 columns (`casts/flask-proposal-80-{dark,light}.png`):
+
+```text
+   15:36:45 ● ready  1 view(s)
+│ listing 3 products
+│ INFO:shop:served 3 products
+┗▶ 15:36:46 ✓ 200 GET /products → shop  1.4ms
+┃ WARNING:shop:price missing for sku 1042, using 0
+┗▶ 15:36:47 ✓ 200 GET /cart → shop  4.4ms
+▌ ERROR:app:Exception on /checkout [GET]
+┗▶ 15:36:48 ✗ 500 GET /checkout → shop  3.2ms
+            ╰─ ValueError: price is missing
+               at price_of  ./app.py:11  ← your code
+               caused by KeyError: 'price' · ./app.py:9
+               … 4 library frames
+▌ ERROR:app:Exception on /checkout [GET] · same lines as before (2×)
+┗▶ 15:36:49 ✗ 500 GET /checkout → shop  15.4ms
+            ╰─ ValueError: price is missing · same as before (2×)
+```
+
+Django with DEBUG off prints nothing today. With the adapter's NOTE
+(`casts/django-sim-adapter-proposal-80`, simulated) it gives this:
+
+```text
+┗▶ 16:00:45 ✗ 500 GET /checkout → shop  47.8ms
+            ╰─ ValueError: price is missing
+               at price_of  ./shop/views.py:13  ← your code
+               caused by KeyError: 'price' · ./shop/views.py:11
+```
+
+A logged error that **no NOTE carries** stays in the lane, without a tree glyph. Here is
+Monolog writing to `php://stderr` (`casts/monolog-proposal-80`):
+
+```text
+▌ [2026-12-07T15:44:46.606890+00:00] shop.ERROR: checkout failed
+▌   RuntimeException: price is missing
+▌   at ./public/index.php:20  ← your code
+▌   caused by OutOfBoundsException: cart has no price · ./public/index.php:16
+```
+
+**An order that looks wrong is left as it arrived** (`casts/structlog-proposal-80`).
+structlog wrote `checkout failed` through a pipe, and it arrived after its request's row:
+
+```text
+   15:37:11 ✗ 500 GET /checkout → shop  2.1ms
+▌ 2026-12-07 16:37:11 [error    ] checkout failed
+```
+
+The adapters remove most of these cases (§12.2). What remains is shown as it is, and the
+owner judges it from this capture.
+
+### 12.2 The stream model
+
+```mermaid
+flowchart LR
+    subgraph view["view process (dev)"]
+        cap["adapter: language-level output and NOTEs<br/>(print, logging, console, error_log)"] --> ring["one FIFO ring, 256 KiB<br/>OUT · NOTE · end frames<br/>threads only append;<br/>full → drop oldest OUT, count"]
+        fd["raw fd 1/2: C code, subprocesses,<br/>pino via sonic-boom, Monolog to php://stderr"]
+    end
+    ring -- "I/O thread drains in FIFO order,<br/>non-blocking view.chan;<br/>WINDOW at the next frame boundary" --> sched["scheduler"]
+    sched -- "ONE ordered non-blocking event queue<br/>(bounds: item 5)" --> init["init: always drains every pipe"]
+    fd -- "pipe, always drained" --> init
+    init -- "non-blocking sink, POLLOUT;<br/>full → drop oldest app lines, count" --> term["terminal or JSON stdout"]
+```
+
+**The chronology guarantee, stated plainly.**
+- The order on screen is the order in which lines **arrive at init**, the single writer. Nothing is guessed, attributed or reordered.
+- A request's row is written **when its response ends** (`RespEnd`/`RespEndCost`), or at the timeout or the client's disconnect.
+- Output the adapter captured while that request was running travels on the same `view.chan`, ahead of the response's end, so it **shows above the row**.
+- Output written after the response ends shows after the row: a WSGI `close()`, a PHP shutdown function, a Node `'finish'` handler.
+- Output from another view, or output that bypasses the adapter through a raw pipe, shows in its own arrival order. It can therefore look out of order (§12.1, structlog). It is never moved.
+
+**`OUT` frame** (`0x16`, `view.chan`, dev only):
+
+| Field | Wire |
+|---|---|
+| id | always `0`; added to `requires_zero_id` beside ctl and `READY` |
+| `stream` | `u8`: out or err |
+| `log_level` | `u8`: 0 for none, then debug, info, warning, error, critical |
+| `logger` | at most 128 B |
+| `text` | at most `MAX_LINE_BYTES`; longer lines are split the way `app.output` splits |
+| `note_seq` | `u32`, 0 for none. It pairs a logged line with the NOTE that carries its exception, in the same view only. It is never a request id |
+
+**Gating.** The view learns dev mode from its boot configuration. The scheduler refuses
+`OUT` in production and on `http.chan`: it is counted and dropped, failing closed. S2.0
+adds the channel table to `codes.rs`.
+
+**Never blocking the app** (the owner's ruling). These rules are checked against `crates/blastit-view/src/wire.rs`, where today's writer is a blocking `UnixStream` behind one `Mutex`, shared by the request threads and the I/O thread's WINDOW sends.
+
+1. **One FIFO ring per view process** (256 KiB) carries, in order, every `OUT` line, every NOTE, and every request's **end frames**: `RespEnd`/`RespEndCost`/`RespAbort`, then `Cost`, then `Done`, appended in the order the request thread produces them, so a `Cost` never overtakes the `RespEndCost` it belongs to (`view_reply.rs` charges at the view's end). App and request threads **only append** to it:
+   - end frames are small and bounded by the requests in flight. They use a **reserved share** of the ring (16 KiB), so they always fit;
+   - NOTEs are bounded in the view by ADR-0021's rate bucket. A NOTE that does not fit degrades to its `OUT` line with `noted: false`, and the drop is counted;
+   - when the ring is full, the oldest `OUT` lines are dropped, and one `… N lines of app output dropped` line says so when there is room again. End frames and NOTEs are never dropped.
+2. **`view.chan` becomes `O_NONBLOCK`.**
+   - The socket and its **parked partial frame** sit behind one `Mutex`, as the socket does today (`wire.rs`). The ring has its own lock, held only to pop an entry, never across a socket write.
+   - `try_write_frame` returns `WouldBlock` instead of waiting, and parks the rest of a frame it has started. Ring entries are capped at `MAX_LINE_BYTES` plus their header, so a parked frame is at most about 2 KiB.
+   - **A direct frame always finishes the parked frame first, unconditionally and with no timeout.** Direct frames are `RespHead`/`RespBody` from a request thread and WINDOW from the I/O thread. Frames never interleave.
+   - Direct frames wait for writability and **never park**: a `RespBody` write returns only when its whole frame is on the socket. That is the response's own backpressure, as today.
+   - A request thread appends its end frames only after its last `RespBody` has returned. All of this happens on one thread, so the socket order is body, then end, then `Cost`, then `Done`.
+3. **The view's existing I/O thread drains the ring strictly in FIFO order**, with `try_write_frame`. On `WouldBlock`, the frame parks and the thread moves on.
+   - WINDOW, the I/O thread's own frame, is the only frame that jumps the FIFO, at the next frame boundary: behind at most one parked frame.
+   - **Wake-up.** The I/O thread `poll`s three sources:
+     - `POLLIN` on `view.chan`, as today;
+     - `POLLOUT` on `view.chan`, armed only while the ring holds entries or a frame is parked, so an idle view never spins;
+     - an `eventfd` that an append signals when the ring goes from empty to non-empty. The `eventfd` write is non-blocking and never waits.
+
+     Before it sleeps, the thread clears the `eventfd` and checks the ring again, so no wake-up is lost. An end frame appended while the scheduler is silent therefore still leaves at once, and the worker slot frees.
+   - No new thread is added.
+4. **Ordering at a response's end follows from the FIFO.** A request's `OUT` lines and NOTE were appended before its end frames, so they go out first. That is how a NOTE precedes its `Done` (§4.2), and a request's output precedes its row.
+   - **This is protocol order only, not an added wait.** The request row is emitted when `RespEndCost`, then `Cost`, then `Done` arrive, as today. Those frames simply sit behind the lines queued before them on the same socket.
+   - This design adds no wait, window, hold or timer. `print()`, logger calls and the request handler never wait on the ring.
+5. **The scheduler routes every event through one ordered, non-blocking queue to init:** rows, `error` events, `app.output` from `OUT`, and lifecycle events. That keeps arrival order, and removes today's blocking write in the scheduler loop (`crates/blastit/src/roles.rs`, `Emit`'s contract in `scheduler/mod.rs`). The queue does not reuse `logs/lines.rs`'s `write_line`, whose first write error marks the sink dead forever.
+6. **Init always drains every pipe, and never blocks on the terminal.** Today init writes with a blocking `write_bytes` (`logs/lines.rs`). A paused `blastit dev | less`, or an XOFF, would stop init's loop; the raw pipes would then fill, and the app's direct writes would block: pino via sonic-boom, Monolog to `php://stderr`, C code, subprocesses. In dev, therefore:
+   - init's poll loop reads the scheduler's pipe and every view's raw pipes on every wake-up, and only **appends** formatted lines to a bounded **sink queue**;
+   - the sink writes to the terminal (or the JSON stdout) with non-blocking writes when `poll` reports `POLLOUT`, which is armed only while the queue is non-empty. A partly written line is finished first;
+   - to stay non-blocking without changing the file description the shell shares, the sink opens its own description of fd 1: `/proc/self/fd/1` with `O_NONBLOCK` for a terminal, pipe or file, or `send` with `MSG_DONTWAIT` for a socket. Only if neither is possible does it set `O_NONBLOCK` on fd 1, restoring the flag at exit.
+7. **Honest bounds**, the same in the scheduler's queue (item 5) and init's sink queue (item 6):
+
+   | Kind | Bound | When it is full |
+   |---|---|---|
+   | app output lines, from `OUT` or a pipe | 1 MiB | the oldest are dropped; one `app.output.dropped {route, count, where}` takes their place |
+   | rows, `error` events, lifecycle events | 4 MiB, about 15,000 rows | the oldest are dropped; one `log.dropped {count}` takes their place |
+
+   - Rows are dropped only after app lines are gone, and only when the reader has stalled for about 15,000 rows. A terminal that keeps reading loses nothing but what it falls behind on.
+   - **The 4 MiB row bound is a dev-only memory safety rule.** It drops only lines Blastit has not yet written. It never drops, delays or refuses a request, and it never touches the app.
+   - Memory is bounded in every case, and the app never waits.
+   - **These bounded, dropping sinks exist in dev only.** In production, init keeps today's blocking writes, because production logs everything.
+
+**What each adapter captures** (dev only):
+
+| Runtime | Captured at | Notes |
+|---|---|---|
+| Python | In the **forked child**, before it enters the request loop: `sys.stdout`/`sys.stderr` re-pointed to line-buffered writers into the ring, and **`logging.StreamHandler.emit` patched at class level**, so handlers created before the fork (`basicConfig` at import) and after it (`django.setup()`'s `LOGGING`) are both covered. A record carries `levelname` and logger name, formatted by the app's own formatter | Output printed at import time in init (preload) stays on the pipe, as today. So does a writer that kept a reference to the original stream object before the fork (a structlog `PrintLogger` built at import): it arrives as `source: pipe` |
+| Node | `console.*` (`log`/`info`/`debug` → out; `warn`/`error` → err) and `process.stdout/stderr.write`, overridden in the bootstrap | Blastit's own `blastit view:` lines use the **saved original** `write` and become event rows, never lane lines. A NOTE from an async continuation is attributed with `AsyncLocalStorage` |
+| PHP | The shim's `log_message`: diagnostics with their level, and `error_log` with none | A line outside a request (`bt_current == NULL`: shutdown functions, `error_log` after the response) goes to a **view-scoped sink with id 0** instead of being dropped as today |
+
+**Bounds.**
+- An `OUT` text is at most `MAX_LINE_BYTES`. Joined `part`s are capped at the same, with a `…` marker.
+- The pretty-printing of a JSON log line goes at most 4 levels deep and produces at most 2 KiB.
+- A lane tree has at most 8 lines.
+- Pipe lines keep `LineBuffer`'s bound.
+
+**Production is unchanged:** pipes, JSON `app.output`, no `OUT`, no new fields. The NOTE
+path (§4) stays in dev and production.
+
+### 12.3 Classification
+
+The first rule that applies wins:
+
+| # | Rule | Class |
+|---|---|---|
+| 1 | A line whose exception went out as a NOTE (`note_seq` paired, NOTE accepted) | **red**, the log message only (§12.5) |
+| 2 | The adapter's structured level | `debug`/`info`/`notice` → **grey**; `warning`/`deprecated` → **orange**; `error`/`critical`/`fatal` → **red** |
+| 3 | A recognised line format, anchored at the start of the line (pipe lines, unhooked loggers) | its level, mapped as in rule 2 |
+| 4 | A framework access-log line (`500 GET /checkout`, uvicorn's `"GET /x HTTP/1.1" 200`) | **grey** |
+| 5 | Otherwise | stdout → **grey**, stderr → **orange** |
+
+**Recognised formats** (all seen in the captures):
+- Python's default `LEVEL:logger:`;
+- uvicorn's `INFO:     `;
+- `LEVEL logger:`;
+- Flask's `[time] LEVEL in module:`;
+- loguru's `date time [offset] | LEVEL |`;
+- structlog's console `date [level ]`;
+- Monolog's `[date] channel.LEVEL:`;
+- PHP's `PHP Warning:`/`Notice:`/`Deprecated:`/`Fatal error:`;
+- JSON lines with a `level` (pino 10–60, winston and structlog strings).
+
+So uvicorn's `INFO:` on stderr is grey (`casts/fastapi-sim-proposal-80`). PHP `error_log`
+carries no level and stays orange.
+
+**Text rules.**
+- The app's words are never rewritten, with two exceptions: a JSON log line shows as `LEVEL msg  key=value`, with the keys dimmed; and a PHP diagnostic shows the project-relative `file:line` instead of `in /abs/path on line N`.
+- The app's own SGR codes are stripped. Every other control sequence is escaped (`Text`, cli-ux R18).
+- Blastit's own lines are event rows, never lane lines: `blastit view: …` lines, and the Vite startup line.
+- **One write call is one record, with one class:** the class of its first line. A `print`, a `console.error` or a logger's single write with embedded newlines (structlog's message plus traceback) stays one colour. The adapter knows the call's boundary. Pipe bytes do not carry it, so pipe lines are classed one by one.
+- Identical consecutive lane blocks collapse to the block's strongest line plus `· same lines as before (N×)`, in the strongest class, so a repeated error still shows its message. Identical consecutive single lines inside a block collapse to `line  (N×)`.
+
+### 12.4 Chronology annotations
+
+- **The lane.**
+  - Every app line starts with its class mark in column 0: `│` grey, `┃` orange, `▌` red.
+  - Consecutive lane lines form a block.
+  - When the next event row arrives, it is drawn with the connector `┗▶` and one space in its gutter. **Its meaning is chronology only: "the lines above arrived before this row".** It never claims that a line belongs to that request. A block that arrived while nothing ran still joins the next row; the legend says so.
+  - A row with no block above it starts with three spaces.
+- **Event rows.** Requests (`✓`/`✗ status METHOD /path → view duration`), `● ready`, `✗ view … stopped (exit N) · restarts on next request`, and `· view …: …` for Blastit's own notes.
+- **Row times.** Rows show `HH:MM:SS` in UTC, as cli-ux §5.3 decided, and the JSON `ts` stays UTC. A time printed inside an app line is the app's own words: structlog prints local time.
+- **A request's own error** hangs under its row as a `╰─` tree, joined exactly by `error_id` (§4.2):
+  - the core error;
+  - `at function  ./file:line  ← your code`, or `at (none in your code, inside <library>)` when there is no app frame;
+  - the cause or context;
+  - `… N library frames`.
+
+  A logged error with no NOTE is drawn in the lane **without** the tree glyph, so `╰─` always means "this request's error".
+
+  A repeated tree is `Class: message · same as before (N×)`. Repeats are counted **per method and path**, so the first failure of each path always shows its full tree.
+- **Refused:**
+  - attributing a lane line to a request, by time, pid, route or text;
+  - any reorder window, timer, hold or sleep;
+  - a request-start row;
+  - a "trace below" pointer that implies a join.
+
+**ASCII fallback** (`TERM=dumb`, a locale that is not UTF-8):
+
+| Unicode | ASCII | | Unicode | ASCII |
+|---|---|---|---|---|
+| `│` | `|` | | `✓` | `ok` |
+| `┃` | `!` | | `✗` | `!!` |
+| `▌` | `#` | | `●` | `*` |
+| `┗▶` | `` `> `` | | `→` | `->` |
+| `╰─` | `` `- `` | | `·` `…` `×` | `-` `...` `x` |
+
+With `NO_COLOR` (or `--color never` once #617 choice 2 is answered), colour goes and the
+shapes stay. The marks `│ ┃ ▌` still tell the classes apart.
+
+### 12.5 Dedup: a logged traceback versus the structured error
+
+- **Python.** A `logging` record with `exc_info` is handled in one call. Such records come from Flask's `app.logger.exception`, Django's `django.request`, `logging.exception`, and structlog through the standard library.
+  - The adapter emits the request's NOTE (the exception).
+  - It then emits the record's message as one `OUT` line with the same `note_seq`, formatted from a copy of the record without `exc_info`.
+- **Pairing in the scheduler.** The scheduler sets `noted: true` on that line only if it accepted the NOTE. If the rate bucket or a cap dropped the NOTE, the line goes out with `noted: false` and the text the record would have printed, so nothing is lost.
+- **The report-once marker** is keyed by exception-object identity per process, and cleared when the request ends. A second report of the same exception is a plain line marked `shown above`.
+- **Node.** `console.error(err)` with an `Error` argument works the same way. **PHP:** a fatal or an uncaught exception goes to the shim's error callback as a NOTE, and its `log_message` echo is not shipped twice.
+- **A handled `logger.exception` whose request still answers 200** keeps its tree under the `✓ 200` row, labelled `logged; the request still answered 200`.
+- **Loggers that write past the language layer** (pino via sonic-boom, Monolog to `php://stderr`, an unhooked loguru or structlog sink) produce no NOTE.
+  - **Single-line** structured payloads (pino's `err.stack`, Monolog's `{"exception": …}`) are parsed with a bounded parser (at most 64 frames, 16 KiB) into the §12.6 model and drawn as a lane tree.
+  - A **multi-line** text traceback on a pipe is not parsed: it stays as plain lane lines.
+
+### 12.6 Python chains and groups: the decision table
+
+Proven on real exception objects (`casts/python-chains.txt`).
+- "App" means a frame under the project root (the manifest's `dir`) and outside `site-packages`/`dist-packages`/`node_modules`/`vendor`.
+- "Folded" counts the head's library frames.
+
+| Case (real trace) | Head | Your code | Secondary line | Folded |
+|---|---|---|---|---|
+| plain raise | the exception | innermost app frame | — | library frames |
+| `raise B from A` (`/explicit-cause`) | **B**, `ValueError: price is missing` | B's innermost app frame, `shop_flask.py:14 in price_of` | `caused by KeyError: 'price' at :12` | 11 |
+| `raise B from A`, **different message** (`/config-cause`, the review's counterexample) | `RuntimeError: bad config 'DB_URL'` | `:62` | `caused by KeyError: 'DB_URL' at :60`: the cause is kept | 11 |
+| implicit context (`/implicit-context`) | **B**, `NameError …` | `:27` | `while handling KeyError: 'price' at :25` | 11 |
+| `raise B from None` | B | B's app frame | — | 11 |
+| nested `ExceptionGroup`, 4 leaves | `ExceptionGroup: 4 cart checks failed (3 sub-exceptions)` | `:46` | up to 3 leaves depth-first, `[path] Class: msg at file:line`, then `… N more` | 11 |
+| raised in a library (`json.loads`) | `JSONDecodeError …` | the app's call site, `:53` | — | 14 |
+| user middleware logs and re-raises | the original exception | the **raise site** `:14`, never the middleware | the original cause | 5 |
+| Starlette's ServerErrorMiddleware re-raise | the original | `shop_fastapi.py:10` | `caused by KeyError` | 41 |
+| Django DB wrapper (**same message** and a **driver** cause: `sqlite3`, `psycopg`, `MySQLdb`, …) | `OperationalError: no such table … (wraps sqlite3.OperationalError)` | the `execute` call, `urls.py:9` | — | 13 |
+
+When the head has no app frame, the innermost app frame down the chain is used. With none
+at all, the line is `at (none in your code, inside <library>)`. Node uses the same table
+(`err.cause`, or the second block SvelteKit prints), and so does PHP (`getPrevious()`,
+printed first and then as `Next …`).
+
+### 12.7 Rendering through `blastit-term`
+
+`blastit-term` does not exist on develop yet; #610 S1 creates it, and S2 is blocked by it.
+It gains three generic blocks, which know no Blastit noun:
+- **`Lane { class: LaneClass, text: Text }`**, with `LaneClass { Out, Warn, Err }`. The renderer owns the mark, its colour, the block collapse, and the wrap: a continuation keeps the mark.
+- **`Join`**, the renderer's own state. A `Row` that follows a `Lane` gets the connector.
+- **`Tree { head: Line, lines: Vec<Line>, folded: Count, repeat: Option<RepeatOf>, attached: bool }`**. `attached` draws `╰─` under a row; otherwise the tree has no glyph and sits in the lane.
+
+Glyphs live in the `Glyphs` table (§12.4); the S2 paths include `cli-ux.md`'s glyph
+table. Request rows use a dev `RowSpec`, `time · glyph · status · method path → view ·
+duration`. Lane and tree lines wrap at word boundaries with their mark or hanging indent,
+and tokens wider than the width are split. **Request rows never wrap** (cli-ux R7). A `·` note row, which carries Blastit's own sentence (`view shop: vite dev server …`), wraps at word boundaries under its text column, never mid-word. This amends R7 for note rows only.
+
+### 12.8 The JSON log
+
+In dev only, `app.output` gains four fields:
+- `log_level`, lowercase or `null` (not `level`, which is the event's own level);
+- `logger`, or `null`;
+- `source`: `frame` or `pipe`;
+- `noted`, a boolean.
+
+There is also one new event, `app.output.dropped {route, count, where}`. The JSON log
+carries every line that reached the scheduler or init. Production JSON is unchanged.
+
+### 12.9 Fallbacks and width
+
+| Condition | Rendering |
+|---|---|
+| `NO_COLOR` | no colour; the marks `│ ┃ ▌` and the level words still tell lines apart |
+| `TERM=dumb`, or a locale that is not UTF-8 | the ASCII table of §12.4 |
+| non-TTY | no colour, no wrapping, no folding (all frames listed), no truncation |
+| TTY at 80 or 120 columns | as in the casts; `file:line` is never cut |
+
+### 12.10 Pending owner choices added to #651
+
+Choices 1–3 keep their numbers (§1.5). The capture and the JSON do not depend on any answer.
+
+| Choice | Recommended | Others (with captures) | Depends on it |
+|---|---|---|---|
+| **4. marks and colours** | 4A: `│` grey / `┃` orange / `▌` red (`casts/flask-proposal-80-*`) | 4B: one mark `┃`, colour only (`casts/flask-option-one-glyph-80-*`); 4C: a coloured tag `out`/`err`/`ERR` (`casts/flask-option-tag-80-*`) | §12.3, §12.4, `Glyphs`, goldens, dx page |
+| **5. stdout shown by default** | 5A: yes | 5B: warnings, errors and stderr only, with stdout under `-v`, and one `N output lines hidden (-v shows them)` line where lines were hidden, so a `┗▶` never points at nothing (`casts/flask-option-quiet-stdout-80-*`) | the renderer's filter (never the capture), dx page |
+
+The dx page shows the recommended answers, marked as pending #651.
+
+### 12.11 Slices: what the planner re-files
+
+| Slice | Content | Paths | Blocked by |
+|---|---|---|---|
+| **S2.0** (new) | The `OUT` frame codec, `requires_zero_id`, dev gating, refusal on `http.chan` and in production, the `codes.rs` channel table; the view `Writer` made non-blocking (`try_write_frame`, one parked partial frame, WINDOW at the next frame boundary), and the FIFO ring for `OUT`, NOTE and the end frames (`RespEnd`/`RespEndCost`/`RespAbort`, `Cost`, `Done`) with its reserved share; a parked frame always finished before a direct frame; the scheduler's single ordered non-blocking event queue to init and init's non-blocking sink, with the §12.2 item 7 bounds (app lines from `OUT` or a pipe are dropped first; rows only as the last resort), plus `app.output.dropped` and `log.dropped`. Red first, against the real binary: **stdout stops reading** (a pipe that nobody reads, like a paused pager) while the app floods a **raw fd** (a C-level write to fd 2). The app's writes return, its requests still answer 200, memory stays bounded, and once the reader resumes, one drop notice appears. Then, over `UnixStream::pair()` with a peer that stops reading: an `OUT` flood never blocks the print loop or the request handler (both return); once the peer reads again, it receives a byte stream that decodes cleanly (no interleaved frame), that request's `OUT` lines and NOTE before its `RespEndCost`, `Cost` and `Done` in that order, the queued WINDOW within one frame, and one drop notice. A second case parks an `OUT` frame and then writes a `RespBody` once the socket has room: the frames arrive whole and in order. A third case appends a request's last end frame while the scheduler sends nothing: its `Done` arrives with no further scheduler traffic. Also: a forged `OUT` in production is refused | `crates/blastit-frame/src/frame/{codes,message}.rs`, `crates/blastit-frame/tests/out.rs`, `crates/blastit-view/src/{wire,flow}.rs`, `crates/blastit-view/tests/out_ring.rs`, `crates/blastit-scheduler/src/scheduler/{mod,run,view_reply}.rs`, `crates/blastit-scheduler/tests/out.rs`, `crates/blastit/src/roles.rs`, `crates/blastit/src/stage1/boot.rs`, `crates/blastit/src/{logs/**,supervise/**}`, `crates/blastit/tests/e2e_dev_log_stall.rs` | S1 |
+| **S2** (#660, reworked) | The log stream renderer: `Lane`/`Join`/`Tree`, classification, the dev `RowSpec`, block collapse, the ASCII table, the §12.8 JSON fields, `check --json` `errors`, the repeated-crash E2E | `crates/blastit-term/src/{lane,tree}.rs`, `crates/blastit-events/src/{app.rs,json/**}`, `crates/blastit/src/{logs/**,dev_errors/**,check/**}`, `crates/blastit/tests/e2e_dev_log_stream.rs`, `crates/blastit/tests/e2e_dev_errors_crash.rs`, `docs/design/cli-ux.md` (glyph table), `docs/reference/log-events.md` | S2.0, #610 S3 |
+| **S3 / S4** (extended) | The §12.2 output capture and the §12.5 dedup per runtime. Red-first E2E: one lane line per `print`/`console.log`/`error_log`, before its request row when written during the request; a line from a PHP shutdown function shown after the row; the Python handler created before and after the fork; Blastit's own Node lines as event rows | as in §8, plus `crates/blastit-view-python/src/zygote.rs`, `crates/blastit-view-node/bootstrap/{errors,view}.mjs`, `crates/blastit-php-sapi/c/blastit_php_sapi.c` | S2.0, and S3.0 / S4.0 |
+| **S5** (#665) | Adds #651 choices 4 and 5 | as in §8 | #651 |
+
+**Follow-ups** (triage): Express 4 and 5 crash on every request under the Node view
+(`removeListener` of undefined on `IncomingMessage`, `casts/express-today.cast`).
+
+**Proposed `TESTING_PLAN.md` additions** (human gate #657, §4 "Local Development"):
+- **The app's output between request lines:** Everything the app prints or logs while developing appears between the request lines, in the order it reached Blastit. Output the app wrote through its own printing or logging while a request was being answered appears before that request's line. Output that bypasses the app's logging (native code, subprocesses, loggers writing straight to the output) may appear a moment later, and is never reordered.
+- **Information is not alarming:** Lines a logging library marks as informational are shown quietly, even when the library writes them to standard error. Only warnings and errors stand out.
+- **A logged error appears once:** When the app logs an error and the request fails with it, the error is shown once, with the file and line in the developer's own code.
+- **Readable without colour:** With colour off, each kind of output is still told apart by its mark on the left. On a plain terminal the marks are plain characters.
+- **The app is never held up by its output:** However much the app prints, and even when the terminal is paused or cannot keep up, the app's writes return and its requests are still answered. Blastit drops the oldest lines and says how many.
+
+### 12.12 Security additions
+
+- **Lane text is untrusted.** It is escaped by `Text` after SGR stripping.
+- **JSON pretty-printing is bounded:** at most 4 levels deep, 2 KiB of output, keys and values escaped.
+- **Lane trees are parsed only from single-line structured payloads**, with bounded frames and size. A parse failure falls back to plain lines.
+- **loguru's default `diagnose=True` prints variable values inside tracebacks.** They can be secrets or personal data, and in production they land in the log. The dx page tells developers to set `diagnose=False` outside dev. Blastit does not change the app's logger configuration.
+
+### 12.13 Legibility test, review resolution
+
+**Legibility, after the fix pass.** The verdicts are `review-ux`'s round 2, re-checked on
+the v4 renders (`6d9bc10b`) at 80 and 120 columns, dark and light. Columns: (1) request
+path and view, (2) where in your code, (3) core error. "Data gap" means the binary sends
+no such data today; the S3/S4 adapters close it, as the simulated casts show.
+
+| Framework | (1) | (2) | (3) | Note |
+|---|---|---|---|---|
+| raw WSGI | ✓ | ✓ | ✓ | |
+| Flask | ✓ | ✓ | ✓ | the logged header is one red line; a repeated block stays `▌` |
+| Django, DEBUG off, today | ✓ | ✗ | ✗ | data gap: nothing is printed today |
+| Django, DEBUG off, simulated adapter | ✓ | ✓ | ✓ | in-request lines ahead of their row; `wraps sqlite3.OperationalError` |
+| Django with `django.request` | ✓ | ✓ | ✓ | |
+| structlog (its own printer) | ✓ | ~ | ✓ | **no tree**: structlog's printer has no hook and the app handles the error, so no NOTE exists. Its traceback stays plain lines with absolute paths, and over a pipe it arrived after its row. Through the stdlib integration it goes through `logging` and gets the tree |
+| loguru | ✓ | ✓ | ✓ | its verbose format wraps to 2 lines at 80 columns |
+| uvicorn (FastAPI, standalone) | n/a | n/a | n/a | classification only: `INFO` is grey; FastAPI cannot run as a WSGI view |
+| raw Node `throw`, today | ✓ | ✗ | ✗ | data gap: the view sends only the class name |
+| raw Node `throw`, simulated adapter | ✓ | ✓ | ✓ | each path's first failure carries its full tree |
+| pino / winston | ✓ | ✓ | ✓ | a lane tree with no tree glyph; pino writes past the adapter, so its lines can follow their row |
+| SvelteKit | ✓ | ✓ | ✓ | the `·` note row wraps at words (request rows never wrap); Vite's four `404 GET /ok` probes collapse to one `(4×)` line |
+| plain PHP | ✓ | ✓ | ✓ | `error_log` lines are orange (no level) |
+| Monolog | ✓ | ✓ | ✓ | a lane tree; its core error can follow its row (written straight to `php://stderr`) |
+| Express 4 / 5 | ✓ | ✗ | ✓ | `at (none in your code, inside node:internal/http/incoming)`: the crash is a Blastit bug (follow-up) |
+| 5B (`flask-option-quiet-stdout`) | ✓ | ✓ | ✓ | `2 output lines hidden (-v shows them)` stands where lines were hidden |
+
+The remaining ✗ and ~ marks are data gaps, a logger with no hook, or the separate Express
+bug. No rendering defect is left open.
+
+**review-arch** (FAIL, 2 blockers and 11 majors), with the conductor's rulings:
+- **[BLOCKER] "never stalls" was false.** The app could block on the view's writer. **Fixed** in round 2, after the re-check showed that a ring drained through today's blocking `Writer` could still stall WINDOW: `view.chan` becomes non-blocking, with a control queue drained first, frame-atomic writes, and one FIFO ring for `OUT` and NOTE that the app's thread never writes to the socket. The scheduler gets one ordered non-blocking event queue in which only `OUT` is droppable (§12.2, items 1–5). This follows the conductor's ruling 1. The control queue was replaced in round 3 (below).
+- **[MAJOR, round 2] Two paths into init broke arrival order.** **Fixed:** one ordered queue for every scheduler event (§12.2, item 5).
+- **[BLOCKER] The chronology premise** (a row at `DONE`) was wrong. **Fixed:** the guarantee is restated as arrival order at the one writer: a row comes when its response ends, and output after it shows after it (§12.2). The story is rewritten. This follows ruling 2.
+- **[MAJOR] `settle()` was a time-window reorder.** **Deleted.** All casts were re-rendered in arrival order, and the wrong-looking structlog case is shown. This follows ruling 3.
+- **[MAJOR] `OUT` spec, JSON collision, Python fork, Node self-capture and async attribution, PHP's silent drop, dedup pairing, the wrapper rule, the pipe-traceback parser, bounds, slice paths:** **fixed** in §12.2–§12.6, §12.8, §12.11, §12.12.
+- **[MINOR]** `blastit-term` does not exist yet, the channel table, the lab roots, the `write_line` hazard, the connector's meaning: **fixed**.
+
+**review-ux** (FAIL, 2 blockers and 16 majors):
+- **B1** (legibility evidence): fixed by the table above.
+- **B2** (the story contradicted the design): fixed (§12.11).
+- **M1** (the Draft note): kept, because the strategist's #616 ruling requires it to say the outputs are drawn by a stand-in. Removed at publish time (S5).
+- **M2, M3, M4** (dx page): fixed.
+- **M5 to M16:** fixed:
+  - the ASCII table;
+  - `noted` is a boolean;
+  - no join pointer;
+  - the dropped-lines event;
+  - the ordered-writer requirement;
+  - the no-app-frame rule;
+  - no tree glyph in the lane;
+  - the block collapse, word wrapping and a short crash row;
+  - Blastit's own lines become rows;
+  - the clock rule;
+  - `settle` deleted;
+  - captures for 4B, 4C and 5B.
+- **Minors:** fixed. The §1.2 supersession marker, #617 for `--color`, both prototype SHAs, the S2 paths (the glyph table, `log-events.md`), the Express follow-up, the loguru row, the connector spacing, and the idle-block sentence.
+
+**review-ux round 2** (FAIL, 7 majors, all in the stand-in or the table). Fixed in the v4 stand-in (`6d9bc10b`):
+- a tree is never attached by position: structlog now has none, and its row is marked `~`;
+- a collapsed block keeps its strongest class;
+- the django simulation delivers in-request lines ahead of their row, as `OUT` frames would;
+- the wrapper rule is drawn as `wraps …`;
+- repeats are counted per path (§12.4);
+- event rows wrap at words, and identical single lines collapse (§12.3, §12.7);
+- 5B shows a hidden-lines line (§12.10).
+
+**review-arch round 2** (FAIL, 1 blocker and 1 major on the write path): fixed in §12.2, items 1–5. These are the two round-2 entries in the review-arch list above.
+
+**review-ux round 3** (2 majors):
+- **A** (a collapsed repeat hid the error): fixed. The collapsed line keeps the block's strongest line (§12.3).
+- **B** (structlog's traceback took two classes): fixed. One write call is one record with one class (§12.3).
+- **Declined:** folding library frames inside a plain-text traceback in the lane. It needs a text grammar for untrusted multi-line output, which round 1 rejected (arch-11). The lines stay as the app wrote them.
+
+**review-arch round 3:**
+- **[BLOCKER]** The request thread flushed the ring before `RESP_END`, so a response waited on log volume. **Fixed:** the end frames are ring entries, so the request thread only appends. The I/O thread drains in FIFO order (§12.2, items 1, 3, 4).
+- **[MAJOR]** Frame atomicity contradicted "WINDOW never waits". **Fixed:** WINDOW waits behind at most one parked frame of about 2 KiB, and the S2.0 test asserts exactly that.
+- **[MINOR]** Never-dropped entries had no bound. **Fixed:** a reserved share for the end frames, a rate-bounded NOTE, and the `noted: false` degradation.
+
+**review-arch round 4:**
+- **[BLOCKER]** A direct frame could land inside a parked frame. **Fixed:** a parked frame is always finished first, under the socket's one `Mutex`, and direct frames never park (§12.2, item 2).
+- **[MAJOR]** The frame names were wrong. **Fixed:** the ring carries `RespEnd`/`RespEndCost`/`RespAbort`, then `Cost`, then `Done`, in production order.
+- **[MINOR]** "No thread waits" was too strong. **Fixed:** item 4 states that the end frames follow the earlier lines in protocol order on one socket. There is no added wait, window or timer.
+- **Confirmed by the reviewer:** a body frame cannot arrive after its end or after `Done`.
+
+**review-arch round 5** ([MAJOR] the I/O thread's wake-up was unspecified): **fixed.** It `poll`s on `POLLIN`, on `POLLOUT` armed only while there is work, and on an `eventfd` signalled by each append to an empty ring. An S2.0 red case covers it (§12.2, item 3).
+
+**Strategist, acceptance pass 1** (#667 comment):
+- **[MAJOR]** The last hop could still block the app, and rows had no real bound. **Fixed:**
+  - init always drains every pipe, and its sink writes with non-blocking writes to its own file description (§12.2, item 6);
+  - honest bounds apply in the scheduler and in init: app lines at 1 MiB, rows at 4 MiB, the oldest dropped with a count (item 7);
+  - the false "bounded by work in flight" claim is gone, and the stall test and the `logs/**`, `supervise/**` paths are in S2.0;
+  - the claims in the TESTING_PLAN story, the dx page and #651 now say what is true.
+- **[MINOR]** Row wrapping disagreed. **Fixed:** request rows never wrap (cli-ux R7), and only `·` note rows wrap at words (§12.7, ADR-0022 Decision 8).
