@@ -21,7 +21,7 @@ cargo build --locked --manifest-path crates/blastit-node-shim/Cargo.toml --featu
 install -m 0644 target/node-shim/cargo/debug/libblastit_node_shim.so target/node-shim/libblastit_node-x86_64-gnu.node
 mkdir -p target/load-rig-results/debug
 uv run --no-project tools/bench_vite_startup.py --blastit target/debug/blastit --runs 1 --burners 0 \
-    --apps vite-vanilla --out target/load-rig-results/smoke
+    --apps vite-vanilla --strict --out target/load-rig-results/smoke
 
 cargo build --release --locked -p blastit
 uv run --no-project tools/bench_vite_startup.py --blastit target/release/blastit --runs 10 \

@@ -138,6 +138,11 @@ def run_once(
                 time.sleep(0.02)
         finally:
             stop(proc, port)
+    if answer is None:
+        print(
+            f"--- no 200 from {mode} ({log.name}); its log:\n{log.read_text(errors='replace')[-3000:]}---",
+            flush=True,
+        )
     return {"connect_s": connect, "answer_s": answer, "status": status}
 
 
@@ -168,6 +173,9 @@ def main() -> int:
     parser.add_argument("--burners", default="0,16")
     parser.add_argument("--apps", default="sveltekit-scaffold,vite-vanilla")
     parser.add_argument("--cache", default="cold")
+    parser.add_argument(
+        "--strict", action="store_true", help="exit 1 when any run got no 200"
+    )
     parser.add_argument("--work", type=Path, default=Path("/tmp/bench-vite"))
     parser.add_argument(
         "--out", type=Path, default=ROOT / "target" / "load-rig-results"
@@ -216,7 +224,7 @@ def main() -> int:
     summary = summarize(rows)
     (args.out / "summary.txt").write_text(summary + "\n")
     print(summary)
-    return 0
+    return 1 if args.strict and any(row["answer_s"] is None for row in rows) else 0
 
 
 if __name__ == "__main__":
