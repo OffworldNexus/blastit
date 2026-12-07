@@ -46,10 +46,11 @@ Usage:
         --platform manylinux_2_28_x86_64 --blobs target/wheel-blobs
 
 `--blobs DIR` is where the build staged `blastit-lsp` and the shims
-(`libblastit_py3*.so`, `libblastit_php8*.so`); every file in it is copied into
-`blastit/_bin/` with mode 0755. `--arch`/`--libc` filter the shims to the wheel's
-own `(arch, libc)`, because a wheel that carried another target's `libphp` shim
-would `dlopen` a foreign ABI.
+(`libblastit_py3*.so`, `libblastit_php8*.so`) and the Node view addon
+(`libblastit_node-<arch>-<libc>.node`); every file in it is copied into
+`blastit/_bin/`, mode 0755 (the addon 0644). The shims and the addon are checked
+against the wheel's own `(arch, libc)`, because a wheel that carried another
+target's `libphp` shim or addon would `dlopen` a foreign ABI.
 """
 
 from __future__ import annotations
@@ -89,6 +90,8 @@ WHEEL_NAME = re.compile(
 SHIM = re.compile(
     r"^libblastit_(?P<kind>py3\d\d|php8\d)-(?P<arch>[^-]+)-(?P<libc>[^.]+)\.so$"
 )
+#: The Node view addon (`ADR-0018` §4): one `(arch, libc)` per file, mode 0644.
+NODE_SHIM = re.compile(r"^libblastit_node-(?P<arch>[^-]+)-(?P<libc>[^.]+)\.node$")
 PLATFORM = re.compile(r"^(?P<family>manylinux|musllinux|linux)_(?P<rest>.+)$")
 #: The arches a blastit artifact exists for (`scripts/platform_matrix.py`).
 KNOWN_ARCHES = ("x86_64", "aarch64")
@@ -212,11 +215,12 @@ def platform_arch(platform: str) -> tuple[str, str]:
 def staged_blobs(directory: Path, *, arch: str, libc: str) -> dict[str, bytes]:
     """The files a build staged for `blastit/_bin/`, keyed by their basename.
 
-    `blastit-lsp` and the shims belong to one `(arch, libc)`. A `.so` built for
-    another tuple is **refused**, never skipped: silently dropping it produces a
-    wheel that ships fewer shims than the leg promised while every count still
-    says six, and the review of `MB.42.3.3` found exactly that hole. A name that
-    does not parse as a shim is copied as is (`blastit-lsp`).
+    `blastit-lsp`, the shims and the Node view addon belong to one `(arch, libc)`.
+    A `.so` or `.node` built for another tuple is **refused**, never skipped:
+    silently dropping it produces a wheel that ships fewer shims than the leg
+    promised while every count still says six, and the review of `MB.42.3.3`
+    found exactly that hole. A name that does not parse as a shim is copied as is
+    (`blastit-lsp`).
     """
     blobs: dict[str, bytes] = {}
     if not directory.is_dir():
@@ -224,7 +228,7 @@ def staged_blobs(directory: Path, *, arch: str, libc: str) -> dict[str, bytes]:
     for path in sorted(directory.iterdir()):
         if not path.is_file():
             continue
-        shim = SHIM.fullmatch(path.name)
+        shim = SHIM.fullmatch(path.name) or NODE_SHIM.fullmatch(path.name)
         if shim is not None and (shim["arch"], shim["libc"]) != (arch, libc):
             raise ValueError(
                 f"{path.name} is built for {shim['arch']}-{shim['libc']}, and this "
@@ -346,7 +350,10 @@ def repack(
             # `0100755` for what the layout executes, `0100644` otherwise: the
             # high 16 bits of `external_attr` are a `stat` mode, so a bare `0o755`
             # renders as `?rwxr-xr-x` and `unzip -l`/`zipinfo` read no file type.
-            executable = name.startswith("blastit/_bin/") and not name.endswith(".py")
+            # The Node addon is `dlopen`ed by node, never executed: it stays 0644.
+            executable = name.startswith("blastit/_bin/") and not name.endswith(
+                (".py", ".node")
+            )
             info.external_attr = (0o100755 if executable else 0o100644) << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, relocated[name])
