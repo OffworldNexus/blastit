@@ -287,6 +287,14 @@ pub fn run(options: Options, colour: Colour) -> ! {
     let mask = signals.previous_mask();
 
     let sched_cfg = scheduler_config(&config, &manifest, limits, memory, learn);
+    // `blastit dev` with a Node view: its first answer may take the whole load limit
+    // (`node_view::dev_patience`). Production and a Node-less boot keep the timeout.
+    #[cfg(feature = "node")]
+    let sched_cfg = if dev.is_some() && node.is_some() {
+        crate::node_view::dev_patience(sched_cfg, probe_timeout)
+    } else {
+        sched_cfg
+    };
 
     // Production drops each component to its layout uid before it serves;
     // `dev` runs every role as the caller, so there is nobody to drop to and

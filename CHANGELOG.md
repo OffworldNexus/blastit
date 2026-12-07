@@ -7,6 +7,8 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** `blastit dev` serves Vite 8 projects (React, Vue, Svelte, SvelteKit, React Router): the dependency optimizer now starts, so the page no longer stays blank.
+- **Changed:** in a `blastit dev` boot that has a Node view, a dispatched request may take up to `BLASTIT_PROBE_TIMEOUT_MS` (default 120 s) instead of `BLASTIT_REQUEST_TIMEOUT`, so a first answer that is still compiling is waited for instead of answered `504`; every route of that boot, not only the Node one, gets that longer wait, and production keeps `BLASTIT_REQUEST_TIMEOUT`.
 - **Fixed:** on CPython 3.15 a Python view's preloaded heap is now immortalised before the fork, instead of skipped with a warning: 3.15 uses 3.14's marker, checked against a real 3.15 interpreter.
 - **Changed:** a Node app's boot names what it runs. The first `runtime` line of `blastit dev` (and of `blastit`) reads `node 22.11.0  binary /usr/bin/node` instead of `static  serving static assets only`, and a Node view beside static mounts says `node` too. `blastit check` on a Node file exits `2` before it probes Node, with one sentence saying the check suite runs Python tests, that this app's entrypoint is Node so nothing ran, and that `blastit dev` serves it, instead of the pytest install hint.
 - **Fixed:** under `blastit dev`, a broken Python app saved while an earlier reload is still draining no longer ends the session: its load check runs before the scheduler is stopped, and a refused save leaves the last working version serving.
