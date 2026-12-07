@@ -22,11 +22,6 @@ impl WebSocketOpen {
         }
     }
 
-    /// The upgrade's request method, as received.
-    pub fn method(&self) -> &str {
-        &self.method
-    }
-
     /// The routed path: the request target without its query string.
     pub fn path(&self) -> &str {
         &self.path

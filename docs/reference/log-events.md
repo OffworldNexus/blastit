@@ -26,7 +26,7 @@ and `parts`.
 a file and leaving `(unmatched)` for a path nothing claimed:
 
 ```console
-<ts> INFO  request     GET /css/app.css → static  304  0.2ms
+<ts> INFO  request                GET /css/app.css → static  304  0.2ms
 ```
 
 ## The events
@@ -87,6 +87,12 @@ Websocket close codes are not a field of any event. A socket the scheduler close
 receives are on the [Node websockets page](../frameworks/node/websockets.md).
 
 A websocket is logged twice. A `websocket` event says the socket is open, once the client has its `101`. One `request` follows when it closes: `status` is the `101` it was answered with, and `duration_ms` runs from the upgrade's arrival to the close. An upgrade whose `101` never reached the client has no `websocket` event, and its one `request` has status `0`, which means no response status was sent. Its outcome is `client_gone` when the client went away first, or the reason the scheduler ended it (such as `view_died`).
+
+In `pretty` the open line's method column reads `WS`, while the JSON `websocket` event's `method` stays the upgrade's own method (`GET`):
+
+```console
+<ts> INFO  websocket              WS /chat → app  open
+```
 
 ## The three `boot` lines
 

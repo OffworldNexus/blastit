@@ -67,7 +67,14 @@ fn the_pretty_log_shows_an_open_socket_and_then_its_101() {
         |boot, node| {
             let line = node.version.as_str();
             let mut socket = open_socket(boot, line);
-            boot.await_log("→ site  open", AWAIT, line);
+            // The upgrade is of `/`: the open line reads `WS` as its method.
+            boot.await_log("WS / → site  open", AWAIT, line);
+            let open = lines_with(boot, "→ site  open");
+            assert!(
+                open.iter().all(|text| !text.contains("GET")),
+                "{line}: the open line must not read GET:\n{}",
+                boot.log()
+            );
             socket.send(0x8, &1000u16.to_be_bytes()).unwrap();
             boot.await_log("→ site  101", AWAIT, line);
         },
