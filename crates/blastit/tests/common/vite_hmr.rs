@@ -3,7 +3,8 @@
 //! until Vite reports that file (its own `update` or `full-reload` message naming it).
 //! After that a fresh `GET` shows the saved text, and the module graph a browser walks from
 //! the page's entry is `200` JavaScript throughout, reaching Vite's optimized dependencies.
-//! `e2e_node_vite.rs` and `e2e_node_hmr_frameworks.rs` share it, on every Node under test.
+//! `e2e_node_vite.rs`, `e2e_node_vite_matrix.rs` and `e2e_node_hmr_frameworks.rs` share it, on every
+//! Node under test. [`Report`] tells an `update` (state kept) from a `full-reload` (state lost).
 
 use std::collections::HashSet;
 use std::fs;
@@ -50,32 +51,65 @@ pub fn connected_hmr_socket(boot: &Boot, line: &str) -> Socket {
     socket
 }
 
-/// Reads the socket for [`WAIT_PER_SAVE`] and returns whether Vite reported `file`:
-/// its own `update` or `full-reload` message, naming the file.
-pub fn reported(boot: &Boot, socket: &mut Socket, file: &str, line: &str) -> bool {
+/// Vite's report of one save: its `update` (the module is swapped in place, so the page keeps
+/// its state) or its `full-reload` (the page reloads, and its state is lost).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Report {
+    Update,
+    FullReload,
+}
+
+/// Reads the socket for [`WAIT_PER_SAVE`] and returns which report Vite sent for `file`, or `None`
+/// when no message named it in time.
+pub fn reported_kind(boot: &Boot, socket: &mut Socket, file: &str, line: &str) -> Option<Report> {
     let until = Instant::now() + WAIT_PER_SAVE;
     while Instant::now() < until {
         match socket.next_answering() {
-            Ok(Msg::Text(text)) if reports_the_edit(&text, file) => return true,
-            Ok(Msg::Text(_)) => {}
+            Ok(Msg::Text(text)) => {
+                if let Some(kind) = report_for(&text, file) {
+                    return Some(kind);
+                }
+            }
             Ok(other) => panic!("{line}: the HMR socket sent {other:?}\n{}", boot.log()),
             Err(err) if err.is_timeout() => {}
             Err(err) => panic!("{line}: the HMR socket: {err}\n{}", boot.log()),
         }
     }
-    false
+    None
 }
 
-/// Whether `text` is Vite's own update, or full reload, for `file`.
-pub fn reports_the_edit(text: &str, file: &str) -> bool {
-    (text.contains("\"type\":\"update\"") || text.contains("\"type\":\"full-reload\""))
-        && text.contains(file)
+/// The report `text` is for `file`, when `text` is one of Vite's own update or full-reload
+/// messages naming it.
+pub fn report_for(text: &str, file: &str) -> Option<Report> {
+    if !text.contains(file) {
+        None
+    } else if text.contains("\"type\":\"update\"") {
+        Some(Report::Update)
+    } else if text.contains("\"type\":\"full-reload\"") {
+        Some(Report::FullReload)
+    } else {
+        None
+    }
 }
 
-/// Saves the module at `url` (URL form, under the project root) with its first `anchor`
-/// replaced by `replacement(n)`, for `n` = 2, 3, … until Vite reports the file. Returns
-/// the marker `E2E-EDIT-{n}` of the save that was reported, which `replacement` must put
-/// in its text. The module's original text must hold `anchor`.
+/// Where one HMR edit lands: the Vite root `root`, the module `url` under it (URL form), and the
+/// `anchor` text the edit replaces, once. `root` is the folder `url` is under: the boot's project,
+/// or a subfolder that a config makes the Vite root (`#543`).
+pub struct ModuleEdit<'a> {
+    pub root: &'a Path,
+    pub url: &'a str,
+    pub anchor: &'a str,
+}
+
+/// The file name of a module URL, as Vite's `update` names it.
+pub fn file_name(url: &str) -> &str {
+    url.rsplit('/').next().unwrap_or(url)
+}
+
+/// Saves the module of `boot`'s project at `url`, with its first `anchor` replaced by
+/// `replacement(n)`, for `n` = 2, 3, … until Vite reports the file. Returns the marker
+/// `E2E-EDIT-{n}` of the save that was reported, which `replacement` must put in its text. The
+/// module's original text must hold `anchor`.
 pub fn edit_until_reported(
     boot: &Boot,
     socket: &mut Socket,
@@ -84,24 +118,25 @@ pub fn edit_until_reported(
     replacement: impl Fn(usize) -> String,
     line: &str,
 ) -> String {
-    edit_until_reported_in(&boot.project, boot, socket, url, anchor, replacement, line)
+    let edit = ModuleEdit {
+        root: &boot.project,
+        url,
+        anchor,
+    };
+    edit_until_kind(edit, boot, socket, replacement, line).0
 }
 
-/// [`edit_until_reported`] for a Vite root that is not the boot's project folder: `root` is
-/// the folder `url` is under (`#543`, a config in a subfolder makes that folder the root).
-pub fn edit_until_reported_in(
-    root: &Path,
+/// [`edit_until_reported`] for the module `edit` names, which also returns the report that ended
+/// the wait: Vite's `update`, or its `full-reload`.
+pub fn edit_until_kind(
+    edit: ModuleEdit,
     boot: &Boot,
     socket: &mut Socket,
-    url: &str,
-    anchor: &str,
     replacement: impl Fn(usize) -> String,
     line: &str,
-) -> String {
-    let file = Path::new(url)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .expect("a file name");
+) -> (String, Report) {
+    let ModuleEdit { root, url, anchor } = edit;
+    let file = file_name(url);
     let path = root.join(&url[1..]);
     let original = fs::read_to_string(&path).expect("the module to edit");
     assert!(
@@ -115,8 +150,8 @@ pub fn edit_until_reported_in(
         let marker = format!("E2E-EDIT-{n}");
         let text = original.replacen(anchor, &replacement(n), 1);
         fs::write(&path, text).expect("save the module");
-        if reported(boot, socket, file, line) {
-            return marker;
+        if let Some(kind) = reported_kind(boot, socket, file, line) {
+            return (marker, kind);
         }
         assert!(
             Instant::now() < deadline,
@@ -127,9 +162,9 @@ pub fn edit_until_reported_in(
     }
 }
 
-/// Polls `GET path` (bounded) until it answers `200` with `marker` in the body.
-pub fn await_served(boot: &Boot, path: &str, marker: &str, line: &str) {
-    let deadline = Instant::now() + DEADLINE;
+/// Polls `GET path` (bounded by `within`) until it answers `200` with `marker` in the body.
+pub fn await_served(boot: &Boot, path: &str, marker: &str, line: &str, within: Duration) {
+    let deadline = Instant::now() + within;
     loop {
         let reply = boot.get(path);
         if reply.status == 200 && reply.body.contains(marker) {

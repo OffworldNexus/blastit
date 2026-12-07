@@ -459,12 +459,22 @@ const FAKE_VITE_MANIFEST: &str =
 const FAKE_VITE: &str = r#"import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 const log = join(process.cwd(), 'changes.log');
-export async function createServer() {
-  return {
-    config: {},
-    environments: {},
+// The internals `view.mjs` checks by shape before it serves (`verifyViteInternals`).
+export class DevEnvironment {
+  listen() {}
+}
+export async function createServer(options) {
+  const moduleGraph = { idToModuleMap: new Map(), getModulesByFile: () => [], invalidateModule() {} };
+  const client = Object.assign(new DevEnvironment(), {
+    moduleGraph,
     pluginContainer: { buildStart: async () => {} },
+  });
+  return {
+    config: { server: { hmr: { server: options.server.hmr.server } } },
+    environments: { client },
     middlewares: (req, res, next) => next(),
+    transformIndexHtml: async (url, html) => html,
+    ssrLoadModule: async () => ({}),
     watcher: { listeners: (name) => (name === 'change' ? [(file) => appendFileSync(log, `${file}\n`)] : []) },
   };
 }

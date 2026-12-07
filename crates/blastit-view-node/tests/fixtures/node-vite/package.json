@@ -2,7 +2,7 @@
   "name": "blastit-node-vite-fixture",
   "private": true,
   "type": "module",
-  "description": "The Vite the dev view runs in middleware mode (vite 6 or later, ADR-0018 point 6): its HMR socket must answer on the upgrade facade.",
+  "description": "The Vite the dev view runs in middleware mode (vite 6, 7 or 8, ADR-0018 point 6): its HMR socket must answer on the upgrade facade.",
   "dependencies": {
     "vite": "6.4.6"
   }
