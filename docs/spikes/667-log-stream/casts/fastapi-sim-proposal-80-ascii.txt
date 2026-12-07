@@ -1,4 +1,4 @@
-  16:10:00.000 * ready  1 view(s)
+   16:10:00 * ready  1 view(s)
 | INFO:     Started server process [190182]
 | INFO:     Waiting for application startup.
 | INFO:     Application startup complete.
@@ -10,4 +10,4 @@
 ! WARNING:  price missing for sku 1042, using 0
 | INFO:     127.0.0.1:36904 - "GET /cart HTTP/1.1" 200 OK
 | INFO:     127.0.0.1:36920 - "GET /checkout HTTP/1.1" 500 Internal Server Error
-# ERROR:    Exception in ASGI application  -> trace below
+# ERROR:    Exception in ASGI application

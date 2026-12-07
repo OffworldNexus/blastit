@@ -1,16 +1,16 @@
-  15:44:43.498 * ready  1 view(s)
+   15:44:43 * ready  1 view(s)
 | [2026-12-07T15:44:44.643417+00:00] shop.INFO: served products {"count":3} []
-`>15:44:44.655 ok 200 GET /products -> shop  21.8ms
+`> 15:44:44 ok 200 GET /products -> shop  21.8ms
 ! [2026-12-07T15:44:45.620220+00:00] shop.WARNING: price missing, using 0
 ! {"sku":1042} []
-`>15:44:45.630 ok 200 GET /cart -> shop  35.8ms
+`> 15:44:45 ok 200 GET /cart -> shop  35.8ms
+   15:44:46 !! 500 GET /checkout -> shop  51.2ms
 # [2026-12-07T15:44:46.606890+00:00] shop.ERROR: checkout failed
-# `- RuntimeException: price is missing
-#    at ./public/index.php:20  <- your code
-#    caused by OutOfBoundsException: cart has no price - ./public/index.php:16
-`>15:44:46.635 !! 500 GET /checkout -> shop  51.2ms
+#   RuntimeException: price is missing
+#   at ./public/index.php:20  <- your code
+#   caused by OutOfBoundsException: cart has no price - ./public/index.php:16
 # [2026-12-07T15:44:47.597449+00:00] shop.ERROR: checkout failed
-# `- RuntimeException: price is missing - same as before (2x)
-`>15:44:47.643 !! 500 GET /checkout -> shop  66.4ms
+#   RuntimeException: price is missing - same as before (2x)
+`> 15:44:47 !! 500 GET /checkout -> shop  66.4ms
 | [2026-12-07T15:44:48.672776+00:00] shop.INFO: served products {"count":3} []
-`>15:44:48.704 ok 200 GET /products -> shop  78.2ms
+`> 15:44:48 ok 200 GET /products -> shop  78.2ms

@@ -1,0 +1,12 @@
+{"version": 2, "width": 120, "height": 60, "env": {"TERM": "xterm-256color"}}
+[0.087708, "o", "   \u001b[90m16:00:42\u001b[0m \u001b[32m\u25cf\u001b[0m \u001b[1mready\u001b[0m  1 view(s)\r\n   \u001b[90m16:00:43\u001b[0m \u001b[32m\u2713\u001b[0m \u001b[32m200\u001b[0m \u001b[1mGET /products\u001b[0m \u001b[90m\u2192\u001b[0m shop  \u001b[90m2.1ms\u001b[0m\r\n"]
+[0.087781, "o", "\u001b[90m\u2502\u001b[0m listing 3 products\r\n\u001b[33m\u2503\u001b[0m served 3 products\r\n"]
+[0.087798, "o", "\u001b[90m\u2517\u25b6\u001b[0m \u001b[90m16:00:44\u001b[0m \u001b[32m\u2713\u001b[0m \u001b[32m200\u001b[0m \u001b[1mGET /cart\u001b[0m \u001b[90m\u2192\u001b[0m shop  \u001b[90m1.5ms\u001b[0m\r\n"]
+[0.092259, "o", "\u001b[33m\u2503\u001b[0m price missing for sku 1042, using 0\r\n\u001b[90m\u2517\u25b6\u001b[0m \u001b[90m16:00:45\u001b[0m \u001b[31m\u2717\u001b[0m \u001b[1m\u001b[31m500\u001b[0m \u001b[1mGET /checkout\u001b[0m \u001b[90m\u2192\u001b[0m shop  \u001b[90m47.8ms\u001b[0m\r\n            \u001b[31m\u2570\u2500\u001b[0m \u001b[1m\u001b[31mValueError: price is missing\u001b[0m\r\n"]
+[0.092286, "o", "               \u001b[90mat\u001b[0m price_of  \u001b[1m./shop/views.py\u001b[0m:13  \u001b[36m\u2190 your code\u001b[0m\r\n               \u001b[90mcaused by KeyError: 'price' \u00b7 ./shop/views.py:11\u001b[0m\r\n               \u001b[90m\u2026 2 library frames\u001b[0m\r\n"]
+[0.092655, "o", "   \u001b[90m16:00:46\u001b[0m \u001b[31m\u2717\u001b[0m \u001b[1m\u001b[31m500\u001b[0m \u001b[1mGET /orders\u001b[0m \u001b[90m\u2192\u001b[0m shop  \u001b[90m285.9ms\u001b[0m\r\n"]
+[0.092676, "o", "            \u001b[31m\u2570\u2500\u001b[0m \u001b[1m\u001b[31mdjango.db.utils.OperationalError: no such table: orders_missing\u001b[0m\r\n"]
+[0.09269, "o", "               \u001b[90mat\u001b[0m orders  \u001b[1m./shop/views.py\u001b[0m:33  \u001b[36m\u2190 your code\u001b[0m\r\n               \u001b[90mcaused by sqlite3.OperationalError: no such table: orders_missing\u001b[0m\r\n"]
+[0.092713, "o", "               \u001b[90m\u2026 8 library frames\u001b[0m\r\n"]
+[0.092752, "o", "\u001b[90m\u2502\u001b[0m listing 3 products\r\n\u001b[33m\u2503\u001b[0m served 3 products\r\n"]
+[0.092764, "o", "\u001b[90m\u2517\u25b6\u001b[0m \u001b[90m16:00:47\u001b[0m \u001b[32m\u2713\u001b[0m \u001b[32m200\u001b[0m \u001b[1mGET /products\u001b[0m \u001b[90m\u2192\u001b[0m shop  \u001b[90m10.7ms\u001b[0m\r\n"]

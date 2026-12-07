@@ -1,22 +1,21 @@
-  16:00:42.177 * ready  1 view(s)
+   16:00:42 * ready  1 view(s)
+   16:00:43 ok 200 GET /products -> shop  2.1ms
 | listing 3 products
 ! WARNING shop: served 3 products
-`>16:00:43.197 ok 200 GET /products -> shop  2.1ms
+`> 16:00:44 ok 200 GET /cart -> shop  1.5ms
 ! WARNING shop: price missing for sku 1042, using 0
-`>16:00:44.127 ok 200 GET /cart -> shop  1.5ms
-# ERROR django.request: Internal Server Error: /checkout  -> trace below
-`>16:00:45.133 !! 500 GET /checkout -> shop  47.8ms
-               `- ValueError: price is missing
-                  at price_of  ./shop/views.py:13  <- your code
-                  caused by KeyError: 'price' - ./shop/views.py:11
-                  ... 2 library frames
-# ERROR django.request: Internal Server Error: /orders  -> trace below
-`>16:00:46.535 !! 500 GET /orders -> shop  285.9ms
-               `- django.db.utils.OperationalError: no such table:
-                  orders_missing
-                  at orders  ./shop/views.py:33  <- your code
-                  wraps sqlite3.OperationalError (same message)
-                  ... 8 library frames
+# ERROR django.request: Internal Server Error: /checkout
+`> 16:00:45 !! 500 GET /checkout -> shop  47.8ms
+            `- ValueError: price is missing
+               at price_of  ./shop/views.py:13  <- your code
+               caused by KeyError: 'price' - ./shop/views.py:11
+               ... 2 library frames
+# ERROR django.request: Internal Server Error: /orders
+`> 16:00:46 !! 500 GET /orders -> shop  285.9ms
+            `- django.db.utils.OperationalError: no such table: orders_missing
+               at orders  ./shop/views.py:33  <- your code
+               caused by sqlite3.OperationalError: no such table: orders_missing
+               ... 8 library frames
 | listing 3 products
 ! WARNING shop: served 3 products
-`>16:00:47.544 ok 200 GET /products -> shop  10.7ms
+`> 16:00:47 ok 200 GET /products -> shop  10.7ms

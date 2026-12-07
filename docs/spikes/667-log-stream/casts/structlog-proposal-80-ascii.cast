@@ -1,12 +1,2 @@
 {"version": 2, "width": 80, "height": 60, "env": {"TERM": "xterm-256color"}}
-[0.034535, "o", "  15:37:08.959 * ready  1 view(s)\r\n| listing 3 products\r\n"]
-[0.034566, "o", "| 2026-12-07 16:37:10 [info     ] served products                count=3\r\n"]
-[0.034585, "o", "`>15:37:10.036 ok 200 GET /products -> shop  2.4ms\r\n"]
-[0.034648, "o", "! 2026-12-07 16:37:10 [warning  ] price missing                  sku=1042\r\n"]
-[0.034663, "o", "`>15:37:10.967 ok 200 GET /cart -> shop  1.2ms\r\n"]
-[0.035135, "o", "# 2026-12-07 16:37:11 [error    ] checkout failed                 -> trace below\r\n`>15:37:11.881 !! 500 GET /checkout -> shop  2.1ms\r\n               `- ValueError: price is missing\r\n"]
-[0.035152, "o", "                  at price_of  ./app.py:8  <- your code\r\n                  caused by KeyError: 'price' - ./app.py:6\r\n"]
-[0.035386, "o", "# 2026-12-07 16:37:12 [error    ] checkout failed                 -> trace below\r\n`>15:37:12.807 !! 500 GET /checkout -> shop  4.4ms\r\n               `- ValueError: price is missing - same as before (2x)\r\n"]
-[0.035406, "o", "| listing 3 products\r\n"]
-[0.035453, "o", "| 2026-12-07 16:37:13 [info     ] served products                count=3\r\n"]
-[0.035469, "o", "`>15:37:13.723 ok 200 GET /products -> shop  4.7ms\r\n"]
+[0.087476, "o", "   15:37:08 * ready  1 view(s)\r\n| listing 3 products\r\n| 2026-12-07 16:37:10 [info     ] served products                count=3\r\n`> 15:37:10 ok 200 GET /products -> shop  2.4ms\r\n! 2026-12-07 16:37:10 [warning  ] price missing                  sku=1042\r\n`> 15:37:10 ok 200 GET /cart -> shop  1.2ms\r\n   15:37:11 !! 500 GET /checkout -> shop  2.1ms\r\n# 2026-12-07 16:37:11 [error    ] checkout failed               \r\n# 2026-12-07 16:37:12 [error    ] checkout failed               \r\n`> 15:37:12 !! 500 GET /checkout -> shop  4.4ms\r\n            `- ValueError: price is missing\r\n               at price_of  ./app.py:8  <- your code\r\n               caused by KeyError: 'price' - ./app.py:6\r\n| listing 3 products\r\n| 2026-12-07 16:37:13 [info     ] served products                count=3\r\n`> 15:37:13 ok 200 GET /products -> shop  4.7ms\r\n"]
