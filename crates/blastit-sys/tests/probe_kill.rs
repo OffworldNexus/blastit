@@ -78,7 +78,7 @@ fn lead_and_exit(code: i32) -> ! {
 }
 
 /// A child that never leads a group: it stays in the test's own.
-fn pause_without_group() -> ! {
+fn pause_without_group() {
     // SAFETY: `pause` is async-signal-safe.
     unsafe {
         loop {
@@ -87,11 +87,17 @@ fn pause_without_group() -> ! {
     }
 }
 
-/// Forks `child`, which never returns, and gives the parent its pid.
-fn fork_child(child: impl FnOnce() -> !) -> Pid {
+/// Forks `child`, which ends the process and never returns, and gives the parent its
+/// pid. (`FnOnce() -> !` is unstable on the MSRV, so the bound is `()` and a child that
+/// did return would exit `127`.)
+fn fork_child(child: impl FnOnce()) -> Pid {
     // SAFETY: the child only runs the async-signal-safe calls its own function makes.
     match unsafe { fork_unchecked() }.expect("fork") {
-        Fork::Child => child(),
+        Fork::Child => {
+            child();
+            // SAFETY: a forked test child must never run the harness again.
+            unsafe { libc::_exit(127) }
+        }
         Fork::Parent(pid) => pid,
     }
 }
