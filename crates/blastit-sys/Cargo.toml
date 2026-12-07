@@ -33,3 +33,11 @@ harness = false
 name = "critical_exec_fd"
 path = "tests/critical_exec_fd.rs"
 harness = false
+
+# `fork_settle` forks right after a joined thread and must see a live one refused;
+# `fork` refuses a multi-threaded process and libtest runs every test on a thread,
+# so the suite is its own runner.
+[[test]]
+name = "fork_settle"
+path = "tests/fork_settle.rs"
+harness = false
