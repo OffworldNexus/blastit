@@ -156,6 +156,17 @@ fn a_hot_window_whose_holders_all_left_cleanly_is_no_effect() {
     let effects = due(&mut policy, now);
     assert!(effects.is_empty(), "{effects:?}");
     assert_eq!(policy.next_deadline(), None, "the window closed");
+    // The skipped window leaked nothing: a later holder of the same file gets
+    // exactly its own hot effect, with no trace of the first window.
+    let (_second, second, _) = view(&mut policy, 1);
+    hold(&mut policy, second, Class::Hot, LIB);
+    save(&mut policy, LIB, now);
+    let effects = due(&mut policy, now);
+    assert!(
+        matches!(effects.as_slice(), [Effect::Hot { files, sources }]
+            if files == &[PathBuf::from(LIB)] && sources == &[1]),
+        "{effects:?}"
+    );
 }
 
 /// Two workers of one route (one source) each report a file: both files are in
