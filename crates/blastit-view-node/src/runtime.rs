@@ -57,13 +57,28 @@ impl NodeMode {
 /// The bootstrap is told by a flag, never the environment, and words its boot line by it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViteBoot<'a> {
-    /// A view with no entry, and Vite in `node_modules` beside the Blastfile (`#520`).
-    Shortcut,
+    /// A view with no entry, and Vite installed where the search finds it (`#520`, `#578`).
+    Shortcut {
+        /// The folder whose `node_modules/vite` Vite is imported from, absolute.
+        install: &'a Path,
+    },
     /// The Blastfile's `entrypoint vite` (`#543`).
     Declared {
         /// The config it names, or `None` for Vite's own lookup in the working directory.
         config: Option<&'a Path>,
+        /// The folder whose `node_modules/vite` Vite is imported from, absolute (`#578`).
+        install: &'a Path,
     },
+}
+
+impl ViteBoot<'_> {
+    /// The install folder this form runs Vite from.
+    #[must_use]
+    fn install(&self) -> &Path {
+        match self {
+            Self::Shortcut { install } | Self::Declared { install, .. } => install,
+        }
+    }
 }
 
 /// The major of a `node --version` line (`v22.23.5` gives `22`), or `None` for
@@ -115,6 +130,9 @@ pub struct NodeRuntime {
     /// Whether the Vite boot is the `entrypoint vite` form ([`ViteBoot::Declared`]), not the
     /// entry-less shortcut.
     vite_declared: bool,
+    /// The folder whose `node_modules/vite` a Vite boot imports Vite from (`#578`), absolute and
+    /// judged by stage 0 and stage 1's search. `None` for a served boot.
+    vite_install: Option<PathBuf>,
     privileges: Privileges,
     /// This boot's effective uid, read once when the runtime was prepared: the owner
     /// rule admits root and this uid, and no route's uid (`blastit_sys::pin`).
@@ -136,24 +154,25 @@ impl NodeRuntime {
         entry: &Path,
         identity: BootIdentity,
     ) -> Result<Self, NodeError> {
-        Self::prepare_in_mode(node, shim, entry, identity, NodeMode::Serve)
+        Self::prepare_objects(node, shim, Some(entry), identity, None)
     }
 
-    /// [`NodeRuntime::prepare`] for a boot that runs its views in `mode`: a
-    /// `blastit dev` project with Vite prepares in [`NodeMode::Vite`], where the
-    /// entry is not pinned.
+    /// [`NodeRuntime::prepare`] for a boot that runs its views under Vite when `vite` is
+    /// `Some` (`blastit dev`, a project with Vite): the boot is then [`NodeMode::Vite`], the
+    /// entry is not pinned, because Vite loads it, and `vite` names the form and the install
+    /// folder Vite runs from. `None` is a served boot, [`NodeMode::Serve`].
     ///
     /// # Errors
     ///
-    /// As [`NodeRuntime::prepare`].
+    /// As [`NodeRuntime::prepare`], and a Vite install folder that is not absolute.
     pub fn prepare_in_mode(
         node: &Path,
         shim: &Path,
         entry: &Path,
         identity: BootIdentity,
-        mode: NodeMode,
+        vite: Option<ViteBoot<'_>>,
     ) -> Result<Self, NodeError> {
-        Self::prepare_objects(node, shim, Some(entry), identity, mode, None)
+        Self::prepare_objects(node, shim, Some(entry), identity, vite)
     }
 
     /// The boot a Vite view with no entry file gets in `blastit dev` (`ADR-0018` point 6): Vite
@@ -171,7 +190,7 @@ impl NodeRuntime {
         identity: BootIdentity,
         form: ViteBoot<'_>,
     ) -> Result<Self, NodeError> {
-        Self::prepare_objects(node, shim, None, identity, NodeMode::Vite, Some(form))
+        Self::prepare_objects(node, shim, None, identity, Some(form))
     }
 
     fn prepare_objects(
@@ -179,21 +198,29 @@ impl NodeRuntime {
         shim: &Path,
         entry: Option<&Path>,
         identity: BootIdentity,
-        mode: NodeMode,
         vite: Option<ViteBoot<'_>>,
     ) -> Result<Self, NodeError> {
         let BootIdentity {
             privileges,
             init_uid,
         } = identity;
+        let mode = if vite.is_some() {
+            NodeMode::Vite
+        } else {
+            NodeMode::Serve
+        };
         let (vite_config, vite_declared) = match vite {
-            Some(ViteBoot::Declared { config }) => (config, true),
+            Some(ViteBoot::Declared { config, .. }) => (config, true),
             _ => (None, false),
         };
+        let vite_install = vite.map(|form| form.install().to_path_buf());
         require_absolute("node", node)?;
         require_absolute("shim", shim)?;
         if let Some(config) = vite_config {
             require_absolute("vite config", config)?;
+        }
+        if let Some(install) = &vite_install {
+            require_absolute("vite install", install)?;
         }
         match entry {
             Some(entry) => {
@@ -250,6 +277,7 @@ impl NodeRuntime {
             mode,
             vite_config: vite_config.map(Path::to_path_buf),
             vite_declared,
+            vite_install,
             privileges,
             init_uid,
         })
@@ -342,6 +370,13 @@ impl NodeRuntime {
     #[must_use]
     pub const fn vite_declared(&self) -> bool {
         self.vite_declared
+    }
+
+    /// The folder a Vite boot imports Vite from (`#578`), or `None` for a served boot. The
+    /// bootstrap receives it as `--vite-install=`; Vite's own root stays the project's folder.
+    #[must_use]
+    pub fn vite_install(&self) -> Option<&Path> {
+        self.vite_install.as_deref()
     }
 }
 

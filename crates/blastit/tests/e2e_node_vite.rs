@@ -36,6 +36,12 @@
 //! no path, must answer the same way; a config in a subfolder makes that folder the Vite root;
 //! and each refusal `blastit dev` gives for an `entrypoint vite` it cannot serve is one
 //! sentence on stderr, with exit 1, before anything listens.
+//!
+//! `#578`: an npm workspaces monorepo ([`MONOREPO`]) whose root `npm ci` hoists `vite` above the
+//! member that holds the Blastfile. Both forms (the declared one and the entry-less shortcut) serve
+//! the member through that hoisted install, with every check of the scaffold legs, and reach
+//! `dayjs`, a dependency Vite optimizes from the same install. A `vite` above the workspace root,
+//! or a `node_modules/vite` link out of it, is never used: each leg is refused by name.
 
 use std::fs;
 use std::net::TcpStream;
@@ -65,7 +71,8 @@ mod ws_wire;
 
 use node_boot::{
     APPS, Boot, BootSpec, Leg, NodeUnderTest, Served, copy_tree, dev_refusal, for_each_leg, lab,
-    nodes_under_test, prepared_in_folder, prepared_served, remove_tree, write_project,
+    nodes_under_test, prepared_in_folder, prepared_monorepo, prepared_served, remove_tree,
+    write_project,
 };
 use views::Response;
 use vite_hmr::{await_served, connected_hmr_socket, edit_until_reported_in};
@@ -854,6 +861,291 @@ fn declared_config_that_is_a_file_linked_outside_the_blastfile_is_refused_by_dev
     )
     .expect("a link to a file out of the project");
     assert_dev_refuses(&project, &[], "outside the Blastfile's folder");
+}
+
+/// The npm workspaces monorepo (`#578`): `e2e/apps/node/vite-monorepo`, whose root
+/// `package.json` names `workspaces`. `npm ci` at the root hoists `vite` (and `dayjs`) into the
+/// root's `node_modules`, one folder above the member `apps/web` that holds the Blastfile.
+const MONOREPO: &str = "vite-monorepo";
+/// The member folder the Blastfile sits in, relative to the monorepo's root.
+const MONOREPO_MEMBER: &str = "apps/web";
+/// The declared form of the monorepo legs: the config is `vite.config.ts` beside the Blastfile.
+const MONOREPO_DECLARED_BLASTFILE: &str =
+    "entrypoint vite \"vite.config.ts\"\n\nview site \"/*\" {\n}\n";
+/// The member's scaffold: its entry, the module the edit lands in, and `dayjs`, which Vite
+/// optimizes from the hoisted install (`deps`).
+const MONOREPO_SCAFFOLD: Scaffold = Scaffold {
+    app: MONOREPO,
+    chain: &["/src/main.ts", "/src/counter.ts"],
+    anchor: "Monorepo count",
+    replacement: "E2E-EDIT-{n} Monorepo count",
+    deps: true,
+};
+
+/// Puts the member's sources, the Blastfile and a secret `.env` into `member` before each boot.
+fn restore_monorepo(member: &Path, blastfile: &str) {
+    copy_tree(
+        &Path::new(APPS).join(MONOREPO).join(MONOREPO_MEMBER),
+        member,
+    );
+    write_project(
+        member,
+        blastfile,
+        &[(".env", &format!("LEG_CREDENTIAL={SECRET}\n"))],
+    );
+}
+
+/// Boots the monorepo member under `blastfile` on each Node under test, and runs the scaffold
+/// legs' checks on it (`#578`): the page, the entry, the module graph with `dayjs` optimized, the
+/// public file and the `404`, a client route, what is outside the served set, and a hot edit.
+/// Vite is the hoisted install's, one folder above the Blastfile, and `node_modules/.vite` is
+/// written in the member (its nearest `package.json`).
+fn monorepo_serves_from_hoisted_install(blastfile: &str, tag: &str) {
+    let nodes = nodes_under_test();
+    let project = prepared_monorepo(MONOREPO, MONOREPO_MEMBER, tag, &nodes[0]);
+    for_each_declared(
+        &nodes,
+        &project,
+        tag,
+        |member| restore_monorepo(member, blastfile),
+        |boot, line| {
+            serves_the_page(boot, &MONOREPO_SCAFFOLD, line);
+            let entry = MONOREPO_SCAFFOLD.chain[0].to_owned();
+            vite_hmr::walk_module_graph(boot, &[entry], true, line);
+            serves_the_public_file_and_404(boot, line);
+            serves_a_client_route_as_the_page(boot, &MONOREPO_SCAFFOLD, line);
+            keeps_what_is_outside_what_is_served(boot, line);
+            hmr_reports_an_edit(boot, &MONOREPO_SCAFFOLD, line);
+        },
+    );
+}
+
+/// `entrypoint vite "vite.config.ts"` in the monorepo member: Vite is the hoisted install's, and
+/// every check of the scaffold legs holds on every Node under test (`#578`).
+#[test]
+fn monorepo_declared_vite_serves_from_the_hoisted_install_on_every_node_line() {
+    monorepo_serves_from_hoisted_install(MONOREPO_DECLARED_BLASTFILE, "monorepo-declared");
+}
+
+/// The entry-less two-line Blastfile in the monorepo member is served by the same hoisted Vite
+/// (`#578`, the shortcut form of `#520`), on every Node under test.
+#[test]
+fn monorepo_shortcut_vite_serves_from_the_hoisted_install_on_every_node_line() {
+    monorepo_serves_from_hoisted_install(BLASTFILE, "monorepo-shortcut");
+}
+
+/// A refusal tree for the monorepo legs (`#578`): `<base>/ws` is the workspace root (its
+/// `package.json` names `workspaces`), `<base>/ws/apps/web` the member that holds `blastfile`,
+/// an `index.html` and a `vite.config.ts`. Returns `<base>`; [`refusal_member`] is the member.
+fn refusal_base(test: &str, blastfile: &str) -> PathBuf {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("node-vite-monorepo")
+        .join(test);
+    remove_tree(&base);
+    let ws = base.join("ws");
+    blastit_testkit::fs::create_dirs(&ws).expect("the workspace root");
+    fs::write(
+        ws.join("package.json"),
+        "{\"private\":true,\"workspaces\":[\"apps/*\"]}\n",
+    )
+    .expect("the workspace root's package.json");
+    write_project(
+        &refusal_member(&base),
+        blastfile,
+        &[
+            ("index.html", "<p>member</p>\n"),
+            ("vite.config.ts", "export default {};\n"),
+        ],
+    );
+    base
+}
+
+/// The member folder of a [`refusal_base`] tree.
+fn refusal_member(base: &Path) -> PathBuf {
+    base.join("ws").join(MONOREPO_MEMBER)
+}
+
+/// The refusal a monorepo member gets when Vite is installed nowhere in reach (`#578`): the
+/// folder searched, the workspace root the search stops at, and the install the fix names. The
+/// whole sentence is pinned, the same one `blastit dev` prints.
+fn not_installed_in_reach(member: &Path, ws: &Path) -> String {
+    let member = fs::canonicalize(member).expect("the member folder");
+    let ws = fs::canonicalize(ws).expect("the workspace root");
+    format!(
+        "Vite is not installed in {m}/node_modules or up to the workspace root {w}; install vite with your package manager in {w} (or in {m}), then start blastit dev again",
+        m = member.display(),
+        w = ws.display()
+    )
+}
+
+/// `#578`: a `vite` hoisted above the workspace root is not in reach, so the shortcut's Vite
+/// project is refused with the search's sentence, naming the member and the root. The install
+/// above the root is never imported.
+#[test]
+fn monorepo_vite_above_the_workspace_root_is_refused_by_dev() {
+    let base = refusal_base("above-root", BLASTFILE);
+    blastit_testkit::fs::create_dirs(&base.join("node_modules/vite")).expect("a Vite install");
+    fs::write(base.join("node_modules/vite/package.json"), VITE_PACKAGE).expect("the install");
+    let member = refusal_member(&base);
+    let ws = base.join("ws");
+    assert_dev_refuses(&member, &[], &not_installed_in_reach(&member, &ws));
+}
+
+/// The declared form of [`monorepo_vite_above_the_workspace_root_is_refused_by_dev`] (`#578`):
+/// `entrypoint vite` names the same member's config, and the refusal is the same search's.
+#[test]
+fn declared_monorepo_vite_above_the_workspace_root_is_refused_by_dev() {
+    let base = refusal_base("declared-above-root", MONOREPO_DECLARED_BLASTFILE);
+    blastit_testkit::fs::create_dirs(&base.join("node_modules/vite")).expect("a Vite install");
+    fs::write(base.join("node_modules/vite/package.json"), VITE_PACKAGE).expect("the install");
+    let member = refusal_member(&base);
+    let ws = base.join("ws");
+    assert_dev_refuses(
+        &member,
+        &[],
+        &format!("entrypoint vite: {}", not_installed_in_reach(&member, &ws)),
+    );
+}
+
+/// `#578`: a `node_modules/vite` in the workspace root that is a link to a folder outside the
+/// root is not used. The refusal is the search's, and the outside install is never read.
+#[test]
+fn monorepo_vite_link_resolving_outside_the_workspace_root_is_not_used() {
+    let base = refusal_base("linked-outside-root", BLASTFILE);
+    let outside = base.join("outside/vite");
+    blastit_testkit::fs::create_dirs(&outside).expect("a folder outside the workspace");
+    fs::write(outside.join("package.json"), VITE_PACKAGE).expect("the outside install");
+    let ws = base.join("ws");
+    blastit_testkit::fs::create_dirs(&ws.join("node_modules")).expect("the root's node_modules");
+    std::os::unix::fs::symlink(&outside, ws.join("node_modules/vite"))
+        .expect("a link out of the workspace root");
+    let member = refusal_member(&base);
+    assert_dev_refuses(&member, &[], &not_installed_in_reach(&member, &ws));
+}
+
+/// `#578`: a monorepo member whose `vite.config.ts` sits beside its Blastfile, with Vite installed
+/// nowhere in reach, is refused by the Vite sentence: the config is the marker, and the sentence
+/// names the member and the workspace root (not the app sentence).
+#[test]
+fn monorepo_vite_config_with_no_install_is_refused_by_dev() {
+    let base = refusal_base("no-install", BLASTFILE);
+    let member = refusal_member(&base);
+    let ws = base.join("ws");
+    assert_dev_refuses(
+        &member,
+        &[],
+        &format!(
+            "a Vite config (vite.config.*) sits beside the Blastfile, but {}",
+            not_installed_in_reach(&member, &ws)
+        ),
+    );
+}
+
+/// `#578`/`#520`: an `index.html` alone is a plain page, not a Vite project. An entry-less
+/// Blastfile with no Vite installed keeps the app sentence it always had, and names no Vite.
+#[cfg(feature = "python")]
+#[test]
+fn an_entryless_blastfile_with_only_an_index_html_keeps_the_app_refusal() {
+    let scratch = blastit_testkit::scratch::Scratch::shared(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "node-vite",
+        "entryless-index-only",
+    );
+    let project = scratch.path();
+    blastit_testkit::fs::create_dirs(project).expect("the project directory");
+    fs::write(project.join("Blastfile"), BLASTFILE).expect("the Blastfile");
+    fs::write(project.join("index.html"), "<p>plain page</p>\n").expect("the index.html");
+    let output = std::process::Command::new(node_boot::BINARY)
+        .arg("dev")
+        .arg("--port")
+        .arg(ports::free_port().to_string())
+        .current_dir(project)
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("HOME", std::env::var_os("HOME").unwrap_or_default())
+        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
+        .output()
+        .expect("run blastit dev");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "dev booted a view with no app:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("BLASTIT_APP: the WSGI callable (`module:attribute`) is required"),
+        "the refusal:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("Vite"),
+        "an index.html alone named Vite:\n{stderr}"
+    );
+}
+
+/// `#578`: production `blastit` on the monorepo member, with a hoisted Vite install present
+/// above it, fails closed for the entry-less and the declared Blastfile alike. Each is refused
+/// as [`production_refuses_an_entryless_blastfile_in_a_vite_project`] refuses its project: a
+/// non-zero exit, a refusal written somewhere, no `ready` event, no Vite boot line, and nothing
+/// listening on the requested port.
+///
+/// What this leg proves is only that outcome. It does not prove that production never consults
+/// the hoisted install: unprivileged `blastit` refuses in `caps::detect` before the Blastfile is
+/// read, so `node_view::bind` never runs here. The invariant that production never selects Vite
+/// mode holds by construction instead: `node_view::bind` selects Vite mode only when
+/// `dev.is_some()` (`node_view.rs`), and this leg does not exercise that branch.
+#[test]
+fn production_fails_closed_on_the_monorepo_member_with_a_hoisted_vite() {
+    for (tag, blastfile) in [
+        ("entryless", BLASTFILE),
+        ("declared", MONOREPO_DECLARED_BLASTFILE),
+    ] {
+        let base = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join("node-vite-monorepo")
+            .join(format!("production-{tag}"));
+        remove_tree(&base);
+        copy_tree(&Path::new(APPS).join(MONOREPO), &base);
+        let member = base.join(MONOREPO_MEMBER);
+        fs::write(member.join("Blastfile"), blastfile).expect("the Blastfile");
+        blastit_testkit::fs::create_dirs(&base.join("node_modules/vite")).expect("a Vite install");
+        fs::write(base.join("node_modules/vite/package.json"), VITE_PACKAGE).expect("the install");
+        let port = ports::free_port();
+        let mut child = std::process::Command::new(node_boot::BINARY)
+            .current_dir(&member)
+            .env_clear()
+            .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+            .env("HOME", std::env::var_os("HOME").unwrap_or_default())
+            .env("PORT", port.to_string())
+            .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("run blastit");
+        let collected = blastit_testkit::child::collect(&mut child, REFUSAL_BOUND);
+        let stdout = String::from_utf8_lossy(&collected.stdout);
+        let stderr = String::from_utf8_lossy(&collected.stderr);
+        let code = collected.status.and_then(|status| status.code());
+        let both = format!("{stdout}{stderr}");
+        assert!(
+            code.is_some_and(|code| code != 0),
+            "{tag}: production served the monorepo member (exit {code:?}):\n{both}"
+        );
+        assert!(
+            !both.trim().is_empty(),
+            "{tag}: the refusal is written somewhere"
+        );
+        assert!(
+            !stdout.contains("\"event\":\"ready\""),
+            "{tag}: nothing is served: {stdout}"
+        );
+        assert!(
+            !both.contains(VITE_BOOT_LINE),
+            "{tag}: production started a Vite view:\n{both}"
+        );
+        assert!(
+            TcpStream::connect(("127.0.0.1", port)).is_err(),
+            "{tag}: a refused boot left something listening on port {port}"
+        );
+    }
 }
 
 /// Asserts the `Content-Type` of `reply` starts with one of `want`.

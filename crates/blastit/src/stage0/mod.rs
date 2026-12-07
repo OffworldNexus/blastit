@@ -64,7 +64,7 @@ pub(crate) use gates::{
     app_rule, is_static_only, raw_ingress_gate, static_app_refusal, static_root_permission,
 };
 #[cfg(feature = "node")]
-pub(crate) use gates::{vite_project, vite_root};
+pub(crate) use gates::{not_installed, vite_install, vite_project, vite_root};
 pub(crate) use sockets::route_declares_proxy;
 
 use dbproxy::fork_dbproxy;

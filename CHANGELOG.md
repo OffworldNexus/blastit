@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** `blastit dev` finds a Vite hoisted to the workspace root of an npm, pnpm, yarn or bun monorepo (looked for up to the workspace root only, dev only) (#578).
 - **Fixed:** a websocket is logged `101` only once `blastit` has written the `101` to the client. An upgrade whose `101` never reached the client is logged with status `0` and no `101`, and its view is closed `1011` (#584).
 - **Added:** a new `websocket` log event is emitted when a socket opens (`method`, `path`, `route`, `request_id`; pretty line `GET / → site  open`), so an open websocket is visible while it is open; its `request` line still comes once, at close. See [`docs/reference/log-events.md`](docs/reference/log-events.md) (#584).
 - **Fixed:** the Node docs, the `blastit check` reference, the CI page and the README no longer say `blastit check` runs pytest for a Node app: it runs the Node gate, then prints one sentence and exits `2` (#596).

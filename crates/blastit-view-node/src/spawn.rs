@@ -230,6 +230,13 @@ impl<'a> NodeExec<'a> {
                 .entry_path()
                 .map(|entry| format!("--entry={}", entry.display())),
         );
+        // The folder Vite is imported from (`#578`): absolute, judged by stage 0 and stage 1's
+        // search, and sent only by a Vite boot. A flag, never the environment.
+        words.extend(
+            runtime
+                .vite_install()
+                .map(|install| format!("--vite-install={}", install.display())),
+        );
         // The Vite config a `dev` boot names (`#543`): a flag, never the environment.
         words.extend(
             runtime

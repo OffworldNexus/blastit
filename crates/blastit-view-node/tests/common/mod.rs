@@ -280,6 +280,18 @@ pub fn prepare_in(host: &Host, entry: &Path, mode: NodeMode) -> Result<NodeRunti
     prepare_with(host, entry, &host.shim, mode)
 }
 
+/// [`prepare_in`] for a Vite boot whose views import Vite from `install`, the folder the
+/// fixture installs `node_modules/vite` in (`#578`), which need not be the entry's folder.
+pub fn prepare_vite_in(host: &Host, entry: &Path, install: &Path) -> Result<NodeRuntime, String> {
+    let identity = BootIdentity {
+        privileges: Privileges::Shared,
+        init_uid: rustix::process::geteuid().as_raw(),
+    };
+    let vite = blastit_view_node::ViteBoot::Shortcut { install };
+    NodeRuntime::prepare_in_mode(&host.node, &host.shim, entry, identity, Some(vite))
+        .map_err(|err| err.to_string())
+}
+
 /// [`prepare`] with the napi shim at `shim` instead of the host's, so a case can swap
 /// its own copy.
 pub fn prepare_shim(host: &Host, entry: &Path, shim: &Path) -> Result<NodeRuntime, String> {
@@ -298,7 +310,12 @@ fn prepare_with(
         privileges: Privileges::Shared,
         init_uid: rustix::process::geteuid().as_raw(),
     };
-    NodeRuntime::prepare_in_mode(&host.node, shim, entry, identity, mode)
+    // A Vite boot runs from the folder its fixture's `node_modules/vite` sits in, which is the
+    // entry's own folder: the project the fixture installs (`#578`).
+    let vite = (mode == NodeMode::Vite).then(|| blastit_view_node::ViteBoot::Shortcut {
+        install: entry.parent().unwrap_or(entry),
+    });
+    NodeRuntime::prepare_in_mode(&host.node, shim, entry, identity, vite)
         .map_err(|err| err.to_string())
 }
 

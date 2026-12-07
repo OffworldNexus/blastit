@@ -124,6 +124,10 @@ const hmrServer = new EventEmitter();
 process.env.PROTOCOL_HEADER = SCHEME_HEADER;
 // `serve` imports the entry before READY, so its startup code runs first. `vite`
 // imports Vite instead and leaves the entry to Vite (see loadViteApp).
+// The folder Vite is installed in (`node_modules/vite` under it), absolute, from the spawn (#578).
+// Vite is imported from there, so a hoisted install in a monorepo's workspace root serves a member.
+// `root` stays the project's folder, which is Vite's own root.
+const viteInstall = flags['vite-install'];
 // The Vite config file a `blastit dev` boot names (`entrypoint vite "<config>"`, #543), absolute,
 // or `undefined` for Vite's own lookup in `root`.
 const viteConfig = flags['vite-config'];
@@ -141,7 +145,7 @@ let reporting = false;
 let vite = null;
 if (flags.mode === 'vite') {
   try {
-    vite = await startVite(root, viteConfig);
+    vite = await startVite(root, viteInstall, viteConfig);
   } catch (err) {
     fatal(`vite did not start: ${String(err?.message ?? err).split('\n')[0]}`);
   }
@@ -349,12 +353,11 @@ function endStream(id, outcome) {
 
 // ---- HTTP -----------------------------------------------------------------
 
-// Vite is the project's own: its `vite` (6 or later) from the project's
-// `node_modules`, where the project's dependencies resolve. This is the one module
-// this view opens by name besides the entry: `node_modules/vite` is read and imported
-// from the project's tree, under `Shared` in `blastit dev` only, and only with Vite
-// installed (`node_view.rs`). A production or `check` boot never calls this (ADR-0018
-// point 6).
+// Vite is the project's own: its `vite` (6 or later) from the install folder `--vite-install`
+// names (#578): the project's `node_modules`, or the workspace root's when a monorepo hoists it.
+// This is the one module this view opens by name besides the entry: `node_modules/vite` under
+// that folder is read and imported, under `Shared` in `blastit dev` only, and only with Vite
+// installed (`node_view.rs`). A production or `check` boot never calls this (ADR-0018 point 6).
 // No socket is opened: Vite's `server.listen()` is never called, but the start Vite runs
 // when it listens (`initServer(true)`: the client's `buildStart`, then the `listen(server)`
 // of Vite's own environments, which starts the dependency optimizer and the warm-up) is run here,
@@ -365,15 +368,20 @@ function endStream(id, outcome) {
 // `vite.middlewares` is still the one stack every request enters.
 // `watch: null` runs no watcher; the `fs` allow-list is strict, and `.env*` is
 // denied beside Vite's own deny list.
-async function startVite(root, configFile) {
-  const manifest = JSON.parse(readFileSync(join(root, 'node_modules/vite/package.json'), 'utf8'));
+async function startVite(root, install, configFile) {
+  // Without the flag the install is the project's own folder, the same-folder search a bootstrap
+  // run by hand has always made. A flag that is given is absolute, as the spawn judged it: a
+  // relative folder would resolve against the project and name the wrong `node_modules` (#578).
+  const folder = install ?? root;
+  if (!isAbsolute(folder)) fatal('--vite-install must be the absolute folder Vite is installed in');
+  const manifest = JSON.parse(readFileSync(join(folder, 'node_modules/vite/package.json'), 'utf8'));
   if (!(Number(String(manifest.version).split('.')[0]) >= 6)) {
     fatal(`vite ${manifest.version} is installed; blastit dev needs vite 6 or later`);
   }
   const target = importTarget(manifest.exports?.['.']) ?? manifest.module ?? manifest.main;
   if (typeof target !== 'string') fatal('vite has no ESM entry');
   const { createServer, DevEnvironment } = await import(
-    pathToFileURL(join(root, 'node_modules/vite', target)).href
+    pathToFileURL(join(folder, 'node_modules/vite', target)).href
   );
   // The phase line, in the format `blastit`'s own phase lines use (`logs::refuse`).
   process.stderr.write(`  ${'vite'.padEnd(10)} starting in the view\n`);
