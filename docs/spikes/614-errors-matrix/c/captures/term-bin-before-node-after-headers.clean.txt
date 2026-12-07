@@ -1,0 +1,54 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21601
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+13:58:35.575 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:58:35.575 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+13:58:35.703 INFO  reload                 1 directory
+13:58:35.703 INFO  ready                  serving  routes=1  workers=16
+13:58:35.876 INFO  process.spawned        app  pid=3279889 uid=1000  fork=0.1ms
+13:58:35.916 WARN  app.output             stderr  blastit view: serving the handler export
+13:58:35.917 INFO  process.cap            estimate_bytes=33554432  cap=580
+13:58:36.220 WARN  app.output             stderr  file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-node-after-headers/handler.mjs:46
+13:58:36.221 WARN  app.output             stderr          throw new Error("after headers boom SECRET-XYZ-123");
+13:58:36.221 WARN  app.output             stderr          ^
+13:58:36.221 WARN  app.output             stderr  
+13:58:36.221 WARN  app.output             stderr  Error: after headers boom SECRET-XYZ-123
+13:58:36.221 WARN  app.output             stderr      at Timeout._onTimeout (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-node-after-headers/handler.mjs:46:15)
+13:58:36.221 WARN  app.output             stderr      at listOnTimeout (node:internal/timers:685:17)
+13:58:36.221 WARN  app.output             stderr      at process.processTimers (node:internal/timers:618:7)
+13:58:36.221 WARN  app.output             stderr  
+13:58:36.221 WARN  app.output             stderr  Node.js v26.14.0
+13:58:36.224 WARN  process.exited         app  pid=3279889 uid=1000  status=1
+13:58:36.224 INFO  request                GET /after-headers → app  200 view_died  348.4ms
+13:58:36.588 INFO  process.spawned        app  pid=3280095 uid=1000  fork=0.2ms
+13:58:36.632 WARN  app.output             stderr  blastit view: serving the handler export
+13:58:36.936 WARN  app.output             stderr  file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-node-after-headers/handler.mjs:46
+13:58:36.936 WARN  app.output             stderr          throw new Error("after headers boom SECRET-XYZ-123");
+13:58:36.936 WARN  app.output             stderr          ^
+13:58:36.936 WARN  app.output             stderr  
+13:58:36.936 WARN  app.output             stderr  Error: after headers boom SECRET-XYZ-123
+13:58:36.936 WARN  app.output             stderr      at Timeout._onTimeout (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-node-after-headers/handler.mjs:46:15)
+13:58:36.936 WARN  app.output             stderr      at listOnTimeout (node:internal/timers:685:17)
+13:58:36.936 WARN  app.output             stderr      at process.processTimers (node:internal/timers:618:7)
+13:58:36.936 WARN  app.output             stderr  
+13:58:36.936 WARN  app.output             stderr  Node.js v26.14.0
+13:58:36.938 WARN  process.exited         app  pid=3280095 uid=1000  status=1
+13:58:36.938 INFO  request                GET /after-headers → app  200 view_died  351.5ms
+14:00:06.782 INFO  process.spawned        app  pid=3289472 uid=1000  fork=0.2ms
+14:00:06.831 WARN  app.output             stderr  blastit view: serving the handler export
+14:00:07.137 WARN  app.output             stderr  file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-node-after-headers/handler.mjs:46
+14:00:07.137 WARN  app.output             stderr          throw new Error("after headers boom SECRET-XYZ-123");
+14:00:07.137 WARN  app.output             stderr          ^
+14:00:07.137 WARN  app.output             stderr  
+14:00:07.137 WARN  app.output             stderr  Error: after headers boom SECRET-XYZ-123
+14:00:07.137 WARN  app.output             stderr      at Timeout._onTimeout (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-node-after-headers/handler.mjs:46:15)
+14:00:07.138 WARN  app.output             stderr      at listOnTimeout (node:internal/timers:685:17)
+14:00:07.138 WARN  app.output             stderr      at process.processTimers (node:internal/timers:618:7)
+14:00:07.138 WARN  app.output             stderr  
+14:00:07.138 WARN  app.output             stderr  Node.js v26.14.0
+14:00:07.140 WARN  process.exited         app  pid=3289472 uid=1000  status=1
+14:00:07.141 INFO  request                GET /after-headers → app  200 view_died  359.6ms
+14:01:53.528 INFO  shutdown               drain
+14:01:53.531 INFO  process.exited         -  pid=3279868 uid=0  signal=15
+14:01:53.531 INFO  shutdown               stopped

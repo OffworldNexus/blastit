@@ -156,6 +156,16 @@ pub enum Ctl {
         /// How it ended.
         status: ExitStatus,
     },
+    /// Init → scheduler, dev boots only (prototype #614): one line a view
+    /// printed on stdout (`stream` 0) or stderr (`stream` 1), with its pid.
+    Output {
+        /// Pid of the view process that printed the line.
+        pid: u32,
+        /// `0` for stdout, `1` for stderr.
+        stream: u32,
+        /// The line, without its newline, truncated by init.
+        line: String,
+    },
     /// Scheduler → init: finish in-flight work and stop spawning.
     Drain,
     /// Init → scheduler: every view process this boot serves must be reloaded
@@ -183,6 +193,7 @@ impl Ctl {
             Self::Spawned { .. } => TypeCode::Spawned,
             Self::Retire { .. } => TypeCode::Retire,
             Self::Exited { .. } => TypeCode::Exited,
+            Self::Output { .. } => TypeCode::Output,
             Self::Drain => TypeCode::Drain,
             Self::Reload => TypeCode::Reload,
             Self::ReloadDrain => TypeCode::ReloadDrain,
@@ -215,6 +226,11 @@ impl Ctl {
                 sink.put_u32(*pid);
                 status.write(sink)
             }
+            Self::Output { pid, stream, line } => {
+                sink.put_u32(*pid);
+                sink.put_u32(*stream);
+                sink.put_str32(line, "line")
+            }
             Self::Drain | Self::Reload | Self::ReloadDrain => Ok(()),
         }
     }
@@ -240,6 +256,11 @@ impl Ctl {
                 route: reader.u32("route")?,
                 pid: reader.u32("pid")?,
                 status: ExitStatus::read(reader)?,
+            }),
+            TypeCode::Output => Ok(Self::Output {
+                pid: reader.u32("pid")?,
+                stream: reader.u32("stream")?,
+                line: reader.string32("line")?.to_owned(),
             }),
             TypeCode::Drain => Ok(Self::Drain),
             TypeCode::Reload => Ok(Self::Reload),

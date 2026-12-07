@@ -1,0 +1,5 @@
+HTTP/1.1 500 Internal Server Error
+Transfer-Encoding: chunked
+
+handler failed
+[curl status=500 ct= t=0.095906s]

@@ -125,7 +125,14 @@ impl Scheduler {
     ) -> Result<(), SchedulerError> {
         match message {
             Ctl::Spawned { route, pid } => self.view_spawned(route as usize, pid, fd),
-            Ctl::Exited { route, pid, .. } => {
+            Ctl::Output { pid, stream, line } => {
+                self.note_dev_line(pid, stream, line);
+                Ok(())
+            }
+            Ctl::Exited {
+                route, pid, status, ..
+            } => {
+                self.note_dev_exit(pid, status);
                 self.view_exited(ViewKey {
                     route: route as usize,
                     pid,

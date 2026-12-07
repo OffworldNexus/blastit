@@ -1,12 +1,12 @@
 use crate::ctl::Ctl;
 use crate::error::FrameError;
-use crate::wire::{Reader, Sink, len_u16};
+use crate::wire::{len_u16, Reader, Sink};
 
 use super::codes::{DoneOutcome, Scheme, TypeCode};
 use super::head::{ReqHead, RequestCost, RespHead};
 use super::websocket::{
-    Recv, WsMessage, WsOutput, check_accept_headers, check_close_code, check_subprotocol,
-    read_recv, read_send, write_message, write_pong, write_send,
+    check_accept_headers, check_close_code, check_subprotocol, read_recv, read_send, write_message,
+    write_pong, write_send, Recv, WsMessage, WsOutput,
 };
 
 /// One frame: its kind and its fields.
@@ -329,6 +329,7 @@ impl Frame {
             | TypeCode::Spawned
             | TypeCode::Retire
             | TypeCode::Exited
+            | TypeCode::Output
             | TypeCode::Drain
             | TypeCode::Reload
             | TypeCode::ReloadDrain => Self::Ctl(Ctl::decode(code, &mut reader)?),

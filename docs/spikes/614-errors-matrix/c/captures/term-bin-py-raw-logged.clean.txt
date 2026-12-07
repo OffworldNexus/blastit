@@ -1,0 +1,35 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21101
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+13:36:57.800 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:36:57.801 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+13:36:57.858 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized=19408  immortalize_ms=3.0ms  mem_total=32768MiB  mem_used=9687MiB  max_view_processes=618
+13:36:57.858 INFO  reload                 1 directory
+13:36:57.858 INFO  ready                  serving  routes=1  workers=16
+13:36:57.999 INFO  process.spawned        all  pid=3108560 uid=1000  fork=0.3ms
+13:36:58.001 INFO  process.cap            estimate_bytes=33554432  cap=618
+13:36:58.005 WARN  app.output             stderr  ERROR:app:handled failure logged by the app
+13:36:58.005 WARN  app.output             stderr  Traceback (most recent call last):
+13:36:58.005 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-py-raw-logged/app.py", line 25, in application
+13:36:58.005 WARN  app.output             stderr      raise KeyError("handled key missing SECRET-XYZ-123")
+13:36:58.006 WARN  app.output             stderr  KeyError: 'handled key missing SECRET-XYZ-123'
+13:36:58.006 WARN  request                GET /logged → all  500  7.0ms
+13:36:58.237 WARN  app.output             stderr  ERROR:app:handled failure logged by the app
+13:36:58.237 WARN  app.output             stderr  Traceback (most recent call last):
+13:36:58.237 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-py-raw-logged/app.py", line 25, in application
+13:36:58.237 WARN  app.output             stderr      raise KeyError("handled key missing SECRET-XYZ-123")
+13:36:58.237 WARN  app.output             stderr  KeyError: 'handled key missing SECRET-XYZ-123'
+13:36:58.237 WARN  request                GET /logged → all  500  1.0ms
+13:36:58.259 INFO  request                GET /favicon.ico → all  404  0.6ms
+13:36:58.582 WARN  app.output             stderr  ERROR:app:handled failure logged by the app
+13:36:58.582 WARN  app.output             stderr  Traceback (most recent call last):
+13:36:58.582 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-py-raw-logged/app.py", line 25, in application
+13:36:58.582 WARN  app.output             stderr      raise KeyError("handled key missing SECRET-XYZ-123")
+13:36:58.582 WARN  app.output             stderr  KeyError: 'handled key missing SECRET-XYZ-123'
+13:36:58.582 WARN  request                GET /logged → all  500  0.7ms
+13:36:58.595 INFO  request                GET /favicon.ico → all  404  0.6ms
+13:36:59.644 INFO  shutdown               drain
+13:36:59.644 INFO  process.exited         -  pid=3108538 uid=0  signal=15
+13:36:59.644 WARN  process.exited         all  pid=3108560 uid=1000  signal=15
+13:36:59.644 INFO  shutdown               stopped

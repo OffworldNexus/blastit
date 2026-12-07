@@ -1,0 +1,21 @@
+HTTP/1.1 500 INTERNAL SERVER ERROR
+Content-Type: text/html; charset=utf-8
+Content-Length: 2814
+Cache-Control: no-store
+
+<!doctype html><html><head><meta charset="utf-8"><title>Blastit dev: 500 INTERNAL SERVER ERROR</title><style>body{font:14px/1.45 system-ui,sans-serif;margin:2rem auto;max-width:56rem;padding:0 1rem;color:#1a1a1a}h1{font-size:1.4rem}dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}dt{color:#666}code,pre{font-family:ui-monospace,monospace}pre{background:#f4f4f4;padding:.75rem;overflow:auto;white-space:pre-wrap;word-break:break-all}.hint{background:#fff7de;border-left:4px solid #d9a400;padding:.5rem .75rem}.note{color:#666;font-size:12px}</style></head><body><h1>500 INTERNAL SERVER ERROR</h1><p class="hint">The app answered 500 with an empty or generic body. The output below is what it printed during this request.</p><dl><dt>request</dt><dd><code>GET /sync-raise</code></dd><dt>time</dt><dd><code>2026-12-07 13:38:57 UTC</code></dd><dt>route</dt><dd><code>all</code></dd><dt>view pid</dt><dd><code>3119119</code></dd></dl><h2>App output during this request</h2><pre>[stderr] ERROR:app:Exception on /sync-raise [GET]
+[stderr] Traceback (most recent call last):
+[stderr]   File &quot;/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py&quot;, line 1511, in wsgi_app
+[stderr]     response = self.full_dispatch_request()
+[stderr]   File &quot;/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py&quot;, line 919, in full_dispatch_request
+[stderr]     rv = self.handle_user_exception(e)
+[stderr]   File &quot;/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py&quot;, line 917, in full_dispatch_request
+[stderr]     rv = self.dispatch_request()
+[stderr]   File &quot;/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py&quot;, line 902, in dispatch_request
+[stderr]     return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+[stderr]            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+[stderr]   File &quot;/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-py-flask-sync/app.py&quot;, line 23, in dispatch
+[stderr]     raise ValueError(&quot;sync boom SECRET-XYZ-123 in /sync-raise&quot;)
+[stderr] ValueError: sync boom SECRET-XYZ-123 in /sync-raise
+</pre><p class="note">Blastit dev page. Production answers with the plain body; this page is replaced by it when the process is not in dev mode.</p></body></html>
+[curl status=500 ct=text/html; charset=utf-8 t=0.332349s]

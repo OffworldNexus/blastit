@@ -1,0 +1,21 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21107
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+13:39:07.622 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:39:07.622 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+13:39:10.615 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized=89467  immortalize_ms=60.9ms  mem_total=32768MiB  mem_used=12814MiB  max_view_processes=521
+13:39:10.615 INFO  reload                 1 directory
+13:39:10.615 INFO  ready                  serving  routes=1  workers=16
+13:39:10.619 INFO  process.spawned        all  pid=3121490 uid=1000  fork=2.1ms
+13:39:10.620 INFO  process.cap            estimate_bytes=33554432  cap=521
+13:39:10.655 WARN  request                GET /sync-raise → all  500  2834.9ms
+13:39:11.407 WARN  request                GET /sync-raise → all  500  14.8ms
+13:39:11.471 INFO  request                GET /favicon.ico → all  404  12.3ms
+13:39:12.489 WARN  request                GET /sync-raise → all  500  2.2ms
+13:39:12.521 INFO  request                GET /favicon.ico → all  404  1.6ms
+13:39:13.728 INFO  shutdown               drain
+13:39:13.730 WARN  process.exited         all  pid=3121490 uid=1000  signal=15
+13:39:13.736 INFO  process.exited         -  pid=3121068 uid=0  signal=15
+13:39:13.736 INFO  process.exited         -  pid=3121069 uid=0  signal=15
+13:39:13.738 INFO  shutdown               stopped

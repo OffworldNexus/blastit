@@ -69,6 +69,7 @@ impl Scheduler {
             memory_check_at,
             http_closed: false,
             dropped: 0,
+            dev: Default::default(),
         }
     }
 

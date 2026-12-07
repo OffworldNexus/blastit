@@ -151,10 +151,16 @@ impl<'a> Supervisor<'a> {
                 continue;
             }
             let source = &mut self.sources[index];
-            if matches!(
-                read_source(source, emitter, self.learn.as_mut()),
-                SourceRead::Closed
-            ) {
+            let view_pid = source.view_pid;
+            let stream = u32::from(matches!(source.pipe, Pipe::Stderr { .. }));
+            let keep = view_pid.is_some() && self.dev.is_some();
+            let (read, lines) = read_source(source, emitter, self.learn.as_mut(), keep);
+            if let Some(pid) = view_pid.filter(|_| keep) {
+                for line in &lines {
+                    self.send_dev_output(pid, stream, &lossy(line));
+                }
+            }
+            if matches!(read, SourceRead::Closed) {
                 closed.push(index);
             }
         }
@@ -334,6 +340,7 @@ impl<'a> Supervisor<'a> {
             | Ctl::ReloadDrain
             | Ctl::Reload
             | Ctl::Exited { .. }
+            | Ctl::Output { .. }
             | Ctl::Spawned { .. } => self.emitter.emit(&Event::now(
                 Component::Init,
                 EventKind::ManifestWarning(ManifestWarning::new(
@@ -360,7 +367,8 @@ fn read_source(
     source: &mut Source,
     emitter: &Emitter,
     learn: Option<&mut crate::dev_learn::Learn>,
-) -> SourceRead {
+    keep: bool,
+) -> (SourceRead, Vec<Vec<u8>>) {
     let mut buffer = [0u8; 16 * 1024];
     let read = loop {
         match rustix::io::read(&source.fd, &mut buffer) {
@@ -370,7 +378,7 @@ fn read_source(
         }
     };
     if read == 0 {
-        return SourceRead::Closed;
+        return (SourceRead::Closed, Vec::new());
     }
     let mut lines: Vec<Vec<u8>> = Vec::new();
     source.lines.push(&buffer[..read], &mut lines);
@@ -386,7 +394,7 @@ fn read_source(
         }
         emit_line(emitter, &source.pipe, line);
     }
-    SourceRead::Open
+    (SourceRead::Open, if keep { lines } else { Vec::new() })
 }
 
 /// Logs one line of a pipe's output.

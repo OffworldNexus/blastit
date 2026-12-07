@@ -1,0 +1,8 @@
+HTTP/1.1 504 Gateway Timeout
+Content-Type: text/html; charset=utf-8
+Content-Length: 1214
+Cache-Control: no-store
+
+<!doctype html><html><head><meta charset="utf-8"><title>Blastit dev: 504 Gateway Timeout</title><style>body{font:14px/1.45 system-ui,sans-serif;margin:2rem auto;max-width:56rem;padding:0 1rem;color:#1a1a1a}h1{font-size:1.4rem}dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}dt{color:#666}code,pre{font-family:ui-monospace,monospace}pre{background:#f4f4f4;padding:.75rem;overflow:auto;white-space:pre-wrap;word-break:break-all}.hint{background:#fff7de;border-left:4px solid #d9a400;padding:.5rem .75rem}.note{color:#666;font-size:12px}</style></head><body><h1>504 Gateway Timeout</h1><p class="hint">The app did not answer within the request timeout. Its process (pid 3206893) is still running, so the request is stuck inside the app.</p><dl><dt>request</dt><dd><code>GET /hang</code></dd><dt>time</dt><dd><code>2026-12-07 13:50:15 UTC</code></dd><dt>route</dt><dd><code>app</code></dd><dt>view pid</dt><dd><code>3206893</code></dd></dl><h2>App output during this request</h2><pre>[stderr] blastit view: serving the handler export
+</pre><p class="note">Blastit dev page. Production answers with the plain body; this page is replaced by it when the process is not in dev mode.</p></body></html>
+[curl status=504 ct=text/html; charset=utf-8 t=120.394798s]

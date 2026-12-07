@@ -1,0 +1,33 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21210
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+13:31:13.153 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:31:13.291 INFO  runtime                php 8.4.28  libphp /usr/lib/libphp8.4.so  php.ini /etc/php/8.4/embed/php.ini
+13:31:13.302 INFO  reload                 3 directories
+13:31:13.302 INFO  ready                  serving  routes=1  workers=16
+13:31:13.331 INFO  process.spawned        app  pid=3073044 uid=1000  fork=0.2ms
+13:31:13.376 INFO  process.cap            estimate_bytes=85714360  cap=231
+13:31:13.385 WARN  app.output             stderr  PHP Fatal error:  Uncaught RuntimeException: uncaught boom SECRET-XYZ-123 in /sync-throw in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-php-sync-throw/public/index.php:11
+13:31:13.385 WARN  app.output             stderr  Stack trace:
+13:31:13.385 WARN  app.output             stderr  #0 {main}
+13:31:13.386 WARN  app.output             stderr    thrown in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-php-sync-throw/public/index.php on line 11
+13:31:13.388 WARN  request                GET /sync-throw → app  500 bailed  61.7ms
+13:31:13.392 INFO  process.exited         app  pid=3073044 uid=1000  status=0
+13:31:14.242 INFO  process.spawned        app  pid=3073313 uid=1000  fork=0.2ms
+13:31:14.294 WARN  app.output             stderr  PHP Fatal error:  Uncaught RuntimeException: uncaught boom SECRET-XYZ-123 in /sync-throw in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-php-sync-throw/public/index.php:11
+13:31:14.294 WARN  app.output             stderr  Stack trace:
+13:31:14.294 WARN  app.output             stderr  #0 {main}
+13:31:14.294 WARN  app.output             stderr    thrown in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-php-sync-throw/public/index.php on line 11
+13:31:14.303 WARN  request                GET /sync-throw → app  500 bailed  61.9ms
+13:31:14.307 INFO  process.exited         app  pid=3073313 uid=1000  status=0
+13:31:15.832 INFO  process.spawned        app  pid=3073885 uid=1000  fork=0.2ms
+13:31:15.992 WARN  app.output             stderr  PHP Fatal error:  Uncaught RuntimeException: uncaught boom SECRET-XYZ-123 in /sync-throw in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-php-sync-throw/public/index.php:11
+13:31:15.993 WARN  app.output             stderr  Stack trace:
+13:31:15.993 WARN  app.output             stderr  #0 {main}
+13:31:15.993 WARN  app.output             stderr    thrown in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-php-sync-throw/public/index.php on line 11
+13:31:15.993 WARN  request                GET /sync-throw → app  500 bailed  161.5ms
+13:31:15.998 INFO  process.exited         app  pid=3073885 uid=1000  status=0
+13:31:17.405 INFO  shutdown               drain
+13:31:17.408 INFO  process.exited         -  pid=3073022 uid=0  signal=15
+13:31:19.415 INFO  shutdown               stopped

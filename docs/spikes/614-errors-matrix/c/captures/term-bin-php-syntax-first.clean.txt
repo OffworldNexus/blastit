@@ -1,0 +1,28 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21502
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+13:57:57.957 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:57:58.075 INFO  runtime                php 8.4.28  libphp /usr/lib/libphp8.4.so  php.ini /etc/php/8.4/embed/php.ini
+13:57:58.080 INFO  reload                 3 directories
+13:57:58.080 INFO  ready                  serving  routes=1  workers=16
+13:57:58.152 INFO  process.spawned        app  pid=3276461 uid=1000  fork=0.2ms
+13:57:58.170 INFO  process.cap            estimate_bytes=33554432  cap=551
+13:57:58.171 WARN  app.output             stderr  PHP Parse error:  syntax error, unexpected token "$", expecting "," or ";" in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-php-syntax-first/public/index.php on line 3
+13:57:58.172 WARN  request                GET / → app  500 bailed  20.1ms
+13:57:58.173 INFO  process.exited         app  pid=3276461 uid=1000  status=0
+13:57:58.559 INFO  process.spawned        app  pid=3276645 uid=1000  fork=0.2ms
+13:57:58.595 WARN  app.output             stderr  PHP Parse error:  syntax error, unexpected token "$", expecting "," or ";" in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-php-syntax-first/public/index.php on line 3
+13:57:58.595 WARN  request                GET / → app  500 bailed  37.1ms
+13:57:58.597 INFO  process.exited         app  pid=3276645 uid=1000  status=0
+13:57:58.717 INFO  process.spawned        app  pid=3276663 uid=1000  fork=0.2ms
+13:57:58.736 WARN  app.output             stderr  PHP Parse error:  syntax error, unexpected token "$", expecting "," or ";" in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-php-syntax-first/public/index.php on line 3
+13:57:58.737 WARN  request                GET /favicon.ico → app  500 bailed  20.5ms
+13:57:58.738 INFO  process.exited         app  pid=3276663 uid=1000  status=0
+13:57:59.096 INFO  process.spawned        app  pid=3276817 uid=1000  fork=0.2ms
+13:57:59.121 WARN  app.output             stderr  PHP Parse error:  syntax error, unexpected token "$", expecting "," or ";" in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-php-syntax-first/public/index.php on line 3
+13:57:59.121 WARN  request                GET / → app  500 bailed  25.4ms
+13:57:59.123 INFO  process.exited         app  pid=3276817 uid=1000  status=0
+13:58:00.325 INFO  shutdown               drain
+13:58:00.326 INFO  process.exited         -  pid=3276441 uid=0  signal=15
+13:58:00.327 INFO  shutdown               stopped

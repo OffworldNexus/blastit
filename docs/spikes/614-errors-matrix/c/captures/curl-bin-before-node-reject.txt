@@ -1,0 +1,7 @@
+HTTP/1.1 502 Bad Gateway
+Content-Type: text/plain; charset=utf-8
+Content-Length: 12
+
+bad gateway
+
+[curl status=502 ct=text/plain; charset=utf-8 t=0.086412s]

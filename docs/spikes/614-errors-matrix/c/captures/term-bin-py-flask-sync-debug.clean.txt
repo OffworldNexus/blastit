@@ -1,0 +1,73 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21106
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+13:39:01.835 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:39:01.835 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+13:39:02.346 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized=65959  immortalize_ms=51.0ms  mem_total=32768MiB  mem_used=11911MiB  max_view_processes=549
+13:39:02.346 INFO  reload                 1 directory
+13:39:02.346 INFO  ready                  serving  routes=1  workers=16
+13:39:02.348 INFO  process.spawned        all  pid=3120141 uid=1000  fork=0.8ms
+13:39:02.359 INFO  process.cap            estimate_bytes=33554432  cap=549
+13:39:02.377 WARN  app.output             stderr  Traceback (most recent call last):
+13:39:02.377 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 1536, in __call__
+13:39:02.377 WARN  app.output             stderr      return self.wsgi_app(environ, start_response)
+13:39:02.378 WARN  app.output             stderr             ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+13:39:02.378 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 1514, in wsgi_app
+13:39:02.378 WARN  app.output             stderr      response = self.handle_exception(e)
+13:39:02.378 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 1511, in wsgi_app
+13:39:02.378 WARN  app.output             stderr      response = self.full_dispatch_request()
+13:39:02.378 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 919, in full_dispatch_request
+13:39:02.378 WARN  app.output             stderr      rv = self.handle_user_exception(e)
+13:39:02.378 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 917, in full_dispatch_request
+13:39:02.378 WARN  app.output             stderr      rv = self.dispatch_request()
+13:39:02.378 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 902, in dispatch_request
+13:39:02.378 WARN  app.output             stderr      return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+13:39:02.378 WARN  app.output             stderr             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+13:39:02.378 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-py-flask-sync-debug/app.py", line 23, in dispatch
+13:39:02.378 WARN  app.output             stderr      raise ValueError("sync boom SECRET-XYZ-123 in /sync-raise")
+13:39:02.378 WARN  app.output             stderr  ValueError: sync boom SECRET-XYZ-123 in /sync-raise
+13:39:02.379 WARN  request                GET /sync-raise → all  500  318.1ms
+13:39:03.137 WARN  app.output             stderr  Traceback (most recent call last):
+13:39:03.138 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 1536, in __call__
+13:39:03.138 WARN  app.output             stderr      return self.wsgi_app(environ, start_response)
+13:39:03.138 WARN  app.output             stderr             ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+13:39:03.139 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 1514, in wsgi_app
+13:39:03.139 WARN  app.output             stderr      response = self.handle_exception(e)
+13:39:03.140 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 1511, in wsgi_app
+13:39:03.140 WARN  app.output             stderr      response = self.full_dispatch_request()
+13:39:03.140 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 919, in full_dispatch_request
+13:39:03.140 WARN  app.output             stderr      rv = self.handle_user_exception(e)
+13:39:03.141 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 917, in full_dispatch_request
+13:39:03.141 WARN  app.output             stderr      rv = self.dispatch_request()
+13:39:03.147 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 902, in dispatch_request
+13:39:03.147 WARN  app.output             stderr      return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+13:39:03.147 WARN  app.output             stderr             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+13:39:03.147 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-py-flask-sync-debug/app.py", line 23, in dispatch
+13:39:03.147 WARN  app.output             stderr      raise ValueError("sync boom SECRET-XYZ-123 in /sync-raise")
+13:39:03.148 WARN  app.output             stderr  ValueError: sync boom SECRET-XYZ-123 in /sync-raise
+13:39:03.150 WARN  request                GET /sync-raise → all  500  14.5ms
+13:39:03.336 INFO  request                GET /favicon.ico → all  404  1.3ms
+13:39:04.233 WARN  app.output             stderr  Traceback (most recent call last):
+13:39:04.235 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 1536, in __call__
+13:39:04.235 WARN  app.output             stderr      return self.wsgi_app(environ, start_response)
+13:39:04.235 WARN  app.output             stderr             ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+13:39:04.235 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 1514, in wsgi_app
+13:39:04.235 WARN  app.output             stderr      response = self.handle_exception(e)
+13:39:04.235 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 1511, in wsgi_app
+13:39:04.235 WARN  app.output             stderr      response = self.full_dispatch_request()
+13:39:04.235 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 919, in full_dispatch_request
+13:39:04.235 WARN  app.output             stderr      rv = self.handle_user_exception(e)
+13:39:04.235 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 917, in full_dispatch_request
+13:39:04.235 WARN  app.output             stderr      rv = self.dispatch_request()
+13:39:04.235 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/flask/app.py", line 902, in dispatch_request
+13:39:04.235 WARN  app.output             stderr      return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+13:39:04.235 WARN  app.output             stderr             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+13:39:04.235 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-py-flask-sync-debug/app.py", line 23, in dispatch
+13:39:04.235 WARN  app.output             stderr      raise ValueError("sync boom SECRET-XYZ-123 in /sync-raise")
+13:39:04.235 WARN  app.output             stderr  ValueError: sync boom SECRET-XYZ-123 in /sync-raise
+13:39:04.237 WARN  request                GET /sync-raise → all  500  5.1ms
+13:39:05.513 INFO  shutdown               drain
+13:39:05.515 INFO  process.exited         -  pid=3120050 uid=0  signal=15
+13:39:05.515 WARN  process.exited         all  pid=3120141 uid=1000  signal=15
+13:39:05.515 INFO  shutdown               stopped

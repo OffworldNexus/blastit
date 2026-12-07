@@ -1,0 +1,50 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21300
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+13:45:46.363 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:45:46.363 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+13:45:46.705 INFO  reload                 1 directory
+13:45:46.705 INFO  ready                  serving  routes=1  workers=16
+13:45:46.751 INFO  process.spawned        site  pid=3177931 uid=1000  fork=0.2ms
+13:45:47.294 WARN  app.output             stderr    vite       starting in the view
+13:45:57.550 WARN  app.output             stderr  (!) Failed to run dependency scan. Skipping dependency pre-bundling. Error:   Failed to scan for dependencies from entries:
+13:45:57.550 WARN  app.output             stderr    /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-sk-load/src/routes/+layout.svelte
+13:45:57.550 WARN  app.output             stderr  /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-sk-load/src/routes/+page.svelte
+13:45:57.550 WARN  app.output             stderr  
+13:45:57.550 WARN  app.output             stderr    Build failed with 1 error:
+13:45:57.550 WARN  app.output             stderr  
+13:45:57.550 WARN  app.output             stderr  [PARSE_ERROR] Unexpected token
+13:45:57.550 WARN  app.output             stderr     ╭─[ virtual-module:/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-sk-load/src/routes/+page.svelte?id=0:2:10 ]
+13:45:57.550 WARN  app.output             stderr     │
+13:45:57.550 WARN  app.output             stderr   2 │     let x = ;
+13:45:57.550 WARN  app.output             stderr     │             ┬  
+13:45:57.550 WARN  app.output             stderr     │             ╰── 
+13:45:57.550 WARN  app.output             stderr  ───╯
+13:45:57.550 WARN  app.output             stderr  
+13:45:57.550 WARN  app.output             stderr      at aggregateBindingErrorsIntoJsError (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-sk-load/node_modules/rolldown/dist/shared/error-z4CTM_u3.mjs:110:18)
+13:45:57.550 WARN  app.output             stderr      at unwrapBindingResult (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-sk-load/node_modules/rolldown/dist/shared/error-z4CTM_u3.mjs:78:128)
+13:45:57.550 WARN  app.output             stderr      at scan (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-sk-load/node_modules/rolldown/dist/experimental-index.mjs:197:3)
+13:45:57.550 WARN  app.output             stderr      at async Object.build (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-sk-load/node_modules/vite/dist/node/chunks/node.js:29404:3)
+13:45:57.550 WARN  app.output             stderr      at async scan (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-sk-load/node_modules/vite/dist/node/chunks/node.js:29343:4)
+13:45:57.550 WARN  app.output             stderr      at async file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-sk-load/node_modules/vite/dist/node/chunks/node.js:36378:15
+13:45:58.338 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+13:45:58.339 INFO  process.cap            estimate_bytes=33554432  cap=566
+13:46:00.423 WARN  app.output             stderr  Error: boom in +page.server.ts load
+13:46:00.423 WARN  app.output             stderr      at load (src/routes/+page.server.ts:2:8)
+13:46:00.511 WARN  app.output             stderr  500 GET /
+13:46:00.518 WARN  request                GET / → site  500  13768.1ms
+13:46:02.233 WARN  app.output             stderr  Error: boom in +page.server.ts load
+13:46:02.233 WARN  app.output             stderr      at load (src/routes/+page.server.ts:2:8)
+13:46:02.247 WARN  app.output             stderr  500 GET /
+13:46:02.249 WARN  request                GET / → site  500  34.8ms
+13:46:02.410 WARN  app.output             stderr  404 GET /favicon.ico
+13:46:02.412 INFO  request                GET /favicon.ico → site  404  8.9ms
+13:46:02.984 WARN  app.output             stderr  Error: boom in +page.server.ts load
+13:46:02.984 WARN  app.output             stderr      at load (src/routes/+page.server.ts:2:8)
+13:46:02.989 WARN  app.output             stderr  500 GET /
+13:46:02.993 WARN  request                GET / → site  500  12.3ms
+13:46:04.202 INFO  shutdown               drain
+13:46:04.203 INFO  process.exited         -  pid=3177889 uid=0  signal=15
+13:46:04.235 INFO  process.exited         site  pid=3177931 uid=1000  status=0
+13:46:04.235 INFO  shutdown               stopped

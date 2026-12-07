@@ -1,6 +1,6 @@
 //! Requests: the record each one keeps, and the client's cancel, window and credit events.
 
-use super::websocket::{TRY_AGAIN_LATER, WsPhase, WsStream};
+use super::websocket::{WsPhase, WsStream, TRY_AGAIN_LATER};
 use super::*;
 
 /// The parts of a request head the scheduler itself reads.
@@ -114,6 +114,8 @@ pub(super) struct Request {
     pub(super) cancelled: bool,
     /// The view and request id this request was dispatched under.
     pub(super) view: Option<(ViewKey, u32)>,
+    /// Dev prototype (#614): a view's `5xx` head and body, held until its end.
+    pub(super) held: Option<super::dev_page::Held>,
     /// The fair-queuing flow this request belongs to (D5), when fair queuing
     /// is on. It is resolved once, when the request is admitted, and returned
     /// once, when the request is released.
@@ -228,6 +230,7 @@ impl Request {
             end_seen: false,
             cancelled: false,
             view: None,
+            held: None,
             flow: None,
             report: None,
             charged_ns: 0,

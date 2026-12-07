@@ -1,0 +1,25 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21215
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+13:36:44.488 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:36:44.488 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+13:36:44.612 INFO  reload                 1 directory
+13:36:44.612 INFO  ready                  serving  routes=1  workers=16
+13:36:44.675 INFO  process.spawned        app  pid=3106995 uid=1000  fork=0.2ms
+13:36:44.720 WARN  app.output             stderr  blastit view: serving the handler export
+13:36:44.721 INFO  process.cap            estimate_bytes=33554432  cap=613
+13:36:44.725 WARN  process.exited         app  pid=3106995 uid=1000  signal=11
+13:36:44.725 WARN  request                GET /segv → app  502 view_died  50.3ms
+13:36:45.119 INFO  process.spawned        app  pid=3107210 uid=1000  fork=0.2ms
+13:36:45.192 WARN  app.output             stderr  blastit view: serving the handler export
+13:36:45.204 WARN  process.exited         app  pid=3107210 uid=1000  signal=11
+13:36:45.204 WARN  request                GET /segv → app  502 view_died  85.7ms
+13:36:45.227 INFO  process.spawned        app  pid=3107223 uid=1000  fork=0.2ms
+13:36:45.288 WARN  app.output             stderr  blastit view: serving the handler export
+13:36:45.293 INFO  request                GET /favicon.ico → app  404  66.5ms
+13:36:45.844 WARN  process.exited         app  pid=3107223 uid=1000  signal=11
+13:36:45.847 WARN  request                GET /segv → app  502 view_died  35.3ms
+13:36:46.972 INFO  shutdown               drain
+13:36:46.973 INFO  process.exited         -  pid=3106975 uid=0  signal=15
+13:36:46.974 INFO  shutdown               stopped

@@ -1,0 +1,7 @@
+HTTP/1.1 502 Bad Gateway
+Content-Type: text/html; charset=utf-8
+Content-Length: 1239
+Cache-Control: no-store
+
+<!doctype html><html><head><meta charset="utf-8"><title>Blastit dev: 502 Bad Gateway</title><style>body{font:14px/1.45 system-ui,sans-serif;margin:2rem auto;max-width:56rem;padding:0 1rem;color:#1a1a1a}h1{font-size:1.4rem}dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}dt{color:#666}code,pre{font-family:ui-monospace,monospace}pre{background:#f4f4f4;padding:.75rem;overflow:auto;white-space:pre-wrap;word-break:break-all}.hint{background:#fff7de;border-left:4px solid #d9a400;padding:.5rem .75rem}.note{color:#666;font-size:12px}</style></head><body><h1>502 Bad Gateway</h1><p class="hint">The app process was killed by SIGSEGV before it answered. A native crash in the runtime or an extension is the usual cause.</p><dl><dt>request</dt><dd><code>GET /segv</code></dd><dt>time</dt><dd><code>2026-12-07 13:37:06 UTC</code></dd><dt>route</dt><dd><code>all</code></dd><dt>view pid</dt><dd><code>3112066</code></dd><dt>exit</dt><dd><code>signal 11 (SIGSEGV)</code></dd></dl><h2>App output during this request</h2><p>The app printed nothing during this request.</p><p class="note">Blastit dev page. Production answers with the plain body; this page is replaced by it when the process is not in dev mode.</p></body></html>
+[curl status=502 ct=text/html; charset=utf-8 t=0.110228s]

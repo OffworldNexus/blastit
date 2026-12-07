@@ -1,0 +1,25 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21602
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+14:01:58.514 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+14:02:15.619 INFO  runtime                php 8.4.28  libphp /usr/lib/libphp8.4.so  php.ini /etc/php/8.4/embed/php.ini
+14:02:15.623 INFO  reload                 3 directories
+14:02:15.623 INFO  ready                  serving  routes=1  workers=16
+14:02:16.487 INFO  process.spawned        app  pid=3298096 uid=1000  fork=0.6ms
+14:02:16.534 INFO  process.cap            estimate_bytes=33554432  cap=535
+14:02:16.875 WARN  app.output             stderr  PHP Parse error:  syntax error, unexpected token "$", expecting "," or ";" in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-php-syntax-first/public/index.php on line 3
+14:02:17.163 WARN  request                GET / → app  500 bailed  677.8ms
+14:02:17.164 INFO  process.exited         app  pid=3298096 uid=1000  status=0
+14:02:31.532 INFO  process.spawned        app  pid=3298557 uid=1000  fork=0.2ms
+14:02:31.578 WARN  request                GET / → app  500 bailed  47.1ms
+14:02:31.581 WARN  app.output             stderr  PHP Parse error:  syntax error, unexpected token "$", expecting "," or ";" in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-php-syntax-first/public/index.php on line 3
+14:02:31.582 INFO  process.exited         app  pid=3298557 uid=1000  status=0
+14:02:32.670 INFO  process.spawned        app  pid=3298966 uid=1000  fork=0.3ms
+14:02:32.699 WARN  app.output             stderr  PHP Parse error:  syntax error, unexpected token "$", expecting "," or ";" in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-php-syntax-first/public/index.php on line 3
+14:02:32.701 WARN  request                GET / → app  500 bailed  32.9ms
+14:02:32.702 INFO  process.exited         app  pid=3298966 uid=1000  status=0
+14:02:34.169 INFO  shutdown               drain
+14:02:34.170 INFO  process.exited         -  pid=3298074 uid=0  signal=15
+14:02:34.171 INFO  process.exited         -  pid=3298073 uid=0  signal=15
+14:02:34.171 INFO  shutdown               stopped

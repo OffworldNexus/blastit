@@ -1,0 +1,33 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21001
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+13:15:12.421 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:15:12.422 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+13:15:12.749 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized=19407  immortalize_ms=17.7ms  mem_total=32768MiB  mem_used=13603MiB  max_view_processes=496
+13:15:12.749 INFO  reload                 1 directory
+13:15:12.749 INFO  ready                  serving  routes=1  workers=16
+13:15:12.753 INFO  process.spawned        all  pid=2929816 uid=1000  fork=0.6ms
+13:15:12.759 INFO  process.cap            estimate_bytes=33554432  cap=496
+13:15:12.786 WARN  app.output             stderr  Traceback (most recent call last):
+13:15:12.786 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/new-py-raw-sync/app.py", line 22, in application
+13:15:12.786 WARN  app.output             stderr      raise ValueError("sync boom SECRET-XYZ-123 in /sync-raise")
+13:15:12.786 WARN  app.output             stderr  ValueError: sync boom SECRET-XYZ-123 in /sync-raise
+13:15:12.787 WARN  request                GET /sync-raise → all  500  69.1ms
+13:15:13.696 WARN  app.output             stderr  Traceback (most recent call last):
+13:15:13.696 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/new-py-raw-sync/app.py", line 22, in application
+13:15:13.696 WARN  app.output             stderr      raise ValueError("sync boom SECRET-XYZ-123 in /sync-raise")
+13:15:13.696 WARN  app.output             stderr  ValueError: sync boom SECRET-XYZ-123 in /sync-raise
+13:15:13.697 WARN  request                GET /sync-raise → all  500  2.3ms
+13:15:13.776 INFO  request                GET /favicon.ico → all  404  2.5ms
+13:15:14.618 WARN  app.output             stderr  Traceback (most recent call last):
+13:15:14.618 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/new-py-raw-sync/app.py", line 22, in application
+13:15:14.619 WARN  app.output             stderr      raise ValueError("sync boom SECRET-XYZ-123 in /sync-raise")
+13:15:14.619 WARN  app.output             stderr  ValueError: sync boom SECRET-XYZ-123 in /sync-raise
+13:15:14.619 WARN  request                GET /sync-raise → all  500  3.6ms
+13:15:14.730 INFO  request                GET /favicon.ico → all  404  3.5ms
+13:15:15.881 INFO  shutdown               drain
+13:15:15.881 INFO  process.exited         -  pid=2929780 uid=0  signal=15
+13:15:15.881 INFO  process.exited         -  pid=2929783 uid=0  signal=15
+13:15:15.881 WARN  process.exited         all  pid=2929816 uid=1000  signal=15
+13:15:15.881 INFO  shutdown               stopped

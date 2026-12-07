@@ -8,7 +8,7 @@ use std::time::Duration;
 use blastit_frame::{Ctl, Frame};
 use blastit_sys::send_with_fd;
 
-use crate::child::{Deadline, wait_writable};
+use crate::child::{wait_writable, Deadline};
 
 use super::Supervisor;
 
@@ -72,6 +72,34 @@ impl<'a> Supervisor<'a> {
                 if !ctl_failure_is_fatal(self.shutting_down, self.scheduler_stopping(), &err) => {}
             Err(err) => self.ctl_fail(&err),
         }
+    }
+
+    /// Dev prototype (#614): sends one line a view printed to the scheduler, for
+    /// its dev error page. Best effort: a line that finds no room within 20 ms is
+    /// dropped, so a slow scheduler can never stall init's read path. Only a dev
+    /// boot calls this.
+    pub(super) fn send_dev_output(&mut self, pid: u32, stream: u32, line: &str) {
+        let line = match self.dev.as_ref() {
+            Some(dev) => dev.redact(line),
+            None => line.to_string(),
+        };
+        let line: String = line.chars().take(512).collect();
+        let mut bytes = Vec::new();
+        if self
+            .limits
+            .encode(
+                &Frame::Ctl(Ctl::Output { pid, stream, line }),
+                0,
+                &mut bytes,
+            )
+            .is_err()
+        {
+            return;
+        }
+        let Some(ctl) = self.ctl.as_ref().map(AsFd::as_fd) else {
+            return;
+        };
+        let _ = write_ctl(ctl, &bytes, Deadline::after(Duration::from_millis(20)));
     }
 
     /// Sends `SPAWNED`, with the scheduler's end of the new `view.chan`

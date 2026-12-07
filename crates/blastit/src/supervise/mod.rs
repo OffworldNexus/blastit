@@ -80,6 +80,8 @@ struct Source {
     fd: OwnedFd,
     pipe: Pipe,
     lines: LineBuffer,
+    /// Dev prototype (#614): the pid of the view this pipe belongs to.
+    view_pid: Option<u32>,
 }
 
 /// The three pipes one component sends its events and output on.
@@ -386,6 +388,7 @@ impl<'a> Supervisor<'a> {
                     route: None,
                 },
                 lines: LineBuffer::new(),
+                view_pid: None,
             });
             sources.push(Source {
                 fd: pipes.stderr,
@@ -394,11 +397,13 @@ impl<'a> Supervisor<'a> {
                     route: None,
                 },
                 lines: LineBuffer::new(),
+                view_pid: None,
             });
             sources.push(Source {
                 fd: pipes.events,
                 pipe: Pipe::Events { component },
                 lines: LineBuffer::new(),
+                view_pid: None,
             });
         }
         // `ctl.chan` is written from the reap path, so it must never block it:

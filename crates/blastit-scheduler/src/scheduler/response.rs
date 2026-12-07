@@ -190,6 +190,7 @@ impl Scheduler {
             return self.ws_abandon(stream_id, outcome);
         }
         if head_sent {
+            self.note_started_unreplaceable(stream_id);
             self.http_push(
                 stream_id,
                 Frame::RespAbort {
@@ -197,9 +198,17 @@ impl Scheduler {
                 },
             )?;
         } else {
+            self.drop_held(stream_id);
             let (reason, body) = canned(status);
             // A `502` is not a `503`: the server is not busy, the view died.
-            self.respond(stream_id, status, reason, body, retry_after)?;
+            self.respond_5xx(
+                stream_id,
+                status,
+                reason,
+                body,
+                retry_after,
+                super::dev_page::Cause::ViewDied,
+            )?;
         }
         if let Some(request) = self.requests.get_mut(&stream_id) {
             request.complete = true;

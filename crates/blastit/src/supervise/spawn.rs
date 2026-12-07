@@ -438,6 +438,7 @@ impl<'a> Supervisor<'a> {
                 route: Some(info.name.clone()),
             },
             lines: LineBuffer::new(),
+            view_pid: Some(child.pid.as_raw() as u32),
         });
         self.sources.push(Source {
             fd: child.stderr,
@@ -446,6 +447,7 @@ impl<'a> Supervisor<'a> {
                 route: Some(info.name.clone()),
             },
             lines: LineBuffer::new(),
+            view_pid: Some(child.pid.as_raw() as u32),
         });
         self.children.insert(
             child.pid.as_raw(),

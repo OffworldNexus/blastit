@@ -1,0 +1,25 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21202
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+13:28:48.147 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:28:48.147 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+13:28:48.305 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized=19408  immortalize_ms=8.0ms  mem_total=32768MiB  mem_used=12102MiB  max_view_processes=543
+13:28:48.305 INFO  reload                 1 directory
+13:28:48.305 INFO  ready                  serving  routes=1  workers=16
+13:28:48.335 INFO  process.spawned        all  pid=3051970 uid=1000  fork=0.4ms
+13:28:48.340 WARN  process.exited         all  pid=3051970 uid=1000  status=1
+13:28:48.340 WARN  request                GET /exit1 → all  502 view_died  8.2ms
+13:28:48.888 INFO  process.spawned        all  pid=3052213 uid=1000  fork=3.9ms
+13:28:48.897 WARN  request                GET /exit1 → all  502 view_died  13.1ms
+13:28:48.903 WARN  process.exited         all  pid=3052213 uid=1000  status=1
+13:28:48.971 INFO  process.spawned        all  pid=3052223 uid=1000  fork=0.6ms
+13:28:48.980 INFO  request                GET /favicon.ico → all  404  13.3ms
+13:28:49.829 WARN  request                GET /exit1 → all  502 view_died  2.9ms
+13:28:49.831 WARN  process.exited         all  pid=3052223 uid=1000  status=1
+13:28:49.933 INFO  process.spawned        all  pid=3052499 uid=1000  fork=3.7ms
+13:28:49.939 INFO  request                GET /favicon.ico → all  404  21.0ms
+13:28:51.032 INFO  shutdown               drain
+13:28:51.034 WARN  process.exited         all  pid=3052499 uid=1000  signal=15
+13:28:51.034 INFO  process.exited         -  pid=3051942 uid=0  signal=15
+13:28:51.036 INFO  shutdown               stopped

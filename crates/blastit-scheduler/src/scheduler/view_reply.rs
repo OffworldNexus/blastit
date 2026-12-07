@@ -87,6 +87,15 @@ impl Scheduler {
             return Ok(());
         }
         let bailed = outcome == DoneOutcome::Bailed;
+        // Dev prototype (#614): a held `5xx` is sent when the thread finishes.
+        let complete = if self.has_held(stream_id)
+            && matches!(outcome, DoneOutcome::Completed | DoneOutcome::Bailed)
+        {
+            self.finish_held(stream_id)?;
+            true
+        } else {
+            complete
+        };
         if !complete {
             match outcome {
                 DoneOutcome::Completed | DoneOutcome::Bailed if head_sent => {
@@ -173,6 +182,12 @@ impl Scheduler {
         if !forward {
             return Ok(());
         }
+        // Dev prototype (#614): a `5xx` head waits for its body, so the dev page
+        // can replace a generic one. Production never takes this branch.
+        if !self.cfg.production && head.status >= 500 {
+            self.hold_head(stream_id, head);
+            return Ok(());
+        }
         if let Some(request) = self.requests.get_mut(&stream_id) {
             request.status = head.status;
             request.head_sent = true;
@@ -200,7 +215,7 @@ impl Scheduler {
         }
         let (forward, credit) = match self.requests.get(&stream_id) {
             Some(request) => (
-                !request.complete && request.head_sent,
+                !request.complete && (request.head_sent || request.held.is_some()),
                 request.download_credit,
             ),
             None => (false, 0),
@@ -215,6 +230,9 @@ impl Scheduler {
         if let Some(request) = self.requests.get_mut(&stream_id) {
             request.download_credit -= body.len() as u32;
             request.bytes_out += body.len() as u64;
+        }
+        if self.has_held(stream_id) {
+            return self.hold_body(stream_id, body);
         }
         self.http_push(stream_id, Frame::RespBody(body))
     }
@@ -256,13 +274,17 @@ impl Scheduler {
             return self.ws_violation(key, id);
         }
         let forward = match self.requests.get(&stream_id) {
-            Some(request) => !request.complete && request.head_sent,
+            Some(request) => !request.complete && (request.head_sent || request.held.is_some()),
             None => false,
         };
         if !forward {
             return Ok(());
         }
-        self.http_push(stream_id, Frame::RespEnd)?;
+        if self.has_held(stream_id) {
+            self.finish_held(stream_id)?;
+        } else {
+            self.http_push(stream_id, Frame::RespEnd)?;
+        }
         let mut deferred = false;
         if let Some(request) = self.requests.get_mut(&stream_id) {
             request.complete = true;
@@ -319,6 +341,7 @@ impl Scheduler {
             _ => return Ok(()),
         };
         if head_sent {
+            self.note_started_unreplaceable(stream_id);
             self.http_push(
                 stream_id,
                 Frame::RespAbort {
@@ -326,7 +349,15 @@ impl Scheduler {
                 },
             )?;
         } else {
-            self.respond(stream_id, 502, "Bad Gateway", "bad gateway\n", None)?;
+            self.drop_held(stream_id);
+            self.respond_5xx(
+                stream_id,
+                502,
+                "Bad Gateway",
+                "bad gateway\n",
+                None,
+                super::dev_page::Cause::ViewDied,
+            )?;
         }
         if let Some(request) = self.requests.get_mut(&stream_id) {
             request.complete = true;

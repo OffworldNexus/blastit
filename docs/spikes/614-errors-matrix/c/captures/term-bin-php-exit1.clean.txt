@@ -1,0 +1,22 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21111
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+13:39:37.124 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:39:37.299 INFO  runtime                php 8.4.28  libphp /usr/lib/libphp8.4.so  php.ini /etc/php/8.4/embed/php.ini
+13:39:37.322 INFO  reload                 3 directories
+13:39:37.335 INFO  ready                  serving  routes=1  workers=16
+13:39:37.544 INFO  process.spawned        app  pid=3125367 uid=1000  fork=0.2ms
+13:39:37.576 INFO  process.cap            estimate_bytes=33554432  cap=491
+13:39:37.595 WARN  request                GET /exit1 → app  500 bailed  51.4ms
+13:39:37.596 INFO  process.exited         app  pid=3125367 uid=1000  status=0
+13:39:38.418 INFO  process.spawned        app  pid=3125577 uid=1000  fork=0.2ms
+13:39:38.467 WARN  request                GET /exit1 → app  500 bailed  48.9ms
+13:39:38.468 INFO  process.exited         app  pid=3125577 uid=1000  status=0
+13:39:38.628 INFO  process.spawned        app  pid=3125590 uid=1000  fork=1.9ms
+13:39:38.700 INFO  request                GET /favicon.ico → app  404  74.0ms
+13:39:39.641 WARN  request                GET /exit1 → app  500 bailed  1.2ms
+13:39:39.655 INFO  process.exited         app  pid=3125590 uid=1000  status=0
+13:39:40.939 INFO  shutdown               drain
+13:39:40.940 INFO  process.exited         -  pid=3125331 uid=0  signal=15
+13:39:40.940 INFO  shutdown               stopped

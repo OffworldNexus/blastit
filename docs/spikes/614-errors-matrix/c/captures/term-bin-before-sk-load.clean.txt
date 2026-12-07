@@ -1,0 +1,52 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21400
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+13:46:29.389 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:46:29.389 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+13:46:29.574 INFO  reload                 1 directory
+13:46:29.574 INFO  ready                  serving  routes=1  workers=16
+13:46:29.639 INFO  process.spawned        site  pid=3185576 uid=1000  fork=0.2ms
+13:46:30.176 WARN  app.output             stderr    vite       starting in the view
+13:46:33.958 WARN  app.output             stderr  (!) Failed to run dependency scan. Skipping dependency pre-bundling. Error:   Failed to scan for dependencies from entries:
+13:46:33.958 WARN  app.output             stderr    /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-sk-load/src/routes/+layout.svelte
+13:46:33.958 WARN  app.output             stderr  /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-sk-load/src/routes/+page.svelte
+13:46:33.958 WARN  app.output             stderr  
+13:46:33.958 WARN  app.output             stderr    Build failed with 1 error:
+13:46:33.958 WARN  app.output             stderr  
+13:46:33.958 WARN  app.output             stderr  [PARSE_ERROR] Unexpected token
+13:46:33.958 WARN  app.output             stderr     ╭─[ virtual-module:/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-sk-load/src/routes/+page.svelte?id=0:2:10 ]
+13:46:33.958 WARN  app.output             stderr     │
+13:46:33.958 WARN  app.output             stderr   2 │     let x = ;
+13:46:33.958 WARN  app.output             stderr     │             ┬  
+13:46:33.958 WARN  app.output             stderr     │             ╰── 
+13:46:33.958 WARN  app.output             stderr  ───╯
+13:46:33.958 WARN  app.output             stderr  
+13:46:33.958 WARN  app.output             stderr      at aggregateBindingErrorsIntoJsError (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-sk-load/node_modules/rolldown/dist/shared/error-z4CTM_u3.mjs:110:18)
+13:46:33.958 WARN  app.output             stderr      at unwrapBindingResult (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-sk-load/node_modules/rolldown/dist/shared/error-z4CTM_u3.mjs:78:128)
+13:46:33.958 WARN  app.output             stderr      at scan (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-sk-load/node_modules/rolldown/dist/experimental-index.mjs:197:3)
+13:46:33.958 WARN  app.output             stderr      at async Object.build (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-sk-load/node_modules/vite/dist/node/chunks/node.js:29404:3)
+13:46:33.958 WARN  app.output             stderr      at async scan (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-sk-load/node_modules/vite/dist/node/chunks/node.js:29343:4)
+13:46:33.958 WARN  app.output             stderr      at async file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-sk-load/node_modules/vite/dist/node/chunks/node.js:36378:15
+13:46:35.047 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+13:46:35.063 INFO  process.cap            estimate_bytes=1654727400  cap=11
+13:46:37.559 WARN  app.output             stderr  Error: boom in +page.server.ts load
+13:46:37.559 WARN  app.output             stderr      at load (src/routes/+page.server.ts:2:8)
+13:46:37.689 WARN  app.output             stderr  500 GET /
+13:46:37.699 WARN  request                GET / → site  500  8064.9ms
+13:46:38.955 WARN  app.output             stderr  Error: boom in +page.server.ts load
+13:46:38.955 WARN  app.output             stderr      at load (src/routes/+page.server.ts:2:8)
+13:46:38.974 WARN  app.output             stderr  500 GET /
+13:46:38.979 WARN  request                GET / → site  500  28.2ms
+13:46:39.111 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/entry.js → site  200  68.2ms
+13:46:39.135 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/payload.js → site  200  2.0ms
+13:46:39.182 INFO  request                GET /@vite/client → site  200  32.3ms
+13:46:39.927 WARN  app.output             stderr  Error: boom in +page.server.ts load
+13:46:39.927 WARN  app.output             stderr      at load (src/routes/+page.server.ts:2:8)
+13:46:39.940 WARN  app.output             stderr  500 GET /
+13:46:39.942 WARN  request                GET / → site  500  18.4ms
+13:46:39.991 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/entry.js → site  304  2.5ms
+13:46:41.441 INFO  shutdown               drain
+13:46:41.443 INFO  process.exited         -  pid=3185556 uid=0  signal=15
+13:46:41.465 WARN  process.exited         site  pid=3185576 uid=1000  signal=15
+13:46:41.465 INFO  shutdown               stopped

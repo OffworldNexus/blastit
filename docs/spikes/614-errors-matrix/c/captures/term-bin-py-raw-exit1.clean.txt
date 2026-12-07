@@ -1,0 +1,27 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21102
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+13:37:01.673 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:37:01.673 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+13:37:01.730 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized=19409  immortalize_ms=3.1ms  mem_total=32768MiB  mem_used=9751MiB  max_view_processes=616
+13:37:01.730 INFO  reload                 1 directory
+13:37:01.730 INFO  ready                  serving  routes=1  workers=16
+13:37:01.873 INFO  process.spawned        all  pid=3110003 uid=1000  fork=0.4ms
+13:37:01.874 INFO  process.cap            estimate_bytes=33554432  cap=617
+13:37:01.875 WARN  process.exited         all  pid=3110003 uid=1000  status=1
+13:37:01.875 WARN  request                GET /exit1 → all  502 view_died  3.5ms
+13:37:02.197 INFO  process.spawned        all  pid=3110272 uid=1000  fork=0.5ms
+13:37:02.201 WARN  process.exited         all  pid=3110272 uid=1000  status=1
+13:37:02.201 WARN  request                GET /exit1 → all  502 view_died  4.2ms
+13:37:02.320 INFO  process.spawned        all  pid=3110329 uid=1000  fork=0.3ms
+13:37:02.323 INFO  request                GET /favicon.ico → all  404  3.5ms
+13:37:02.629 WARN  process.exited         all  pid=3110329 uid=1000  status=1
+13:37:02.629 WARN  request                GET /exit1 → all  502 view_died  1.0ms
+13:37:02.752 INFO  process.spawned        all  pid=3110653 uid=1000  fork=0.4ms
+13:37:02.756 INFO  request                GET /favicon.ico → all  404  4.7ms
+13:37:03.813 INFO  shutdown               drain
+13:37:03.814 INFO  process.exited         -  pid=3109894 uid=0  signal=15
+13:37:03.814 WARN  process.exited         all  pid=3110653 uid=1000  signal=15
+13:37:03.814 INFO  process.exited         -  pid=3109893 uid=0  signal=15
+13:37:03.814 INFO  shutdown               stopped

@@ -1,0 +1,7 @@
+HTTP/1.1 200 OK
+content-type: text/plain
+Transfer-Encoding: chunked
+
+part1
+
+[curl status=200 ct=text/plain t=0.349093s]

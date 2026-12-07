@@ -1,0 +1,106 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21401
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+13:46:45.092 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:46:45.092 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+13:46:45.198 INFO  reload                 1 directory
+13:46:45.198 INFO  ready                  serving  routes=1  workers=16
+13:46:45.299 INFO  process.spawned        site  pid=3187697 uid=1000  fork=3.1ms
+13:46:45.782 WARN  app.output             stderr    vite       starting in the view
+13:46:47.849 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+13:46:47.850 INFO  process.cap            estimate_bytes=187397168  cap=103
+13:46:49.026 WARN  app.output             stderr  Error: boom in React Router loader
+13:46:49.026 WARN  app.output             stderr      at loader (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/app/routes/home.tsx:3:34)
+13:46:49.026 WARN  app.output             stderr      at callRouteHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/server-runtime/data.js:14:21)
+13:46:49.026 WARN  app.output             stderr      at commonRoute.loader (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/server-runtime/routes.js:57:18)
+13:46:49.026 WARN  app.output             stderr      at actualHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2593:11)
+13:46:49.026 WARN  app.output             stderr      at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2605:86
+13:46:49.026 WARN  app.output             stderr      at runHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2613:5)
+13:46:49.026 WARN  app.output             stderr      at callLoaderOrAction (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2652:25)
+13:46:49.026 WARN  app.output             stderr      at Object.resolve (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2512:92)
+13:46:49.026 WARN  app.output             stderr      at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2397:48
+13:46:49.027 WARN  app.output             stderr      at Array.map (<anonymous>)
+13:46:49.119 WARN  request                GET / → site  500  3828.2ms
+13:46:49.987 WARN  app.output             stderr  Error: boom in React Router loader
+13:46:49.987 WARN  app.output             stderr      at loader (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/app/routes/home.tsx:3:34)
+13:46:49.987 WARN  app.output             stderr      at callRouteHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/server-runtime/data.js:14:21)
+13:46:49.988 WARN  app.output             stderr      at commonRoute.loader (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/server-runtime/routes.js:57:18)
+13:46:49.988 WARN  app.output             stderr      at actualHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2593:11)
+13:46:49.988 WARN  app.output             stderr      at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2605:86
+13:46:49.988 WARN  app.output             stderr      at runHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2613:5)
+13:46:49.988 WARN  app.output             stderr      at callLoaderOrAction (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2652:25)
+13:46:49.988 WARN  app.output             stderr      at Object.resolve (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2512:92)
+13:46:49.988 WARN  app.output             stderr      at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2397:48
+13:46:49.988 WARN  app.output             stderr      at Array.map (<anonymous>)
+13:46:50.005 WARN  request                GET / → site  500  30.6ms
+13:46:50.511 INFO  request                GET /node_modules/@react-router/dev/dist/config/defaults/entry.client.tsx → site  200  410.7ms
+13:46:50.523 INFO  request                GET /app/root.tsx → site  200  422.9ms
+13:46:50.525 INFO  request                GET /app/routes/home.tsx → site  200  424.5ms
+13:46:50.733 INFO  request                GET /@react-router/critical.css → site  200  632.6ms
+13:46:50.836 INFO  request                GET /@id/__x00__virtual:react-router/hmr-runtime → site  200  47.3ms
+13:46:50.842 INFO  request                GET /node_modules/.vite/deps/react-router.js → site  200  43.9ms
+13:46:50.844 INFO  request                GET /app/app.css → site  200  46.5ms
+13:46:50.847 INFO  request                GET /node_modules/.vite/deps/react_jsx-dev-runtime.js → site  200  46.5ms
+13:46:50.910 INFO  request                GET /app/welcome/welcome.tsx → site  200  61.8ms
+13:46:50.911 INFO  request                GET /node_modules/.vite/deps/react-KD50BIoF.js → site  200  48.1ms
+13:46:50.943 INFO  request                GET /@id/__x00__virtual:react-router/inject-hmr-runtime → site  200  161.8ms
+13:46:50.963 INFO  request                GET /node_modules/.vite/deps/development-vxrGb0kV.js → site  200  100.2ms
+13:46:50.964 INFO  request                GET /app/welcome/logo-dark.svg → site  200  40.3ms
+13:46:50.964 INFO  request                GET /app/welcome/logo-light.svg → site  200  21.3ms
+13:46:51.001 INFO  request                GET /@vite/client → site  200  220.3ms
+13:46:51.048 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  13.7ms
+13:46:51.069 INFO  websocket              GET / → site  open
+13:46:51.163 INFO  request                GET /node_modules/.vite/deps/react.js → site  200  70.2ms
+13:46:51.163 INFO  request                GET /node_modules/.vite/deps/react-router_dom.js → site  200  70.2ms
+13:46:51.180 INFO  request                GET /node_modules/.vite/deps/react-dom_client.js → site  200  87.0ms
+13:46:51.183 INFO  request                GET /favicon.ico → site  200  80.4ms
+13:46:51.239 INFO  request                GET / → site  101  173.5ms
+13:46:51.935 WARN  app.output             stderr  Error: boom in React Router loader
+13:46:51.935 WARN  app.output             stderr      at loader (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/app/routes/home.tsx:3:34)
+13:46:51.935 WARN  app.output             stderr      at callRouteHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/server-runtime/data.js:14:21)
+13:46:51.935 WARN  app.output             stderr      at commonRoute.loader (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/server-runtime/routes.js:57:18)
+13:46:51.935 WARN  app.output             stderr      at actualHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2593:11)
+13:46:51.935 WARN  app.output             stderr      at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2605:86
+13:46:51.935 WARN  app.output             stderr      at runHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2613:5)
+13:46:51.936 WARN  app.output             stderr      at callLoaderOrAction (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2652:25)
+13:46:51.936 WARN  app.output             stderr      at Object.resolve (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2512:92)
+13:46:51.936 WARN  app.output             stderr      at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2397:48
+13:46:51.936 WARN  app.output             stderr      at Array.map (<anonymous>)
+13:46:51.936 WARN  app.output             stderr      at defaultDataStrategy (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2397:35)
+13:46:51.936 WARN  app.output             stderr      at callDataStrategyImpl (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2571:22)
+13:46:51.936 WARN  app.output             stderr      at callDataStrategy (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:1896:23)
+13:46:51.936 WARN  app.output             stderr      at loadRouteData (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:1888:23)
+13:46:51.936 WARN  app.output             stderr      at queryImpl (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:1778:23)
+13:46:51.936 WARN  app.output             stderr      at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:1650:26
+13:46:51.936 WARN  app.output             stderr      at generateMiddlewareResponse (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/server-runtime/server.js:227:30)
+13:46:51.936 WARN  app.output             stderr      at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:1649:19
+13:46:51.937 WARN  app.output             stderr      at callRouteMiddleware (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2447:27)
+13:46:51.937 WARN  app.output             stderr      at runMiddlewarePipeline (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2441:15)
+13:46:51.937 WARN  app.output             stderr      at runServerMiddlewarePipeline (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:2407:9)
+13:46:51.937 WARN  app.output             stderr      at Object.query (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/router/router.js:1641:26)
+13:46:51.937 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+13:46:51.937 WARN  app.output             stderr      at async handleDocumentRequest (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/server-runtime/server.js:223:16)
+13:46:51.937 WARN  app.output             stderr      at async requestHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/react-router/dist/production/lib/server-runtime/server.js:130:15)
+13:46:51.937 WARN  app.output             stderr      at async nodeHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/@react-router/dev/dist/vite.js:1779:37)
+13:46:51.937 WARN  app.output             stderr      at async file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-rr-loader/node_modules/@react-router/dev/dist/vite.js:1781:8
+13:46:51.953 WARN  request                GET / → site  500  22.6ms
+13:46:52.042 INFO  request                GET /@react-router/critical.css → site  200  17.2ms
+13:46:52.048 INFO  request                GET /app/routes/home.tsx → site  304  12.5ms
+13:46:52.048 INFO  request                GET /node_modules/@react-router/dev/dist/config/defaults/entry.client.tsx → site  304  11.4ms
+13:46:52.049 INFO  request                GET /app/root.tsx → site  304  9.6ms
+13:46:52.097 INFO  request                GET /@id/__x00__virtual:react-router/inject-hmr-runtime → site  304  2.8ms
+13:46:52.125 INFO  request                GET /app/welcome/welcome.tsx → site  304  16.0ms
+13:46:52.125 INFO  request                GET /app/app.css → site  304  16.3ms
+13:46:52.125 INFO  request                GET /@vite/client → site  304  16.7ms
+13:46:52.125 INFO  request                GET /@id/__x00__virtual:react-router/hmr-runtime → site  304  16.7ms
+13:46:52.144 INFO  request                GET /app/welcome/logo-dark.svg → site  304  12.6ms
+13:46:52.144 INFO  request                GET /app/welcome/logo-light.svg → site  304  8.2ms
+13:46:52.175 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  304  2.3ms
+13:46:52.245 INFO  websocket              GET / → site  open
+13:46:52.343 INFO  request                GET /node_modules/.vite/deps/react-dom_client.js → site  200  80.2ms
+13:46:52.406 INFO  request                GET / → site  101  162.8ms
+13:46:53.524 INFO  shutdown               drain
+13:46:53.528 INFO  process.exited         -  pid=3187669 uid=0  signal=15
+13:46:53.627 INFO  process.exited         site  pid=3187697 uid=1000  status=0
+13:46:53.627 INFO  shutdown               stopped

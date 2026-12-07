@@ -72,6 +72,8 @@ pub enum TypeCode {
     /// Finish in-flight work for a reload, and hand the queue back: the
     /// replacement scheduler serves what was never dispatched.
     ReloadDrain = 0x46,
+    /// Init → scheduler (dev prototype): one line a view printed.
+    Output = 0x47,
 }
 
 impl TypeCode {
@@ -114,6 +116,7 @@ impl TypeCode {
             0x44 => Ok(Self::Drain),
             0x45 => Ok(Self::Reload),
             0x46 => Ok(Self::ReloadDrain),
+            0x47 => Ok(Self::Output),
             _ => Err(FrameError::UnknownType { ty: code }),
         }
     }
@@ -132,6 +135,7 @@ impl TypeCode {
                 | Self::Drain
                 | Self::Reload
                 | Self::ReloadDrain
+                | Self::Output
         )
     }
 
@@ -171,6 +175,7 @@ impl TypeCode {
             Self::Drain => "DRAIN",
             Self::Reload => "RELOAD",
             Self::ReloadDrain => "RELOAD_DRAIN",
+            Self::Output => "OUTPUT",
             Self::Retry => "RETRY",
             Self::WsOpened => "WS_OPENED",
         }

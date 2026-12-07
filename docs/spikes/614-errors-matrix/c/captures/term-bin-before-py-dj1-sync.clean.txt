@@ -1,0 +1,49 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21209
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+13:31:06.102 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:31:06.102 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+13:31:07.172 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized=89467  immortalize_ms=37.1ms  mem_total=32768MiB  mem_used=10851MiB  max_view_processes=582
+13:31:07.172 INFO  reload                 1 directory
+13:31:07.172 INFO  ready                  serving  routes=1  workers=16
+13:31:07.174 INFO  process.spawned        all  pid=3071731 uid=1000  fork=1.4ms
+13:31:07.176 INFO  process.cap            estimate_bytes=33554432  cap=582
+13:31:07.220 WARN  app.output             stderr  Internal Server Error: /sync-raise
+13:31:07.220 WARN  app.output             stderr  Traceback (most recent call last):
+13:31:07.220 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/django/core/handlers/exception.py", line 56, in inner
+13:31:07.221 WARN  app.output             stderr      response = get_response(request)
+13:31:07.221 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/django/core/handlers/base.py", line 199, in _get_response
+13:31:07.221 WARN  app.output             stderr      response = wrapped_callback(request, *callback_args, **callback_kwargs)
+13:31:07.221 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-py-dj1-sync/myshop/views.py", line 24, in dispatch
+13:31:07.221 WARN  app.output             stderr      raise ValueError("sync boom SECRET-XYZ-123 in /sync-raise")
+13:31:07.221 WARN  app.output             stderr  ValueError: sync boom SECRET-XYZ-123 in /sync-raise
+13:31:07.222 WARN  request                GET /sync-raise → all  500  907.2ms
+13:31:07.840 WARN  app.output             stderr  Internal Server Error: /sync-raise
+13:31:07.840 WARN  app.output             stderr  Traceback (most recent call last):
+13:31:07.840 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/django/core/handlers/exception.py", line 56, in inner
+13:31:07.840 WARN  app.output             stderr      response = get_response(request)
+13:31:07.840 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/django/core/handlers/base.py", line 199, in _get_response
+13:31:07.840 WARN  app.output             stderr      response = wrapped_callback(request, *callback_args, **callback_kwargs)
+13:31:07.840 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-py-dj1-sync/myshop/views.py", line 24, in dispatch
+13:31:07.840 WARN  app.output             stderr      raise ValueError("sync boom SECRET-XYZ-123 in /sync-raise")
+13:31:07.840 WARN  app.output             stderr  ValueError: sync boom SECRET-XYZ-123 in /sync-raise
+13:31:07.843 WARN  request                GET /sync-raise → all  500  76.0ms
+13:31:07.968 INFO  request                GET /favicon.ico → all  404  3.9ms
+13:31:07.969 WARN  app.output             stderr  Not Found: /favicon.ico
+13:31:09.529 WARN  app.output             stderr  Internal Server Error: /sync-raise
+13:31:09.529 WARN  app.output             stderr  Traceback (most recent call last):
+13:31:09.529 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/django/core/handlers/exception.py", line 56, in inner
+13:31:09.529 WARN  app.output             stderr      response = get_response(request)
+13:31:09.529 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/django/core/handlers/base.py", line 199, in _get_response
+13:31:09.529 WARN  app.output             stderr      response = wrapped_callback(request, *callback_args, **callback_kwargs)
+13:31:09.529 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-before-py-dj1-sync/myshop/views.py", line 24, in dispatch
+13:31:09.529 WARN  app.output             stderr      raise ValueError("sync boom SECRET-XYZ-123 in /sync-raise")
+13:31:09.529 WARN  app.output             stderr  ValueError: sync boom SECRET-XYZ-123 in /sync-raise
+13:31:09.540 WARN  request                GET /sync-raise → all  500  71.0ms
+13:31:09.702 WARN  app.output             stderr  Not Found: /favicon.ico
+13:31:09.703 INFO  request                GET /favicon.ico → all  404  9.5ms
+13:31:10.983 INFO  shutdown               drain
+13:31:10.987 INFO  process.exited         -  pid=3071444 uid=0  signal=15
+13:31:10.995 WARN  process.exited         all  pid=3071731 uid=1000  signal=15
+13:31:10.995 INFO  shutdown               stopped

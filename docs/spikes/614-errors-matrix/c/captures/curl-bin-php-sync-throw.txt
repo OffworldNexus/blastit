@@ -1,0 +1,11 @@
+HTTP/1.1 500 Internal Server Error
+Content-Type: text/html; charset=utf-8
+Content-Length: 1635
+Cache-Control: no-store
+
+<!doctype html><html><head><meta charset="utf-8"><title>Blastit dev: 500 </title><style>body{font:14px/1.45 system-ui,sans-serif;margin:2rem auto;max-width:56rem;padding:0 1rem;color:#1a1a1a}h1{font-size:1.4rem}dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}dt{color:#666}code,pre{font-family:ui-monospace,monospace}pre{background:#f4f4f4;padding:.75rem;overflow:auto;white-space:pre-wrap;word-break:break-all}.hint{background:#fff7de;border-left:4px solid #d9a400;padding:.5rem .75rem}.note{color:#666;font-size:12px}</style></head><body><h1>500 </h1><p class="hint">The app answered 500 with an empty or generic body. The output below is what it printed during this request.</p><dl><dt>request</dt><dd><code>GET /sync-throw</code></dd><dt>time</dt><dd><code>2026-12-07 13:39:31 UTC</code></dd><dt>route</dt><dd><code>app</code></dd><dt>view pid</dt><dd><code>3124419</code></dd><dt>exit</dt><dd><code>exit status 0</code></dd></dl><h2>App output during this request</h2><pre>[stderr] PHP Fatal error:  Uncaught RuntimeException: uncaught boom SECRET-XYZ-123 in /sync-throw in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-php-sync-throw/public/index.php:11
+[stderr] Stack trace:
+[stderr] #0 {main}
+[stderr]   thrown in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-php-sync-throw/public/index.php on line 11
+</pre><p class="note">Blastit dev page. Production answers with the plain body; this page is replaced by it when the process is not in dev mode.</p></body></html>
+[curl status=500 ct=text/html; charset=utf-8 t=0.181524s]

@@ -321,6 +321,8 @@ mod admit;
 mod charge;
 mod cost;
 mod debt_cap;
+mod dev_page;
+mod dev_respond;
 mod dispatch;
 mod expiry;
 mod frames;
@@ -460,4 +462,6 @@ struct Scheduler {
     /// Frames dropped because they named an unknown stream or request, or
     /// because a peer sent one the protocol does not allow there.
     dropped: u64,
+    /// Dev prototype (#614): app output and exits, kept only on a dev boot.
+    dev: dev_page::DevLog,
 }

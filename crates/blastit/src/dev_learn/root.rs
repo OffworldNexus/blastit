@@ -131,6 +131,9 @@ impl DevRoot {
 pub struct Dev {
     root: PathBuf,
     host: std::net::IpAddr,
+    /// Dev prototype (#614): environment values that look like secrets, which
+    /// the dev error page redacts from app output. Read once, here, at boot.
+    secrets: Vec<String>,
 }
 
 impl Dev {
@@ -143,7 +146,30 @@ impl Dev {
     /// used.
     pub fn adopt(root: PathBuf, host: std::net::IpAddr) -> io::Result<Self> {
         verify_private_dir(&root, euid())?;
-        Ok(Self { root, host })
+        let secrets = std::env::vars()
+            .filter(|(name, value)| {
+                let upper = name.to_ascii_uppercase();
+                value.len() >= 6
+                    && ["KEY", "SECRET", "TOKEN", "PASSWORD"]
+                        .iter()
+                        .any(|marker| upper.contains(marker))
+            })
+            .map(|(_, value)| value)
+            .collect();
+        Ok(Self {
+            root,
+            host,
+            secrets,
+        })
+    }
+
+    /// Replaces every secret-looking environment value in `line` (#614 prototype).
+    pub fn redact(&self, line: &str) -> String {
+        let mut out = line.to_string();
+        for secret in &self.secrets {
+            out = out.replace(secret.as_str(), "[redacted]");
+        }
+        out
     }
 
     /// The route's private directory, `<root>/views/<index>`.

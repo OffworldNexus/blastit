@@ -1,0 +1,54 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:21113
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+13:39:50.987 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+13:39:50.987 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+13:39:51.220 INFO  reload                 1 directory
+13:39:51.220 INFO  ready                  serving  routes=1  workers=16
+13:39:51.403 INFO  process.spawned        app  pid=3127169 uid=1000  fork=0.2ms
+13:39:51.557 WARN  app.output             stderr  blastit view: serving the handler export
+13:39:51.562 WARN  app.output             stderr  file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-node-reject/handler.mjs:16
+13:39:51.562 WARN  app.output             stderr        Promise.reject(new Error("rejected promise SECRET-XYZ-123"));
+13:39:51.562 WARN  app.output             stderr                       ^
+13:39:51.562 WARN  app.output             stderr  
+13:39:51.562 WARN  app.output             stderr  Error: rejected promise SECRET-XYZ-123
+13:39:51.562 WARN  app.output             stderr      at Object.handler [as app] (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-node-reject/handler.mjs:16:22)
+13:39:51.562 WARN  app.output             stderr      at file:///proc/self/fd/5:1374:76
+13:39:51.562 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+13:39:51.565 WARN  app.output             stderr  
+13:39:51.565 WARN  app.output             stderr  Node.js v26.14.0
+13:39:51.567 WARN  request                GET /reject → app  502 view_died  166.5ms
+13:39:51.568 WARN  process.exited         app  pid=3127169 uid=1000  status=1
+13:39:52.443 INFO  process.spawned        app  pid=3127522 uid=1000  fork=0.2ms
+13:39:52.610 WARN  app.output             stderr  blastit view: serving the handler export
+13:39:52.617 WARN  app.output             stderr  file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-node-reject/handler.mjs:16
+13:39:52.618 WARN  app.output             stderr        Promise.reject(new Error("rejected promise SECRET-XYZ-123"));
+13:39:52.618 WARN  app.output             stderr                       ^
+13:39:52.618 WARN  app.output             stderr  
+13:39:52.618 WARN  app.output             stderr  Error: rejected promise SECRET-XYZ-123
+13:39:52.618 WARN  app.output             stderr      at Object.handler [as app] (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-node-reject/handler.mjs:16:22)
+13:39:52.618 WARN  app.output             stderr      at file:///proc/self/fd/5:1374:76
+13:39:52.618 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+13:39:52.620 WARN  app.output             stderr  
+13:39:52.620 WARN  app.output             stderr  Node.js v26.14.0
+13:39:52.627 WARN  request                GET /reject → app  502 view_died  185.8ms
+13:39:52.628 WARN  process.exited         app  pid=3127522 uid=1000  status=1
+13:39:52.815 INFO  process.spawned        app  pid=3127558 uid=1000  fork=0.2ms
+13:39:53.003 WARN  app.output             stderr  blastit view: serving the handler export
+13:39:53.005 INFO  request                GET /favicon.ico → app  404  190.7ms
+13:39:53.817 WARN  app.output             stderr  file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-node-reject/handler.mjs:16
+13:39:53.817 WARN  app.output             stderr        Promise.reject(new Error("rejected promise SECRET-XYZ-123"));
+13:39:53.817 WARN  app.output             stderr                       ^
+13:39:53.817 WARN  app.output             stderr  
+13:39:53.817 WARN  app.output             stderr  Error: rejected promise SECRET-XYZ-123
+13:39:53.817 WARN  app.output             stderr      at Object.handler [as app] (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/proto-b/work/bin-node-reject/handler.mjs:16:22)
+13:39:53.817 WARN  app.output             stderr      at file:///proc/self/fd/5:1374:76
+13:39:53.817 WARN  app.output             stderr      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+13:39:53.819 WARN  app.output             stderr  
+13:39:53.819 WARN  app.output             stderr  Node.js v26.14.0
+13:39:53.828 WARN  request                GET /reject → app  502 view_died  12.3ms
+13:39:53.829 WARN  process.exited         app  pid=3127558 uid=1000  status=1
+13:39:55.173 INFO  shutdown               drain
+13:39:55.173 INFO  process.exited         -  pid=3127112 uid=0  signal=15
+13:39:57.183 INFO  shutdown               stopped

@@ -1,0 +1,7 @@
+HTTP/1.1 500 Internal Server Error
+vary: Origin
+content-type: text/plain
+Transfer-Encoding: chunked
+
+Internal Server Error
+[curl status=500 ct=text/plain t=4.754253s]

@@ -204,6 +204,7 @@ impl Scheduler {
                 continue;
             }
             if head_sent {
+                self.note_started_unreplaceable(stream_id);
                 self.http_push(
                     stream_id,
                     Frame::RespAbort {
@@ -211,7 +212,15 @@ impl Scheduler {
                     },
                 )?;
             } else {
-                self.respond(stream_id, 504, "Gateway Timeout", "gateway timeout\n", None)?;
+                self.drop_held(stream_id);
+                self.respond_5xx(
+                    stream_id,
+                    504,
+                    "Gateway Timeout",
+                    "gateway timeout\n",
+                    None,
+                    super::dev_page::Cause::Timeout,
+                )?;
             }
             if let Some(request) = self.requests.get_mut(&stream_id) {
                 request.complete = true;

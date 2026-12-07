@@ -37,6 +37,10 @@ impl Scheduler {
                 take(at);
             }
         }
+        // Dev prototype (#614): a decided page is written when its grace ends.
+        if let Some(at) = self.dev.due_at() {
+            take(at);
+        }
         for stream_id in &self.learn_fallback_queue {
             let due = self
                 .requests
@@ -130,6 +134,7 @@ impl Scheduler {
         self.reject_unserved(false)?;
         self.pump_learn_fallback()?;
         self.dispatch_queued()?;
+        self.flush_dev_pages()?;
         self.expire_requests()?;
         self.expire_exited_views();
         self.expire_unowned(now)?;
