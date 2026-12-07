@@ -6,41 +6,41 @@
 `> 15:37:10 ok 200 GET /cart -> shop  1.2ms
    15:37:11 !! 500 GET /checkout -> shop  2.1ms
 # 2026-12-07 16:37:11 [error    ] checkout failed
-! Traceback (most recent call last):
-!   File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
-! bc69-557bd4b0d98f/scratchpad/ls667/apps/structlog/app.py", line 6, in price_of
-!     return cart["price"]
-!            ~~~~^^^^^^^^^
-! KeyError: 'price'
-! The above exception was the direct cause of the following exception:
-! Traceback (most recent call last):
-!   File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
-! bc69-557bd4b0d98f/scratchpad/ls667/apps/structlog/app.py", line 20, in
-! application
-!     price_of({})
-!     ~~~~~~~~^^^^
-!   File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
-! bc69-557bd4b0d98f/scratchpad/ls667/apps/structlog/app.py", line 8, in price_of
-!     raise ValueError("price is missing") from e
-! ValueError: price is missing
+# Traceback (most recent call last):
+#   File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
+# bc69-557bd4b0d98f/scratchpad/ls667/apps/structlog/app.py", line 6, in price_of
+#     return cart["price"]
+#            ~~~~^^^^^^^^^
+# KeyError: 'price'
+# The above exception was the direct cause of the following exception:
+# Traceback (most recent call last):
+#   File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
+# bc69-557bd4b0d98f/scratchpad/ls667/apps/structlog/app.py", line 20, in
+# application
+#     price_of({})
+#     ~~~~~~~~^^^^
+#   File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
+# bc69-557bd4b0d98f/scratchpad/ls667/apps/structlog/app.py", line 8, in price_of
+#     raise ValueError("price is missing") from e
+# ValueError: price is missing
 # 2026-12-07 16:37:12 [error    ] checkout failed
-! Traceback (most recent call last):
-!   File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
-! bc69-557bd4b0d98f/scratchpad/ls667/apps/structlog/app.py", line 6, in price_of
-!     return cart["price"]
-!            ~~~~^^^^^^^^^
-! KeyError: 'price'
-! The above exception was the direct cause of the following exception:
-! Traceback (most recent call last):
-!   File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
-! bc69-557bd4b0d98f/scratchpad/ls667/apps/structlog/app.py", line 20, in
-! application
-!     price_of({})
-!     ~~~~~~~~^^^^
-!   File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
-! bc69-557bd4b0d98f/scratchpad/ls667/apps/structlog/app.py", line 8, in price_of
-!     raise ValueError("price is missing") from e
-! ValueError: price is missing
+# Traceback (most recent call last):
+#   File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
+# bc69-557bd4b0d98f/scratchpad/ls667/apps/structlog/app.py", line 6, in price_of
+#     return cart["price"]
+#            ~~~~^^^^^^^^^
+# KeyError: 'price'
+# The above exception was the direct cause of the following exception:
+# Traceback (most recent call last):
+#   File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
+# bc69-557bd4b0d98f/scratchpad/ls667/apps/structlog/app.py", line 20, in
+# application
+#     price_of({})
+#     ~~~~~~~~^^^^
+#   File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-
+# bc69-557bd4b0d98f/scratchpad/ls667/apps/structlog/app.py", line 8, in price_of
+#     raise ValueError("price is missing") from e
+# ValueError: price is missing
 `> 15:37:12 !! 500 GET /checkout -> shop  4.4ms
 | listing 3 products
 | 2026-12-07 16:37:13 [info     ] served products                count=3

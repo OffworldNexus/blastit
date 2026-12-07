@@ -14,7 +14,7 @@
                at priceOf  src/routes/checkout/+page.server.ts:3  ← your code
                caused by TypeError: cart has no price ·
                  src/routes/checkout/+page.server.ts:3
-│ same lines as before (2×)
+│ 500 GET /checkout · same lines as before (2×)
 ┗▶ 15:43:10 ✗ 500 GET /checkout → site  11.7ms
             ╰─ Error: price is missing · same as before (2×)
 │ listing 3 products

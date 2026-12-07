@@ -1,12 +1,2 @@
 {"version": 2, "width": 80, "height": 60, "env": {"TERM": "xterm-256color"}}
-[0.148128, "o", "   15:42:03 * ready  1 view(s)\r\n   15:42:03 - view shop: serving the handler export\r\n"]
-[0.148473, "o", "| INFO  served products  name=shop count=3\r\n| INFO  products listed  count=3\r\n"]
-[0.148492, "o", "`> 15:42:04 ok 200 GET /products -> shop  17.1ms\r\n"]
-[0.148649, "o", "! WARN  price missing, using 0  name=shop sku=1042\r\n! WARN  cart without price  sku=1042\r\n`> 15:42:05 ok 200 GET /cart -> shop  14.4ms\r\n"]
-[0.148793, "o", "# ERROR checkout failed  name=shop\r\n"]
-[0.148839, "o", "#   Error: price is missing\r\n"]
-[0.148848, "o", "#   at priceOf  ./handler.mjs:9  <- your code\r\n"]
-[0.148871, "o", "`> 15:42:06 !! 500 GET /checkout -> shop  13.6ms\r\n"]
-[0.148877, "o", "   15:42:07 !! 500 GET /checkout -> shop  10.0ms\r\n"]
-[0.149002, "o", "# same lines as before (2x)\r\n"]
-[0.149115, "o", "| INFO  served products  name=shop count=3\r\n| INFO  products listed  count=3\r\n`> 15:42:08 ok 200 GET /products -> shop  2.0ms\r\n"]
+[0.060457, "o", "   15:42:03 * ready  1 view(s)\r\n   15:42:03 - view shop: serving the handler export\r\n| INFO  served products  name=shop count=3\r\n| INFO  products listed  count=3\r\n`> 15:42:04 ok 200 GET /products -> shop  17.1ms\r\n! WARN  price missing, using 0  name=shop sku=1042\r\n! WARN  cart without price  sku=1042\r\n`> 15:42:05 ok 200 GET /cart -> shop  14.4ms\r\n# ERROR checkout failed  name=shop\r\n#   Error: price is missing\r\n#   at priceOf  ./handler.mjs:9  <- your code\r\n`> 15:42:06 !! 500 GET /checkout -> shop  13.6ms\r\n   15:42:07 !! 500 GET /checkout -> shop  10.0ms\r\n# ERROR checkout failed  name=shop - same lines as before (2x)\r\n#   Error: price is missing - same as before (2x)\r\n| INFO  served products  name=shop count=3\r\n| INFO  products listed  count=3\r\n`> 15:42:08 ok 200 GET /products -> shop  2.0ms\r\n"]

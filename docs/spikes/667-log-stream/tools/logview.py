@@ -402,9 +402,10 @@ class Stream:
         if sig == self.last_block:
             self.block_repeat += 1
             top = max((k for k, _ in self.block), key=RANK.get)
-            self.out(
-                f"{self.bar(top)} {c(DIM, f'same lines as before ({self.block_repeat + 1}{G["times"]})')}"
-            )
+            first = next(t for k, t in self.block if k == top)  # the strongest line stays visible
+            note = c(DIM, G["dot"] + " same lines as before (" + str(self.block_repeat + 1) + G["times"] + ")")
+            shown = c(RED, first) if top == "err" else first
+            self.wrap(f"{self.bar(top)} ", f"{self.bar(top)} ", f"{shown} {note}", WIDTH - 2)
         else:
             self.block_repeat = 0
             i = 0
@@ -443,8 +444,6 @@ class Stream:
         n = self.seen.get(key, 0) + 1
         self.seen[key] = n
         width = WIDTH - len(plain(cont))
-        if n > 1 and not under_row and self.block_repeat:  # the collapsed block above already says it
-            return
         if n > 1:
             self.wrap(
                 pad + head_glyph,
@@ -495,12 +494,13 @@ class Stream:
         )
         if header:
             self.lane("err", esc(header))
+        record_cls = "err" if header else None  # one write call = one record = one class
         if excs:
             self.errors[route] = core_view(excs)  # SIMULATED adapter NOTE
         else:
             for ln in lines:
                 if ln.strip():
-                    self.lane("out" if kind == "py-out" else "warn", esc(ln))
+                    self.lane(record_cls or ("out" if kind == "py-out" else "warn"), esc(ln))
 
     def close_php(self):
         if self.php_chain:

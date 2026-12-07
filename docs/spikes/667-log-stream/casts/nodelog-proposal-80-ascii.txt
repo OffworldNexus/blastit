@@ -11,7 +11,8 @@
 #   at priceOf  ./handler.mjs:9  <- your code
 `> 15:42:06 !! 500 GET /checkout -> shop  13.6ms
    15:42:07 !! 500 GET /checkout -> shop  10.0ms
-# same lines as before (2x)
+# ERROR checkout failed  name=shop - same lines as before (2x)
+#   Error: price is missing - same as before (2x)
 | INFO  served products  name=shop count=3
 | INFO  products listed  count=3
 `> 15:42:08 ok 200 GET /products -> shop  2.0ms

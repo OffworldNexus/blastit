@@ -1,3 +1,10 @@
+Exception ignored in atfork callback <function _after_fork at 0x7fbb8c4f4250>:
+Traceback (most recent call last):
+  File "/home/remy/.local/share/uv/python/cpython-3.15.2-linux-x86_64-gnu/lib/py
+thon3.15/threading.py", line 1734, in _after_fork
+    def _after_fork():
+
+KeyboardInterrupt
    16:00:42 ● ready  1 view(s)
    16:00:43 ✓ 200 GET /products → shop  2.1ms
 │ listing 3 products

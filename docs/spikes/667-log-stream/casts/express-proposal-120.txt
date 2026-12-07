@@ -56,7 +56,7 @@
 ┃     at process.processTicksAndRejections (node:internal/process/task_queues:90:21)
 ┃ Node.js v26.14.0
 ┗▶ 15:41:31 · view shop: serving the default export
-┃ same lines as before (2×)
+┃ node:events:505 · same lines as before (2×)
 ┗▶ 15:41:31 ✗ view shop stopped (exit 1) · restarts on next request
    15:41:31 ✗ 502 GET /boom → shop  348.4ms
             ╰─ TypeError: Cannot read properties of undefined (reading 'removeListener')
