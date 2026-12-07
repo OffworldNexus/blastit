@@ -171,8 +171,7 @@ pub struct Policy {
     overflow: bool,
     dead: bool,
     marking_stopped: bool,
-    /// The `MAX_MARKS` cap latched in [`Policy::pending_dirs`] and not yet
-    /// reported to [`Policy::take_cap_hit`] (§4.7, `T32`).
+    /// `MAX_MARKS` latched by [`Policy::pending_dirs`], until [`Policy::take_cap_hit`] reads it.
     cap_hit: bool,
 }
 
@@ -224,11 +223,9 @@ impl Policy {
 
     /// The directories that still need a mark, drained once (§4.5).
     ///
-    /// Empty once [`Policy::stop_marking`] latched `ENOSPC`: the marks already
-    /// placed keep working, and nothing new is asked for. Reaching the
-    /// [`ReloadConfig::max_marks`] cap is the same row of the ladder — the
-    /// kernel has no room for another mark — so it latches here too and is
-    /// reported once through [`Policy::take_cap_hit`] (design `T32`).
+    /// Empty once [`Policy::stop_marking`] latched `ENOSPC`: existing marks keep
+    /// working. Reaching [`ReloadConfig::max_marks`] is the same ladder row, so it
+    /// latches here too and is reported once via [`Policy::take_cap_hit`] (`T32`).
     pub fn pending_dirs(&mut self) -> Vec<PathBuf> {
         if self.dead || self.marking_stopped {
             return Vec::new();
@@ -324,10 +321,9 @@ impl Policy {
     /// Folds one readout's events into the window (§4.5).
     ///
     /// Events under the skip list or a cache directory are dropped before the
-    /// union lookup, so a worker writing a cache file can never trigger the
-    /// reload that would rewrite it (§4.8). An overflow arms the window at
-    /// once with reason `overflow`: the changed set is unknown, so exactly one
-    /// all-views reload is the only honest answer.
+    /// union lookup, so a cache write never triggers the reload that rewrites it
+    /// (§4.8). An overflow arms the window at once as `overflow`: the changed set
+    /// is unknown, so one all-views reload is the only honest answer.
     pub fn observe(&mut self, events: &[Event], readout: Readout, now: Instant) -> Vec<Effect> {
         if self.dead {
             return Vec::new();
@@ -388,7 +384,7 @@ impl Policy {
         if now < due {
             return Vec::new();
         }
-        vec![self.fire(now)]
+        self.fire(now).into_iter().collect()
     }
 
     /// `max(last_fire + 500 ms, min(last + 50 ms, first + 250 ms))` (§4.5).
@@ -413,11 +409,11 @@ impl Policy {
     }
 
     /// Takes the accumulated set, deduplicated and sorted, and clears it.
-    fn fire(&mut self, now: Instant) -> Effect {
+    /// `None` when a hot window reached no live holder: nothing to refresh.
+    fn fire(&mut self, now: Instant) -> Option<Effect> {
         let files: Vec<PathBuf> = std::mem::take(&mut self.changed).into_iter().collect();
-        // Only Vite module-graph files of views changed: those views refresh in
-        // place, and nothing restarts (`ADR-0018` point 6). An overflow means the
-        // changed set is unknown, so it is never this.
+        // Only Vite module-graph files changed: those views refresh in place and
+        // nothing restarts (`ADR-0018` point 6). An overflow's set is unknown.
         let hot_only = !self.overflow
             && !files.is_empty()
             && files.iter().all(|path| {
@@ -427,23 +423,24 @@ impl Policy {
                     .is_some_and(|entry| entry.class == Class::Hot)
             });
         if hot_only {
-            // A refused notice is no hot refresh: the view may be serving code it was
-            // not told changed, so this window falls through to the all-views reload.
+            // A refused notice falls through to the all-views reload. With no live
+            // holder left nothing was refreshed: no `hot` line, and `last_fire` stays put.
             let notified = self.reports.notify_hot(&files);
             if !notified.failed {
                 self.phase = Phase::Idle;
+                if notified.sources.is_empty() {
+                    return None;
+                }
                 self.last_fire = Some(now);
-                return Effect::Hot {
+                return Some(Effect::Hot {
                     files,
                     sources: notified.sources,
-                };
+                });
             }
         }
         let mut class = Class::Loaded;
-        // The action and the reason word are decided separately (§4.5): the
-        // reason says what changed (`blastfile` > `preload` > `loaded`), while
-        // `cycle` says whether the heap every view was forked from is stale —
-        // which is exactly the union's `pre_fork` bit, not its class.
+        // The reason word says what changed (`blastfile` > `preload` > `loaded`);
+        // `cycle` says whether the forked heap is stale: the `pre_fork` bit, not the class.
         let mut cycle = self.overflow;
         for path in &files {
             if let Some(entry) = self.reports.union().get(path) {
@@ -458,11 +455,11 @@ impl Policy {
         self.overflow = false;
         self.phase = Phase::Idle;
         self.last_fire = Some(now);
-        Effect::Reload(Fire {
+        Some(Effect::Reload(Fire {
             files,
             reason,
             cycle,
-        })
+        }))
     }
 
     /// The one-shot gap closure after a reload `execve` (§4.6 step 7).
