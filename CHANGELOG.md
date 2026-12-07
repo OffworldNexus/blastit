@@ -7,6 +7,8 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** under `blastit dev`, a view a save retires for a reload is logged as a planned `info` exit with `reason` `reload`, not a `warn` crash with `signal` `9`, and a retirement that races the view's own exit no longer prints `RETIRE for pid … not a live view` (#649).
+- **Changed:** a `process.exited` line can now carry `reason` and neither `status` nor `signal`, when init's own `SIGKILL` ended a view it had retired; existing `status` and `signal` lines are unchanged (#649).
 - **Fixed:** under `blastit dev`, a save that leaves the PHP entry uncompilable is one warning naming the error, and the save is applied either way (#643).
 - **Fixed:** under `blastit dev` with a Node view, a save that does not load is refused before any view restarts: the last working version keeps serving and one warning says why, naming the entry, instead of the view answering `502` until the next save (#643).
 - **Fixed:** `blastit dev` finds a Vite hoisted to the workspace root of an npm, pnpm, yarn or bun monorepo (looked for up to the workspace root only, dev only) (#578).

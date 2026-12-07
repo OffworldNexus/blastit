@@ -16,6 +16,10 @@
 //! save. No `manifest.warning` says `RETIRE for pid` for a view that had already
 //! exited. The race is intermittent, so the scenario runs [`ATTEMPTS`] boots, and
 //! the test names how many of them printed the warning.
+//!
+//! C (Node, negative control): a view that kills itself with `SIGKILL`, which no retire
+//! asked for, is still a WARN `process.exited` with `signal: 9` and no `reason`. The planned
+//! exit of A never hides a real crash.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -242,7 +246,7 @@ fn node_slow_entry(body: &str, entered: &Path) -> String {
 #[cfg(feature = "node")]
 fn node_scratch_root() -> PathBuf {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("reload-exit-kind");
-    fs::create_dir_all(&root).expect("the scratch root");
+    blastit_testkit::fs::create_dirs(&root).expect("the scratch root");
     root
 }
 
@@ -306,6 +310,11 @@ fn a_node_save_retires_the_old_view_as_a_planned_reload() {
         assert!(
             exit["signal"] != 9,
             "a view retired for a planned reload was SIGKILLed by the supervisor: {exit}\n{}",
+            boot.log()
+        );
+        assert!(
+            exit["reason"] == "reload",
+            "the old view's planned exit names the reload that retired it: {exit}\n{}",
             boot.log()
         );
     }
@@ -443,4 +452,58 @@ fn a_python_reload_after_a_broken_save_never_retires_a_view_that_already_exited(
         found.len(),
         found.join("\n---\n")
     );
+}
+
+/// The Node entry of the crash case: `/pid` names the view, `/crash` kills the view with
+/// `SIGKILL` from inside, and every other path answers `alive`.
+#[cfg(feature = "node")]
+const NODE_CRASH_ENTRY: &str = r#"export default {
+  fetch: async (req) => {
+    const path = new URL(req.url, 'http://fixture.invalid').pathname;
+    if (path === '/pid') {
+      return new Response(String(process.pid));
+    }
+    if (path === '/crash') {
+      process.kill(process.pid, 'SIGKILL');
+    }
+    return new Response('alive', { headers: { 'content-type': 'text/plain' } });
+  },
+};
+"#;
+
+/// A view that kills itself, and that no retire asked for, is a crash (#649's negative
+/// control): its `process.exited` is a WARN with `signal` `9`, and it names no retire reason.
+#[cfg(feature = "node")]
+#[test]
+fn a_view_that_kills_itself_is_still_a_warned_crash() {
+    let _serial = serial();
+    for node in nodes_under_test() {
+        let tag = format!("node-crash-exit-{}", node.version);
+        let dir = node_scratch_root().join(&tag);
+        remove_tree(&dir);
+        write_project(&dir, NODE_BLASTFILE, &[(NODE_ENTRY_FILE, NODE_CRASH_ENTRY)]);
+        let env = node_env(&node.path, &[]);
+        let boot = Boot::start_with(&dir, &tag, &env, &[], "/ok");
+        await_body(&boot, "alive");
+        let crashed_pid = pid_of(&boot);
+
+        // The view dies inside this request: its answer is the scheduler's, and not asserted.
+        let _ = views::try_request(boot.port, "GET", "/crash");
+        await_events(&boot, "the killed view's exit is reported", |events| {
+            exit_of(events, crashed_pid).is_some()
+        });
+
+        let events = events_of(&boot);
+        let exit = exit_of(&events, crashed_pid).expect("the killed view's exit");
+        assert!(
+            exit["level"] == "warn" && exit["signal"] == 9,
+            "a view that killed itself is a WARN `process.exited` with signal 9: {exit}\n{}",
+            boot.log()
+        );
+        assert!(
+            exit["reason"].is_null(),
+            "a view init never retired names no retire reason: {exit}\n{}",
+            boot.log()
+        );
+    }
 }

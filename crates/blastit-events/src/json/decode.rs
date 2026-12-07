@@ -6,16 +6,16 @@ use serde_json::{Map, Value};
 use crate::{
     AppOutput, DevReload, DevReloadUnavailable, Event, EventKind, ExitKind, HttpRejected, Level,
     Lifecycle, ManifestWarning, PermissionCause, PgRefused, ProcessCap, ProcessExited,
-    ProcessRetired, ProcessSpawned, ProcessUnowned, ReloadBoot, ReloadCheck, RequestInfo, Runtime,
-    SqlDenied, WebSocketOpen,
+    ProcessRetired, ProcessSpawned, ProcessUnowned, ReloadBoot, ReloadCheck, RequestInfo,
+    RetireReason, Runtime, SqlDenied, WebSocketOpen,
 };
 
 use super::read::{
     flag, number_f64, number_u16, number_u32, number_u64, optional_f64, optional_flag,
     optional_i32, optional_lists, optional_strings, optional_strings_map, optional_text,
     optional_u32, optional_u64, parse_component, parse_outcome, parse_pg_refuse_reason,
-    parse_reject_reason, parse_reload_reason, parse_retire_reason, parse_sql_kind, parse_stream,
-    parse_timestamp, parse_unowned_action, string_array, text,
+    parse_reject_reason, parse_reload_reason, parse_sql_kind, parse_stream, parse_timestamp,
+    parse_unowned_action, string_array, text,
 };
 
 /// Parse one JSON line back into an [`Event`], or `None` when it is not a line
@@ -113,25 +113,31 @@ fn decode_kind(name: &str, object: &Map<String, Value>) -> Option<EventKind> {
             number_f64(object, "fork_ms")?,
         )),
         "process.exited" => {
-            // Exactly one of `status` and `signal` (§8.1).
+            // `status` or `signal` (§8.1), or neither for a view init retired and killed.
             let exit = match (
                 optional_i32(object, "status")?,
                 optional_i32(object, "signal")?,
             ) {
-                (Some(status), None) => ExitKind::Status(status),
-                (None, Some(signal)) => ExitKind::Signal(signal),
+                (Some(status), None) => Some(ExitKind::Status(status)),
+                (None, Some(signal)) => Some(ExitKind::Signal(signal)),
+                (None, None) => None,
                 _ => return None,
             };
-            EventKind::ProcessExited(ProcessExited::new(
-                number_u32(object, "pid")?,
-                number_u32(object, "uid")?,
+            let retired = optional_text(object, "reason")?.map(RetireReason::parse);
+            if exit.is_none() && retired.is_none() {
+                return None;
+            }
+            EventKind::ProcessExited(ProcessExited {
+                pid: number_u32(object, "pid")?,
+                uid: number_u32(object, "uid")?,
                 exit,
-            ))
+                retired,
+            })
         }
         "process.retired" => EventKind::ProcessRetired(ProcessRetired::new(
             number_u32(object, "pid")?,
             number_u32(object, "uid")?,
-            parse_retire_reason(text(object, "reason")?),
+            RetireReason::parse(text(object, "reason")?),
         )),
         "process.cap" => EventKind::ProcessCap(ProcessCap::new(
             number_u64(object, "estimate_bytes")?,

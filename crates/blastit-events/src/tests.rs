@@ -8,8 +8,8 @@
 #![allow(clippy::expect_used)]
 
 use crate::{
-    Component, Event, EventKind, Outcome, ProcessUnowned, RequestInfo, Runtime, UnownedAction,
-    WebSocketOpen, decode_json, encode_json, encode_pretty,
+    Component, Event, EventKind, Outcome, ProcessExited, ProcessUnowned, RequestInfo, RetireReason,
+    Runtime, UnownedAction, WebSocketOpen, decode_json, encode_json, encode_pretty,
 };
 
 fn unowned(action: UnownedAction) -> Event {
@@ -23,6 +23,32 @@ fn process_unowned_survives_a_json_round_trip() {
         let line = encode_json(&unowned(action));
         let back = decode_json(&line).expect("the line decodes");
         assert_eq!(encode_json(&back), line);
+    }
+}
+
+#[test]
+fn a_planned_exit_without_status_or_signal_round_trips_and_legacy_exits_decode_unchanged() {
+    // init's own SIGKILL ended a view it retired: no status, no signal, a reason.
+    let planned = ProcessExited::retired(42, 1000, None, RetireReason::Reload);
+    let line = encode_json(
+        &Event::now(Component::Init, EventKind::ProcessExited(planned)).with_route("app"),
+    );
+    assert!(line.contains("\"reason\":\"reload\""), "{line}");
+    assert!(
+        !line.contains("\"status\"") && !line.contains("\"signal\""),
+        "{line}"
+    );
+    let back = decode_json(&line).expect("the planned exit decodes");
+    assert_eq!(encode_json(&back), line);
+
+    // Legacy lines, which name a status or a signal and no reason, decode unchanged.
+    let status = r#"{"ts":"2026-12-07T19:39:45.159Z","level":"info","event":"process.exited","component":"init","route":"app","pid":42,"uid":1000,"status":0}"#;
+    let signal = r#"{"ts":"2026-12-07T19:39:45.159Z","level":"warn","event":"process.exited","component":"init","route":"app","pid":42,"uid":1000,"signal":9}"#;
+    for (legacy, field) in [(status, "\"status\":0"), (signal, "\"signal\":9")] {
+        let back = decode_json(legacy).expect("a legacy exit decodes");
+        let line = encode_json(&back);
+        assert!(line.contains(field) && !line.contains("reason"), "{line}");
+        assert_eq!(encode_json(&decode_json(&line).expect("re-decodes")), line);
     }
 }
 

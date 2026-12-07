@@ -15,7 +15,9 @@
 //! 2. exactly one `manifest.warning` says the save was refused;
 //! 3. the broken file's secret marker never appears in any response body;
 //! 4. a fix save is applied: the new body answers, and the first view was retired for the
-//!    reload (`process.retired`, `reason` `reload`).
+//!    reload (`process.retired`, `reason` `reload`). Its exit is a planned one, never a crash:
+//!    `info`, no `signal`, and a `reason` of `reload` when init saw the retire first (not
+//!    killed as a crash, #649).
 //!
 //! PHP (`supervise/app_check.rs`, `blastit-view-php`'s `lint`): a save is compiled, never run,
 //! before the views reload. A file that does not compile is one `manifest.warning` naming the
@@ -190,12 +192,19 @@ fn exit_of(events: &[Value], pid: u32) -> Option<Value> {
         .cloned()
 }
 
-/// Whether `exit` is how a reload's retired view ends: a clean exit (status `0`), or the
-/// `SIGKILL` the supervisor sends a retired view that has not left by itself (`RETIRE`).
-/// `process.exited` writes one of the two fields. Any other signal, or a non-zero status,
-/// is a crash. Which of the two a retired view shows is a race; its exit kind is #649's.
+/// Whether `exit` is how a reload's retired view ends (#649): a planned exit, not a crash.
+/// It is `info` and has no `signal`, so the `SIGKILL` the supervisor sends a retired view is
+/// not reported as a crash: a view that left by itself shows status `0`, and one that was
+/// killed shows no status at all. Its `reason`, when it has one, is `reload`. A view whose
+/// channel the scheduler closed for the reload can leave by itself before init reads the
+/// `RETIRE`; init then logs that exit with no reason, and the `process.retired` the test
+/// awaited carries it.
 fn ended_for_reload(exit: &Value) -> bool {
-    (exit["status"] == 0 && exit["signal"].is_null()) || exit["signal"] == 9
+    let reason_ok = exit["reason"].is_null() || exit["reason"] == "reload";
+    exit["level"] == "info"
+        && exit["signal"].is_null()
+        && (exit["status"] == 0 || exit["status"].is_null())
+        && reason_ok
 }
 
 /// Polls the boot's events until `check` holds, for at most [`NOTICE`]. A miss panics
