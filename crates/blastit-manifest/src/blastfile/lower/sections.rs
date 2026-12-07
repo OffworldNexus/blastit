@@ -7,19 +7,21 @@ use crate::blastfile::MAX_APP_NAME_CHARS;
 use crate::blastfile::syntax::{NodeId, NodeKind};
 use crate::blastfile::tokens::{TokenKind, str_value};
 use crate::error::{Location, ManifestError};
-use crate::model::{Group, NodePolicy, PhpPolicy, Protocol, Proxy, ProxyName};
+use crate::model::{Group, NodePolicy, PhpPolicy, Protocol, Proxy, ProxyName, VitePolicy};
 
 /// What `entrypoint` lowers to: the callable and its preloads, the PHP front
-/// controller, and the Node handler (§12, `ADR-0018` §5).
+/// controller, the Node handler (`ADR-0018` §5) and the Vite entry (§12).
 pub(super) type Entry = (
     Option<String>,
     Vec<String>,
     Option<PhpPolicy>,
     Option<NodePolicy>,
+    Option<VitePolicy>,
 );
 
 /// The file spelling an `entrypoint` path is checked for: its name in the
-/// sentence, the endings it may take, and the rule that says so.
+/// sentence, the endings it may take, and the rule that says so. An empty
+/// `endings` list takes any ending.
 pub(super) struct EntryRules {
     kind: &'static str,
     endings: &'static [&'static str],
@@ -38,6 +40,21 @@ const NODE_ENTRY: EntryRules = EntryRules {
     kind: "node",
     endings: &[".mjs", ".js", ".cjs"],
     must_end: MUST_END_IN_MODULE,
+};
+
+/// `entrypoint vite "…"` config: a Vite config file, in any extension Vite loads.
+const VITE_CONFIG: EntryRules = EntryRules {
+    kind: "vite",
+    endings: &[".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"],
+    must_end: MUST_END_IN_VITE_CONFIG,
+};
+
+/// `entrypoint vite "…" "…"` target: a built server file or a folder of built
+/// static files, so the endings are not checked (`endings` is empty).
+const VITE_TARGET: EntryRules = EntryRules {
+    kind: "vite",
+    endings: &[],
+    must_end: "",
 };
 
 impl<'a> Lowering<'a> {
@@ -69,16 +86,17 @@ impl<'a> Lowering<'a> {
         Ok(Some(name))
     }
 
-    /// `entrypoint` → the callable, the preload list, the front controller and
-    /// the Node handler.
+    /// `entrypoint` → the callable, the preload list, the front controller, the
+    /// Node handler and the Vite entry.
     ///
     /// `entrypoint python "…"` fills `app` and `preload` in written order with
     /// duplicates dropped (§12.1); `entrypoint php "…"` fills the one
     /// `PhpPolicy`, with `workers` always `None` (§12.2, §12.3); `entrypoint
-    /// node "…"` fills the one `NodePolicy` (`ADR-0018` §5).
+    /// node "…"` fills the one `NodePolicy` (`ADR-0018` §5); `entrypoint vite`
+    /// fills the one `VitePolicy`, its paths checked here (§12).
     pub(super) fn entrypoint(&self) -> Result<Entry, ManifestError> {
         let Some(node) = self.cst.entrypoint() else {
-            return Ok((None, Vec::new(), None, None));
+            return Ok((None, Vec::new(), None, None, None));
         };
         match self.cst.words(node).nth(1) {
             Some("php") => {
@@ -94,12 +112,31 @@ impl<'a> Lowering<'a> {
                         workers: None,
                     }),
                     None,
+                    None,
                 ))
             }
             Some("node") => {
                 let entry = self.string(node)?;
                 self.check_entry(&entry, node, &NODE_ENTRY)?;
-                Ok((None, Vec::new(), None, Some(NodePolicy { entry })))
+                Ok((None, Vec::new(), None, Some(NodePolicy { entry }), None))
+            }
+            Some("vite") => {
+                let mut paths = self.cst.strings(node).map(str_value);
+                let config = paths.next();
+                let target = paths.next();
+                if let Some(config) = &config {
+                    self.check_entry(config, node, &VITE_CONFIG)?;
+                }
+                if let Some(target) = &target {
+                    self.check_entry(target, node, &VITE_TARGET)?;
+                }
+                Ok((
+                    None,
+                    Vec::new(),
+                    None,
+                    None,
+                    Some(VitePolicy { config, target }),
+                ))
             }
             Some("python") => {
                 let app = self.string(node)?;
@@ -112,9 +149,9 @@ impl<'a> Lowering<'a> {
                         }
                     }
                 }
-                Ok((Some(app), preload, None, None))
+                Ok((Some(app), preload, None, None, None))
             }
-            _ => Err(self.broken(node, "`python`, `php` or `node`")),
+            _ => Err(self.broken(node, "`python`, `php`, `node` or `vite`")),
         }
     }
 
@@ -139,7 +176,9 @@ impl<'a> Lowering<'a> {
             Some(NO_PARENT_SEGMENT)
         } else if entry.bytes().any(|byte| byte < 0x20) {
             Some(NO_CONTROL_BYTE)
-        } else if !rules.endings.iter().any(|ending| lower.ends_with(ending)) {
+        } else if !rules.endings.is_empty()
+            && !rules.endings.iter().any(|ending| lower.ends_with(ending))
+        {
             Some(rules.must_end)
         } else {
             None

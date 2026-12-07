@@ -61,6 +61,7 @@ const ONE_OR_MORE_SEGMENTS: &str = "must be one or more segments";
 const NO_DOTFILE_SEGMENT: &str = "must not contain a dotfile segment";
 const MUST_END_IN_PHP: &str = "must end in .php";
 const MUST_END_IN_MODULE: &str = "must end in .mjs, .js or .cjs";
+const MUST_END_IN_VITE_CONFIG: &str = "must end in .js, .mjs, .cjs, .ts, .mts or .cts";
 
 /// Lowers one parsed tree into the `Manifest` the rest of blastit reads (§7.3).
 ///
@@ -145,7 +146,7 @@ impl<'a> Lowering<'a> {
     fn run(mut self) -> Result<Manifest, ManifestError> {
         // 1. `app`/`entrypoint` → `name`, `app`, `preload`, `php`.
         let name = self.app()?;
-        let (app, preload, php, node) = self.entrypoint()?;
+        let (app, preload, php, node, vite) = self.entrypoint()?;
         // 2. stores → `proxies`.
         self.stores()?;
         // 3. traits → `groups`, resolved against step 2.
@@ -169,6 +170,7 @@ impl<'a> Lowering<'a> {
         .with_preload(preload)
         .with_php(php)
         .with_node(node)
+        .with_vite(vite)
         .with_mounts(self.mounts))
     }
 

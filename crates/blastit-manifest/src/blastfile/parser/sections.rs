@@ -5,6 +5,10 @@ use crate::blastfile::syntax::NodeKind;
 use crate::blastfile::tokens::TokenKind;
 use crate::error::ManifestError;
 
+/// What may end the line after `entrypoint vite`'s paths: the refusal names the
+/// whole shape, because a third path, a block or a word all break the same rule.
+const VITE_LINE_END: &str = "the end of the `entrypoint vite` line, which takes a config path and a target path at most, and no block";
+
 impl<'a> Parser<'a> {
     /// `file → statement* EOF`.
     pub(super) fn file(&mut self) -> Result<(), ManifestError> {
@@ -68,7 +72,7 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// `entrypoint → 'entrypoint' ( python | php | node )`.
+    /// `entrypoint → 'entrypoint' ( python | php | node | vite )`.
     pub(super) fn entrypoint(&mut self) -> Result<(), ManifestError> {
         if let Some(first) = self.entrypoint {
             return Err(ManifestError::DuplicateEntrypoint {
@@ -95,11 +99,31 @@ impl<'a> Parser<'a> {
                 self.bump()?;
                 self.string_token("a `\"…\"` file")?;
             }
+            Some("vite") => {
+                self.bump()?;
+                self.vite_paths()?;
+            }
             Some("workers") => return Err(ManifestError::WorkersRemoved { at: self.at() }),
-            Some(_) | None => return Err(self.unexpected("`python`, `php` or `node`")),
+            Some(_) | None => return Err(self.unexpected("`python`, `php`, `node` or `vite`")),
         }
         self.builder.finish();
         Ok(())
+    }
+
+    /// `vite_paths → ( Str ( Str )? )?`: the config file, then the production
+    /// target, both optional and in that order. Nothing else may end the line:
+    /// a third path, a block or a word is refused where it stands.
+    fn vite_paths(&mut self) -> Result<(), ManifestError> {
+        if self.peek() == TokenKind::Str {
+            self.bump()?;
+            if self.peek() == TokenKind::Str {
+                self.bump()?;
+            }
+        }
+        match self.peek() {
+            TokenKind::Newline | TokenKind::Semi | TokenKind::RBrace | TokenKind::Eof => Ok(()),
+            _ => Err(self.unexpected(VITE_LINE_END)),
+        }
     }
 
     /// `python_block → '{' 'preload' Str (',' Str)* '}'`.

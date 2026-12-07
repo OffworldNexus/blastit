@@ -24,6 +24,7 @@ pub struct Manifest {
     mounts: Vec<StaticMount>,
     php: Option<PhpPolicy>,
     node: Option<NodePolicy>,
+    vite: Option<VitePolicy>,
     unresolved_grants: Vec<UnresolvedGrant>,
 }
 
@@ -134,6 +135,15 @@ impl Manifest {
         self.node.as_ref()
     }
 
+    /// The one `entrypoint vite` for the whole file: Vite's config and the
+    /// production target (see `VitePolicy`).
+    ///
+    /// `Some` makes the manifest's views run through Vite. Like `entrypoint node`,
+    /// the entry is its own executor: no `BLASTIT_APP` is needed for it.
+    pub fn vite(&self) -> Option<&VitePolicy> {
+        self.vite.as_ref()
+    }
+
     /// True when the manifest declares no `app` and answers every request from
     /// the filesystem: no callable, no front controller, at least one mount
     /// (§9.5).
@@ -146,6 +156,7 @@ impl Manifest {
         self.app.is_none()
             && self.php.is_none()
             && self.node.is_none()
+            && self.vite.is_none()
             && self.routes.is_empty()
             && !self.mounts.is_empty()
     }
@@ -164,6 +175,7 @@ impl Manifest {
     pub fn can_boot_without_app(&self) -> bool {
         self.php.is_some()
             || self.node.is_some()
+            || self.vite.is_some()
             || (self.routes.is_empty() && !self.mounts.is_empty())
     }
 
@@ -323,6 +335,17 @@ impl Manifest {
         self
     }
 
+    /// The same manifest with its one `entrypoint vite`; parsing is the only
+    /// caller.
+    ///
+    /// `#[doc(hidden)]`: the crate's integration tests build the expected model
+    /// of the §20 R8 parity oracle with it.
+    #[doc(hidden)]
+    pub fn with_vite(mut self, vite: Option<VitePolicy>) -> Self {
+        self.vite = vite;
+        self
+    }
+
     /// The same manifest with its top-level `preload`; parsing is the only
     /// caller.
     ///
@@ -418,6 +441,7 @@ impl Manifest {
             mounts: Vec::new(),
             php: None,
             node: None,
+            vite: None,
             unresolved_grants,
         }
     }
