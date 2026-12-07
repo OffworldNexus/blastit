@@ -69,13 +69,15 @@ impl<'a> Supervisor<'a> {
             config_read.as_raw_fd(),
             adopt_read.as_raw_fd(),
             handoff.as_raw_fd(),
-            adoption.chan.as_raw_fd(),
             adoption.http.stdout,
             adoption.http.stderr,
             adoption.http.events,
         ];
         if let Some(dbproxy) = &adoption.dbproxy {
             keep.extend([dbproxy.stdout, dbproxy.stderr, dbproxy.events]);
+        }
+        if let Some(chan) = &adoption.chan {
+            keep.push(chan.as_raw_fd());
         }
         if let Some((obs, ctl)) = adoption.learn {
             keep.push(obs);
@@ -132,10 +134,15 @@ fn adoption_document(adoption: &Adoption) -> Result<Vec<u8>, String> {
             "events": fds.events,
         })
     };
+    // Released only by a shutdown, which never re-execs (`begin_shutdown` drops the
+    // cycle): a cycle that reaches here without its channel has nothing to hand over.
+    let Some(chan) = &adoption.chan else {
+        return Err("reload: the scheduler's channel was already released".to_string());
+    };
     let mut document = serde_json::json!({
         "version": 1,
         "http": component(&adoption.http),
-        "chan": adoption.chan.as_raw_fd(),
+        "chan": chan.as_raw_fd(),
     });
     if let Some(dbproxy) = &adoption.dbproxy {
         document["dbproxy"] = component(dbproxy);

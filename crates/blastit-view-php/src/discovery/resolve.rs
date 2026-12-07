@@ -101,6 +101,12 @@ pub fn discover_php(search: &PhpSearch) -> Result<PhpRuntime, PhpRefusal> {
                 version: hinted,
             });
         }
+        ZendAbi::Unresolved => {
+            return Err(PhpRefusal::UnresolvedGlobals {
+                path: path.clone(),
+                version: hinted,
+            });
+        }
     }
     // A minor this build has no shim for is refused by name before the
     // `.dynsym` story. The object's own `php_version` body is the most
@@ -116,8 +122,8 @@ pub fn discover_php(search: &PhpSearch) -> Result<PhpRuntime, PhpRefusal> {
         return Err(PhpRefusal::UnsupportedVersion { version });
     }
     // The worker resolves `php_version` before it can start anything, so an
-    // object whose `.dynsym` has no such **name** is refused here — whatever
-    // its file name says. Presence is the name alone: an odd object
+    // object the loader does not resolve `php_version` to a definition in is
+    // refused here — whatever its file name says. An odd object
     // that exports it as `STT_NOTYPE` or with no size is refused later, and for
     // the reason that is actually true.
     if !facts.exports_php_version {

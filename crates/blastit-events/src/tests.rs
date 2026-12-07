@@ -135,7 +135,11 @@ fn a_websocket_path_too_long_is_cut_and_marked_truncated_and_still_decodes() {
 fn the_pretty_websocket_line_reads_method_path_route_and_open() {
     let plain = encode_pretty(&websocket("/chat?room=1"), false);
     assert!(plain.contains("websocket"), "{plain}");
-    assert!(plain.ends_with("GET /chat → app  open"), "{plain}");
+    assert!(plain.ends_with("WS /chat → app  open"), "{plain}");
+    assert!(
+        !plain.contains("GET"),
+        "the open line reads WS, not the upgrade's method: {plain}"
+    );
     let coloured = encode_pretty(&websocket("/chat"), true);
     assert!(coloured.contains("\u{1b}[32mopen"), "{coloured}");
 }

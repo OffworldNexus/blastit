@@ -17,13 +17,16 @@ pub const EM_AARCH64: u16 = 183;
 /// What the static symbol inspection says about one shared object (`ADR-0010` §3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ZendAbi {
-    /// `executor_globals` is exported and `tsrm_startup` is not: the Non-Thread-Safe
-    /// build, the only one an embedded worker may load.
+    /// `executor_globals` is defined where the loader resolves it and `tsrm_startup` is
+    /// not named: the Non-Thread-Safe build, the only one an embedded worker may load.
     Nts,
-    /// `tsrm_startup` is exported: a thread-safe (ZTS) build.
+    /// `tsrm_startup` is named: a thread-safe (ZTS) build.
     Zts,
-    /// Neither symbol is exported: not a `libphp` at all.
+    /// Neither symbol is named: not a `libphp` at all.
     NotLibphp,
+    /// `executor_globals` is named but the loader does not resolve it to a definition here
+    /// (an import, or a definition at an address the loader does not map). Not the NTS build.
+    Unresolved,
 }
 
 /// What the bounded, load-free walk says about one object (`ADR-0010` §3).
@@ -31,13 +34,13 @@ pub(super) enum ZendAbi {
 pub(super) struct ObjectFacts {
     /// Which Zend build the loader resolves.
     pub(super) abi: ZendAbi,
-    /// Whether `php_version` is exported — the symbol the worker resolves before
-    /// `php_module_startup`.
+    /// Whether the loader resolves `php_version` to a definition — the symbol the worker
+    /// resolves before `php_module_startup`.
     ///
-    /// Presence comes from the **name** the loader resolves and nothing else: an
-    /// object that exports it as `STT_NOTYPE`, or with `st_size == 0`, does export it,
-    /// and refusing it as "exports no `php_version`" was a false sentence. What the body
-    /// says is [`ObjectFacts::version`].
+    /// The answer is the chain winner of `Elf::resolve`: an object that defines it as
+    /// `STT_NOTYPE`, or with `st_size == 0`, does resolve it, and refusing it as "exports
+    /// no `php_version`" was a false sentence; an import of it does not resolve it. What
+    /// the body says is [`ObjectFacts::version`].
     pub(super) exports_php_version: bool,
     /// The compile-time version `php_version()` returns, read from the string its body
     /// points at; `None` when the body is not the shape this walk understands.
@@ -54,27 +57,37 @@ pub(super) struct ObjectFacts {
 /// was wrong, never an object read as "not a libphp".
 pub(super) fn inspect_object(file: &mut std::fs::File) -> Result<ObjectFacts, String> {
     let mut elf = Elf::parse(file).map_err(|err| err.to_string())?;
-    let symbols = elf
-        .dynsym_symbols(MAX_TABLE_BYTES)
+    // `tsrm_startup` is read by name alone, on purpose: an imported `tsrm_startup` still
+    // reads as ZTS and refuses the object, which is the safe direction. Every other name
+    // here is what the loader resolves to a definition (`blastit_sys::elf::Elf::resolve`).
+    let names = elf
+        .dynsym_names(MAX_TABLE_BYTES)
         .map_err(|err| err.to_string())?;
-    // `blastit_sys::elf` owns the walk and the `st_shndx` rule; what is left here is
-    // only "which Zend names matter". PHP's documented rule is presence of the name — a
-    // synthetic gate fixture may state it without a section index — so this filter
-    // deliberately does not consult `defined`; the Python loader's gate does.
-    let exported = |name: &str| symbols.iter().any(|symbol| symbol.name == name);
-    let abi = match (exported("executor_globals"), exported("tsrm_startup")) {
-        (true, false) => ZendAbi::Nts,
-        (false, false) => ZendAbi::NotLibphp,
-        (_, true) => ZendAbi::Zts,
+    let listed = |name: &str| names.iter().any(|symbol| symbol.name == name);
+    let abi = if listed("tsrm_startup") {
+        ZendAbi::Zts
+    } else if !listed("executor_globals") {
+        ZendAbi::NotLibphp
+    } else if elf
+        .resolve("executor_globals", MAX_TABLE_BYTES)
+        .map_err(|err| err.to_string())?
+        .is_some()
+    {
+        ZendAbi::Nts
+    } else {
+        ZendAbi::Unresolved
     };
-    let body = symbols
-        .iter()
-        .find(|symbol| symbol.name == "php_version" && symbol.kind == STT_FUNC)
+    let version_symbol = elf
+        .resolve("php_version", MAX_TABLE_BYTES)
+        .map_err(|err| err.to_string())?;
+    let exports_php_version = version_symbol.is_some();
+    let body = version_symbol
+        .filter(|symbol| symbol.kind == STT_FUNC)
         .map(|symbol| (symbol.value, symbol.size));
     let version = body.and_then(|symbol| php_version_string(&mut elf, symbol));
     Ok(ObjectFacts {
         abi,
-        exports_php_version: exported("php_version"),
+        exports_php_version,
         version,
     })
 }
@@ -204,8 +217,49 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::discovery::LIBPHP_PROBES;
+    use crate::discovery::search::{PhpSearch, first_existing, library_dirs};
 
     const FILE: usize = 0x1000;
+
+    /// The host's `libphp`, the one the production search embeds here, and the PHP minor
+    /// its path states: the file name (`libphp8.4.so`), or the per-minor directory a
+    /// `libphp.so` sits in (`/usr/lib/php84`). A host with none fails, naming every probe
+    /// and directory searched and the package to install; it never skips.
+    fn host_libphp() -> (PathBuf, PhpVersion) {
+        let search = PhpSearch {
+            lib_dirs: library_dirs(),
+            ..PhpSearch::default()
+        };
+        let path = first_existing(&search).unwrap_or_else(|| {
+            let probes: Vec<String> = LIBPHP_PROBES
+                .iter()
+                .map(|probe| match probe.per_minor_dir() {
+                    Some(dir) => format!("{dir}/{}", probe.name()),
+                    None => probe.name().to_owned(),
+                })
+                .collect();
+            panic!(
+                "no NTS libphp is installed: searched {probes:?} in {:?}; install one with \
+                 `apt install libphp8.4-embed` (or libphp8.3-embed, libphp8.5-embed, libphp8.6-embed)",
+                search.lib_dirs
+            )
+        });
+        let version = PhpVersion::parse(&path.to_string_lossy())
+            .or_else(|| {
+                path.parent()?
+                    .file_name()?
+                    .to_str()
+                    .and_then(PhpVersion::parse_directory)
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "{} states no PHP minor in its name or directory",
+                    path.display()
+                )
+            });
+        (path, version)
+    }
 
     /// A scratch object that is removed when the test ends.
     struct Scratch(PathBuf);
@@ -364,18 +418,19 @@ mod tests {
 
     #[test]
     fn the_host_libphp_is_read_as_nts_with_its_version_when_one_is_installed() {
-        // A real distro `libphp`, when this host ships one: its loader-mapped
-        // `php_version` body is the only version source for a file with no minor.
-        let path = std::path::Path::new("/usr/lib/libphp8.4.so");
-        if !path.is_file() {
-            eprintln!("skip: {} is not installed on this host", path.display());
-            return;
-        }
-        let mut file = File::open(path).expect("an installed libphp can be opened");
+        // A real distro `libphp`: its loader-mapped `php_version` body must state the
+        // minor its path states (the file name, or the per-minor directory).
+        let (path, version) = host_libphp();
+        let mut file = File::open(&path).expect("an installed libphp can be opened");
         let facts = inspect_object(&mut file).expect("a real libphp is readable");
         assert_eq!(facts.abi, ZendAbi::Nts);
         assert!(facts.exports_php_version);
-        assert_eq!(facts.version, Some(PhpVersion::new(8, 4)));
+        assert_eq!(
+            facts.version,
+            Some(version),
+            "{}: its php_version body disagrees with the minor its path states",
+            path.display()
+        );
     }
 
     #[test]
@@ -396,5 +451,162 @@ mod tests {
             refused.is_err(),
             "no PT_DYNAMIC is a refusal, not an NTS: {refused:?}"
         );
+    }
+
+    /// One dynamic symbol a test lays out: name, `st_shndx`, `st_value`, `st_size`, `st_info`.
+    type Spec = (&'static str, u16, u64, u64, u8);
+
+    /// Where the two `php_version` bodies and their strings sit in the test objects.
+    const BODY_84: usize = 0x400;
+    const BODY_83: usize = 0x420;
+    const STRING_84: usize = 0x500;
+    const STRING_83: usize = 0x510;
+
+    /// An ELF64 x86_64 image whose `PT_DYNAMIC` names `specs` through the SysV table
+    /// `hash`, with `blobs` (bodies and strings) written at their file offsets and no
+    /// section table: exactly what the test states.
+    fn image(specs: &[Spec], hash: &[u8], blobs: &[(usize, Vec<u8>)]) -> Vec<u8> {
+        let mut strtab = vec![0_u8];
+        let mut table = vec![0_u8; 24];
+        for (name, shndx, value, size, info) in specs {
+            let at = strtab.len() as u32;
+            strtab.extend_from_slice(name.as_bytes());
+            strtab.push(0);
+            let mut symbol = vec![0_u8; 24];
+            symbol[0..4].copy_from_slice(&at.to_le_bytes());
+            symbol[4] = *info;
+            symbol[6..8].copy_from_slice(&shndx.to_le_bytes());
+            symbol[8..16].copy_from_slice(&value.to_le_bytes());
+            symbol[16..24].copy_from_slice(&size.to_le_bytes());
+            table.extend(symbol);
+        }
+        let strtab_at = 0x300 + table.len();
+        let mut array = Vec::new();
+        for (entry, value) in [
+            (6_u64, 0x300_u64),
+            (5, strtab_at as u64),
+            (10, strtab.len() as u64),
+            (4, 0x280),
+            (0, 0),
+        ] {
+            array.extend(entry.to_le_bytes());
+            array.extend(value.to_le_bytes());
+        }
+        let mut file = vec![0_u8; FILE];
+        file[0x200..0x200 + array.len()].copy_from_slice(&array);
+        file[0x280..0x280 + hash.len()].copy_from_slice(hash);
+        file[0x300..0x300 + table.len()].copy_from_slice(&table);
+        file[strtab_at..strtab_at + strtab.len()].copy_from_slice(&strtab);
+        for (at, bytes) in blobs {
+            file[*at..*at + bytes.len()].copy_from_slice(bytes);
+        }
+        let mut head = vec![0_u8; 64];
+        head[..4].copy_from_slice(b"\x7fELF");
+        head[4] = 2;
+        head[5] = 1;
+        head[6] = 1;
+        head[0x10..0x12].copy_from_slice(&3_u16.to_le_bytes());
+        head[0x12..0x14].copy_from_slice(&62_u16.to_le_bytes());
+        head[0x14..0x18].copy_from_slice(&1_u32.to_le_bytes());
+        head[0x20..0x28].copy_from_slice(&64_u64.to_le_bytes());
+        head[0x34..0x36].copy_from_slice(&64_u16.to_le_bytes());
+        head[0x36..0x38].copy_from_slice(&56_u16.to_le_bytes());
+        head[0x38..0x3a].copy_from_slice(&2_u16.to_le_bytes());
+        head[0x3a..0x3c].copy_from_slice(&64_u16.to_le_bytes());
+        file[..64].copy_from_slice(&head);
+        file[64..120].copy_from_slice(&phdr(1, 0));
+        file[120..176].copy_from_slice(&phdr(2, 0x200));
+        file
+    }
+
+    /// A SysV `.hash` with the given `buckets` and `chains`.
+    fn sysv_table(buckets: &[u32], chains: &[u32]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for word in [buckets.len() as u32, chains.len() as u32] {
+            bytes.extend(word.to_le_bytes());
+        }
+        for word in buckets.iter().chain(chains) {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// `lea rax, [rip + disp]; ret` at `at`, naming `target`: the body a
+    /// `return PHP_VERSION;` compiles to on x86_64.
+    fn lea_body(at: usize, target: usize) -> Vec<u8> {
+        let disp =
+            i32::try_from(target as i64 - (at as i64 + 7)).expect("a test displacement fits i32");
+        let mut body = vec![0x48, 0x8d, 0x05];
+        body.extend(disp.to_le_bytes());
+        body.push(0xc3);
+        body
+    }
+
+    /// The two `php_version` bodies (8.4 and 8.3) and the strings they return.
+    fn php_version_blobs() -> Vec<(usize, Vec<u8>)> {
+        vec![
+            (BODY_84, lea_body(BODY_84, STRING_84)),
+            (BODY_83, lea_body(BODY_83, STRING_83)),
+            (STRING_84, b"8.4.1\0".to_vec()),
+            (STRING_83, b"8.3.1\0".to_vec()),
+        ]
+    }
+
+    #[test]
+    fn an_extension_that_imports_executor_globals_is_not_an_nts_libphp() {
+        // `executor_globals` is an import the loader resolves to nothing here, so the
+        // object is not the NTS build, even though it exports `php_version`.
+        let specs = [
+            ("executor_globals", 0, 0, 0, 0x11),
+            ("php_version", 1, BODY_84 as u64, 8, 0x12),
+        ];
+        let bytes = image(&specs, &sysv(3), &php_version_blobs());
+        let facts = inspect("import-globals", &bytes).expect("an ELF");
+        assert_ne!(
+            facts.abi,
+            ZendAbi::Nts,
+            "an imported executor_globals is not the NTS build's definition"
+        );
+    }
+
+    #[test]
+    fn an_nts_libphp_that_defines_executor_globals_reads_as_nts_with_its_version() {
+        let specs = [
+            ("executor_globals", 1, 0x1000, 0x10, 0x11),
+            ("php_version", 1, BODY_84 as u64, 8, 0x12),
+        ];
+        let bytes = image(&specs, &sysv(3), &php_version_blobs());
+        let facts = inspect("nts-defined", &bytes).expect("an ELF");
+        assert_eq!(facts.abi, ZendAbi::Nts);
+        assert!(facts.exports_php_version);
+        assert_eq!(facts.version, Some(PhpVersion::new(8, 4)));
+    }
+
+    #[test]
+    fn two_php_version_symbols_read_the_one_the_hash_chain_resolves_first() {
+        // The table lists the 8.4 body first, but the bucket chain runs 3 -> 2 -> 1, so
+        // the loader's `php_version` is the 8.3 one.
+        let specs = [
+            ("executor_globals", 1, 0x1000, 0x10, 0x11),
+            ("php_version", 1, BODY_84 as u64, 8, 0x12),
+            ("php_version", 1, BODY_83 as u64, 8, 0x12),
+        ];
+        let hash = sysv_table(&[3], &[0, 0, 1, 2]);
+        let bytes = image(&specs, &hash, &php_version_blobs());
+        let facts = inspect("chain-winner", &bytes).expect("an ELF");
+        assert_eq!(facts.version, Some(PhpVersion::new(8, 3)));
+    }
+
+    #[test]
+    fn an_imported_tsrm_startup_stays_name_only_so_the_object_reads_as_zts() {
+        // The gate stays name-only on `tsrm_startup`: an import still refuses the object as
+        // ZTS, which is the safe direction.
+        let specs = [
+            ("executor_globals", 1, 0x1000, 0x10, 0x11),
+            ("tsrm_startup", 0, 0, 0, 0x12),
+        ];
+        let bytes = image(&specs, &sysv(3), &[]);
+        let facts = inspect("tsrm-import", &bytes).expect("an ELF");
+        assert_eq!(facts.abi, ZendAbi::Zts);
     }
 }
