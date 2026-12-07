@@ -1644,6 +1644,33 @@ fn fmt_check_prints_a_unified_diff_and_writes_nothing() {
     );
 }
 
+/// `fmt --check` shows a diff for an `entrypoint vite` line whose spacing is not
+/// canonical, and exits `1`.
+#[test]
+fn fmt_check_names_a_non_canonical_entrypoint_vite_line() {
+    let project = project("fmt-check-vite");
+    let messy = "entrypoint   vite   \"web/vite.config.ts\"   \"build/handler.js\"\n";
+    project.write("Blastfile", messy);
+    let output = run(&project.dir, &["fmt", "--check"], &[]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.starts_with(
+            "./Blastfile: not in canonical layout\n--- ./Blastfile\n+++ ./Blastfile\n@@ "
+        ),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("\n-entrypoint   vite   \"web/vite.config.ts\"   \"build/handler.js\"\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("\n+entrypoint vite \"web/vite.config.ts\" \"build/handler.js\"\n"),
+        "{stdout}"
+    );
+    assert!(output.stderr.is_empty(), "{}", stderr(&output));
+}
+
 /// `fmt` writes nothing for a broken, missing or empty-named file, and refuses
 /// a second path or an unknown argument.
 #[test]

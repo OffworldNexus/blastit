@@ -467,6 +467,30 @@ fn hover_explains_the_directive_vocabulary() {
     session.finish();
 }
 
+/// `entrypoint vite` answers its hover with both paths named, and a messy line is
+/// one formatting edit to the canonical spelling.
+#[test]
+fn the_vite_entrypoint_hovers_and_formats() {
+    let mut session = Session::spawn(&[]);
+    session.initialize();
+    let messy = "entrypoint   vite   \"web/vite.config.ts\"   \"build/handler.js\"\n\nview page GET \"/*\" {}\n";
+    session.open("file:///vite-messy", messy, 1);
+    let hover = session.hover("file:///vite-messy", (0, 0));
+    let value = hover["contents"]["value"].as_str().expect("markdown");
+    assert!(value.contains("entrypoint vite"), "{value}");
+    assert!(value.contains("production target"), "{value}");
+
+    let edits = session.formatting("file:///vite-messy");
+    let edits = edits.as_array().expect("a list of edits");
+    assert_eq!(edits.len(), 1, "one edit, one undo step: {edits:?}");
+    let new_text = edits[0]["newText"].as_str().expect("the canonical text");
+    assert!(
+        new_text.starts_with("entrypoint vite \"web/vite.config.ts\" \"build/handler.js\"\n"),
+        "{new_text}"
+    );
+    session.finish();
+}
+
 /// §6: a canonical buffer is `[]`; a mis-indented one is one edit; a broken one
 /// is `null`, never a JSON-RPC error.
 #[test]

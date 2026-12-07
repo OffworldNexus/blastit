@@ -133,7 +133,7 @@ const HOVER_TABLE: &[(&str, &str)] = &[
     ),
     (
         "entrypoint",
-        "`entrypoint python \"shop.wsgi:application\"` names the callable behind every view; `entrypoint php \"public/index.php\"` names the front controller; `entrypoint node \"dist/server/handler.mjs\"` names the built Node handler. One per file.",
+        "`entrypoint python \"shop.wsgi:application\"` names the callable behind every view; `entrypoint php \"public/index.php\"` names the front controller; `entrypoint node \"dist/server/handler.mjs\"` names the built Node handler; `entrypoint vite \"web/vite.config.ts\"` runs Vite from web/, the config's folder; bare `entrypoint vite` finds its config beside the Blastfile; the second path, as in `entrypoint vite \"web/vite.config.ts\" \"build/handler.js\"`, is the production target. Both paths are optional. One per file.",
     ),
     (
         "fallback",
