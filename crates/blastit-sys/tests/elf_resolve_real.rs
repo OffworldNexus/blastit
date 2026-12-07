@@ -7,8 +7,8 @@
 //! than once (versions of one symbol) must resolve to one of its values.
 //!
 //! A missing object or a missing `readelf` is a failure that names the package to install,
-//! never a skip. `node` is the one exception: it is not a system component, so the node
-//! case runs when one is found on `PATH` or under `$HOME/.nvm` and is not required.
+//! never a skip. `node` is the same: a host with no node on `PATH` or under `$HOME/.nvm`
+//! fails and names the install (`nvm install 22`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -160,8 +160,12 @@ fn the_host_libpython_resolves_every_defined_symbol_to_the_value_readelf_gives()
 }
 
 #[test]
-fn a_stock_node_resolves_every_defined_symbol_to_the_value_readelf_gives_when_one_is_found() {
-    if let Some(node) = find_node() {
-        resolve_agrees_with_readelf(&node, 100);
-    }
+fn a_stock_node_resolves_every_defined_symbol_to_the_value_readelf_gives() {
+    let node = find_node().unwrap_or_else(|| {
+        panic!(
+            "no node binary on PATH or under $HOME/.nvm: install node 22 or newer \
+             (e.g. `nvm install 22`) so this test can read a real node object"
+        )
+    });
+    resolve_agrees_with_readelf(&node, 100);
 }

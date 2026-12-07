@@ -7,9 +7,9 @@
 //! `readelf` prints for the same object: `readelf -d` for the search paths and
 //! `readelf --dyn-syms` for the symbols, an independent reading of the same tables
 //! (it does use section headers, which is why it is the check and not the source).
-//! `node` is looked up on `PATH` and then under `$HOME/.nvm`; when neither has one the
-//! test says so and passes, because a machine without node is not a defect in the
-//! reader.
+//! `node` is looked up on `PATH` and then under `$HOME/.nvm`. It is a real object like
+//! the system ones, so a host with no node fails and names the install (`nvm install 22`),
+//! never a skip.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -192,12 +192,20 @@ fn find_node() -> Option<PathBuf> {
     dirs.pop()
 }
 
+/// The node the two node cases read. A missing node is a failure that names the
+/// install, never a skip: node is a real object the walk must read, like `/bin/ls`.
+fn require_node() -> PathBuf {
+    find_node().unwrap_or_else(|| {
+        panic!(
+            "no node binary on PATH or under $HOME/.nvm: install node 22 or newer \
+             (e.g. `nvm install 22`) so this test can read a real node object"
+        )
+    })
+}
+
 #[test]
 fn a_stock_node_is_accepted_and_its_search_paths_match_readelf() {
-    let Some(node) = find_node() else {
-        eprintln!("skip: no node binary on PATH or under $HOME/.nvm");
-        return;
-    };
+    let node = require_node();
     let found = search_paths(&node).expect("a stock node's dynamic array is readable");
     eprintln!("{} search paths: {found:?}", node.display());
     agrees_with_readelf(&node, &found);
@@ -205,10 +213,7 @@ fn a_stock_node_is_accepted_and_its_search_paths_match_readelf() {
 
 #[test]
 fn a_stock_node_yields_its_dynamic_symbols_and_they_match_readelf() {
-    let Some(node) = find_node() else {
-        eprintln!("skip: no node binary on PATH or under $HOME/.nvm");
-        return;
-    };
+    let node = require_node();
     let (names, defined) = loader_symbols(&node).expect("a stock node's dynamic table is readable");
     eprintln!(
         "{} has {} dynamic symbols, {defined} defined",
