@@ -52,7 +52,8 @@ pub use node_app::plain_project;
 #[allow(unused_imports)]
 #[cfg(feature = "node")]
 pub use node_app::{
-    APPS, Served, copy_tree, prepared_app, prepared_served, vite_served, write_vite_dev_blastfile,
+    APPS, Served, copy_tree, prepared_app, prepared_in_folder, prepared_served, remove_tree,
+    vite_served, write_project, write_vite_dev_blastfile,
 };
 
 /// The binary cargo built for the suite that includes this module.

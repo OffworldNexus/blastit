@@ -29,11 +29,16 @@
 //! The Blastfile is the one [`BLASTFILE`] names: one view and no entry, so `blastit dev`
 //! answers every request through Vite alone (`ADR-0018` point 6). The same Blastfile is
 //! refused by production `blastit`, which serves no Vite (see the production leg below).
+//!
+//! `#543`: the same scaffolds under [`DECLARED_BLASTFILE`], which names `entrypoint vite` and
+//! no path, must answer the same way; a config in a subfolder makes that folder the Vite root;
+//! and each refusal `blastit dev` gives for an `entrypoint vite` it cannot serve is one
+//! sentence on stderr, with exit 1, before anything listens.
 
 use std::fs;
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -56,9 +61,12 @@ mod vite_hmr;
 #[allow(dead_code)]
 mod ws_wire;
 
-use node_boot::{APPS, Boot, Leg, Served, copy_tree, for_each_leg};
+use node_boot::{
+    APPS, Boot, BootSpec, Leg, NodeUnderTest, Served, copy_tree, dev_refusal, for_each_leg, lab,
+    nodes_under_test, prepared_in_folder, prepared_served, remove_tree, write_project,
+};
 use views::Response;
-use vite_hmr::{await_served, connected_hmr_socket, edit_until_reported};
+use vite_hmr::{await_served, connected_hmr_socket, edit_until_reported_in};
 
 /// The Blastfile the legs write: one view and no entry. Its entry, `server.js`, is never
 /// part of a scaffold. README.md and docs/frameworks/node/index.md show this exact file.
@@ -186,12 +194,29 @@ fn serves_from_source(scaffold: &Scaffold) {
     );
 }
 
+/// The Blastfile of a `blastit dev` leg that names its Vite project (`#543`): the
+/// `entrypoint vite` line with no path, so Vite's own lookup finds the config beside it.
+const DECLARED_BLASTFILE: &str = "entrypoint vite\n\nview site \"/*\" {\n}\n";
+/// The Blastfile of the subfolder leg (`#543`): the config is `web/vite.config.mjs`, so `web/`
+/// is the Vite root, and the Blastfile's own folder is not.
+const SUBFOLDER_BLASTFILE: &str =
+    "entrypoint vite \"web/vite.config.mjs\"\n\nview site \"/*\" {\n}\n";
+/// The config the subfolder leg writes: Vite's defaults, so the leg tests the root.
+const SUBFOLDER_CONFIG: &str = "export default {};\n";
+/// A `node_modules/vite/package.json` a refusal leg writes: Vite is installed, and nothing else.
+const VITE_PACKAGE: &str = "{\"name\":\"vite\",\"version\":\"7.0.0\"}\n";
+
 /// Puts the scaffold's sources, the Blastfile and a secret `.env` into a leg's project
 /// before each boot.
 fn restore(app: &str, project: &Path) {
+    restore_with(app, project, BLASTFILE);
+}
+
+/// [`restore`] with `text` as the Blastfile.
+fn restore_with(app: &str, project: &Path, text: &str) {
     copy_tree(&Path::new(APPS).join(app), project);
     let blastfile = project.join("Blastfile");
-    fs::write(&blastfile, BLASTFILE).expect("the Blastfile");
+    fs::write(&blastfile, text).expect("the Blastfile");
     fs::set_permissions(&blastfile, fs::Permissions::from_mode(0o644)).expect("the Blastfile mode");
     let env = project.join(".env");
     fs::write(&env, format!("LEG_CREDENTIAL={SECRET}\n")).expect("the .env file");
@@ -369,6 +394,12 @@ fn a_link_into_a_dotfile_is_not_a_page() {
 /// Vite's greeting. Then the module the page uses is saved with a real change, until
 /// Vite reports it, and a fresh `GET` of that module shows the saved text.
 fn hmr_reports_an_edit(boot: &Boot, scaffold: &Scaffold, line: &str) {
+    hmr_reports_an_edit_in(&boot.project, boot, scaffold, line);
+}
+
+/// [`hmr_reports_an_edit`] for a Vite root `root`, the folder the scaffold's modules sit under
+/// (`#543`).
+fn hmr_reports_an_edit_in(root: &Path, boot: &Boot, scaffold: &Scaffold, line: &str) {
     for url in scaffold.chain {
         let reply = boot.get(url);
         assert_eq!(reply.status, 200, "{line}: GET {url}: {}", boot.log());
@@ -380,7 +411,8 @@ fn hmr_reports_an_edit(boot: &Boot, scaffold: &Scaffold, line: &str) {
 
     // The module the page uses last in the chain, so it is in Vite's graph when the save lands.
     let url = *scaffold.chain.last().expect("a module to edit");
-    let marker = edit_until_reported(
+    let marker = edit_until_reported_in(
+        root,
         boot,
         &mut socket,
         url,
@@ -472,6 +504,247 @@ fn production_refuses_an_entryless_blastfile_in_a_vite_project() {
     assert!(
         TcpStream::connect(("127.0.0.1", port)).is_err(),
         "a refused boot left something listening on port {port}"
+    );
+}
+
+/// `#543`: the scaffolds under `entrypoint vite` with no path. Each leg is the one the shortcut
+/// runs (the page, the public file and the `404`, a client route, what is outside the served
+/// set, and the HMR edit), on every Node under test.
+#[test]
+fn declared_vite_vanilla_scaffold_runs_from_source_on_every_node_line() {
+    declared_serves_from_source(&VANILLA);
+}
+
+#[test]
+fn declared_vite_vanilla_ts_scaffold_runs_from_source_on_every_node_line() {
+    declared_serves_from_source(&VANILLA_TS);
+}
+
+#[test]
+fn declared_vite_react_scaffold_runs_from_source_on_every_node_line() {
+    declared_serves_from_source(&REACT);
+}
+
+#[test]
+fn declared_vite_react_ts_scaffold_runs_from_source_on_every_node_line() {
+    declared_serves_from_source(&REACT_TS);
+}
+
+#[test]
+fn declared_vite_vue_scaffold_runs_from_source_on_every_node_line() {
+    declared_serves_from_source(&VUE);
+}
+
+#[test]
+fn declared_vite_svelte_scaffold_runs_from_source_on_every_node_line() {
+    declared_serves_from_source(&SVELTE);
+}
+
+/// The SvelteKit scaffold's root page, which Vite serves through its SvelteKit plugin: the
+/// same module the shortcut leg edits, named as `src/routes/+page.svelte`.
+const SVELTEKIT_DECLARED: Scaffold = Scaffold {
+    app: "sveltekit-scaffold",
+    chain: &["/src/routes/+page.svelte"],
+    anchor: "Welcome to SvelteKit",
+    replacement: "E2E-EDIT-{n} Welcome to SvelteKit",
+};
+
+/// The SvelteKit scaffold under `entrypoint vite`: `GET /` is its page through Vite, the
+/// project's `.env` is never served, and the page's module shows a hot edit.
+#[test]
+fn declared_vite_sveltekit_scaffold_runs_from_source_on_every_node_line() {
+    let app = SVELTEKIT_DECLARED.app;
+    let nodes = nodes_under_test();
+    let project = prepared_served(Served::FromSource, app, "declared", &nodes[0]);
+    for_each_declared(
+        &nodes,
+        &project,
+        &format!("{app}-declared"),
+        |dir| restore_with(app, dir, DECLARED_BLASTFILE),
+        |boot, line| {
+            let page = boot.get("/");
+            assert_eq!(page.status, 200, "{line}: GET /: {}", boot.log());
+            assert_type(&page, &["text/html"], "/", line);
+            assert!(
+                page.body.contains("Welcome to SvelteKit"),
+                "{line}: the page renders:\n{}",
+                page.body
+            );
+            keeps_what_is_outside_what_is_served(boot, line);
+            hmr_reports_an_edit(boot, &SVELTEKIT_DECLARED, line);
+        },
+    );
+}
+
+/// `entrypoint vite "web/vite.config.mjs"` makes `web/` the Vite root (`#543`): the page, the
+/// public file, the `404`, what is outside the served set and the HMR edit all come from
+/// `web/`, where the vanilla scaffold sits beside its config and its `.env`.
+#[test]
+fn declared_config_in_a_subfolder_makes_that_folder_the_vite_root() {
+    let nodes = nodes_under_test();
+    let project = prepared_in_folder(VANILLA.app, "web", "declared-subfolder", &nodes[0]);
+    for_each_declared(
+        &nodes,
+        &project,
+        &format!("{}-subfolder", VANILLA.app),
+        restore_subfolder,
+        |boot, line| {
+            serves_the_page(boot, &VANILLA, line);
+            serves_the_public_file_and_404(boot, line);
+            keeps_what_is_outside_what_is_served(boot, line);
+            hmr_reports_an_edit_in(&boot.project.join("web"), boot, &VANILLA, line);
+        },
+    );
+}
+
+/// Puts the subfolder leg's sources, Blastfile, config and secret `.env` into `project`.
+fn restore_subfolder(project: &Path) {
+    copy_tree(&Path::new(APPS).join(VANILLA.app), &project.join("web"));
+    write_project(
+        project,
+        SUBFOLDER_BLASTFILE,
+        &[
+            ("web/vite.config.mjs", SUBFOLDER_CONFIG),
+            ("web/.env", &format!("LEG_CREDENTIAL={SECRET}\n")),
+        ],
+    );
+}
+
+/// Boots the declared scaffold `project` on each Node under test, one boot at a time, and runs
+/// `body` on it. `restore` puts the project back before each boot.
+fn for_each_declared(
+    nodes: &[NodeUnderTest],
+    project: &Path,
+    tag: &str,
+    restore: impl Fn(&Path),
+    body: impl Fn(&Boot, &str),
+) {
+    let spec = BootSpec {
+        tag,
+        env: &[],
+        args: &[],
+        ready: "/",
+    };
+    Boot::on_each_node(nodes, project, &spec, restore, |boot, node| {
+        body(boot, &node.version);
+    });
+}
+
+/// One declared scaffold's leg: the shortcut's checks, booted from `DECLARED_BLASTFILE`.
+fn declared_serves_from_source(scaffold: &Scaffold) {
+    let nodes = nodes_under_test();
+    let project = prepared_served(Served::FromSource, scaffold.app, "declared", &nodes[0]);
+    for_each_declared(
+        &nodes,
+        &project,
+        &format!("{}-declared", scaffold.app),
+        |dir| restore_with(scaffold.app, dir, DECLARED_BLASTFILE),
+        |boot, line| {
+            serves_the_page(boot, scaffold, line);
+            serves_the_public_file_and_404(boot, line);
+            serves_a_client_route_as_the_page(boot, scaffold, line);
+            keeps_what_is_outside_what_is_served(boot, line);
+            hmr_reports_an_edit(boot, scaffold, line);
+        },
+    );
+}
+
+/// A fresh refusal project: `blastfile` and `files` (each `0644`), and nothing else.
+fn refusal_project(test: &str, blastfile: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("node-vite-declared")
+        .join(test);
+    remove_tree(&dir);
+    write_project(&dir, blastfile, files);
+    dir
+}
+
+/// `blastit dev` on `project` must refuse: exit `1`, and a stderr that names `want`. The
+/// refusal comes before any listener, so the run is bounded by [`REFUSAL_BOUND`].
+fn assert_dev_refuses(project: &Path, settings: &[(&str, &str)], want: &str) {
+    let mut env = vec![("BLASTIT_MEM_HIGH_WATERMARK", "100".to_owned())];
+    env.extend(
+        settings
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned())),
+    );
+    let output = dev_refusal(project, &lab::Forwarded::default(), &env, REFUSAL_BOUND);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(want),
+        "the refusal names {want:?}:\n{stderr}"
+    );
+}
+
+/// A config path whose file is missing is refused by name, as written (`#543`).
+#[test]
+fn declared_config_that_does_not_exist_is_refused_by_dev() {
+    let project = refusal_project(
+        "missing-config",
+        SUBFOLDER_BLASTFILE,
+        &[("web/index.html", "<p>no config</p>\n")],
+    );
+    assert_dev_refuses(&project, &[], "no Vite config at \"web/vite.config.mjs\"");
+}
+
+/// `entrypoint vite` with no Vite in `node_modules` is refused: the install is the fix (`#543`).
+#[test]
+fn declared_vite_that_is_not_installed_is_refused_by_dev() {
+    let project = refusal_project(
+        "not-installed",
+        DECLARED_BLASTFILE,
+        &[("index.html", "<p>not installed</p>\n")],
+    );
+    assert_dev_refuses(&project, &[], "Vite is not installed in");
+}
+
+/// Vite is installed, but the root has no `vite.config.*` and no `index.html` to serve (`#543`).
+#[test]
+fn declared_vite_with_no_config_or_index_is_refused_by_dev() {
+    let project = refusal_project(
+        "no-entry-files",
+        DECLARED_BLASTFILE,
+        &[("node_modules/vite/package.json", VITE_PACKAGE)],
+    );
+    assert_dev_refuses(&project, &[], "there is no vite.config.* or index.html");
+}
+
+/// A config folder that is a link out of the Blastfile's folder is refused: the root must stay
+/// inside the project, whatever the path spells (`#543`).
+#[test]
+fn declared_config_in_a_folder_linked_outside_the_blastfile_is_refused_by_dev() {
+    let outside = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("node-vite-declared")
+        .join("outside-folder");
+    remove_tree(&outside);
+    blastit_testkit::fs::create_dirs(&outside).expect("the folder outside the project");
+    fs::write(outside.join("vite.config.mjs"), SUBFOLDER_CONFIG).expect("the outside config");
+    let project = refusal_project(
+        "linked-outside",
+        SUBFOLDER_BLASTFILE,
+        &[("node_modules/vite/package.json", VITE_PACKAGE)],
+    );
+    std::os::unix::fs::symlink(&outside, project.join("web")).expect("a link out of the project");
+    assert_dev_refuses(&project, &[], "outside the Blastfile's folder");
+}
+
+/// A `BLASTIT_APP` cannot run beside `entrypoint vite`, so it is refused rather than ignored
+/// (`#543`).
+#[test]
+fn declared_vite_with_blastit_app_set_is_refused_by_dev() {
+    let project = refusal_project(
+        "with-app",
+        DECLARED_BLASTFILE,
+        &[
+            ("index.html", "<p>app</p>\n"),
+            ("node_modules/vite/package.json", VITE_PACKAGE),
+        ],
+    );
+    assert_dev_refuses(
+        &project,
+        &[("BLASTIT_APP", "app:application")],
+        "unset BLASTIT_APP",
     );
 }
 

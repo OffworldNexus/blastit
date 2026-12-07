@@ -65,6 +65,21 @@ pub fn prepared_app(
     dest
 }
 
+/// A fresh project whose app sits in `folder` under the project root (`#543`: the config
+/// folder is the Vite root, so the app is what `entrypoint vite "<folder>/<config>"` serves).
+/// The app's sources are copied into `folder` and installed there with `npm ci`; the
+/// Blastfile and the config are written by each boot's restore, since they are the leg's own.
+#[cfg(feature = "node")]
+pub fn prepared_in_folder(app: &str, folder: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
+    let dest = target_tmp("node-dev-apps").join(format!("{app}-{test}"));
+    install_fresh(
+        &dest.join(folder),
+        &Path::new(APPS).join(app),
+        &node_path(node),
+    );
+    dest
+}
+
 /// Replaces `dest` with a fresh copy of the sources at `src`, then installs its lock
 /// with `npm ci` under `path`, which must succeed.
 #[cfg(feature = "node")]

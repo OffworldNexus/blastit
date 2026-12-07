@@ -25,7 +25,10 @@ use self::abort::dev_refuse;
 use self::abort::{dev_fail, fail_dev_root};
 use self::exec::{DevExec, exec_stage1_dev, fork_dbproxy_dev};
 use self::sockets::{dev_policy_channel, dev_view_sockets};
-use super::gates::{app_rule, emit_runtime, entryless_vite, static_root_permission, vite_refusal};
+use super::gates::{
+    app_rule, declared_vite_refusal, emit_runtime, entryless_vite, static_root_permission,
+    vite_refusal,
+};
 #[cfg(not(feature = "php"))]
 use super::no_php_support;
 #[cfg(not(feature = "python"))]
@@ -142,6 +145,11 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
     // `#520`: a Vite project's views with no entry are served by Vite; set before the gates
     // below, which the flag exempts (no interpreter, no app, no entry).
     config.node_entryless = entryless_vite(&config, &manifest);
+    // `#543`: a Blastfile's own `entrypoint vite` is refused by what keeps its Vite root from
+    // serving, in Vite's terms, before any sentence about Python or WSGI can answer for it.
+    if let Some(message) = declared_vite_refusal(&config, &manifest, cfg!(feature = "node")) {
+        dev_fail(&message);
+    }
     // `#520` follow-up: a Vite project that this build cannot serve, or has no entry for, is
     // named as such, before any sentence about Python, `BLASTIT_APP` or WSGI can answer for it.
     if let Some(message) = vite_refusal(&config, &manifest, cfg!(feature = "node")) {
