@@ -316,6 +316,8 @@ class BuildHandsRpmbuildTheChannelSpec(unittest.TestCase):
             self.skipTest(
                 "needs readelf and a dynamically linked `true` to stage a bundle"
             )
+        if not shutil.which("cc"):
+            self.skipTest("needs a C compiler to build the Node-API addon fixture")
         if shutil.which("rpm"):
             self.skipTest(
                 "the fake rpmbuild writes placeholder RPMs that `rpm -qp` would refuse; "
@@ -415,6 +417,29 @@ done
 """
 
 
+def _build_addon(addon: Path, scratch: Path) -> None:
+    """A shared object whose only export is the Node-API module entry point.
+
+    It calls `puts`, so it imports a versioned libc symbol: the package floor is
+    measured from `GLIBC_` versions, and a shipped addon always carries one.
+    """
+    source = scratch / "addon.c"
+    source.write_text(
+        "#include <stdio.h>\n"
+        "void *napi_register_module_v1(void *env, void *exports) {\n"
+        "    puts((const char *)exports);\n"
+        "    return env;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        ["cc", "-shared", "-fPIC", "-o", str(addon), str(source)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+
 def _stage_bundle(bundle: Path, shims: list[Shim]) -> None:
     """A `make install PREFIX=` tree whose every ELF is a copy of `true`."""
     share = bundle / "share" / "blastit"
@@ -428,6 +453,13 @@ def _stage_bundle(bundle: Path, shims: list[Shim]) -> None:
         copy = lib / name
         shutil.copyfile(true, copy)
         copy.chmod(0o755)
+    # `blastit-node` (#517) ships exactly one Node-API addon, mode 0644 like the
+    # real one: `build-rpm.sh` owns it, so a bundle without it is refused. It must
+    # export `napi_register_module_v1` (the payload check reads it), so it is a
+    # one-function shared object, not a copy of `true`.
+    addon = lib / "libblastit_node-x86_64-gnu.node"
+    _build_addon(addon, bundle.parent)
+    addon.chmod(0o644)
     for name in ("blastit", "blastit-lsp"):
         (bundle / "bin" / name).symlink_to(f"../share/blastit/lib/{name}")
     (share / "LICENSE").write_text("fixture\n", encoding="utf-8")
