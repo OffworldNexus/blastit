@@ -15,16 +15,14 @@ An older Vite stops the boot. The message names the version you have, for exampl
 
 With `entrypoint vite` the file says so, and a Vite the search does not find, or a config that does not exist, stops the boot with exit `1`. [Troubleshooting](troubleshooting.md#entrypoint-vite-refusals) lists each sentence.
 
-`npm init -y` writes a CommonJS package. Vite then warns about an ESM `vite.config.js`, so set `"type": "module"` in `package.json`.
-
 ## A Vite app from source
 
 A client-only app needs no server file and no build. `entrypoint vite` on its own line names the project; without it, Vite is still found from the Blastfile's folder:
 
 ```console
 $ npm create vite@latest my-app -- --template react
-$ cd my-app && npm install      # then write the Blastfile beside package.json
-$ blastit dev                   # open the URL it prints
+$ cd my-app && npm install
+$ blastit dev
 ```
 
 ```text title="Blastfile"
@@ -38,16 +36,19 @@ Without an `entrypoint`, the `Blastfile` declares views and no `app`, so Vite an
 
 ## A Vite app in a monorepo
 
-In an npm, pnpm, yarn or bun workspace the install is hoisted to the root. `blastit dev` checks `node_modules/vite` in the Blastfile's folder, then in each folder above it, nearest first, and stops at the workspace root: the first folder with a lockfile, a `pnpm-workspace.yaml`, or a `package.json` with `workspaces`. A member with its own lockfile is its own root.
+In an npm, pnpm, yarn or bun workspace the install is hoisted to the root; in the layout below, `repo/`'s `package.json` declares `"workspaces": ["apps/*"]` and holds a lockfile and `vite`. `blastit dev` checks `node_modules/vite` in the Blastfile's folder, then in each folder above it, nearest first, and stops at the workspace root: the first folder with a lockfile, a `pnpm-workspace.yaml`, or a `package.json` with `workspaces`. A member with its own lockfile is its own root.
 
 ```text
-repo/                    package.json with "workspaces": ["apps/*"], vite, a lockfile
-└── apps/web/            Blastfile, vite.config.ts, index.html
+repo/
+└── apps/web/
+    ├── Blastfile
+    ├── vite.config.ts
+    └── index.html
 ```
 
 ```console
-$ cd repo && npm install        # the workspace root
-$ cd apps/web && blastit dev    # open the URL it prints
+$ cd repo && npm install
+$ cd apps/web && blastit dev
 ```
 
 ```text title="Blastfile"
@@ -58,10 +59,10 @@ view site "/*" {
 ```
 
 ```mermaid
-flowchart LR
-    web["apps/web"] -->|"no"| apps["apps"] -->|"no"| root["repo: workspace root"]
+flowchart TD
+    web["apps/web"] -->|"no"| apps["apps"] -->|"no"| root["repo (root)"]
     web & apps & root -->|"yes"| run(["Vite runs"])
-    root -->|"no"| stop(["refused: search stops here"])
+    root -->|"no"| stop(["refused"])
 ```
 
 !!! note "Dev only, bounded at the root"
@@ -72,7 +73,7 @@ flowchart LR
 
 With Vite, Vite's middleware runs first on every request. A request Vite does not answer reaches the entry the `Blastfile` names, if it names one. The entry loads on the first request it receives, not at boot. A named entry whose file is missing answers `404` until the file exists, with no restart. A file that exists but fails to load answers `500`, and the next request retries the load.
 
-In a `blastit dev` boot that has a Node view, a dispatched request may take up to `BLASTIT_PROBE_TIMEOUT_MS` (default 120 s) instead of `BLASTIT_REQUEST_TIMEOUT`; every route of that boot gets the longer wait, and production keeps `BLASTIT_REQUEST_TIMEOUT`. Each `404` and `500` sentence, with its fix, is in [troubleshooting](troubleshooting.md#dev-with-vite).
+In a `blastit dev` boot that has a Node view, a dispatched request may take up to `BLASTIT_PROBE_TIMEOUT_MS` (default 120 s) instead of `BLASTIT_REQUEST_TIMEOUT`; every route of that boot gets the longer wait, and production keeps `BLASTIT_REQUEST_TIMEOUT`. Each `404` and `500` sentence, with its fix, is in [troubleshooting](troubleshooting.md#entry-and-views).
 
 ## Saving changes
 

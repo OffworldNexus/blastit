@@ -7,7 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
-- **Fixed:** `blastit dev` finds a Vite hoisted to the workspace root of an npm, pnpm or yarn monorepo (looked for up to the workspace root only, dev only) (#578).
+- **Fixed:** `blastit dev` finds a Vite hoisted to the workspace root of an npm, pnpm, yarn or bun monorepo (looked for up to the workspace root only, dev only) (#578).
 - **Fixed:** under `blastit dev`, a save made while a page's client modules are still loading now reaches the page like plain Vite; the hot set is reported when Vite loads a module, not when its request finishes (#580).
 - **Fixed:** under `blastit dev` with a Node view, a request queued for a busy view waits up to `BLASTIT_PROBE_TIMEOUT_MS` instead of answering `503 queue timeout` at `BLASTIT_QUEUE_TIMEOUT`; production keeps the queue timeout (#581).
 - **Fixed:** `blastit dev` with `entrypoint vite` now says so on its view line (`vite dev server in the view (entrypoint vite): Vite answers every request`) instead of `no entry`; the entry-less shortcut keeps `no entry` (#592).

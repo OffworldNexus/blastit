@@ -1081,13 +1081,19 @@ fn an_entryless_blastfile_with_only_an_index_html_keeps_the_app_refusal() {
     );
 }
 
-/// `#578`: production `blastit` on the monorepo member, with the hoisted Vite install present
-/// above it, never serves Vite (`ADR-0018` point 6), for the entry-less and the declared
-/// Blastfile alike. Each is refused as [`production_refuses_an_entryless_blastfile_in_a_vite_project`]
-/// refuses its project: a non-zero exit, a refusal written somewhere, nothing served, nothing
-/// listening, and no Vite boot line.
+/// `#578`: production `blastit` on the monorepo member, with a hoisted Vite install present
+/// above it, fails closed for the entry-less and the declared Blastfile alike. Each is refused
+/// as [`production_refuses_an_entryless_blastfile_in_a_vite_project`] refuses its project: a
+/// non-zero exit, a refusal written somewhere, no `ready` event, no Vite boot line, and nothing
+/// listening on the requested port.
+///
+/// What this leg proves is only that outcome. It does not prove that production never consults
+/// the hoisted install: unprivileged `blastit` refuses in `caps::detect` before the Blastfile is
+/// read, so `node_view::bind` never runs here. The invariant that production never selects Vite
+/// mode holds by construction instead: `node_view::bind` selects Vite mode only when
+/// `dev.is_some()` (`node_view.rs`), and this leg does not exercise that branch.
 #[test]
-fn production_refuses_the_monorepo_member_with_a_hoisted_vite() {
+fn production_fails_closed_on_the_monorepo_member_with_a_hoisted_vite() {
     for (tag, blastfile) in [
         ("entryless", BLASTFILE),
         ("declared", MONOREPO_DECLARED_BLASTFILE),
