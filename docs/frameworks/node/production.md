@@ -3,14 +3,28 @@
 Production `blastit` serves what your build already wrote, and never builds it. It never runs Vite or your JavaScript either: it reads `package.json` and the lockfile beside the Blastfile, then checks the output exists and is fresh before anything listens.
 
 ```console
-$ npm ci                          # installs from the lockfile, no root
-$ npm run build                   # writes the build output, no root
-$ blastit dev                     # serves the source on http://127.0.0.1:8080, one uid
+$ npm ci && npm run build        # as you, no root: lockfile install, then the build output
 ```
 
 !!! warning "Production runs as root"
 
     `blastit` in production refuses an unprivileged boot before any check runs, because each view drops to its own uid. `blastit dev` is the one-uid simulation; [Deployments](../../deploy/index.md) covers a real install.
+
+## Boot the build as root
+
+With `sudo`, copy the project to `/opt/x/app`, the `blastit` executable and its shim to `/opt/x/bin/`, and a Node 22+ binary to `/opt/x/node`. The Blastfile is `entrypoint vite` plus `view site "/*" { }` with no grants. Then give the tree to root and boot it; `BLASTIT_NODE` names the Node binary because a host `node` older than 22 is refused.
+
+```console
+$ sudo chown -R root:root /opt/x && sudo chmod -R go-w /opt/x
+$ cd /opt/x/app && sudo env BLASTIT_NODE=/opt/x/node /opt/x/bin/blastit
+$ curl -i http://127.0.0.1:8080/        # from a second shell: 200 with the SvelteKit HTML
+```
+
+Production logs one JSON line per event and prints no URL. It logs a `ready` event once it listens on `0.0.0.0:8080`, and `/_app/immutable/` assets answer `200` too.
+
+!!! note "What must be root-owned"
+
+    The project, the `blastit` executable, the shim and the Node binary must be owned by root and not group- or other-writable. The shim goes beside `blastit`. [Security](security.md) gives the ownership rules, and [A Node view](../../deploy/anything-else.md#node-view) covers the deploy layout.
 
 ## Which output is served
 
@@ -19,6 +33,12 @@ $ blastit dev                     # serves the source on http://127.0.0.1:8080, 
 | A Vite front end, no server framework | `entrypoint vite` | `dist/` as one static mount at `/`, with `index.html` as the fallback. No Node is needed, and the file's views are dropped. |
 | SvelteKit with `@sveltejs/adapter-node` | `entrypoint vite` | `build/handler.js`, through the Node gate |
 | Anything else: React Router, Nuxt, SvelteKit without `adapter-node` | `entrypoint vite "<config>" "<target>"` | The target you name: a `.mjs`, `.js` or `.cjs` file is a server module, anything else a folder |
+
+SvelteKit's minimal scaffold uses `adapter-auto`, which writes no `build/handler.js`. Run `npm i -D @sveltejs/adapter-node`, change the import in `vite.config.ts` to the line below, and `npm run build` writes the handler.
+
+```js title="vite.config.ts"
+import adapter from '@sveltejs/adapter-node';
+```
 
 Production reads no config file. A Vite front end whose build writes somewhere other than `dist/` is refused: the refusal says `dist/index.html is missing` and hints the override line that names its folder. A project the convention cannot read is refused with one sentence that gives the override line to write ([Troubleshooting](troubleshooting.md#entrypoint-vite-refusals)).
 
@@ -74,8 +94,6 @@ A binary that is older, or that prints no version, is refused, and the refusal n
 ```text
 node at /usr/bin/node is v20.11.0; Node 22 or later is required: install Node 22 or later, or set BLASTIT_NODE to a Node 22+ binary
 ```
-
-The version shown is whatever the binary printed; `v20.11.0` is only an example.
 
 On Debian and Ubuntu, a `node` from the distro or from NodeSource both work. With `update-alternatives`, `/usr/bin/node` is a symbolic link. blastit follows that link to the file it names, judges and pins that file, and judges each link on the way by its own owner (see [Security](security.md)).
 
