@@ -147,6 +147,7 @@ impl Scheduler {
     /// a fresh worker for them.
     pub(super) fn reload(&mut self) -> Result<(), SchedulerError> {
         self.reload_epoch = self.reload_epoch.wrapping_add(1);
+        self.reload_pending = true;
         let keys: Vec<(ViewKey, bool)> = self
             .pools
             .values()

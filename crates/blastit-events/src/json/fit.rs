@@ -21,6 +21,10 @@ fn string_slots(event: &mut Event) -> Vec<(&'static str, &mut String)> {
             slots.push(("path", &mut info.path));
             slots.push(("remote_addr", &mut info.remote_addr));
         }
+        EventKind::WebSocket(info) => {
+            slots.push(("method", &mut info.method));
+            slots.push(("path", &mut info.path));
+        }
         EventKind::SqlDenied(info) => {
             slots.push(("proxy", &mut info.proxy));
             slots.push(("reason", &mut info.reason));
@@ -79,6 +83,9 @@ fn string_slots(event: &mut Event) -> Vec<(&'static str, &mut String)> {
         EventKind::ManifestWarning(info) => {
             slots.push(("message", &mut info.message));
         }
+        EventKind::ReloadCheck(info) => {
+            slots.push(("message", &mut info.message));
+        }
         EventKind::Runtime(info) => match info {
             Runtime::Php(php) => {
                 slots.push(("version", &mut php.version));
@@ -90,6 +97,10 @@ fn string_slots(event: &mut Event) -> Vec<(&'static str, &mut String)> {
             Runtime::Python(py) => {
                 slots.push(("version", &mut py.version));
                 slots.push(("environment", &mut py.environment));
+            }
+            Runtime::Node(node) => {
+                slots.push(("version", &mut node.version));
+                slots.push(("binary", &mut node.binary));
             }
             // `static` carries one fixed word and nothing else.
             Runtime::Static => {}

@@ -16,12 +16,10 @@ use blastit_sys::node_binary::binary_refusal;
 use blastit_view_node::group_or_other_writable;
 
 use super::provenance::{object_is_protected, tree_is_protected};
-use super::{NodeGate, NodeScope};
+use super::{NodeGate, NodeScope, build};
 use crate::config::{Config, NodeHandoff};
 use crate::host::{Claim, Provenance};
 use crate::stage0::current_uid;
-
-mod build;
 
 /// The oldest Node a boot accepts: 22, 24 and 26 are the supported lines
 /// (`ADR-0018` §4).
@@ -44,25 +42,38 @@ pub(crate) fn node_refusal(
     manifest: &Manifest,
     scope: NodeScope,
 ) -> Result<NodeGate, String> {
-    let Some(node) = manifest.node() else {
-        return Ok(NodeGate::default());
+    // `#520`: a `blastit dev` Vite view with no entry has no entry file to check, but its
+    // views still need the Node binary and the shim, so the gate resolves both.
+    let entry = match manifest.node() {
+        Some(node) => Some(node.entry.as_str()),
+        None if config.node_entryless => None,
+        None => return Ok(NodeGate::default()),
     };
     let found = resolve(config.node.as_deref(), scope)?;
     let shim = locate_shim(scope)?;
     if scope == NodeScope::Deployment {
-        provenance(config, &found, &node.entry)?;
+        provenance(config, &found, entry)?;
         object_is_protected(current_uid(), "the node shim", &shim)?;
     }
-    require_version(&found)?;
-    if scope != NodeScope::Development {
-        build::check(&config.manifest_dir, &node.entry)?;
+    let version = require_version(&found)?;
+    if let Some(entry) = entry
+        && scope != NodeScope::Development
+    {
+        build::check(&config.manifest_dir, entry)?;
     }
-    let advisory = advisory(scope, &config.manifest_dir.join(&node.entry), &shim);
+    let advisory = advisory(
+        scope,
+        entry
+            .map(|entry| config.manifest_dir.join(entry))
+            .as_deref(),
+        &shim,
+    );
     Ok(NodeGate {
         handoff: Some(NodeHandoff {
             binary: found.binary,
             shim,
             link: found.named,
+            version,
         }),
         advisory,
     })
@@ -76,12 +87,12 @@ pub(crate) fn node_refusal(
 ///
 /// The `node` binary is not listed: its rule is root's alone (`ADR-0018` §4), and
 /// production enforces it while `dev` and `check` admit it silently.
-fn advisory(scope: NodeScope, entry: &Path, shim: &Path) -> Option<String> {
+fn advisory(scope: NodeScope, entry: Option<&Path>, shim: &Path) -> Option<String> {
     if scope == NodeScope::Deployment {
         return None;
     }
     let mut pinned = vec![("shim", shim)];
-    if entry.is_file() {
+    if let Some(entry) = entry.filter(|entry| entry.is_file()) {
         pinned.push(("entry", entry));
     }
     let writable: Vec<(&str, &Path, u32)> = pinned
@@ -123,8 +134,9 @@ fn shim_file_name() -> String {
 }
 
 /// The addon a Node view `require()`s: beside the running executable, which is how
-/// a release archive ships it, and in `target/node-shim` for `dev` and `check`
-/// (where `make node-shim` writes it, whatever the working directory was).
+/// a release archive, `make install` and the `blastit-node` package ship it, and in
+/// `target/node-shim` for `dev` and `check` (where `make install` and `make node-shim`
+/// write it, whatever the working directory was).
 fn locate_shim(scope: NodeScope) -> Result<PathBuf, String> {
     let name = shim_file_name();
     let mut dirs = Vec::new();
@@ -145,8 +157,10 @@ fn locate_shim(scope: NodeScope) -> Result<PathBuf, String> {
         .find(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file()))
         .ok_or_else(|| {
             format!(
-                "no Node view shim ({name}) beside the blastit executable: run make node-shim, \
-                 or install the release archive that ships it"
+                "no Node view shim ({name}) beside the blastit executable: install the \
+                 blastit-node package (apt-get or dnf install blastit-node; it needs Node 22 or \
+                 later) or the release archive, which both ship it; from a source checkout run \
+                 make install"
             )
         })
 }
@@ -158,12 +172,13 @@ fn locate_shim(scope: NodeScope) -> Result<PathBuf, String> {
 ///
 /// An entry that does not exist yet is left to the freshness check, which names
 /// the build to run; inspecting it here would print a less useful refusal.
-fn provenance(config: &Config, found: &Located, entry: &str) -> Result<(), String> {
+fn provenance(config: &Config, found: &Located, entry: Option<&str>) -> Result<(), String> {
     let init_uid = current_uid();
     binary_is_protected(init_uid, found)?;
     tree_is_protected(init_uid, &config.manifest_dir)?;
-    let entry_path = config.manifest_dir.join(entry);
-    if entry_path.exists() {
+    if let Some(entry_path) = entry.map(|entry| config.manifest_dir.join(entry))
+        && entry_path.exists()
+    {
         tree_is_protected(init_uid, &entry_path)?;
     }
     Ok(())
@@ -266,8 +281,8 @@ fn resolve(override_path: Option<&Path>, scope: NodeScope) -> Result<Located, St
         })
         .unwrap_or_default();
     Err(format!(
-        "no node found {where_to_look}: {dangling}install Node {MIN_MAJOR} or later, or set \
-         BLASTIT_NODE to its path"
+        "no node found {where_to_look}: {dangling}install Node {MIN_MAJOR} or later (NodeSource \
+         packages it), or set BLASTIT_NODE to its path"
     ))
 }
 
@@ -323,7 +338,11 @@ fn is_executable(path: &Path) -> bool {
 
 /// Runs `binary --version` with an empty environment and refuses anything below
 /// [`MIN_MAJOR`], naming the version it saw and `BLASTIT_NODE` as the way out.
-fn require_version(found: &Located) -> Result<(), String> {
+///
+/// The version is the answer's first word (`v22.11.0`): whatever a `--version` prints
+/// after it is not read as the version. On success it returns that version without
+/// its `v` (`22.11.0`), which the handoff keeps for the boot's `runtime` line.
+fn require_version(found: &Located) -> Result<String, String> {
     let answer = Command::new(&found.binary)
         .arg("--version")
         .env_clear()
@@ -332,31 +351,31 @@ fn require_version(found: &Located) -> Result<(), String> {
         .output()
         .ok()
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
-    match answer.as_deref().and_then(major_of) {
-        Some(major) if major >= MIN_MAJOR => Ok(()),
+    let shown = answer
+        .as_deref()
+        .and_then(|text| text.split_whitespace().next())
+        .unwrap_or_default();
+    let version = shown.trim_start_matches('v');
+    match major_of(version) {
+        Some(major) if major >= MIN_MAJOR => Ok(version.to_owned()),
         Some(_) => Err(format!(
-            "node at {} is {}; Node {MIN_MAJOR} or later is required: install Node \
-             {MIN_MAJOR} or later, or set BLASTIT_NODE to a Node {MIN_MAJOR}+ binary",
-            found.at(),
-            answer.unwrap_or_default()
+            "node at {} is {shown}; Node {MIN_MAJOR} or later is required: install Node \
+             {MIN_MAJOR} or later (NodeSource packages it), or set BLASTIT_NODE to a Node \
+             {MIN_MAJOR}+ binary",
+            found.at()
         )),
         None => Err(format!(
             "node at {} did not print a Node version for `--version`: install Node \
-             {MIN_MAJOR} or later, or set BLASTIT_NODE to its path",
+             {MIN_MAJOR} or later (NodeSource packages it), or set BLASTIT_NODE to its path",
             found.at()
         )),
     }
 }
 
-/// The major version of a `vMAJOR.MINOR.PATCH` line, or `None` for anything
-/// else.
+/// The major version of a `MAJOR.MINOR.PATCH` version without its `v`, or `None`
+/// for anything else.
 fn major_of(version: &str) -> Option<u32> {
-    version
-        .strip_prefix('v')?
-        .split('.')
-        .next()?
-        .parse::<u32>()
-        .ok()
+    version.split('.').next()?.parse::<u32>().ok()
 }
 
 /// The production provenance decision, reached through a link. Production refuses

@@ -3,7 +3,9 @@
 A shell-script stand-in for `blastit/_bin/blastit` is staged in a temporary
 package, so what is asserted is the process a console script becomes: the argv it
 was handed, the exit status it returns, and the sentence a package with no
-binary prints instead of a traceback.
+binary prints instead of a traceback. Each run uses a scratch venv and an
+environment built from nothing, so a `blastit` beside the checkout's own
+interpreter is never found.
 """
 
 from __future__ import annotations
@@ -11,9 +13,9 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
+import venv
 from pathlib import Path
 
 #: `python/tests/test_launcher.py` -> the published package.
@@ -34,14 +36,20 @@ class LauncherTest(unittest.TestCase):
         for module in SOURCE.glob("*.py"):
             shutil.copy2(module, self.package / module.name)
         (self.package / "_bin").mkdir()
+        # The interpreter the launcher runs on: `dirname(sys.executable)` is this
+        # venv's `bin/`, which holds no `blastit`.
+        venv.EnvBuilder(symlinks=True, with_pip=False).create(self.root / "venv")
+        self.interpreter = str(self.root / "venv" / "bin" / "python")
 
     def _environment(self) -> dict[str, str]:
-        """A clean environment: no `BLASTIT_*` leak, no `PATH` fallback."""
-        environment = dict(os.environ)
-        for name in [name for name in environment if name.startswith("BLASTIT_")]:
-            del environment[name]
-        environment["PYTHONPATH"] = str(self.root)
-        environment["PATH"] = ""
+        """Built from nothing: the scratch package on `PYTHONPATH`, an empty `PATH`.
+
+        `LD_LIBRARY_PATH` is passed only when the caller set it, for interpreters
+        that link a shared `libpython`.
+        """
+        environment = {"PYTHONPATH": str(self.root), "PATH": ""}
+        if "LD_LIBRARY_PATH" in os.environ:
+            environment["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
         return environment
 
     def _run(
@@ -53,7 +61,8 @@ class LauncherTest(unittest.TestCase):
             program.write_text(STUB, encoding="utf-8")
             program.chmod(mode)
         return subprocess.run(
-            [sys.executable, "-m", "blastit", *arguments],
+            [self.interpreter, "-m", "blastit", *arguments],
+            cwd=self.root,
             env=self._environment(),
             capture_output=True,
             text=True,
@@ -83,10 +92,11 @@ class LauncherTest(unittest.TestCase):
         """
         done = subprocess.run(
             [
-                sys.executable,
+                self.interpreter,
                 "-c",
                 "from blastit.__main__ import main_lsp; main_lsp()",
             ],
+            cwd=self.root,
             env=self._environment(),
             capture_output=True,
             text=True,

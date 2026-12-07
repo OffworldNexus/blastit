@@ -10,18 +10,17 @@ Symptom → fix. Read the [`boot` and `sql.denied` events](reference/log-events.
 | `BLASTIT_SECCOMP=0` | it removes the syscall and egress wall: the boot warns, and both presets abort the boot on it. Keep it at `1` |
 | `./Blastfile: no such file or directory` | there is no `Blastfile` in this directory: `cd` to the project, or set `BLASTIT_MANIFEST` |
 | `the file is not a regular file; Blastfile must be a plain file` | a FIFO, socket or device sits at that path: the boot stats before it opens, so it refuses instead of hanging. Replace it with a regular file, or point `BLASTIT_MANIFEST` at one |
-| `BLASTIT_APP: the WSGI callable … is required` | the file exists but names no callable: write `entrypoint python "module:attribute"`, or set `BLASTIT_APP` |
+| `BLASTIT_APP: the WSGI callable … is required`, or `must be \`module:attribute\`` | the file names no callable, or uses Django's dots: write `entrypoint python "module:attribute"` (`myshop.wsgi:application`), or set `BLASTIT_APP` |
 | the boot names no usable `libphp` | install the distro's NTS package for a minor the [install table](install.md#one-package-per-language-version) lists (`apt install libphp-embed`, `apk add php84-embed`, `dnf install php-embedded`), or set `BLASTIT_LIBPHP` to the library's absolute path ([PHP install](frameworks/php/index.md#install)) |
 | `libphp` is a ZTS build | the embedded SAPI must be **NTS**: install the distro's `…-embed` package rather than a thread-safe build, which exports no `php_version` for the shim to check |
 | `no shared libpython for CPython 3.X` | the interpreter is installed but its shared library is not: `apt install libpython3.X` (Debian/Ubuntu), `apk add python3` (Alpine), `dnf install python3-libs` (Fedora/RHEL), or `uv python install 3.X` |
 | `BLASTIT_PYTHON (…) is not an executable file` | the value names nothing runnable: unset it, or point it at an absolute `…/.venv/bin/python3` ([settings](reference/settings.md#backends)) |
-| the boot says `CPython … is not supported for WSGI views` | a WSGI view needs a minor the boot lists as supported (the same list as the [install table](install.md#one-package-per-language-version)), even though `blastit check`, `fmt` and `fold` run on 3.12+: `uv python install <minor> && uv venv --python <minor>` |
-| `is free-threaded and cannot serve WSGI views` | reinstall the interpreter without `--free-threaded` (`uv python install cpython-3.14`) |
+| the boot says `CPython … is not supported for WSGI views` | a WSGI view needs a minor the boot lists as supported (the same list as the [install table](install.md#one-package-per-language-version)), even though `blastit check`, `fmt` and `fold` run on 3.12+. If `.python-version` or `requires-python` names the old minor (`uv init --app` writes `.python-version`), run `uv python install 3.15 && uv python pin 3.15 && uv venv --python 3.15 --clear && uv sync`, and set `requires-python` to `">=3.13"` when it names the old minor. Otherwise run `uv python install 3.15 && uv venv --python 3.15 --clear && uv sync`. `--clear` replaces the old `.venv`, and 3.15 is the newest stable release |
+| `is free-threaded and cannot serve WSGI views` | reinstall the interpreter without `--free-threaded` (`uv python install cpython-3.15`) |
 | `No module named '_blastit'` / a `cp3NN` tag | this package is incomplete: it ships no `blastit` binary | reinstall the wheel: `pip install --force-reinstall blastit` |
 | `BLASTIT_FOO: …` | a variable that does not parse; the message names it |
 | the log stops after `stage0` | the configuration did not parse, so stage 1 never ran |
 | `config`, but no `preload` | the `Blastfile`, a store's variable or the db sockets: the message names it |
-| `must be \`module:attribute\`` | a colon, not Django's dots: `myshop.wsgi:application` |
 | `No module named 'app'` | not importable from Blastit's directory: start next to `app.py`, or install the project |
 | an unknown keyword, a bad regex, a duplicate view | the `Blastfile`; the one-line message names the token |
 | `body raw … without the acknowledgement` | the production boot refuses an unacknowledged `raw` view before it binds a listener: write `body raw unvalidated` ([view directives](reference/blastfile.md#view-directives)) |
@@ -33,6 +32,7 @@ Symptom → fix. Read the [`boot` and `sql.denied` events](reference/log-events.
 | `is a symbolic link owned by uid N; only root or init's uid (X) may own it` | a link or folder on a deployed path belongs to another uid: as root, `chown -h root <link>` (a folder: `chown root <folder>`), then start again; [release layout](deploy/release-layout.md) |
 | `is the uid the layout hands out` | the service uid collides with `BLASTIT_UID_BASE + 1…3` or a route's uid |
 | `memory: … is above BLASTIT_MEM_HIGH_WATERMARK` | `blastit dev` stops rather than serve `503`s: the memory the kernel cannot reclaim is over the knob. Free memory, or raise `BLASTIT_MEM_HIGH_WATERMARK` |
+| `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable: install the blastit-node package (apt-get or dnf install blastit-node; it needs Node 22 or later) or the release archive, which both ship it; from a source checkout run make install` | install the `blastit-node` package or the release archive (releases after 0.2.1), or run `make install` from a source checkout. Every other Node refusal is on [Node troubleshooting](frameworks/node/troubleshooting.md) |
 
 ## The wrong `blastit` answers
 
@@ -55,8 +55,7 @@ Symptom → fix. Read the [`boot` and `sql.denied` events](reference/log-events.
 | a statement is not granted | add `query '<sql>'` to that view's `postgres` block, or rerun with `--learn` |
 | a `query` squiggle I cannot place | a statement that does not parse is marked at its first token, with ``the statement does not parse; check it for a typo, a missing `FROM` or a stray `)` ``; otherwise the column counts from the line's first character (a `query` at 8 spaces puts its SQL at 16) and sits on the token you wrote, not the expanded text |
 | a setup statement (`SELECT set_config(…)`, `SET …`, `SHOW …`) is not granted | it runs on whichever view opens the connection: one trait serves them all — `trait connection { postgres { … } }`, `use connection` in every view that connects ([traits](reference/blastfile.md#traits)) |
-| a grant is never used | delete it, or test the code path it covers |
-| a view is never exercised | add a test, or delete the view |
+| a grant is never used, or a view is never exercised | delete the grant or the view, or add the test that reaches it |
 | a view took a body and declares no `body` | write `body json`, `form`, `none`, or `raw unvalidated` |
 | `blastit check` reports `raw_ingress` | the view declares `body raw` without `unvalidated`: acknowledge it knowingly, or pick `json` or `form` — the production boot refuses the same view |
 | exit `2` | the `Blastfile` or the configuration did not load: the refusal is already on stderr, one line per problem — fix what it names |

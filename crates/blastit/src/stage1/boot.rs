@@ -70,12 +70,12 @@ pub fn run(options: Options, colour: Colour) -> ! {
     #[cfg_attr(not(feature = "python"), allow(unused_variables))]
     let BootConfig {
         config,
-        probe_limits: php_probe_limits,
+        probe_timeout,
         bytes: config_bytes,
         restart,
     } = read_config(&boot, dev.as_ref(), options.config_fd);
-    #[cfg(not(feature = "php"))]
-    let _ = (php_probe_limits.cpu, php_probe_limits.wall);
+    #[cfg(not(any(feature = "php", feature = "node")))]
+    let _ = probe_timeout;
     // The replacement half of a reload (§4.6 step 6): read before anything is
     // bound, because an adoption document this image cannot honour refuses the
     // boot instead of quietly starting a second listener.
@@ -120,6 +120,15 @@ pub fn run(options: Options, colour: Colour) -> ! {
         Ok(parsed) => parsed,
         Err(errors) => fail(&emitter, dev.as_ref(), &errors.to_string()),
     };
+    // `#543`: production resolves an `entrypoint vite` as stage 0 did, so this process forks
+    // the same views and mounts. `dev` keeps the file as written: Vite runs from source there.
+    let manifest = match dev {
+        Some(_) => manifest,
+        None => match crate::stage0::resolve_production(&config.manifest_dir, manifest) {
+            Ok((manifest, _)) => manifest,
+            Err(message) => fail(&emitter, dev.as_ref(), &message),
+        },
+    };
     // Warnings are stage 0's: it reads and validates the manifest first, and
     // printing them twice would be noise (§8.1).
     //
@@ -156,7 +165,13 @@ pub fn run(options: Options, colour: Colour) -> ! {
     if let Some(message) = crate::stage0::no_python_support(&config, &manifest, learn) {
         fail(&emitter, dev.as_ref(), &message);
     }
-    let (routes, egress) = routes::route_table(&manifest, &layout, dev.as_ref(), learn);
+    let (routes, egress) = routes::route_table(
+        &manifest,
+        &layout,
+        dev.as_ref(),
+        learn,
+        config.node_entryless,
+    );
     // `view-crates-architecture` §4.4 D1: the view child's identity and its
     // filter are decided **here**, where the boot mode exists, and travel into
     // the view crate as values. Nothing downstream could decide them: a child
@@ -210,14 +225,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
         dev.as_ref(),
     );
     #[cfg(feature = "php")]
-    php::probe_php(
-        &emitter,
-        &config,
-        dev.as_ref(),
-        &pins,
-        php_probe_limits,
-        hooks,
-    );
+    php::probe_php(&emitter, &config, dev.as_ref(), &pins, probe_timeout, hooks);
     // `ADR-0018` §4: pin `node`, the shim, the bootstrap and the entry before any
     // Node view can be forked. A refusal is one sentence, before the listener binds.
     #[cfg(feature = "node")]
@@ -237,8 +245,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
             plans: &plans,
             limits,
             dev: dev.as_ref(),
-            cpu: php_probe_limits.cpu,
-            wall: php_probe_limits.wall,
+            limit: probe_timeout,
         })
     {
         fail(&emitter, dev.as_ref(), &message);
@@ -289,6 +296,14 @@ pub fn run(options: Options, colour: Colour) -> ! {
     let mask = signals.previous_mask();
 
     let sched_cfg = scheduler_config(&config, &manifest, limits, memory, learn);
+    // `blastit dev` with a Node view: its first answer may take the whole load limit
+    // (`node_view::dev_patience`). Production and a Node-less boot keep the timeout.
+    #[cfg(feature = "node")]
+    let sched_cfg = if dev.is_some() && node.is_some() {
+        crate::node_view::dev_patience(sched_cfg, probe_timeout)
+    } else {
+        sched_cfg
+    };
 
     // Production drops each component to its layout uid before it serves;
     // `dev` runs every role as the caller, so there is nobody to drop to and
@@ -423,6 +438,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
                     program,
                     dev_root,
                     dev_host: dev.host().to_string(),
+                    load_limit: probe_timeout,
                 }),
                 Err(message) => fail(&emitter, Some(dev), &message),
             }
@@ -467,6 +483,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
         // instead of a silent refusal. A replacement image boots with the new
         // manifest, which is exactly why a change is warned on the save that
         // makes it (the first image) and not again on every later save.
+        load_limit: probe_timeout,
         boot_pairs: crate::supervise::policy_pairs(&manifest)
             .into_iter()
             .collect(),

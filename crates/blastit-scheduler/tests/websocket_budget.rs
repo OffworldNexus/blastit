@@ -161,6 +161,7 @@ async fn a_socket_is_charged_the_cpu_before_each_send_and_before_its_done() {
     let mut world = World::start(socket_options(script));
     connect(&mut world, 1).await;
     assert_eq!(world.http.next_frame(1).await, accept());
+    world.http.send(1, &Frame::WsOpened).await;
     world.advance(Duration::from_secs(1)).await;
     world.http.send(1, &message("ping")).await;
     assert_eq!(world.http.next_frame(1).await, reply("pong"));
@@ -199,6 +200,7 @@ async fn a_socket_that_never_sends_is_charged_nothing_when_it_closes() {
 
     connect(&mut world, 1).await;
     assert_eq!(world.http.next_frame(1).await, accept());
+    world.http.send(1, &Frame::WsOpened).await;
     world
         .http
         .send(1, &Frame::WsDisconnect { code: 1000 })
@@ -235,6 +237,7 @@ async fn a_cost_after_the_cancel_is_ignored_and_the_cpu_burned_after_it_is_bille
 
     connect(&mut world, 1).await;
     assert_eq!(world.http.next_frame(1).await, accept());
+    world.http.send(1, &Frame::WsOpened).await;
     world.advance(Duration::from_secs(1)).await;
     world.http.send(1, &Frame::Cancel).await;
     world
@@ -305,6 +308,7 @@ async fn a_first_request_on_a_cold_view_is_charged_its_cost_and_its_flow_is_not_
     // The first request: a socket that streams 4 ms, and closes 30 ms in.
     connect(&mut world, 1).await;
     assert_eq!(world.http.next_frame(1).await, accept());
+    world.http.send(1, &Frame::WsOpened).await;
     world.advance(Duration::from_millis(30)).await;
     world
         .http
@@ -321,6 +325,7 @@ async fn a_first_request_on_a_cold_view_is_charged_its_cost_and_its_flow_is_not_
     // one slot: its message is served, and the socket is not closed `1013`.
     connect(&mut world, 2).await;
     assert_eq!(world.http.next_frame(2).await, accept());
+    world.http.send(2, &Frame::WsOpened).await;
     get(&mut world, 3, OTHER_CLIENT, "/quiet").await;
     settle().await;
     world.http.send(2, &message("ping")).await;
@@ -348,6 +353,7 @@ async fn a_socket_at_its_debt_cap_under_contention_is_closed_1013_while_a_quiet_
     let mut world = World::start(socket_options(script));
     connect(&mut world, 1).await;
     assert_eq!(world.http.next_frame(1).await, accept());
+    world.http.send(1, &Frame::WsOpened).await;
     world.advance(Duration::from_secs(6)).await;
     world.http.send(1, &message("burn")).await;
     assert_eq!(world.http.next_frame(1).await, reply("burn"));
@@ -404,12 +410,14 @@ async fn a_message_on_another_flow_is_not_closed_while_a_flow_sits_at_the_floor(
 
     connect_as(&mut world, 1, CLIENT).await;
     assert_eq!(world.http.next_frame(1).await, accept());
+    world.http.send(1, &Frame::WsOpened).await;
     world.advance(Duration::from_secs(6)).await;
     world.http.send(1, &message("burn")).await;
     assert_eq!(world.http.next_frame(1).await, reply("ok"));
 
     connect_as(&mut world, 2, OTHER_CLIENT).await;
     assert_eq!(world.http.next_frame(2).await, accept());
+    world.http.send(2, &Frame::WsOpened).await;
     get(&mut world, 3, THIRD_CLIENT, "/quiet").await;
     settle().await;
 

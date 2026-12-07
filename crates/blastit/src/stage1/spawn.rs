@@ -42,7 +42,7 @@ pub(super) fn http_config(config: &Config, limits: Limits) -> HttpConfig {
 ///
 /// `memory` is the reading taken before the fork: §8 Sizing's watermark is a
 /// percentage of `total`, which does not change, and the *usage* is what the
-/// scheduler watches for itself on its timer (§9.2 #8: only aggregates are
+/// scheduler watches for itself on its timer (§9.2 #10: only aggregates are
 /// reliable under gVisor).
 pub(super) fn scheduler_config(
     config: &Config,
@@ -101,7 +101,7 @@ pub(super) fn scheduler_config(
 }
 
 /// The machine's aggregate memory usage in bytes, or `None` when it cannot be
-/// read (§9.2 #8).
+/// read (§9.2 #10).
 ///
 /// This is the number the scheduler compares with `BLASTIT_MEM_HIGH_WATERMARK`
 /// and derives the view cap from, so it is [`mem_usage`]'s: the cgroup's

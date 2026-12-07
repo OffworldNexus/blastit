@@ -14,6 +14,9 @@ impl Scheduler {
         // §8 Sizing: this is the first moment the preloaded heap exists (see
         // `derive_view_cap`), so it is where the cap is measured for good.
         self.derive_view_cap(true);
+        // The view a reload was waiting for has been forked: its requests are a cold
+        // start again (`queue_limit`).
+        self.reload_pending = false;
         let Some(fd) = fd else {
             return Err(SchedulerError::protocol(
                 "SPAWNED arrived without a view.chan descriptor",

@@ -21,7 +21,9 @@ impl Scheduler {
             return Ok(());
         };
         let retry_after = retry_after_seconds(self.cfg.queue_timeout);
-        if self.draining {
+        // A reload's drain admits nothing it cannot serve, but it queues: the
+        // replacement serves what arrives (`reject_unserved`).
+        if self.draining && !self.reload_drain {
             self.reject(
                 stream_id,
                 503,
@@ -52,7 +54,9 @@ impl Scheduler {
     /// the slot as the only eligibility.
     pub(super) fn admit_static(&mut self, stream_id: u32) -> Result<(), SchedulerError> {
         let retry_after = retry_after_seconds(self.cfg.queue_timeout);
-        if self.draining {
+        // A reload's drain admits nothing it cannot serve, but it queues: the
+        // replacement serves what arrives (`reject_unserved`).
+        if self.draining && !self.reload_drain {
             self.reject(
                 stream_id,
                 503,
@@ -119,8 +123,10 @@ impl Scheduler {
         })
     }
 
-    /// Answers, with `503` + `Retry-After`, every request the scheduler can no
-    /// longer serve (bug #318). `force` is the scheduler's exit: nothing is kept.
+    /// Answers every request the scheduler can no longer serve (bug #318): with
+    /// `503` + `Retry-After`, or, in a reload's drain, by handing it back to http
+    /// (`Frame::Retry`, see [`Scheduler::hand_back`]). `force` is the scheduler's
+    /// exit: nothing is kept.
     ///
     /// An unserved request holds no slot, no view and no answer. Draining
     /// refuses to fork (`grow`) and admits nothing new, so while draining the
@@ -129,8 +135,13 @@ impl Scheduler {
     /// request, including one still collecting its body, would wait for a worker
     /// that never comes, and a request that is not queued at all is answered at
     /// once: admission would refuse it the same way when its body completed.
+    /// A reload's queue is kept until the exit (or its own queue timeout), so the
+    /// replacement can take it.
     pub(super) fn reject_unserved(&mut self, force: bool) -> Result<(), SchedulerError> {
         if !force && !self.draining {
+            return Ok(());
+        }
+        if !force && self.reload_drain {
             return Ok(());
         }
         let unserved: Vec<u32> = self
@@ -148,6 +159,10 @@ impl Scheduler {
             self.queue.remove(stream_id);
             self.learn_fallback_queue
                 .retain(|queued| *queued != stream_id);
+            if self.reload_drain && self.can_hand_back(stream_id) {
+                self.hand_back(stream_id)?;
+                continue;
+            }
             self.reject(
                 stream_id,
                 503,
@@ -158,6 +173,41 @@ impl Scheduler {
             )?;
         }
         Ok(())
+    }
+
+    /// Whether an unserved request may go back to http: a plain request, not a
+    /// websocket upgrade, which the replacement cannot re-send.
+    fn can_hand_back(&self, stream_id: u32) -> bool {
+        self.requests
+            .get(&stream_id)
+            .is_some_and(|request| request.ws.is_none())
+    }
+
+    /// Hands a request the scheduler never dispatched back to http (`RETRY`), with
+    /// the wait its queue limit still leaves it. http re-sends it to the
+    /// replacement scheduler on the same connection, or answers `503` itself
+    /// (`Frame::Retry`). The request is forgotten here without an event: the
+    /// replacement reports it when it answers.
+    fn hand_back(&mut self, stream_id: u32) -> Result<(), SchedulerError> {
+        // Read before the record goes. A request queued behind a busy route keeps the
+        // busy limit it was queued under (`busy_queued`, see `queue_limit`): by this
+        // hand-back its view is usually gone, so the route alone would read as idle.
+        let limit = self
+            .queue_limit(stream_id)
+            .unwrap_or(self.cfg.queue_timeout);
+        let Some(request) = self.requests.remove(&stream_id) else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        let waited = request
+            .queued_since
+            .map_or(Duration::ZERO, |since| now.duration_since(since));
+        let left = limit.saturating_sub(waited);
+        let wait_ms = u32::try_from(left.as_millis()).unwrap_or(u32::MAX);
+        if let Some(flow) = request.flow {
+            self.queue.release_flow(flow, now);
+        }
+        self.http_push(stream_id, Frame::Retry { wait_ms })
     }
 
     /// Whether a request that is still queued keeps a worker to be served by

@@ -174,6 +174,18 @@ impl Stream {
             .map_err(|_| HttpError::ChannelClosed)
     }
 
+    /// Send the frames of a request the scheduler handed back, in order: its head,
+    /// its body and its end, as they were first sent. `false` once the scheduler
+    /// end is gone.
+    pub async fn resend(&self, frames: Vec<Frame>) -> bool {
+        for frame in frames {
+            if self.send_frame(frame).await.is_err() {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Send `CANCEL`: the client went away or the response was given up on.
     ///
     /// A cancel never waits: it goes out ahead of anything still queued for the

@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use blastit_php_sapi::SharedObject;
 use blastit_sys::child::{ChildIo, ChildPlan, child_exit, wait_readable};
-use blastit_sys::{ExitStatus, Fork, Pid, Rlimits, Signal};
+use blastit_sys::{ExitStatus, Fork, Pid, Rlimits, end_probe, has_exited, not_loaded_refusal};
 use blastit_view::spawn::{ForkProtocol, Forker};
 
 use crate::discovery::{PhpRuntime, php_probe_refusal};
@@ -45,17 +45,12 @@ pub struct PhpProbeBoot<'a> {
     pub limits: Rlimits,
     /// Stage 0's record, for the `(PHP X.Y, <arch>-<libc>)` half of a refusal.
     pub libphp: Option<&'a PhpRuntime>,
-    /// What the probe child may spend: `BLASTIT_PROBE_TIMEOUT_MS`, parsed by
-    /// stage 0, as a CPU budget plus the wall backstop that goes with it.
-    pub budget: ProbeBudget,
+    /// How long the probe child may take to load: `BLASTIT_PROBE_TIMEOUT_MS`, a
+    /// limit that stage 0 parses.
+    pub limit: Duration,
     /// The fork protocol this image needs; the forker refuses a disagreement.
     pub protocol: ForkProtocol,
 }
-
-mod budget;
-
-pub use budget::ProbeBudget;
-use budget::wall_refusal;
 
 /// What the one probe child proved: the `php_version()` it loaded and the
 /// `php.ini` PHP opened (`None` when it opened none).
@@ -172,7 +167,7 @@ fn probe_route(
     // closes the window in which the timeout's `kill(-pid)` would name a group
     // that does not exist yet.
     join_group(pid);
-    await_probe(pid, &message, probe.budget).map_or_else(
+    await_probe(pid, &message, probe.limit).map_or_else(
         |problem| {
             // The manifest's `entry`, as written: the absolute path is what the
             // worker uses, and the operator edits the manifest.
@@ -318,29 +313,25 @@ fn rustix_pid(pid: Pid) -> Option<rustix::process::Pid> {
     rustix::process::Pid::from_raw(pid.as_raw())
 }
 
-/// The CPU time `pid` has used, from `/proc/<pid>/stat`; `None` when the kernel
-/// cannot say (the caller then waits on the wall backstop alone, never guesses).
-fn cpu_used(pid: Pid) -> Option<Duration> {
-    let pid = u32::try_from(pid.as_raw()).ok()?;
-    let used = blastit_sys::process_cpu(pid).ok()?;
-    Some(Duration::from_nanos(used.cpu_ns))
-}
-
-/// Waits for `pid` to finish, or kills its group when it spends more CPU than
-/// `budget.cpu()` or outlives `budget.wall()`.
+/// Waits for `pid` to finish, or ends its group when it outlives `limit`.
 ///
 /// The verdict is the child's own exit plus what it printed: a clean `0` is the
 /// only success. Every other outcome — a non-zero exit, a signal, a child that
-/// spins or never returns — is a boot refusal, and a limit kills `-pgid` (then
-/// the pid, if the group never came to exist) and reaps before answering. The
-/// refusal says which limit tripped.
-fn await_probe(pid: Pid, message: &OwnedFd, budget: ProbeBudget) -> Result<(), String> {
-    let deadline = Instant::now() + budget.wall();
+/// spins or never returns — is a boot refusal, and the limit ends the probe with
+/// [`end_probe`] (its group, then the leader, reaped) before answering.
+fn await_probe(pid: Pid, message: &OwnedFd, limit: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + limit;
     let mut text = Vec::new();
     loop {
-        if let Some(status) = try_wait(pid) {
-            // The child is gone, so it holds no writer: this reads to end of
-            // file instead of blocking on a live process.
+        if has_exited(pid) {
+            // One end for every way the probe finishes: the leader's group (a helper it
+            // forked, where `BLASTIT_SECCOMP=0` allowed one) is ended with the leader,
+            // which is reaped for its status. Only then does the pipe reach end of file.
+            let Some(status) = end_probe(pid, Duration::ZERO) else {
+                return Err(format!(
+                    "the probe child (pid {pid}) ended and could not be collected"
+                ));
+            };
             drain_to_end(message, &mut text);
             return match status {
                 ExitStatus::Code(0) => Ok(()),
@@ -350,21 +341,10 @@ fn await_probe(pid: Pid, message: &OwnedFd, budget: ProbeBudget) -> Result<(), S
                 )),
             };
         }
-        let used = cpu_used(pid);
-        if let Some(used) = used.filter(|used| *used >= budget.cpu()) {
-            kill_probe(pid);
-            return Err(format!(
-                "the probe child (pid {pid}) used {} ms of CPU without loading `libphp` and its \
-                 shim, which reached its {} ms CPU budget, so it was killed; raise \
-                 BLASTIT_PROBE_TIMEOUT_MS (CPU milliseconds) if this PHP needs more CPU to start",
-                used.as_millis(),
-                budget.cpu().as_millis()
-            ));
-        }
         let now = Instant::now();
         if now >= deadline {
-            kill_probe(pid);
-            return Err(wall_refusal(pid, budget, used));
+            end_probe(pid, Duration::ZERO);
+            return Err(not_loaded_refusal("PHP app", limit));
         }
         let wait = (deadline - now).min(Duration::from_millis(20));
         if wait_readable(message.as_fd(), wait)
@@ -372,44 +352,6 @@ fn await_probe(pid: Pid, message: &OwnedFd, budget: ProbeBudget) -> Result<(), S
         {
             read_available(message, &mut text);
         }
-    }
-}
-
-/// `waitpid(pid, WNOHANG)`: the child's status once it ended, `None` while it is
-/// still running.
-fn try_wait(pid: Pid) -> Option<ExitStatus> {
-    // `None` would mean "any child", which is a different question: an
-    // unconvertible pid is simply not this boot's child.
-    let raw = rustix_pid(pid)?;
-    match rustix::process::waitpid(Some(raw), rustix::process::WaitOptions::NOHANG) {
-        Ok(Some((_, status))) => ExitStatus::from_raw(status.as_raw()),
-        // `ECHILD` (already reaped) and a child that is still running are both
-        // "no status yet" to this caller.
-        Ok(None) | Err(_) => None,
-    }
-}
-
-/// `SIGKILL`s the probe's process group, then reaps it.
-///
-/// The group is what the child made for itself; the single-pid `kill` is the
-/// fallback for the race where the parent's `setpgid` and the child's have not
-/// landed. Reaping is bounded, so a child stuck in uninterruptible sleep cannot
-/// hold the boot that is refusing on its account — `PR_SET_PDEATHSIG` is the
-/// backstop.
-fn kill_probe(pid: Pid) {
-    // The group first (the child made itself a leader inside `enter`), then the
-    // pid, for the race where the parent's `join_group` and the child's
-    // `setpgid` have not landed.
-    if let Some(raw) = rustix_pid(pid) {
-        let _ = rustix::process::kill_process_group(raw, Signal::KILL);
-    }
-    let _ = blastit_sys::kill(pid, Signal::KILL);
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline {
-        if try_wait(pid).is_some() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(5));
     }
 }
 

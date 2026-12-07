@@ -59,9 +59,12 @@ mod split;
 mod sql;
 #[cfg(test)]
 mod tests;
+mod websocket;
 
 pub use app::AppOutput;
-pub use dev::{DevReload, DevReloadUnavailable, PermissionCause, ReloadBoot, ReloadReason};
+pub use dev::{
+    DevReload, DevReloadUnavailable, PermissionCause, ReloadBoot, ReloadCheck, ReloadReason,
+};
 pub use json::{decode_json, encode_json, encode_json_into, restamp_json_into};
 pub use level::Level;
 pub use lifecycle::{Lifecycle, ManifestWarning};
@@ -76,6 +79,7 @@ pub use runtime::{PhpRuntime, Runtime};
 pub use source::{Component, Stream};
 pub use split::split_app_output;
 pub use sql::{SqlDenied, SqlKind};
+pub use websocket::WebSocketOpen;
 
 /// Largest encoded event, in bytes.
 ///
@@ -90,6 +94,9 @@ pub const MAX_EVENT_BYTES: usize = 2048;
 pub enum EventKind {
     /// The routing decision and the outcome of a request.
     Request(RequestInfo),
+    /// A websocket the client has its `101` for: the socket is open (ADR-0018
+    /// point 8). The `request` event for the same upgrade follows at its close.
+    WebSocket(WebSocketOpen),
     /// A statement the database proxy refused.
     SqlDenied(SqlDenied),
     /// A connection to a proxy was refused.
@@ -118,11 +125,15 @@ pub enum EventKind {
     ManifestWarning(ManifestWarning),
     /// What the entrypoint resolved to, at boot (§8.1 `runtime`).
     Runtime(Runtime),
-    /// `blastit dev` reloaded every view together (`ADR-0014`).
+    /// `blastit dev` reloaded views after a save: every view together, or only the
+    /// views a Vite module reached (`hot`, `ADR-0014`).
     DevReload(DevReload),
     /// `blastit dev` could not watch anything at boot and serves without live
     /// reload (`ADR-0014`).
     DevReloadUnavailable(DevReloadUnavailable),
+    /// `blastit dev` started a save's Python load check, and says so before the check
+    /// waits on the app (`reload.check`, `info`).
+    ReloadCheck(ReloadCheck),
     /// `blastit dev` started live reload and marked this many directories
     /// (§4.7 `reload`).
     Reload(ReloadBoot),
@@ -133,6 +144,7 @@ impl EventKind {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Request(_) => "request",
+            Self::WebSocket(_) => "websocket",
             Self::SqlDenied(_) => "sql.denied",
             Self::PgRefused(_) => "pg.refused",
             Self::HttpRejected(_) => "http.rejected",
@@ -149,6 +161,7 @@ impl EventKind {
             Self::Runtime(_) => "runtime",
             Self::DevReload(_) => "dev.reload",
             Self::DevReloadUnavailable(_) => "dev.reload.unavailable",
+            Self::ReloadCheck(_) => "reload.check",
             Self::Reload(_) => "reload",
         }
     }
@@ -180,7 +193,8 @@ impl EventKind {
                 }
             }
             Self::ProcessUnowned(_) => Level::Warn,
-            Self::HttpRejected(_)
+            Self::WebSocket(_)
+            | Self::HttpRejected(_)
             | Self::ProcessSpawned(_)
             | Self::ProcessRetired(_)
             | Self::ProcessCap(_)
@@ -189,7 +203,8 @@ impl EventKind {
             | Self::Shutdown(_)
             | Self::Runtime(_)
             | Self::DevReload(_)
-            | Self::Reload(_) => Level::Info,
+            | Self::Reload(_)
+            | Self::ReloadCheck(_) => Level::Info,
         }
     }
 }

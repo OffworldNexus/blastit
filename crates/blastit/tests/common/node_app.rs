@@ -65,6 +65,32 @@ pub fn prepared_app(
     dest
 }
 
+/// A fresh project whose app sits in `folder` under the project root (`#543`: the config
+/// folder is the Vite root, so the app is what `entrypoint vite "<folder>/<config>"` serves).
+/// The app's sources are copied into `folder` and installed there with `npm ci`; the
+/// Blastfile and the config are written by each boot's restore, since they are the leg's own.
+#[cfg(feature = "node")]
+pub fn prepared_in_folder(app: &str, folder: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
+    let dest = target_tmp("node-dev-apps").join(format!("{app}-{test}"));
+    install_fresh(
+        &dest.join(folder),
+        &Path::new(APPS).join(app),
+        &node_path(node),
+    );
+    dest
+}
+
+/// A fresh copy of the npm workspaces monorepo `app` (`#578`), installed with `npm ci` at
+/// its root, so the Vite that npm hoists sits one or more folders above the member
+/// `member`. Returns the member's folder: the Blastfile's folder, and the Vite root a
+/// `blastit dev` boot serves.
+#[cfg(feature = "node")]
+pub fn prepared_monorepo(app: &str, member: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
+    let dest = target_tmp("node-dev-apps").join(format!("{app}-{test}"));
+    install_fresh(&dest, &Path::new(APPS).join(app), &node_path(node));
+    dest.join(member)
+}
+
 /// Replaces `dest` with a fresh copy of the sources at `src`, then installs its lock
 /// with `npm ci` under `path`, which must succeed.
 #[cfg(feature = "node")]
@@ -84,9 +110,11 @@ fn fixture_dir(name: &str) -> PathBuf {
 
 /// The project a dev or prod leg boots, for one test, on `node`. See [`Served`].
 ///
-/// The React Router scaffold (`create-react-router`) is kept only while its marker
-/// and `node_modules` are both present. Every other app's copy is rebuilt from the
-/// fixture each time, and a failing install panics with npm's own output.
+/// The SvelteKit and React Router projects are official scaffolds, each with this
+/// repository's routes overlaid (see [`scaffold_sveltekit`] and [`scaffold_react_router`]).
+/// The React Router project is kept only while its marker and `node_modules` are both
+/// present. Every other app's copy is rebuilt from its fixture each time, and a failing
+/// install panics with npm's own output.
 #[cfg(feature = "node")]
 pub fn prepared_served(served: Served, app: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
     let root = match served {
@@ -96,15 +124,11 @@ pub fn prepared_served(served: Served, app: &str, test: &str, node: &NodeUnderTe
     let dest = target_tmp(root).join(format!("{app}-{test}"));
     let path = node_path(node);
     let source = Path::new(APPS).join(app);
-    if app == "react-router" {
-        scaffold_react_router(&dest, &source, &path, served);
-    } else {
-        install_fresh(&dest, &source, &path);
-        // The SvelteKit build is `npm run build` (`vite build`, adapter-node); the Hono
-        // app has no build, and its file is its own entry.
-        if served == Served::Built && dest.join("vite.config.js").is_file() {
-            npm(&dest, &path, &["run", "build"]);
-        }
+    match app {
+        "react-router" => scaffold_react_router(&dest, &source, &path, served),
+        "sveltekit" => scaffold_sveltekit(&dest, &source, &path, served),
+        // The Hono app has no build: its file is its own entry.
+        _ => install_fresh(&dest, &source, &path),
     }
     // The pins refuse a group- or other-writable entry (ADR-0018 §4): a file written
     // under a `002` umask is `0664`, so each entry is set to `0644`.
@@ -117,9 +141,54 @@ pub fn prepared_served(served: Served, app: &str, test: &str, node: &NodeUnderTe
     dest
 }
 
-/// The official React Router scaffold and its own dependencies, then this fixture's
-/// `Blastfile` and handler over it. A `Built` project is also built; a `FromSource`
-/// project keeps the fixture's routes, which `blastit dev` serves from source.
+/// The Blastfile a `blastit dev` boot of a Vite-served app is given: one view and no
+/// entry, so Vite answers every request (`ADR-0018` point 6). The built shape keeps the
+/// fixture's own Blastfile, which names the entry.
+#[cfg(feature = "node")]
+pub const VITE_DEV_BLASTFILE: &str = "view site \"/*\" {\n    body raw unvalidated\n}\n";
+
+/// The Blastfile of the official SvelteKit scaffold's dev leg: the two lines a developer
+/// writes, one view with no body clause and no entrypoint (`ADR-0018` point 6, #520).
+#[cfg(feature = "node")]
+pub const SCAFFOLD_DEV_BLASTFILE: &str = "view site \"/*\" {\n}\n";
+
+/// The official SvelteKit scaffold, `e2e/apps/node/sveltekit-scaffold`: `sv`'s minimal
+/// template with the `adapter-node` add-on (see `vite-scaffolds.md`).
+#[cfg(feature = "node")]
+pub const SVELTEKIT_SCAFFOLD: &str = "sveltekit-scaffold";
+
+/// The production Blastfile of the SvelteKit leg: the handler `npm run build` writes
+/// (`adapter-node`), and a raw body, since the leg posts one the handler parses.
+#[cfg(feature = "node")]
+const SVELTEKIT_BUILT_BLASTFILE: &str = "app \"sveltekit\"\n\nentrypoint node \"build/handler.js\"\n\nview site \"/*\" {\n    body raw unvalidated\n}\n";
+
+/// Whether `blastit dev` serves this app through Vite alone, so its dev Blastfile has no
+/// entrypoint. The Hono app is served as its entry and keeps its own.
+#[cfg(feature = "node")]
+pub fn vite_served(app: &str) -> bool {
+    matches!(app, "sveltekit" | SVELTEKIT_SCAFFOLD | "react-router")
+}
+
+/// Writes the dev Blastfile `app` is served with, as the pins require (`0644`): the
+/// scaffold's [`SCAFFOLD_DEV_BLASTFILE`], else [`VITE_DEV_BLASTFILE`], which the overlay's
+/// routes need because they post raw bodies.
+#[cfg(feature = "node")]
+pub fn write_vite_dev_blastfile(project: &Path, app: &str) {
+    let text = if app == SVELTEKIT_SCAFFOLD {
+        SCAFFOLD_DEV_BLASTFILE
+    } else {
+        VITE_DEV_BLASTFILE
+    };
+    let blastfile = project.join("Blastfile");
+    fs::write(&blastfile, text).expect("the dev Blastfile");
+    fs::set_permissions(&blastfile, fs::Permissions::from_mode(0o644)).expect("the Blastfile mode");
+}
+
+/// The React Router project: the official scaffold this repository commits as
+/// `e2e/apps/node/react-router-scaffold` (`create-react-router@8.5.3`, see
+/// `vite-scaffolds.md`), installed from its lock, then this fixture's `Blastfile` and
+/// handler over it. A `Built` project is also built; a `FromSource` project keeps the
+/// fixture's routes, which `blastit dev` serves from source.
 #[cfg(feature = "node")]
 fn scaffold_react_router(dest: &Path, source: &Path, path: &str, served: Served) {
     let marker = match served {
@@ -133,30 +202,8 @@ fn scaffold_react_router(dest: &Path, source: &Path, path: &str, served: Served)
             reason = "a fixed-path app copy under CARGO_TARGET_TMPDIR, replaced whole before its test: a cache keyed by name, not a per-run scratch tree"
         )]
         let _ = fs::remove_dir_all(dest);
-        let parent = dest.parent().expect("a parent directory");
-        blastit_testkit::fs::create_dirs(parent).expect("create the app directory");
-        let name = dest
-            .file_name()
-            .and_then(|name| name.to_str())
-            .expect("a UTF-8 directory name");
-        let status = Command::new("npx")
-            .env("PATH", path)
-            .current_dir(parent)
-            .args([
-                "--yes",
-                "create-react-router@8.5.3",
-                name,
-                "--yes",
-                "--no-install",
-                "--no-git-init",
-                "--no-agent-skills",
-                "--package-manager",
-                "npm",
-            ])
-            .status()
-            .expect("run npx create-react-router");
-        assert!(status.success(), "create-react-router failed");
-        npm(dest, path, &["install", "--no-audit", "--no-fund"]);
+        copy_tree(&Path::new(APPS).join("react-router-scaffold"), dest);
+        npm(dest, path, &["ci", "--no-audit", "--no-fund"]);
         if served == Served::Built {
             npm(dest, path, &["run", "build"]);
         }
@@ -167,6 +214,25 @@ fn scaffold_react_router(dest: &Path, source: &Path, path: &str, served: Served)
     fs::copy(source.join("Blastfile"), dest.join("Blastfile")).expect("copy Blastfile");
     blastit_testkit::fs::create_dirs(&dest.join("server")).expect("server directory");
     fs::copy(source.join("handler.mjs"), dest.join("server/handler.mjs")).expect("copy handler");
+}
+
+/// The SvelteKit project: the official scaffold this repository commits as
+/// `e2e/apps/node/sveltekit-scaffold`, installed from its lock, with the overlay at
+/// `overlay` (this fixture's routes, `e2e/apps/node/sveltekit`) copied over it. The
+/// overlay goes in before `npm ci`, so the scaffold's `prepare` script sees the routes.
+/// A `Built` project is also built (`npm run build` writes `build/handler.js`) and gets
+/// the production Blastfile that names it; a `FromSource` project gets the dev Blastfile
+/// its leg writes (`write_vite_dev_blastfile`).
+#[cfg(feature = "node")]
+fn scaffold_sveltekit(dest: &Path, overlay: &Path, path: &str, served: Served) {
+    remove_tree(dest);
+    copy_tree(&Path::new(APPS).join(SVELTEKIT_SCAFFOLD), dest);
+    copy_tree(overlay, dest);
+    npm(dest, path, &["ci", "--no-audit", "--no-fund"]);
+    if served == Served::Built {
+        write_project(dest, SVELTEKIT_BUILT_BLASTFILE, &[]);
+        npm(dest, path, &["run", "build"]);
+    }
 }
 
 /// A project with no Node dependencies (the Python and PHP legs): its `Blastfile`

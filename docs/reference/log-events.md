@@ -34,28 +34,33 @@ a file and leaving `(unmatched)` for a path nothing claimed:
 | Event | When | Key fields |
 |---|---|---|
 | `request` | once per request, at the end — the routing decision | `request_id`, `method`, `path`, `route` (the view's name; `static` when a static mount answered; null when neither did), `rule`, `status`, `outcome`, `queued_ms`, `duration_ms`, `bytes_in`, `bytes_out`, `cost_ns`, `cpu_ns`, `remote_addr` |
+| `websocket` | a websocket's client has its `101`: the socket is open, and it stays open until its close | `request_id`, `method`, `path`, `route` |
 | `sql.denied` | a statement was rejected | `route`, `pid`, `proxy`, `kind`, `sql` (normalised), `sqlstate`, `in_transaction`, `reason` |
 | `pg.refused` | a connection to a proxy was refused | `route`, `proxy`, `reason` (`credentials_mismatch`, `upstream_unreachable`, …) |
 | `http.rejected` | a request was refused before the scheduler | `remote_addr`, `status` (`400`, `413`, `431`, `501`…), `reason` |
-| `process.spawned` / `process.exited` / `process.retired` | view process lifecycle | `route`, `pid`, `uid`, `fork_ms`, `status` or `signal`, `reason` (`idle`, `max_requests`, `stuck_threads`, `memory_pressure`, `reload`, `cpu_without_request`) |
+| `process.spawned` / `process.exited` / `process.retired` | view process lifecycle | `route`, `pid`, `uid`, `fork_ms`, `status` or `signal`, `reason` (`idle`, `max_requests`, `stuck_threads`, `memory_pressure`, `lru_cap`, `reload`, `cpu_without_request`) |
 | `process.cap` | the measured cost or the live cap changed | `estimate_bytes`, `cap` |
-| `process.unowned` | a view held CPU with no request open past `BLASTIT_FQ_MAX_DEBT` after `BLASTIT_FQ_DEBT_TTL` idle | `pid`, `unowned_ns`, `cap_ns`, `action` (`recycled` in production, `warned` in `dev`) |
+| `process.unowned` | a view with no request open whose unowned CPU (CPU no flow was charged) reached `BLASTIT_FQ_MAX_DEBT`, checked when its idle time reaches `BLASTIT_FQ_DEBT_TTL` | `pid`, `unowned_ns`, `cap_ns`, `action` (`recycled` in production, `warned` in `dev`) |
 | `app.output` | the app or a library printed something | `stream`, `line`, `part`, `parts` |
 | `boot`, `ready`, `shutdown` | the server's lifecycle | see below |
-| `runtime` | what the entrypoint resolved to, at boot and after a change that alters it | `entrypoint` (`php`, `python`, `static`), and only the fields its row lists — see below |
+| `runtime` | what the entrypoint resolved to, at boot and after a change that alters it | `entrypoint` (`php`, `python`, `node`, `static`), and only the fields its row lists — see below |
 | `manifest.warning` | the manifest is usable but has a problem | `message` |
-| `dev.reload` | `blastit dev` replaced every view after a save | `routes` (all of them), `files` (what changed), `reason` (`loaded`, `preload`, `blastfile`, `overflow`) |
+| `dev.reload` | `blastit dev` reloaded views after a save: every view, or the ones a Vite module reached (`hot`) | `routes` (every route serving after the reload, or the views a `hot` change reached), `files` (what changed), `reason` (`loaded`, `preload`, `blastfile`, `overflow`, `hot`) |
 | `dev.reload.unavailable` | `blastit dev` could not watch anything at boot; the server serves | `errno`, `filesystem`, `cause` (`EPERM` only) |
+| `reload.check` | `blastit dev` started checking that a saved Python app loads; for an ordinary save the last working version serves meanwhile, and only a drain-end check holds requests | `message` (the sentence a reader sees: which check, and what requests do meanwhile) |
 
-`dev.reload` is `info`: one reload of every view, never a subset. On any tracked
-change `routes` lists every route serving after the reload, `files` the absolute
-paths that triggered it, and `reason` is `loaded` (a file the app loaded), `preload`
-(a `preload` module), `blastfile` (the `Blastfile`) or `overflow` (changes were
-dropped, so it reloads all). `dev.reload.unavailable` is a `warn` at boot:
+`dev.reload` is `info`: one reload of every view, never a subset, except a `hot`
+change (below). On any tracked change `routes` lists every route serving after the
+reload, `files` the absolute paths that triggered it, and `reason` is `loaded` (a
+file the app loaded, and the app restarted), `preload` (a `preload` module),
+`blastfile` (the `Blastfile`), `overflow` (changes were dropped, so it reloads
+all) or `hot` (a Vite module changed; the view refreshed in place, nothing
+restarted). A `hot` reload names in `routes` only the views the change reached,
+and no `process.spawned` follows it. `dev.reload.unavailable` is a `warn` at boot:
 watching is a dev convenience, so the server serves without it; `errno` is the
 symbolic name (`"EPERM"`), `filesystem` the filesystem type (`"xfs"`); `cause` is set only on an `"EPERM"` whose reason the process shows, as `"seccomp"` or `"capability"`.
 `--no-reload` emits neither, `blastit check` and `blastit test` never watch, and
-production has no reload at all.
+production has no reload at all. `reload.check` is `info`: one line when a save's Python load check starts, and none for a re-check of the same save.
 
 `outcome` is one of `ok`, `unmatched`, `queue_full`, `queue_timeout`, `timeout`,
 `view_died`, `bailed`, `client_gone`, `debt_cap` (a request whose flow spent its debt cap
@@ -64,6 +69,8 @@ before its head or `RESP_ABORT` after it). `bailed` — the handler exited, died
 fataled out of a `5xx` it had answered: it answered before it went away, which
 is not a death mid-request. A `503` a drain answers (body `draining`: a `blastit dev` save or
 a shutdown found no worker left for the queued request) is logged as `queue_full`.
+`websocket_backlog` is the outcome of a socket with 256 inbound messages queued for its view that
+the view had not taken: the socket closes `1013`.
 `cost_ns` is the CPU charged to the request's flow for fair queuing, in
 nanoseconds: the CPU its `COST` frames debited as it went, plus what its end
 report added at the close. Wall time is never charged. `cpu_ns` is the view's
@@ -74,6 +81,12 @@ and a queue timeout. A `5xx` an app answered itself is charged like any other
 answer. A `5xx` a handler **bailed out of** (`bailed`) pays only the CPU its
 `COST` frames streamed before the bailout, because its end report is not
 believed.
+
+Websocket close codes are not a field of any event. A socket the scheduler closes
+`1013` ends with outcome `debt_cap` or `websocket_backlog`; the codes a Node websocket
+receives are on the [Node websockets page](../frameworks/node/websockets.md).
+
+A websocket is logged twice. A `websocket` event says the socket is open, once the client has its `101`. One `request` follows when it closes: `status` is the `101` it was answered with, and `duration_ms` runs from the upgrade's arrival to the close. An upgrade whose `101` never reached the client has no `websocket` event, and its one `request` has status `0`, which means no response status was sent. Its outcome is `client_gone` when the client went away first, or the reason the scheduler ended it (such as `view_died`).
 
 ## The three `boot` lines
 
@@ -109,14 +122,16 @@ serving. A resolved runtime is not a problem.
 |---|---|
 | `php` | `version` (`"8.5.4"`), `libphp` (the resolved path), `php_ini` (the file opened, or `null` when none is) |
 | `python` | `version` (`"3.14.0"`), `environment` (the environment **actually serving**: an activated `$VIRTUAL_ENV` when its `pyvenv.cfg` makes it a venv — `dev`/`check` only — else the project `.venv`'s root, else the interpreter prefix) |
+| `node` | `version` (`"22.11.0"`, without the `v`), `binary` (the `node` executable the boot runs, every link followed) |
 | `static` | `entrypoint` only: no language runtime is loaded |
 
 A field a row does not list is absent from the object, never `null`. Blastit
 strips `PHPRC` and `PHP_INI_SCAN_DIR` from the view's environment, so `php_ini`
 is the file actually opened. `pretty` prints the entrypoint and `version`, then
-the labelled fields `libphp`, `php.ini` and `environment`, two spaces apart; a
-`null` `php_ini` prints `php.ini none`, and `static` is followed by
-`serving static assets only`.
+the entrypoint's own labelled field (`libphp`, `php.ini`, `environment` or `binary`), two spaces
+apart; a `null` `php_ini` prints `php.ini none`, and `static` is followed by
+`serving static assets only`. A `node` line reads, for example,
+`node 22.11.0  binary /usr/bin/node`.
 
 `runtime` is never `warn`: `warn` is a separate event and means something needs
 attention — `manifest.warning` (`unrestricted`, `egress any`, a `postgres` store

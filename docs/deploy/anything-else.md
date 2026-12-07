@@ -148,6 +148,40 @@ Every health check goes to `BLASTIT_HEALTH_PATH`: the scheduler answers it, from
 - **Size the body ceiling for the worst case**, not the average: the largest upload × how many
   are in flight has to fit.
 
+## A Node view { #node-view }
+
+A Node view needs Node 22 or later in the image, so that `node` is in `/usr/bin` or `/usr/local/bin`,
+owned by root. `BLASTIT_NODE` names a `node` outside those directories. The shim
+`libblastit_node-<arch>-<libc>.node` goes beside the real file that `readlink -f "$(command -v blastit)"`
+names. Under the installer's layout that is `/usr/share/blastit/lib/`, and a link in `/usr/local/bin`
+does not move the lookup. `make install` does not copy the shim: build it with `make node-shim` and
+copy it in yourself.
+
+```dockerfile title="Dockerfile: Node views, after COPY . ."
+RUN node --version
+COPY libblastit_node-x86_64-gnu.node /usr/share/blastit/lib/
+RUN chown -R root:root /app /usr/share/blastit/lib/libblastit_node-x86_64-gnu.node \
+ && chmod -R go-w /app /usr/share/blastit/lib/libblastit_node-x86_64-gnu.node
+```
+
+```text title="Blastfile"
+app "shop"
+
+entrypoint node "dist/server/handler.mjs"
+
+postgres $DATABASE_URL
+
+view page GET "/*" {
+    postgres {
+        select products(id, name, price)
+    }
+}
+```
+
+The handler, the entry and the shim must be root's. [Release layout](release-layout.md#node-view)
+gives the owner rule for each pinned path, and [Node views and ownership rules](../frameworks/node/security.md)
+gives each refusal sentence.
+
 ## Plain Docker
 
 One image for every interface, with its own `HEALTHCHECK`; the `docker run` below is the same for

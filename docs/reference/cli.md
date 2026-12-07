@@ -2,7 +2,7 @@
 
 | Command | For |
 |---|---|
-| `blastit dev` | your machine, no root |
+| `blastit dev` | your machine, no root; a Node view runs Vite inside it ([dev](../frameworks/node/dev.md)) |
 | `blastit check` | CI (`blastit test` is an alias) |
 | `blastit fmt` | canonical `Blastfile` formatting (`--check` in CI) |
 | `blastit lsp` | your editor, Linux |
@@ -82,6 +82,22 @@ failed (`pytest` exit `5`, no tests collected, is `3`). An all-static file
 stops at `0` or `2`, with nothing run. [What it checks](../ci.md#what-it-fails-on)
 and [the `--json` contract](../ci.md#for-agents-json) are on the CI page.
 `blastit test` is the same command under its other name.
+
+For an `entrypoint node` file, or an `entrypoint vite` file that builds a server module,
+`check` first runs the Node gate: the `node` binary (`BLASTIT_NODE`, or `node` on `PATH`),
+its version (Node 22 or later), and a fresh build of the entry. A refusal is exit `2`,
+with the sentence [Node troubleshooting](../frameworks/node/troubleshooting.md) lists. If the
+shim or the entry is group- or other-writable, one `node:` advisory line goes to stderr.
+When the gate passes, `check` runs no pytest suite and exits `2` with one sentence:
+
+```text
+blastit check: the check suite runs Python tests (pytest), but this app's entrypoint is Node, and Node has no test runner yet, so nothing ran: run blastit dev to serve it
+```
+
+An `entrypoint vite` file that serves a built folder, such as `dist`, is static-only: it
+needs no Node, runs nothing, and exits `0` after one warning line for each view it does
+not serve, such as `blastit check: warning: view "site" is not served: entrypoint vite serves the built folder "dist" at /`.
+Node app details: [Vite and Node](../frameworks/node/index.md).
 
 ## `blastit fmt`
 
@@ -200,7 +216,9 @@ boot.
 Production **fails closed**: without root or the capability set in
 [the settings](settings.md#privileges-and-the-uid-layout), and without seccomp,
 it exits `1` and points at `blastit dev`. `--preset` belongs to stage 0;
-`--stage=1` and `--role=…` are internal and refuse it.
+`--stage=1` and `--role=…` are internal and refuse it. For a Node app,
+[production](../frameworks/node/production.md) covers the prebuilt handler and the
+checks made before it binds.
 
 ### Which binary answers { #which-binary }
 

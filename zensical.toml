@@ -7,7 +7,7 @@
 [project]
 site_name = "blastit"
 site_url = "https://offworldnexus.github.io/blastit/"
-site_description = "A Linux zero-trust application server for Python WSGI, embedded PHP and static sites: one sandbox per route, no database credentials in the app, and only the SQL each route needs."
+site_description = "A Linux zero-trust application server for Python WSGI, embedded PHP, Node/Vite and static sites: one sandbox per route, no database credentials in the app, and only the SQL each route needs."
 site_author = "Offworld Nexus"
 copyright = "&copy; 2026 Offworld Nexus &middot; Apache 2.0"
 
@@ -45,7 +45,18 @@ nav = [
       { "Symfony" = "frameworks/php/symfony.md" },
       { "Laravel" = "frameworks/php/laravel.md" },
     ] },
-    { "Vite & Node" = "frameworks/node/index.md" },
+    { "Vite & Node" = [
+      "frameworks/node/index.md",
+      { "The Blastfile for Node" = "frameworks/node/blastfile.md" },
+      { "What a Node entry must export" = "frameworks/node/entry.md" },
+      { "Dev and hot reload" = "frameworks/node/dev.md" },
+      { "Vite in a monorepo" = "frameworks/node/monorepo.md" },
+      { "SvelteKit and React Router" = "frameworks/node/scaffolds.md" },
+      { "Websockets" = "frameworks/node/websockets.md" },
+      { "Production" = "frameworks/node/production.md" },
+      { "Ownership rules" = "frameworks/node/security.md" },
+      { "Troubleshooting" = "frameworks/node/troubleshooting.md" },
+    ] },
     { "Static sites and SPAs" = "frameworks/static-and-spa.md" },
   ] },
   { "Reference" = [

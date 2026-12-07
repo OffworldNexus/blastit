@@ -1,42 +1,33 @@
-//! The four pinned objects a Node view runs from, and the bootstrap this crate
-//! writes for it (ADR-0018 points 1 and 4).
+//! The pinned objects a Node view runs from (ADR-0018 points 1 and 4).
 //!
-//! `node` is held open as a descriptor and started with `execveat(fd, "",
-//! AT_EMPTY_PATH)`, so the inode that was admitted is the one that runs and no path
-//! is resolved again. The shim, the bootstrap and the
-//! entry are loaded by path, so they are pinned by identity and re-checked
-//! before the view is used: a replacement is [`NodeError::Replaced`], never a
-//! silent reload.
+//! `node` is held open as a descriptor and started with `execveat(fd, "", AT_EMPTY_PATH)`,
+//! so the inode that was admitted is the one that runs and no path is resolved again.
+//! The bootstrap is one module, composed and sealed in a `memfd` ([`crate::bootstrap`]),
+//! and `node` runs it from `/proc/self/fd/<n>`. The napi shim is copied, at boot, from the
+//! descriptor the boot verified into a sealed `memfd` ([`Pin::sealed_copy`]), and `node`
+//! loads it from that copy. Neither has a name or a directory a swap could reach. The
+//! entry is loaded by name, because it is the application's own tree; it is pinned by
+//! identity and the owner rule ([`crate::pin`]).
 
-use std::fs::{self, OpenOptions, Permissions};
-use std::io::Write;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use blastit_sys::child::Privileges;
 use blastit_sys::pin::open_pinned;
-use rustix::fs::{Mode, OFlags, fstat};
 
+use crate::bootstrap;
 use crate::error::NodeError;
-use crate::pin::{Pin, WriteRule, admit_scratch_chain};
-
-/// The bootstrap module, embedded here: `blastit-view-node` owns it, and it is
-/// written `0444` into a `0555` directory at every spawn, never read from the
-/// application's tree.
-pub const BOOTSTRAP_SOURCE: &str = include_str!("../bootstrap/view.mjs");
-
-/// The websocket facade the bootstrap imports beside itself (ADR-0018 point 8). It
-/// is written and pinned with the bootstrap, in the same sealed directory.
-pub const UPGRADE_SOURCE: &str = include_str!("../bootstrap/upgrade.mjs");
-
-/// The per-flow CPU accounting the bootstrap imports beside itself (ADR-0018 point 7,
-/// #220). It is written and pinned with the bootstrap, in the same sealed directory.
-pub const ACCOUNTING_SOURCE: &str = include_str!("../bootstrap/accounting.mjs");
+use crate::pin::{Pin, WriteRule};
 
 /// The lowest `node` major a view may run on (ADR-0018 point 4). The tested lines
 /// are 22, 24 and 26; an older `node` is refused before a view is spawned.
 pub const MIN_NODE_MAJOR: u32 = 22;
+
+/// What the bootstrap's refusal names: it is not a file, so it has no path.
+const SEALED: &str = "(sealed in memory)";
+
+/// The name the sealed shim copy is labelled with (`/proc/self/fd` shows it).
+const SHIM_MEMFD_NAME: &str = "blastit-napi-shim";
 
 /// How a view's bootstrap runs the application (`ADR-0018` point 6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,10 +53,33 @@ impl NodeMode {
     }
 }
 
-const BOOTSTRAP_DIR: &str = "bootstrap";
-const BOOTSTRAP_FILE: &str = "view.mjs";
-const UPGRADE_FILE: &str = "upgrade.mjs";
-const ACCOUNTING_FILE: &str = "accounting.mjs";
+/// Which Vite form a `blastit dev` boot runs, as stage 0 decided it (`ADR-0018` point 6).
+/// The bootstrap is told by a flag, never the environment, and words its boot line by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViteBoot<'a> {
+    /// A view with no entry, and Vite installed where the search finds it (`#520`, `#578`).
+    Shortcut {
+        /// The folder whose `node_modules/vite` Vite is imported from, absolute.
+        install: &'a Path,
+    },
+    /// The Blastfile's `entrypoint vite` (`#543`).
+    Declared {
+        /// The config it names, or `None` for Vite's own lookup in the working directory.
+        config: Option<&'a Path>,
+        /// The folder whose `node_modules/vite` Vite is imported from, absolute (`#578`).
+        install: &'a Path,
+    },
+}
+
+impl ViteBoot<'_> {
+    /// The install folder this form runs Vite from.
+    #[must_use]
+    fn install(&self) -> &Path {
+        match self {
+            Self::Shortcut { install } | Self::Declared { install, .. } => install,
+        }
+    }
+}
 
 /// The major of a `node --version` line (`v22.23.5` gives `22`), or `None` for
 /// anything else.
@@ -97,24 +111,28 @@ pub struct BootIdentity {
 pub struct NodeRuntime {
     node: OwnedFd,
     node_pin: Pin,
+    /// The napi-rs shim: a sealed copy of the file the boot verified, which `node` loads.
+    shim: OwnedFd,
+    /// The shim's record, judged by name before every fork (a replaced file is named).
     shim_pin: Pin,
-    /// The `scratch/bootstrap` directory this boot wrote, pinned by identity (#354).
-    bootstrap_dir: Pin,
-    /// An `O_PATH` descriptor on that directory. It keeps the inode allocated, so the
-    /// device and inode `bootstrap_dir` records cannot be handed to a later directory.
-    /// `node` opens `view.mjs` through it (`/proc/self/fd/<n>/view.mjs`), so the open
-    /// reaches the inode this boot pinned. The module is then read by name: `node`
-    /// realpath()s that spelling and reads `view.mjs` at the path it resolves to, which
-    /// is not pinned (the window is documented at the child's check in `spawn.rs`).
-    bootstrap_dir_fd: OwnedFd,
-    bootstrap_pin: Pin,
-    upgrade_pin: Pin,
-    accounting_pin: Pin,
+    /// The sealed bootstrap module: `node` runs it from its descriptor.
+    bootstrap: OwnedFd,
     /// `None` in [`NodeMode::Vite`]: Vite loads the entry, and its edits are the
     /// developer's to make.
     entry_pin: Option<Pin>,
-    entry: PathBuf,
+    /// `None` for a Vite boot with no entry file (`prepare_vite`).
+    entry: Option<PathBuf>,
     mode: NodeMode,
+    /// The Vite config file a `blastit dev` Vite boot loads (`#543`, `entrypoint vite
+    /// "<config>"`), absolute and already judged by stage 0. `None` is Vite's own lookup in
+    /// the working directory.
+    vite_config: Option<PathBuf>,
+    /// Whether the Vite boot is the `entrypoint vite` form ([`ViteBoot::Declared`]), not the
+    /// entry-less shortcut.
+    vite_declared: bool,
+    /// The folder whose `node_modules/vite` a Vite boot imports Vite from (`#578`), absolute and
+    /// judged by stage 0 and stage 1's search. `None` for a served boot.
+    vite_install: Option<PathBuf>,
     privileges: Privileges,
     /// This boot's effective uid, read once when the runtime was prepared: the owner
     /// rule admits root and this uid, and no route's uid (`blastit_sys::pin`).
@@ -122,52 +140,102 @@ pub struct NodeRuntime {
 }
 
 impl NodeRuntime {
-    /// Pins `node`, the shim and (in [`NodeMode::Serve`]) the entry, writes the
-    /// bootstrap into a new `scratch/bootstrap` directory, and pins that too.
-    ///
-    /// `scratch` must exist and must not already hold a `bootstrap` directory:
-    /// each boot writes its own, so a replaced bootstrap cannot be mistaken for
-    /// the one this boot wrote.
+    /// Pins `node`, the shim and the entry, copies the shim into a sealed memory file from
+    /// its verified descriptor, and seals the bootstrap in memory.
     ///
     /// # Errors
     ///
-    /// [`NodeError::Refused`] for a path that is not absolute, an entry that is
-    /// not a `.mjs`, `.js` or `.cjs` file or names a `..` component, or a file
-    /// the ownership rule refuses. [`NodeError::Io`] for a filesystem failure.
+    /// [`NodeError::Refused`] for a path that is not absolute, an entry that is not a
+    /// `.mjs`, `.js` or `.cjs` file or names a `..` component, or a file the ownership
+    /// rule refuses. [`NodeError::Io`] for a filesystem failure.
     pub fn prepare(
-        scratch: &Path,
         node: &Path,
         shim: &Path,
         entry: &Path,
         identity: BootIdentity,
     ) -> Result<Self, NodeError> {
-        Self::prepare_in_mode(scratch, node, shim, entry, identity, NodeMode::Serve)
+        Self::prepare_objects(node, shim, Some(entry), identity, None)
     }
 
-    /// [`NodeRuntime::prepare`] for a boot that runs its views in `mode`: a
-    /// `blastit dev` project with Vite prepares in [`NodeMode::Vite`], where the
-    /// entry is not pinned.
+    /// [`NodeRuntime::prepare`] for a boot that runs its views under Vite when `vite` is
+    /// `Some` (`blastit dev`, a project with Vite): the boot is then [`NodeMode::Vite`], the
+    /// entry is not pinned, because Vite loads it, and `vite` names the form and the install
+    /// folder Vite runs from. `None` is a served boot, [`NodeMode::Serve`].
     ///
     /// # Errors
     ///
-    /// As [`NodeRuntime::prepare`].
+    /// As [`NodeRuntime::prepare`], and a Vite install folder that is not absolute.
     pub fn prepare_in_mode(
-        scratch: &Path,
         node: &Path,
         shim: &Path,
         entry: &Path,
         identity: BootIdentity,
-        mode: NodeMode,
+        vite: Option<ViteBoot<'_>>,
+    ) -> Result<Self, NodeError> {
+        Self::prepare_objects(node, shim, Some(entry), identity, vite)
+    }
+
+    /// The boot a Vite view with no entry file gets in `blastit dev` (`ADR-0018` point 6): Vite
+    /// runs in the working directory. `form` says which one: [`ViteBoot::Shortcut`] (`#520`), or
+    /// [`ViteBoot::Declared`] for `entrypoint vite` (`#543`), whose config is absolute and already
+    /// judged by stage 0 (inside the Blastfile's folder), or Vite's own lookup when none is named.
+    ///
+    /// # Errors
+    ///
+    /// As [`NodeRuntime::prepare`], without the entry's checks, and a declared `config` that is
+    /// not an absolute path.
+    pub fn prepare_vite(
+        node: &Path,
+        shim: &Path,
+        identity: BootIdentity,
+        form: ViteBoot<'_>,
+    ) -> Result<Self, NodeError> {
+        Self::prepare_objects(node, shim, None, identity, Some(form))
+    }
+
+    fn prepare_objects(
+        node: &Path,
+        shim: &Path,
+        entry: Option<&Path>,
+        identity: BootIdentity,
+        vite: Option<ViteBoot<'_>>,
     ) -> Result<Self, NodeError> {
         let BootIdentity {
             privileges,
             init_uid,
         } = identity;
-        require_absolute("scratch", scratch)?;
+        let mode = if vite.is_some() {
+            NodeMode::Vite
+        } else {
+            NodeMode::Serve
+        };
+        let (vite_config, vite_declared) = match vite {
+            Some(ViteBoot::Declared { config, .. }) => (config, true),
+            _ => (None, false),
+        };
+        let vite_install = vite.map(|form| form.install().to_path_buf());
         require_absolute("node", node)?;
         require_absolute("shim", shim)?;
-        require_absolute("entry", entry)?;
-        check_entry_name(entry)?;
+        if let Some(config) = vite_config {
+            require_absolute("vite config", config)?;
+        }
+        if let Some(install) = &vite_install {
+            require_absolute("vite install", install)?;
+        }
+        match entry {
+            Some(entry) => {
+                require_absolute("entry", entry)?;
+                check_entry_name(entry)?;
+            }
+            None if mode == NodeMode::Serve => {
+                return Err(NodeError::Refused {
+                    what: "entry",
+                    path: PathBuf::new(),
+                    reason: "a served view names no entry".to_owned(),
+                });
+            }
+            None => {}
+        }
 
         let node_pin = Pin::record("node", node, privileges, WriteRule::Binary, init_uid)?;
         let node_object =
@@ -177,65 +245,39 @@ impl NodeRuntime {
                 reason: err.to_string(),
             })?;
         let shim_pin = Pin::record("shim", shim, privileges, WriteRule::GroupAndOther, init_uid)?;
-        let entry_pin = match mode {
-            NodeMode::Serve => Some(Pin::record(
+        let shim_object = shim_pin.sealed_copy(SHIM_MEMFD_NAME)?;
+        let entry_pin = match (mode, entry) {
+            (NodeMode::Serve, Some(entry)) => Some(Pin::record(
                 "entry",
                 entry,
                 privileges,
                 WriteRule::GroupAndOther,
                 init_uid,
             )?),
-            NodeMode::Vite => None,
+            _ => None,
         };
-        if let Privileges::DropTo(view_uid) = privileges {
-            admit_scratch_chain(scratch, view_uid)?;
-        }
-        let (bootstrap, upgrade, accounting) = write_bootstrap(scratch)?;
-        // The descriptor is opened before the record, so a directory swapped in between
-        // is a mismatch here and never the one this boot pins.
-        let dir = scratch.join(BOOTSTRAP_DIR);
-        let (bootstrap_dir_fd, opened) = open_bootstrap_dir(&dir)?;
-        let bootstrap_dir = Pin::record_folder("bootstrap directory", &dir, privileges, init_uid)?;
-        if bootstrap_dir.identity() != opened {
-            return Err(NodeError::Replaced {
-                what: "bootstrap directory",
-                path: dir,
-                reason: "it is a different directory from the one this boot wrote".to_owned(),
-            });
-        }
-        let bootstrap_pin = Pin::record(
-            "bootstrap",
-            &bootstrap,
-            privileges,
-            WriteRule::GroupAndOther,
-            init_uid,
-        )?;
-        let upgrade_pin = Pin::record(
-            "upgrade",
-            &upgrade,
-            privileges,
-            WriteRule::GroupAndOther,
-            init_uid,
-        )?;
-        let accounting_pin = Pin::record(
-            "accounting",
-            &accounting,
-            privileges,
-            WriteRule::GroupAndOther,
-            init_uid,
-        )?;
+        let source = bootstrap::compose().map_err(|reason| NodeError::Refused {
+            what: "bootstrap",
+            path: PathBuf::from(SEALED),
+            reason,
+        })?;
+        let bootstrap = bootstrap::seal(&source).map_err(|source| NodeError::Io {
+            what: "bootstrap",
+            path: PathBuf::from(SEALED),
+            source,
+        })?;
         Ok(Self {
             node: node_object,
             node_pin,
+            shim: shim_object,
             shim_pin,
-            bootstrap_dir,
-            bootstrap_dir_fd,
-            bootstrap_pin,
-            upgrade_pin,
-            accounting_pin,
+            bootstrap,
             entry_pin,
-            entry: entry.to_path_buf(),
+            entry: entry.map(Path::to_path_buf),
             mode,
+            vite_config: vite_config.map(Path::to_path_buf),
+            vite_declared,
+            vite_install,
             privileges,
             init_uid,
         })
@@ -250,10 +292,10 @@ impl NodeRuntime {
     ///
     /// The refusal the entry's identity check gives, as for the boot's own pin.
     pub fn repin_entry(&mut self) -> Result<(), NodeError> {
-        if let Some(pin) = self.entry_pin.as_mut() {
+        if let (Some(pin), Some(entry)) = (self.entry_pin.as_mut(), self.entry.as_deref()) {
             *pin = Pin::record(
                 "entry",
-                &self.entry,
+                entry,
                 self.privileges,
                 WriteRule::GroupAndOther,
                 self.init_uid,
@@ -262,13 +304,9 @@ impl NodeRuntime {
         Ok(())
     }
 
-    /// Re-checks every pin. A view is never started, and never dispatched to,
-    /// while one of its objects has changed since boot.
-    ///
-    /// The files are checked before the directory that holds them, so a change to a
-    /// file keeps the file's name in its refusal; a change to the directory alone (its
-    /// mode, owner, or a rename away from the path it was written at) is named as
-    /// `bootstrap directory`.
+    /// Re-checks every pin the boot holds by name: `node`, the shim and the entry. A view
+    /// is never started, and never dispatched to, while one of them has changed since
+    /// boot. The bootstrap and the shim's copy are sealed, so nothing there can change.
     ///
     /// # Errors
     ///
@@ -276,38 +314,33 @@ impl NodeRuntime {
     pub fn verify_pins(&self) -> Result<(), NodeError> {
         self.node_pin.verify()?;
         self.shim_pin.verify()?;
-        self.bootstrap_pin.verify()?;
-        self.upgrade_pin.verify()?;
-        self.accounting_pin.verify()?;
         if let Some(pin) = &self.entry_pin {
             pin.verify()?;
         }
-        self.bootstrap_dir.verify()
+        Ok(())
     }
 
-    /// Re-checks the bootstrap directory alone. The child runs it once more after its
-    /// fork and privilege drop, and before `execveat`, so a swap made between the
-    /// parent's [`NodeRuntime::verify_pins`] and the exec is refused by the view.
-    pub(crate) fn verify_bootstrap_dir(&self) -> Result<(), NodeError> {
-        self.bootstrap_dir.verify()
+    /// The pinned `node` descriptor: the fork keeps it, and the exec runs it.
+    pub(crate) fn node_fd(&self) -> BorrowedFd<'_> {
+        self.node.as_fd()
     }
 
-    /// The `O_PATH` descriptor on the bootstrap directory, which the fork keeps across
-    /// the exec.
-    pub(crate) fn bootstrap_dir_fd(&self) -> BorrowedFd<'_> {
-        self.bootstrap_dir_fd.as_fd()
+    /// The sealed shim copy's descriptor: the fork keeps it, the child clears its
+    /// close-on-exec flag, and `node` loads the shim from `/proc/self/fd/<n>`.
+    pub(crate) fn shim_fd(&self) -> BorrowedFd<'_> {
+        self.shim.as_fd()
     }
 
-    /// The bootstrap argument `node` is started with: `view.mjs` named through the
-    /// pinned directory descriptor (`/proc/self/fd/<n>/view.mjs`). The first open goes
-    /// through the descriptor, so it reaches the pinned inode even after a rename of
-    /// `scratch/bootstrap`. `node` then realpath()s the name and reads the module by the
-    /// path it resolves to, so that read is by name and is not pinned.
+    /// The sealed bootstrap's descriptor: the fork keeps it across the exec.
+    pub(crate) fn bootstrap_fd(&self) -> BorrowedFd<'_> {
+        self.bootstrap.as_fd()
+    }
+
+    /// The bootstrap argument `node` is started with: the sealed module's descriptor
+    /// spelled `/proc/self/fd/<n>`. `node` runs it as the main module, so it names no
+    /// file; `--preserve-symlinks-main` keeps it from resolving the spelling.
     pub(crate) fn bootstrap_arg(&self) -> String {
-        format!(
-            "/proc/self/fd/{}/{BOOTSTRAP_FILE}",
-            self.bootstrap_dir_fd.as_raw_fd()
-        )
+        format!("/proc/self/fd/{}", self.bootstrap.as_raw_fd())
     }
 
     /// The mode this boot was prepared in. A view forked from these objects runs
@@ -317,107 +350,34 @@ impl NodeRuntime {
         self.mode
     }
 
-    /// The absolute path of the bootstrap module this boot wrote.
+    /// The path of the application entry the bootstrap imports, or `None` for a Vite boot
+    /// with no entry file.
     #[must_use]
-    pub fn bootstrap_path(&self) -> &Path {
-        self.bootstrap_pin.path()
+    pub fn entry_path(&self) -> Option<&Path> {
+        self.entry.as_deref()
     }
 
-    /// The path of the napi-rs shim the bootstrap `require()`s.
+    /// The Vite config file a Vite boot loads (`#543`), or `None` for Vite's own lookup
+    /// in the working directory. The bootstrap receives it as `--vite-config=`.
     #[must_use]
-    pub fn shim_path(&self) -> &Path {
-        self.shim_pin.path()
+    pub fn vite_config(&self) -> Option<&Path> {
+        self.vite_config.as_deref()
     }
 
-    /// The path of the application entry the bootstrap imports.
+    /// Whether a Vite boot is the `entrypoint vite` form ([`ViteBoot::Declared`]) rather than the
+    /// entry-less shortcut. The bootstrap receives it as `--vite-declared=1`, and words its boot
+    /// line by it.
     #[must_use]
-    pub fn entry_path(&self) -> &Path {
-        &self.entry
+    pub const fn vite_declared(&self) -> bool {
+        self.vite_declared
     }
 
-    /// The pinned `node` descriptor: the fork keeps it, and the exec runs it.
-    pub(crate) fn node_fd(&self) -> BorrowedFd<'_> {
-        self.node.as_fd()
+    /// The folder a Vite boot imports Vite from (`#578`), or `None` for a served boot. The
+    /// bootstrap receives it as `--vite-install=`; Vite's own root stays the project's folder.
+    #[must_use]
+    pub fn vite_install(&self) -> Option<&Path> {
+        self.vite_install.as_deref()
     }
-}
-
-/// Writes `scratch/bootstrap/view.mjs`, `upgrade.mjs` and `accounting.mjs` as `0444`,
-/// seals the directory `0555`, and returns the three paths.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "create_dir is the exclusive mkdir that refuses a reused scratch (AlreadyExists); the directory is sealed 0555 below, so the creation mode does not survive (ADR-0019)"
-)]
-fn write_bootstrap(scratch: &Path) -> Result<(PathBuf, PathBuf, PathBuf), NodeError> {
-    let dir = scratch.join(BOOTSTRAP_DIR);
-    let io_error = |what: &'static str, path: &Path| {
-        let path = path.to_path_buf();
-        move |source: std::io::Error| NodeError::Io { what, path, source }
-    };
-    fs::create_dir(&dir).map_err(|err| {
-        if err.kind() == std::io::ErrorKind::AlreadyExists {
-            NodeError::Refused {
-                what: "bootstrap",
-                path: dir.clone(),
-                reason: "already exists; each boot needs a fresh scratch directory".to_owned(),
-            }
-        } else {
-            NodeError::Io {
-                what: "create",
-                path: dir.clone(),
-                source: err,
-            }
-        }
-    })?;
-    let file = dir.join(BOOTSTRAP_FILE);
-    let upgrade = dir.join(UPGRADE_FILE);
-    let accounting = dir.join(ACCOUNTING_FILE);
-    write_readonly(&file, BOOTSTRAP_SOURCE)?;
-    write_readonly(&upgrade, UPGRADE_SOURCE)?;
-    write_readonly(&accounting, ACCOUNTING_SOURCE)?;
-    fs::set_permissions(&dir, Permissions::from_mode(0o555)).map_err(io_error("chmod", &dir))?;
-    Ok((file, upgrade, accounting))
-}
-
-/// Opens the bootstrap directory as an `O_PATH` descriptor (`O_NOFOLLOW`, so a link
-/// at the path is never followed) and returns it with the `(st_dev, st_ino)` it names.
-fn open_bootstrap_dir(dir: &Path) -> Result<(OwnedFd, (u64, u64)), NodeError> {
-    let io_error = |source: std::io::Error| NodeError::Io {
-        what: "bootstrap directory",
-        path: dir.to_path_buf(),
-        source,
-    };
-    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let fd = rustix::fs::open(dir, flags, Mode::empty())
-        .map_err(|err| io_error(std::io::Error::from(err)))?;
-    let stat = fstat(&fd).map_err(|err| io_error(std::io::Error::from(err)))?;
-    Ok((fd, (stat.st_dev, stat.st_ino)))
-}
-
-/// Creates `path` as a new `0444` file holding `source`.
-fn write_readonly(path: &Path, source: &str) -> Result<(), NodeError> {
-    let mut handle = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o444)
-        .open(path)
-        .map_err(|source| NodeError::Io {
-            what: "create",
-            path: path.to_path_buf(),
-            source,
-        })?;
-    handle
-        .write_all(source.as_bytes())
-        .map_err(|source| NodeError::Io {
-            what: "write",
-            path: path.to_path_buf(),
-            source,
-        })?;
-    drop(handle);
-    fs::set_permissions(path, Permissions::from_mode(0o444)).map_err(|source| NodeError::Io {
-        what: "chmod",
-        path: path.to_path_buf(),
-        source,
-    })
 }
 
 fn require_absolute(what: &'static str, path: &Path) -> Result<(), NodeError> {

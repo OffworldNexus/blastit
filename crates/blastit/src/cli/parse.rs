@@ -312,9 +312,13 @@ pub(super) fn parse(arguments: &[String]) -> Result<Args, Refusal> {
     // names one descriptor without the other has nothing to verify.
     #[cfg(feature = "python")]
     {
-        if (args.py_lib_fd.is_some() || args.py_shim_fd.is_some()) && args.stage != Some(1) {
+        if (args.py_lib_fd.is_some() || args.py_shim_fd.is_some())
+            && args.stage != Some(1)
+            && args.role.as_deref() != Some("load-probe")
+        {
             return Err(refuse(
-                "`--py-lib-fd`/`--py-shim-fd` are only for `--stage=1`".to_string(),
+                "`--py-lib-fd`/`--py-shim-fd` are only for `--stage=1` and `--role=load-probe`"
+                    .to_string(),
             ));
         }
         if args.py_lib_fd.is_some() != args.py_shim_fd.is_some() {

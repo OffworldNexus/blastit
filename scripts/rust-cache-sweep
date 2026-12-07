@@ -1,0 +1,118 @@
+#!/bin/bash
+# Deletes every Rust build cache in the container, wherever it is, every few
+# hours. Agents create cargo target directories all over the place (one per
+# worktree, one per task in /var/tmp, ...) and each weighs 10-20 GiB, so the
+# only rule that holds is "none of them survive". Builds start from scratch
+# afterwards and crates are downloaded again, which is cheap.
+#
+# Nothing in use is touched. A running cargo holds an flock on the lock files
+# of the build directory it uses (<target>/[<triple>/]<profile>/.cargo-lock and
+# friends) and on ~/.cargo/.package-cache* while it downloads crates. The sweep
+# takes the same locks without waiting: if one is held, that directory is
+# skipped until the next run; otherwise it is deleted while the locks are held,
+# so no build can start in the middle.
+#
+# Reference copy of /usr/local/sbin/rust-cache-sweep with the #489 fix; install:
+#   sudo install -m755 scripts/rust-cache-sweep /usr/local/sbin/rust-cache-sweep
+#
+# #489: `cargo test` releases the target locks while its test binaries run, so an
+# unlocked profile directory is not proof that nothing runs in it. A profile
+# directory is therefore also kept while a scripts/cargo-job.sh job holds its
+# `.cargo-job.lock` (flock, held for the whole job) in one of its ancestors, up to
+# four levels up. SWEEP_ROOTS (default `/home /root /tmp /var/tmp`) and
+# SWEEP_CARGO_HOMES (default `/root/.cargo /home/*/.cargo`) override the scanned
+# roots and cargo homes, for tests: space-separated literal paths, and an empty
+# SWEEP_CARGO_HOMES means none.
+set -uo pipefail
+
+# The host's roots and cargo homes unless a test names others.
+read -r -a roots <<<"${SWEEP_ROOTS-/home /root /tmp /var/tmp}"
+if [ -n "${SWEEP_CARGO_HOMES+set}" ]; then
+    read -r -a cargo_homes <<<"$SWEEP_CARGO_HOMES"
+else
+    cargo_homes=(/root/.cargo /home/*/.cargo)
+fi
+
+# Sets job_locks to the `.cargo-job.lock` of each ancestor of a profile directory,
+# up to four levels up (target/debug -> target -> worktree root, or
+# target/<triple>/debug), that exists. A held one is a cargo-job.sh job (#489).
+job_locks=()
+job_locks_above() {
+    local dir=$1 level=0
+    job_locks=()
+    while [ "$level" -lt 4 ] && [ "$dir" != / ]; do
+        dir=$(dirname -- "$dir")
+        level=$((level + 1))
+        if [ -e "$dir/.cargo-job.lock" ]; then
+            job_locks+=("$dir/.cargo-job.lock")
+        fi
+    done
+}
+
+# Locks the given files without waiting, then deletes the paths after "--". With
+# `--above DIR` first, the cargo-job locks above DIR are locked too, after the cargo
+# locks and before anything is deleted: a job that created its lock after the
+# directory was listed is seen here (#489). Returns 1 (deleting nothing) when a lock
+# is held by someone else.
+locked_delete() {
+    local fds=() fd lock above="" status=0
+    if [ "$1" = --above ]; then
+        above=$2
+        shift 2
+    fi
+    while [ "$1" != "--" ]; do
+        if [ -e "$1" ]; then
+            exec {fd}<"$1" || { status=1; break; }
+            fds+=("$fd")
+            flock -n "$fd" || { status=1; break; }
+        fi
+        shift
+    done
+    shift
+    if [ -n "$above" ] && [ "$status" -eq 0 ]; then
+        job_locks_above "$above"
+        for lock in ${job_locks[@]+"${job_locks[@]}"}; do
+            exec {fd}<"$lock" || { status=1; break; }
+            fds+=("$fd")
+            flock -n "$fd" || { status=1; break; }
+        done
+    fi
+    if [ "$status" -eq 0 ]; then
+        rm -rf --one-file-system -- "$@"
+    fi
+    for fd in ${fds[@]+"${fds[@]}"}; do
+        exec {fd}<&-
+    done
+    return "$status"
+}
+
+freed_before=$(df --output=avail -B1 / | tail -n 1)
+
+# Build directories: every directory holding a .cargo-lock is a profile
+# directory (debug, release, a custom profile, possibly under a target triple)
+# and holds nearly all of the weight of its target directory.
+# No roots means nothing to scan: `find` with no paths would search the cwd.
+if [ "${#roots[@]}" -gt 0 ]; then
+    while IFS= read -r -d '' dir; do
+        [ -d "$dir" ] || continue
+        if locked_delete --above "$dir" "$dir"/.cargo-lock "$dir"/.cargo-build-lock "$dir"/.cargo-artifact-lock -- "$dir"; then
+            echo "Deleted $dir"
+        else
+            echo "In use, kept $dir"
+        fi
+    done < <(find "${roots[@]}" -xdev -name .cargo-lock -type f -printf '%h\0' 2>/dev/null)
+fi
+
+# Download caches of every user who ever ran cargo
+for cargo_home in ${cargo_homes[@]+"${cargo_homes[@]}"}; do
+    [ -d "$cargo_home" ] || continue
+    if locked_delete "$cargo_home"/.package-cache "$cargo_home"/.package-cache-mutate -- \
+        "$cargo_home"/registry "$cargo_home"/git "$cargo_home"/.global-cache; then
+        echo "Deleted the crate caches in $cargo_home"
+    else
+        echo "In use, kept the crate caches in $cargo_home"
+    fi
+done
+
+freed_after=$(df --output=avail -B1 / | tail -n 1)
+echo "Freed $(numfmt --to=iec $(( freed_after > freed_before ? freed_after - freed_before : 0 )))"

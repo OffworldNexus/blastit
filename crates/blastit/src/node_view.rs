@@ -1,7 +1,7 @@
 //! A Node view's boot and fork: the composition root's half of `ADR-0018`
 //! points 1 to 5.
 //!
-//! `blastit-view-node` owns the mechanics: the four pins, the bootstrap it writes,
+//! `blastit-view-node` owns the mechanics: the pins, the bootstrap it seals in memory,
 //! and the child sequence that execs the pinned `node`. This module decides what
 //! they are given. Stage 1 calls [`bind`] once per boot, before anything listens,
 //! and the supervisor calls [`NodeBoot::fork_slot`] for each `SPAWN` of a Node
@@ -9,19 +9,22 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use blastit_frame::Limits;
 use blastit_manifest::Manifest;
-use blastit_scheduler::RouteInfo;
+use blastit_scheduler::{RouteInfo, SchedulerConfig};
 use blastit_sys::SignalMask;
 use blastit_view::spawn::{ForkProtocol, Forker, SpawnContext};
-use blastit_view_node::{BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn};
+use blastit_view_node::{
+    BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn, ViteBoot,
+};
 
 use crate::child::Privileges;
 use crate::config::Config;
 use crate::dev_learn::Dev;
 use crate::py::PyForkHooks;
+use crate::stage0::{not_installed, vite_install, vite_project, vite_root};
 use crate::stage1::ViewChildPlans;
 use crate::supervise::{Forked, view_home, view_nproc};
 
@@ -29,9 +32,25 @@ use crate::supervise::{Forked, view_home, view_nproc};
 /// (`py_view::VIEW_NOFILE`), so the two runtimes are bounded alike.
 pub(crate) const VIEW_NOFILE: u64 = 1024;
 
-/// Where production keeps each boot's bootstrap: beside the per-view directories
-/// (`config::view_dir`), root-owned and out of every view's reach.
-const PRODUCTION_SCRATCH: &str = "/run/blastit/node";
+/// The load limit of a `blastit dev` boot that has a Node view: the dispatch deadline and
+/// the wait for a busy view.
+///
+/// A Node view's first answer can be slow: Vite's dependency optimizer runs in the first
+/// request that needs it, on a cold `node_modules/.vite` or a loaded host. So a dispatched
+/// request may take up to the one load limit (`BLASTIT_PROBE_TIMEOUT_MS`, 120 s by
+/// default), instead of `BLASTIT_REQUEST_TIMEOUT`, and never less: a shorter setting is
+/// raised, not refused. A request queued behind a busy route (a ready view, none of them
+/// admitting a request: `route_busy`) waits for the same limit, never less than
+/// `BLASTIT_QUEUE_TIMEOUT`, rather than being refused at the queue timeout while the view
+/// still works (`busy_queue_limit`). A request that waits only for the global budget keeps
+/// the queue timeout. The
+/// wait is bounded by that limit, not unbounded. The raise applies to every route of the
+/// boot, not only the Node one. Production never calls this.
+pub(crate) fn dev_patience(mut cfg: SchedulerConfig, load_limit: Duration) -> SchedulerConfig {
+    cfg.dispatch_timeout = Some(cfg.request_timeout.max(load_limit));
+    cfg.busy_queue_limit = Some(cfg.queue_timeout.max(load_limit));
+    cfg
+}
 
 /// The Node half of one boot: the pinned objects every Node view is forked from,
 /// the first slot a Node view serves, and the environment the views start with.
@@ -72,6 +91,17 @@ pub(crate) struct NodeSlot<'a> {
     pub(crate) report: Option<blastit_view::LoadedReport>,
 }
 
+/// Which fork a Node slot is made for: the served view, which stays in the boot's
+/// process group, or the boot probe, which leads its own so it can be ended as a
+/// whole (`#516`).
+#[derive(Clone, Copy)]
+pub(crate) enum ForkFor {
+    /// The served view.
+    Served,
+    /// The boot probe.
+    Probe,
+}
+
 /// What stage 1 holds when it probes the entry, before the supervisor exists.
 pub(crate) struct BootProbe<'a> {
     pub(crate) config: &'a Config,
@@ -80,10 +110,8 @@ pub(crate) struct BootProbe<'a> {
     pub(crate) plans: &'a ViewChildPlans,
     pub(crate) limits: Limits,
     pub(crate) dev: Option<&'a Dev>,
-    /// The probe's CPU budget (`BLASTIT_PROBE_TIMEOUT_MS`).
-    pub(crate) cpu: Duration,
-    /// The probe's wall limit, where the configuration sets one.
-    pub(crate) wall: Option<Duration>,
+    /// The boot probe's clock limit (`BLASTIT_PROBE_TIMEOUT_MS`).
+    pub(crate) limit: Duration,
 }
 
 impl NodeBoot {
@@ -102,12 +130,13 @@ impl NodeBoot {
     ///
     /// A slot with no decided identity, or whatever the fork refuses with.
     pub(crate) fn fork_slot(&self, slot: NodeSlot<'_>) -> io::Result<Forked> {
-        self.fork_view(slot).map(Forked::from)
+        self.fork_view(slot, ForkFor::Served).map(Forked::from)
     }
 
     /// Forks one Node view and returns it as the Node crate has it, for the
-    /// supervisor's `SPAWN` and for the boot probe alike.
-    fn fork_view(&self, slot: NodeSlot<'_>) -> io::Result<ForkedNodeView> {
+    /// supervisor's `SPAWN` and for the boot probe alike; `purpose` decides the
+    /// process group the child leads.
+    fn fork_view(&self, slot: NodeSlot<'_>, purpose: ForkFor) -> io::Result<ForkedNodeView> {
         let NodeSlot {
             index,
             info,
@@ -152,12 +181,15 @@ impl NodeBoot {
             ForkProtocol::NoInterpreter
         };
         let forker = |protocol| crate::forking::fork_for(protocol, hooks);
-        self.fork(ctx, dir, protocol, &forker, report)
+        self.fork(ctx, dir, protocol, &forker, report, purpose)
     }
 
     /// The boot probe's refusal sentence: the entry's path and why it did not boot.
     fn refusal(&self, reason: &dyn std::fmt::Display) -> String {
-        format!("Node entry {:?}: {reason}", self.runtime.entry_path())
+        match self.runtime.entry_path() {
+            Some(entry) => format!("Node entry {entry:?}: {reason}"),
+            None => format!("Node view: {reason}"),
+        }
     }
 
     /// [`NodeBoot::probe`] for the boot's first Node slot, built from what stage 1
@@ -175,8 +207,7 @@ impl NodeBoot {
             plans,
             limits,
             dev,
-            cpu,
-            wall,
+            limit,
         } = boot;
         let index = self.first_slot;
         let refuse = |reason: &dyn std::fmt::Display| self.refusal(reason);
@@ -197,7 +228,7 @@ impl NodeBoot {
             hooks: None,
             report: None,
         };
-        self.probe(slot, probe_budget(cpu, wall))
+        self.probe(slot, limit)
     }
 
     /// Proves the entry boots before anything listens (`ADR-0018` point 5): forks
@@ -218,7 +249,9 @@ impl NodeBoot {
         }
         let refuse = |reason: &dyn std::fmt::Display| self.refusal(reason);
         let slot_route = slot.info.name.clone();
-        let forked = self.fork_view(slot).map_err(|err| refuse(&err))?;
+        let forked = self
+            .fork_view(slot, ForkFor::Probe)
+            .map_err(|err| refuse(&err))?;
         blastit_view_node::await_ready(forked, &slot_route, within)
             .map_err(|reason| refuse(&reason))
     }
@@ -236,6 +269,7 @@ impl NodeBoot {
         protocol: ForkProtocol,
         forker: Forker<'_>,
         report: Option<blastit_view::LoadedReport>,
+        purpose: ForkFor,
     ) -> io::Result<ForkedNodeView> {
         // HOME and TMPDIR name the view's private directory, through the one helper
         // every view crate uses (`blastit_sys::view_env`), so no view can name another.
@@ -247,18 +281,20 @@ impl NodeBoot {
                 .into_iter()
                 .map(|(name, value)| (name.to_owned(), value)),
         );
-        blastit_view_node::fork_node_view(
-            NodeViewSpawn {
-                ctx,
-                runtime: &self.runtime,
-                working_dir: self.project.clone(),
-                env,
-                protocol,
-                mode: self.mode,
-                report,
-            },
-            forker,
-        )
+        let spawn = NodeViewSpawn {
+            ctx,
+            runtime: &self.runtime,
+            working_dir: self.project.clone(),
+            env,
+            protocol,
+            mode: self.mode,
+            report,
+            before_exec: None,
+        };
+        match purpose {
+            ForkFor::Served => blastit_view_node::fork_node_view(spawn, forker),
+            ForkFor::Probe => blastit_view_node::fork_node_probe(spawn, forker),
+        }
     }
 }
 
@@ -281,10 +317,49 @@ pub fn bind(
     plans: &ViewChildPlans,
     dev: Option<&Dev>,
 ) -> Result<Option<NodeBoot>, String> {
-    let Some(node) = manifest.node() else {
-        return Ok(None);
+    // The file's `entrypoint node`, if it names one. A `blastit dev` Vite view with no entry
+    // (`config.node_entryless`) is a Node boot too, with no entry file (`ADR-0018` point 6).
+    let named = match manifest.node() {
+        Some(node) => Some(node.entry.as_str()),
+        None if config.node_entryless => None,
+        None => return Ok(None),
     };
-    let refuse = |err: &dyn std::fmt::Display| format!("entrypoint node {:?}: {err}", node.entry);
+    let refuse = |err: &dyn std::fmt::Display| match named {
+        Some(entry) => format!("entrypoint node {entry:?}: {err}"),
+        None => format!("node view: {err}"),
+    };
+    // `#543`: `entrypoint vite` names its own Vite root (the config's folder) and config; the
+    // Blastfile's folder is the root of every other Node boot.
+    let declared = manifest
+        .vite()
+        .map(|vite| {
+            vite_root(&config.manifest_dir, vite.config.as_deref()).map_err(|err| refuse(&err))
+        })
+        .transpose()?;
+    let project = match &declared {
+        Some(root) => root.folder.clone(),
+        None => absolute(&config.manifest_dir).map_err(|err| refuse(&err))?,
+    };
+    // `ADR-0018` point 6: Vite runs only under `dev`, and only where the project
+    // installs it (a file that names `entrypoint vite` was checked by stage 0). A
+    // production or `check` boot is `Serve` by construction.
+    let mode = if dev.is_some() && (declared.is_some() || vite_project(&project)) {
+        NodeMode::Vite
+    } else {
+        NodeMode::Serve
+    };
+    // `#578`: a Vite boot imports Vite from the folder the search finds from the project (its own
+    // `node_modules`, or a workspace root's above it), the same search stage 0 judged. A served
+    // boot never looks, and production never reaches this line with `Vite`.
+    let install = (mode == NodeMode::Vite)
+        .then(|| vite_install(&project).ok_or_else(|| refuse(&not_installed(&project))))
+        .transpose()?;
+    // Only Vite can answer a view with no entry: a served view has nothing to import.
+    if config.node_entryless && (dev.is_none() || mode != NodeMode::Vite) {
+        return Err(refuse(
+            &"the Blastfile names no entrypoint, and only `blastit dev` on a project with Vite installed can answer that",
+        ));
+    }
     let handoff = config
         .node_handoff
         .as_ref()
@@ -295,26 +370,36 @@ pub fn bind(
         .get(first_slot)
         .copied()
         .ok_or_else(|| refuse(&"this boot has no view child plan for it"))?;
-    let project = absolute(&config.manifest_dir).map_err(|err| refuse(&err))?;
-    let entry = absolute(&project.join(&node.entry)).map_err(|err| refuse(&err))?;
+    let entry = named
+        .map(|entry| absolute(&project.join(entry)).map_err(|err| refuse(&err)))
+        .transpose()?;
     let binary = absolute(&handoff.binary).map_err(|err| refuse(&err))?;
     let shim = absolute(&handoff.shim).map_err(|err| refuse(&err))?;
-    let scratch = scratch_dir(dev).map_err(|err| refuse(&format!("scratch directory: {err}")))?;
-    // `ADR-0018` point 6: Vite runs only under `dev`, and only where the project
-    // installs it. A production or `check` boot is `Serve` by construction.
-    let mode = if dev.is_some() && vite_project(&project) {
-        NodeMode::Vite
-    } else {
-        NodeMode::Serve
-    };
     // The boot's own uid, read at this composition point (the same euid stage 0 saw:
     // `execve` keeps it), and passed in: the Node view never asks the process for it.
     let identity = BootIdentity {
         privileges,
         init_uid: crate::stage0::current_uid(),
     };
-    let runtime = NodeRuntime::prepare_in_mode(&scratch, &binary, &shim, &entry, identity, mode)
-        .map_err(|err| refuse(&err))?;
+    // No entry means Vite answers every request (`node_entryless`), which is a Vite boot by
+    // the refusal above. Its form is the `entrypoint vite` the file declares, or the shortcut.
+    let vite = install.as_deref().map(|install| match &declared {
+        Some(root) => ViteBoot::Declared {
+            config: root.config.as_deref(),
+            install,
+        },
+        None => ViteBoot::Shortcut { install },
+    });
+    let runtime = match (&entry, vite) {
+        (Some(entry), vite) => NodeRuntime::prepare_in_mode(&binary, &shim, entry, identity, vite),
+        (None, Some(form)) => NodeRuntime::prepare_vite(&binary, &shim, identity, form),
+        (None, None) => {
+            return Err(refuse(
+                &"the Blastfile names no entrypoint, and no Vite project is set up to serve it; run blastit dev on a project with Vite installed",
+            ));
+        }
+    }
+    .map_err(|err| refuse(&err))?;
     Ok(Some(NodeBoot {
         runtime,
         first_slot,
@@ -328,23 +413,6 @@ pub fn bind(
     }))
 }
 
-/// The boot probe's budget for the view's `READY`: the configured wall limit, else
-/// six CPU budgets with a 30 s floor (the php probe's own budget, `stage1::adopt`).
-fn probe_budget(cpu: Duration, wall: Option<Duration>) -> Duration {
-    wall.unwrap_or_else(|| (cpu * 6).max(Duration::from_secs(30)))
-}
-
-/// Whether the project has Vite installed beside its `Blastfile` and a
-/// `vite.config.*` (`ADR-0018` point 6). The version is the bootstrap's to check
-/// (it names the version it found), so this asks only for the files.
-fn vite_project(project: &Path) -> bool {
-    const CONFIGS: [&str; 6] = ["js", "mjs", "cjs", "ts", "mts", "cts"];
-    project.join("node_modules/vite/package.json").is_file()
-        && CONFIGS
-            .iter()
-            .any(|ext| project.join(format!("vite.config.{ext}")).is_file())
-}
-
 impl From<ForkedNodeView> for Forked {
     fn from(view: ForkedNodeView) -> Self {
         Self {
@@ -355,32 +423,6 @@ impl From<ForkedNodeView> for Forked {
             fork_ms: view.fork_ms,
         }
     }
-}
-
-/// The directory one boot's bootstrap is written into. Each boot gets its own
-/// fresh name, so a replaced bootstrap cannot be mistaken for this boot's.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the per-boot Node scratch is named fresh each boot and keeps its current mode; a named mode is a follow-up (ADR-0019)"
-)]
-fn scratch_dir(dev: Option<&Dev>) -> io::Result<PathBuf> {
-    let base = match dev {
-        // `<dev root>/views/<index>`: two levels up is the dev root, which is the
-        // only place a `blastit dev` boot may write.
-        Some(dev) => dev
-            .view_dir(0)
-            .parent()
-            .and_then(Path::parent)
-            .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
-            .join("node"),
-        None => PathBuf::from(PRODUCTION_SCRATCH),
-    };
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
-    let dir = base.join(format!("{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
 }
 
 fn absolute(path: &Path) -> io::Result<PathBuf> {

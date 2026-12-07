@@ -37,6 +37,7 @@ use blastit_sys::pin::SharedObject;
 use crate::abi::{
     ABI_VERSION, BlastitPyVtableV1, PyBufV1, PyForkHooks, PyRuntime, PyZygote, dotted_py_minor,
 };
+use crate::discovery::install_minor;
 
 /// `RTLD_NOW` (`dlfcn.h`): every undefined symbol must resolve now.
 const RTLD_NOW: c_int = 2;
@@ -209,8 +210,9 @@ impl fmt::Display for LoadError {
             } => write!(
                 f,
                 "CPython at {} is free-threaded ({soname}) and cannot serve WSGI views; \
-                 reinstall it without --free-threaded (uv python install cpython-3.14)",
-                interpreter.display()
+                 reinstall it without --free-threaded (uv python install cpython-{minor})",
+                interpreter.display(),
+                minor = install_minor()
             ),
             Self::NullVtable => {
                 f.write_str("blastit_py_abi_v1() returned NULL; this is not a blastit Python shim")

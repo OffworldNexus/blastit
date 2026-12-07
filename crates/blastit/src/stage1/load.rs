@@ -24,6 +24,7 @@ use crate::logs::{Emitter, output_event};
 use crate::mem_usage;
 
 use super::adopt::{Immortalised, emit_preload, refresh_memory};
+use super::load_watch::LoadWatch;
 
 #[cfg(feature = "python")]
 use blastit_py_sapi::{LoadedPy, PinnedRef, PyForkHooks, PyZygote};
@@ -55,6 +56,10 @@ pub(super) struct Inputs<'a> {
     pub(super) memory: Option<mem_usage::Usage>,
     /// Whether this image is the first half of a run (§4.6 step 7).
     pub(super) announce: bool,
+    /// The clock limit and the stop signals, held beside the app's import only: the
+    /// visibility gate before it forks, and a fork needs a single-threaded init. `None`
+    /// for the load probe, whose parent holds the clock and kills it at the limit.
+    pub(super) watch: Option<&'a LoadWatch<'a>>,
 }
 
 /// The `init_paths` request (design §1.2), as the shim reads it.
@@ -92,7 +97,7 @@ struct PreloadRequest<'a> {
     immortalize: &'a str,
 }
 
-/// What `preload` answers: §9.2 #7's pass.
+/// What `preload` answers: §9.2 #9's pass.
 #[derive(Debug, Deserialize)]
 struct PreloadAnswer {
     decision: String,
@@ -141,7 +146,10 @@ pub(super) fn embed(
     if !inputs.dev {
         check_visibility(&paths, inputs.config, inputs.routes, Some(loaded.hooks()))?;
     }
-    let preloaded = preload_with(&loaded, inputs)?;
+    let preloaded = match inputs.watch {
+        Some(watch) => watch.guard(|| preload_with(&loaded, inputs))??,
+        None => preload_with(&loaded, inputs)?,
+    };
     announce(inputs, &preloaded.outcome);
     Ok(Loaded {
         python: loaded,
@@ -202,7 +210,7 @@ fn init_paths(
 struct Preloaded {
     /// The opaque preloaded image (§1.2.1: never freed).
     zygote: PyZygote,
-    /// §9.2 #7's pass, as the shim reported it.
+    /// §9.2 #9's pass, as the shim reported it.
     outcome: Immortalised,
 }
 
@@ -254,7 +262,7 @@ fn announce(inputs: &Inputs<'_>, outcome: &Immortalised) {
     );
 }
 
-/// The one `warn` line an §9.2 #7 pass that was decided and skipped owes.
+/// The one `warn` line an §9.2 #9 pass that was decided and skipped owes.
 fn warn_if_skipped(emitter: &Emitter, outcome: &Immortalised) {
     if outcome.on {
         return;

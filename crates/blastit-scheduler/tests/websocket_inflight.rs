@@ -155,6 +155,7 @@ async fn flood_then_get(fair: bool) {
     let mut world = World::start(options(socket_view(Some(gate.clone()), Vec::new()), fair));
     connect(&mut world, 1).await;
     assert_eq!(world.http.next_frame(1).await, accept());
+    world.http.send(1, &Frame::WsOpened).await;
 
     for index in 0..20 {
         world.http.send(1, &message(&format!("m{index:02}"))).await;
@@ -214,6 +215,7 @@ async fn a_view_that_never_acks_holds_its_in_flight_messages_and_the_socket_clos
     let mut world = World::start(options(socket_view(None, Vec::new()), true));
     connect(&mut world, 1).await;
     assert_eq!(world.http.next_frame(1).await, accept());
+    world.http.send(1, &Frame::WsOpened).await;
 
     // The in-flight messages reach the view, and the rest park in the scheduler
     // up to the backlog limit: nothing is closed before it.
@@ -256,6 +258,7 @@ async fn a_flood_parked_at_its_limit_is_closed_1013_at_the_debt_floor_while_a_re
     let mut world = World::start(options(socket_view(None, on_recv), true).one_worker());
     connect(&mut world, 1).await;
     assert_eq!(world.http.next_frame(1).await, accept());
+    world.http.send(1, &Frame::WsOpened).await;
 
     // Four messages are in flight, and the fifth parks outside the queue. A view's
     // CPU is charged only up to the wall time the scheduler saw, so each message

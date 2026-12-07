@@ -33,7 +33,7 @@ mod node_app;
 /// facade (`boot.rs`) loads the same file, and a suite that includes both loads it twice.
 #[allow(clippy::duplicate_mod)]
 #[path = "lab.rs"]
-mod lab;
+pub mod lab;
 
 /// Which Nodes the legs run on (`nodes.rs`).
 #[cfg(feature = "node")]
@@ -51,7 +51,25 @@ pub use nodes::{NodeUnderTest, node_candidates, nodes_under_test, probe_node};
 pub use node_app::plain_project;
 #[allow(unused_imports)]
 #[cfg(feature = "node")]
-pub use node_app::{APPS, Served, copy_tree, prepared_app, prepared_served};
+pub use node_app::{
+    APPS, SVELTEKIT_SCAFFOLD, Served, copy_tree, prepared_app, prepared_in_folder,
+    prepared_monorepo, prepared_served, remove_tree, vite_served, write_project,
+    write_vite_dev_blastfile,
+};
+
+/// A Node handler for a busy-view leg (`e2e_node_dev_queue_wait`, and the production twin in
+/// `e2e_prod_refusals`): `/slow` holds the view's only worker for five seconds, and every
+/// other path answers at once with `fast`.
+pub const BUSY_HANDLER: &str = r#"export default {
+  fetch: async (request) => {
+    const slow = request.url.endsWith('/slow')
+    if (slow) {
+      await new Promise((resolve) => setTimeout(resolve, 5000))
+    }
+    return new Response(slow ? 'slow' : 'fast', { headers: { 'content-type': 'text/plain' } })
+  },
+};
+"#;
 
 /// The binary cargo built for the suite that includes this module.
 pub const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
@@ -131,7 +149,8 @@ pub fn for_each_leg(leg: &Leg, restore: impl Fn(&Path), body: impl Fn(&Boot, &st
     let nodes = nodes_under_test();
     let project = prepared_served(leg.served, leg.app, leg.test, &nodes[0]);
     if leg.serve.is_some() {
-        fs::remove_file(project.join("vite.config.js"))
+        // The scaffold's Vite config is `vite.config.ts` (see `vite-scaffolds.md`).
+        fs::remove_file(project.join("vite.config.ts"))
             .expect("drop the Vite config: this leg is the serve path");
     }
     let tag = format!("{}-{}", leg.app, leg.test);
@@ -141,7 +160,15 @@ pub fn for_each_leg(leg: &Leg, restore: impl Fn(&Path), body: impl Fn(&Boot, &st
         args: &[],
         ready: "/",
     };
-    Boot::on_each_node(&nodes, &project, &spec, restore, |boot, node| {
+    // Before each boot the project is put back (`restore`), and a Vite-served dev leg gets
+    // the Blastfile with no entrypoint (`vite_served`).
+    let before = |dir: &Path| {
+        restore(dir);
+        if leg.served == Served::FromSource && vite_served(leg.app) {
+            write_vite_dev_blastfile(dir, leg.app);
+        }
+    };
+    Boot::on_each_node(&nodes, &project, &spec, before, |boot, node| {
         if let Some(line) = leg.serve {
             // A view writes its boot line before it serves, but the line reaches the
             // boot's log a moment later, so the wait is on the line itself.
@@ -160,6 +187,42 @@ pub struct BootSpec<'a> {
     pub env: &'a [(&'a str, &'a str)],
     pub args: &'a [&'a str],
     pub ready: &'a str,
+}
+
+/// `blastit dev` on `project` for a run that must refuse the boot, and returns its
+/// output once it exits. `budgets` are the lab budgets the case states (a
+/// [`lab::Forwarded::from_pairs`] over `LAB_BUDGETS`), then `env` on top; a run still
+/// going at `within` is killed, and the case fails with what it wrote.
+#[cfg(feature = "node")]
+pub fn dev_refusal(
+    project: &Path,
+    budgets: &lab::Forwarded,
+    env: &[(&str, String)],
+    within: Duration,
+) -> std::process::Output {
+    crate::ports::boot_on_free_port(
+        |port| {
+            let mut command = Command::new(BINARY);
+            command
+                .arg("dev")
+                .arg("--port")
+                .arg(port.to_string())
+                .current_dir(project)
+                .env_clear()
+                .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+                .env("HOME", std::env::var_os("HOME").unwrap_or_default())
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            budgets.apply(&mut command);
+            for (name, value) in env {
+                command.env(name, value);
+            }
+            let mut child = command.spawn().expect("spawn blastit dev");
+            blastit_testkit::child::output(&mut child, within)
+        },
+        crate::ports::output_lost_the_port,
+    )
 }
 
 /// The environment of a boot on the Node at `node`: `BLASTIT_NODE` names it, then `extra`.
@@ -255,7 +318,17 @@ impl Boot {
     ) -> (Self, Response) {
         boot_on_ports(
             choose,
-            |port| Self::try_start(project, tag, env, args, ready, port),
+            |port| {
+                Self::try_start(
+                    project,
+                    tag,
+                    &lab::Forwarded::default(),
+                    env,
+                    args,
+                    ready,
+                    port,
+                )
+            },
             |booted: &Result<(Self, Response), String>| {
                 booted.as_ref().is_err_and(|text| lost_the_port(text))
             },
@@ -263,11 +336,33 @@ impl Boot {
         .unwrap_or_else(|text| panic!("{text}"))
     }
 
+    /// [`Boot::start_with`] with the case's own lab budgets: `budgets` is applied over
+    /// the process's budgets and the lab default, and `env` last, so a case states its
+    /// probe limit through the typed list (`lab::Forwarded::from_pairs`).
+    pub fn start_budgeted(
+        project: &Path,
+        tag: &str,
+        budgets: &lab::Forwarded,
+        env: &[(&str, String)],
+        ready: &str,
+    ) -> Self {
+        boot_on_ports(
+            free_port,
+            |port| Self::try_start(project, tag, budgets, env, &[], ready, port),
+            |booted: &Result<(Self, Response), String>| {
+                booted.as_ref().is_err_and(|text| lost_the_port(text))
+            },
+        )
+        .unwrap_or_else(|text| panic!("{text}"))
+        .0
+    }
+
     /// One boot on `port`. `Err` is the boot's exit, with its log, when it ended
     /// before it answered `ready`.
     fn try_start(
         project: &Path,
         tag: &str,
+        budgets: &lab::Forwarded,
         env: &[(&str, String)],
         args: &[&str],
         ready: &str,
@@ -295,6 +390,7 @@ impl Boot {
         // The lab budgets, defaulted where the process exports none; the leg's own
         // `env` below is applied last and wins over both.
         lab::forward_with_lab_default(&mut command);
+        budgets.apply(&mut command);
         for (name, value) in env {
             command.env(name, value);
         }

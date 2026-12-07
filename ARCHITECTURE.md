@@ -290,7 +290,7 @@ and its channel to the scheduler.
   status line, headers and body chunks; they never write raw bytes to the
   client.
 * Turns a client disconnect into `CANCEL` towards the scheduler.
-* Terminates WebSockets for Node views. It validates the RFC 6455 §4.2.1 handshake and computes `Sec-WebSocket-Accept`, and its framing runs through `blastit-ws`, a sans-IO RFC 6455 codec. The view sees whole messages only, as `WS_CONNECT`, `WS_ACCEPT`, `WS_RECV`, `WS_SEND` and `WS_DISCONNECT` (`0x0E`–`0x12`) on `view.chan`, with credit per message through `WINDOW`, and a socket keeps at most four admitted messages unacknowledged inside its view (ADR-0018 points 7(3) and 8). Masks, opcodes, RSV bits, fragments, pings and UTF-8 checks never reach the view, `permessage-deflate` is never negotiated, and a socket over its flow's debt cap (§2.4) is closed `1013`, as a plain request over it is cut (`503` before its head, `RESP_ABORT` after).
+* Terminates WebSockets for Node views. It validates the RFC 6455 §4.2.1 handshake and computes `Sec-WebSocket-Accept`, and its framing runs through `blastit-ws`, a sans-IO RFC 6455 codec. The view sees whole messages only, as `WS_CONNECT`, `WS_ACCEPT`, `WS_RECV`, `WS_SEND` and `WS_DISCONNECT` (`0x0E`–`0x12`) on `view.chan`; `http` reports on `http.chan` that the client has its `101` with `WS_OPENED` (`0x14`), with credit per message through `WINDOW`, and a socket keeps at most four admitted messages unacknowledged inside its view (ADR-0018 points 7(3) and 8). Masks, opcodes, RSV bits, fragments, pings and UTF-8 checks never reach the view, `permessage-deflate` is never negotiated, and a socket over its flow's debt cap (§2.4) is closed `1013`, as a plain request over it is cut (`503` before its head, `RESP_ABORT` after).
 
 ### 2.4 scheduler
 
@@ -610,7 +610,7 @@ is no path variant to fall back to: a host without a usable NTS `libphp` is a
 boot refusal naming the package (`libphp-embed`, `php85-embed`, `php-embedded`)
 or `BLASTIT_LIBPHP`, never a degraded mode. Before the listener binds, stage 1
 forks one contained probe child per `entrypoint php` view (`EmbeddedView`, the
-route's uid, `PR_SET_PDEATHSIG`, a `BLASTIT_PROBE_TIMEOUT_MS` CPU budget with a wall backstop) that runs
+route's uid, `PR_SET_PDEATHSIG`, a `BLASTIT_PROBE_TIMEOUT_MS` clock limit) that runs
 `blastit_php_worker_init` + `shutdown`; a shim that cannot start is that boot's
 `exit 1`, not a first request's fault.
 
@@ -728,7 +728,7 @@ forks whom). `B` is `BLASTIT_UID_BASE`.
 | # | Channel | Type | Created by | Ends | Carries |
 |---|---|---|---|---|---|
 | ① | `http.chan` | `socketpair(AF_UNIX, SOCK_STREAM)` | init | http ↔ scheduler | request/response frames, muxed by `stream_id` |
-| ② | `ctl.chan` | `socketpair(AF_UNIX, SOCK_STREAM)` | init | init ↔ scheduler | `SPAWN`, `SPAWNED`+fd (`SCM_RIGHTS`), `RETIRE`, `EXITED`, `DRAIN`, `RELOAD` |
+| ② | `ctl.chan` | `socketpair(AF_UNIX, SOCK_STREAM)` | init | init ↔ scheduler | `SPAWN`, `SPAWNED`+fd (`SCM_RIGHTS`), `RETIRE`, `EXITED`, `DRAIN`, `RELOAD`, `RELOAD_DRAIN` |
 | ③ | `view.chan` | `socketpair(AF_UNIX, SOCK_STREAM)`, one per view process | init, at spawn | scheduler ↔ view | request/response frames, muxed by `req_id`; `DONE` |
 | ④ | pg sockets | named Unix sockets, one per (view, store) with a grant, in `/run/blastit/views/<uid>/` (`0700`), each `0600` and owned by the view uid, `SO_PASSCRED` set | init (stage 0), then inherited by dbproxy | one view → dbproxy | PostgreSQL wire protocol; identity = which listener, checked against `SCM_CREDENTIALS` |
 | ⑤ | upstream | TCP (+TLS) | dbproxy | dbproxy → PostgreSQL | PostgreSQL wire protocol, real role |
@@ -774,7 +774,10 @@ the loaded-file datagram and the one request-target decoder are
 | websocket, towards the app | `WS_CONNECT {REQ_HEAD fields, subprotocols}` (`0x0E`), `WS_RECV {kind u8, data bytes32}` (`0x10`: text `0`, bytes `1`, or pong `4`, which `http` relays only when it answers the view's outstanding ping), `WS_DISCONNECT {code u16}` (`0x12`) |
 | websocket, towards the client | `WS_ACCEPT {subprotocol, headers}` (`0x0F`), `WS_SEND {kind u8, data bytes32}` (`0x11`: text `0`, bytes `1`, close `2` with `code u16` and a reason of at most 123 bytes, or ping `3` with at most 125 bytes, which `http` writes as RFC 6455 opcode `0x9`). Each `kind` is valid in its own direction only; any other value, or a ping or pong over 125 bytes, is a decode error (ADR-0018 point 8) |
 | both ways | `WINDOW {bytes}`: flow-control credit for this stream's body or websocket `data` (see below) |
+| scheduler → http | `RETRY {wait_ms u32}` (`0x13`): a request the scheduler never dispatched during a reload's drain, handed back with the wait its queue timeout has left. `http` sends the kept request again to the replacement on the same stream, or answers `503` with `Retry-After` (§4.6); a websocket upgrade is never handed back |
+| http → scheduler | `WS_OPENED` (`0x14`, no payload): the client has its `101`, written in full, so the socket is open (ADR-0018 point 8). A `WS_DISCONNECT` before it is a failed upgrade |
 | `ctl.chan`, init → scheduler | `RELOAD` (`0x45`), empty payload, id 0: every view reloads together (§3) |
+| `ctl.chan`, init → scheduler | `RELOAD_DRAIN` (`0x46`), empty payload, id 0: the drain of a reload cycle. Unserved requests are handed back as `RETRY`, not refused; `DRAIN` (`0x44`) stays the shutdown drain, which answers `503` (§3) |
 
 `RESP_END` and `RESP_END_COST` are one frame kind with two wire forms: a view
 that measured what the request cost it sends the second, one that has nothing
@@ -1605,7 +1608,8 @@ manifest buys.
 | view process dies | scheduler answers its in-flight requests with `502`; the next request respawns it |
 | view thread exceeds `BLASTIT_REQUEST_TIMEOUT` | client gets `504`; the slot stays held until the thread exits; recycle once too many threads are stuck |
 | queue full, or queue wait exceeds `BLASTIT_QUEUE_TIMEOUT` | `503` with `Retry-After` |
-| a `DRAIN` (a `blastit dev` save, or `SIGTERM`) finds no worker left for a queued request | `503` with `Retry-After` (body `draining`), at once; a dispatched request finishes on its view |
+| a `DRAIN` (`SIGTERM`) finds no worker left for a queued request | `503` with `Retry-After` (body `draining`), at once; a dispatched request finishes on its view |
+| a reload's drain (a `blastit dev` save) finds no worker left for a queued request | handed back to `http` (`RETRY`), which sends it again to the replacement within the wait the queue timeout left; `503` with `Retry-After` only when that wait ends or the request streamed its body |
 | a proxy at `BLASTIT_PROXY_<NAME>_MAX_CONNECTIONS` | the new connection is refused (`53300`, too many connections), which surfaces as a DB error in the view |
 | http, scheduler or dbproxy dies | fail fast: init kills everything and exits non-zero, and the platform restarts the container |
 | `SIGTERM` to PID 1 | http stops accepting and finishes in-flight requests until `BLASTIT_GRACEFUL_TIMEOUT`, then `SIGTERM` → `SIGKILL` to everyone, then exit |
@@ -1840,7 +1844,7 @@ with `request` events.
 | `BLASTIT_MAX_VIEW_PROCESSES` | derived from memory | live view process cap (LRU retirement) |
 | `BLASTIT_VIEW_MEM_ESTIMATE` | `32 MiB` | expected cost per view process: the starting divisor of the derived cap, and the floor of the measured one |
 | `BLASTIT_MEM_HIGH_WATERMARK` | `85%` | of `total` (the smaller of `MemTotal` and the cgroup limit), over the non-reclaimable reading of §8 Sizing; above it one idle view process per 2 s check is retired, and `blastit dev` refuses to boot |
-| `BLASTIT_IMMORTALIZE` | `auto` | `auto` \| `1` \| `0`: mark the preloaded heap immortal before the fork (§9.2 #9), each version with the marker CPython itself writes there. `auto` and `1` both do it on 3.12–3.14 and skip any interpreter whose marker blastit does not know (32-bit, big-endian, free-threaded, `Py_TRACE_REFS`, or a version outside that range), with the reason in the `boot` event; `0` never |
+| `BLASTIT_IMMORTALIZE` | `auto` | `auto` \| `1` \| `0`: mark the preloaded heap immortal before the fork (§9.2 #9), each version with the marker CPython itself writes there. `auto` and `1` both do it on 3.12–3.15 and skip any interpreter whose marker blastit does not know (32-bit, big-endian, free-threaded, `Py_TRACE_REFS`, or a version outside that range), with the reason in the `boot` event; `0` never |
 | `BLASTIT_MAX_HEADER_BYTES` / `BLASTIT_MAX_BODY_BYTES` | `64 KiB` / `100 MiB` | HTTP limits |
 | `BLASTIT_HEADER_TIMEOUT` / `BLASTIT_KEEPALIVE_TIMEOUT` | `10s` / `75s` | HTTP timeouts (keep-alive above the LB's) |
 | `BLASTIT_CLIENT_IP_HEADER` | `x-forwarded-for` | header the client address is read from, and only from a trusted peer; a chain entry is a bare or bracketed address, so `1.2.3.4:5678` makes the whole header unreadable and the peer is the client |
@@ -1976,7 +1980,7 @@ is written up in
    and writes CPython's own immortal marker over its reference count, the pair
    `_Py_SetImmortalUntracked` writes: the low 32 bits of `ob_refcnt` —
    `0xFFFFFFFF` on 3.12 and 3.13, where `Py_INCREF` adds one to that half and
-   skips the write when it wraps — and, on 3.14, `0xC0000000` plus
+   skips the write when it wraps — and, on 3.14 and 3.15, `0xC0000000` plus
    `_Py_IMMORTAL_FLAGS` in the `u16` `ob_flags` at offset 6 (PEP 683). Incref
    and decref then never write to those objects. Measured on DO:
 
@@ -2012,12 +2016,12 @@ is written up in
    that pair a 3.14 app served 3,000 requests across 5 processes with no drift and
    no crash — and the immortalised heap numbers above are unchanged, because the
    marker is never written to on either version. So `BLASTIT_IMMORTALIZE=auto`
-   (the default) marks 3.12, 3.13 **and** 3.14; `BLASTIT_IMMORTALIZE=1` asks for
+   (the default) marks 3.12, 3.13, 3.14 **and** 3.15; `BLASTIT_IMMORTALIZE=1` asks for
    the same interpreters, and differs only in who asked; and
    `BLASTIT_IMMORTALIZE=0` turns it off everywhere.
 
    The marker also depends on the CPython version, so any other interpreter —
-   32-bit, big-endian, outside 3.12–3.14, free-threaded, `Py_TRACE_REFS` — is
+   32-bit, big-endian, outside 3.12–3.15, free-threaded, `Py_TRACE_REFS` — is
    skipped the same way, with the reason in the `boot` event, rather than
    refusing to start. Immortal objects are never freed, which is fine for a
    heap that lives as long as the container.

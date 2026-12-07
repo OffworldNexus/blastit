@@ -2,7 +2,7 @@
 
 use crate::{
     DevReloadUnavailable, Event, EventKind, ExitKind, Level, Lifecycle, MAX_EVENT_BYTES, Outcome,
-    PermissionCause, RequestInfo, Runtime, floor_boundary, format_clock_time,
+    PermissionCause, RequestInfo, Runtime, WebSocketOpen, floor_boundary, format_clock_time,
 };
 
 const RESET: &str = "\u{1b}[0m";
@@ -72,6 +72,7 @@ fn summary(event: &Event, color: bool) -> String {
     };
     match &event.kind {
         EventKind::Request(info) => request_summary(event, info, color),
+        EventKind::WebSocket(info) => websocket_summary(event, info, color),
         EventKind::SqlDenied(info) => format!(
             "{}  {}  {}  {}",
             route(),
@@ -148,6 +149,7 @@ fn summary(event: &Event, color: bool) -> String {
         | EventKind::Ready(lifecycle)
         | EventKind::Shutdown(lifecycle) => lifecycle_summary(lifecycle),
         EventKind::ManifestWarning(info) => escape_inline(&info.message),
+        EventKind::ReloadCheck(info) => escape_inline(&info.message),
         EventKind::Runtime(info) => runtime_summary(info),
         // §4.9's frozen shape: the route column (no route, so `-`), then the
         // counts and the reason word.
@@ -234,6 +236,11 @@ fn runtime_summary(info: &Runtime) -> String {
             escape_inline(py.version()),
             escape_inline(py.environment())
         ),
+        Runtime::Node(node) => format!(
+            "node {}  binary {}",
+            escape_inline(node.version()),
+            escape_inline(node.binary())
+        ),
         Runtime::Static => "static  serving static assets only".to_owned(),
     }
 }
@@ -256,6 +263,28 @@ fn request_summary(event: &Event, info: &RequestInfo, color: bool) -> String {
     }
     out.push_str(&format!("  {:.1}ms", info.duration_ms));
     out
+}
+
+/// The line of a socket that is open: the upgrade's method and path, its route,
+/// and `open` (green on a coloured stream). The socket's `request` line follows at
+/// its close, with the status it was answered.
+fn websocket_summary(event: &Event, info: &WebSocketOpen, color: bool) -> String {
+    let target = match event.route.as_deref() {
+        Some(route) => escape_inline(route),
+        None => "(unmatched)".to_owned(),
+    };
+    let open = if color {
+        format!("\u{1b}[32mopen{RESET}")
+    } else {
+        "open".to_owned()
+    };
+    format!(
+        "{} {} → {}  {}",
+        escape_inline(info.method()),
+        escape_inline(info.path()),
+        target,
+        open
+    )
 }
 
 /// A `request`'s HTTP status, coloured by class when the stream is coloured.

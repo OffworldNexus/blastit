@@ -30,8 +30,12 @@ mod children;
 mod ctl;
 mod cycle;
 mod dispatch;
+mod forked;
 mod handoff;
+mod held;
+pub(crate) mod load_probe;
 mod policy;
+mod reexec;
 mod reload;
 mod retry;
 mod shutdown;
@@ -39,6 +43,8 @@ mod spawn;
 
 use children::ChildTable;
 use cycle::Cycle;
+#[cfg(feature = "node")]
+pub(crate) use forked::Forked;
 pub(crate) use handoff::receive_manifest;
 pub(crate) use policy::policy_pairs;
 #[cfg(feature = "python")]
@@ -46,8 +52,6 @@ pub use reload::open_preload_report;
 pub use reload::{announce_reload, boot_reload};
 pub(crate) use reload::{reload_stopped, reload_unavailable};
 use shutdown::Shutdown;
-#[cfg(feature = "node")]
-pub(crate) use spawn::Forked;
 #[cfg(feature = "node")]
 pub(crate) use spawn::{view_home, view_nproc};
 
@@ -57,7 +61,7 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use blastit_events::{Component, Event, EventKind, ManifestWarning};
+use blastit_events::{Component, Event, EventKind, ManifestWarning, ReloadCheck};
 use blastit_frame::{Decoder, Limits};
 use blastit_scheduler::RouteInfo;
 use blastit_sys::{SignalFd, SignalMask};
@@ -96,6 +100,7 @@ pub struct ComponentPipes {
 /// first `--stage=1` token, or the handover stage 0 recorded), so a wheel
 /// re-execs `python -I -m blastit` and a standalone binary re-execs itself —
 /// never `/proc/self/exe`, which for a wheel is the interpreter.
+#[derive(Clone)]
 pub struct ReloadSource {
     /// The configuration document bytes this image received.
     pub config: Vec<u8>,
@@ -105,6 +110,11 @@ pub struct ReloadSource {
     pub dev_root: PathBuf,
     /// `--dev-host`: the address `http` already owns.
     pub dev_host: String,
+    /// The load probe's clock: `BLASTIT_PROBE_TIMEOUT_MS`, the limit the boot's own
+    /// watchdog uses (#513). Only a build with `python` starts a probe, so only it reads
+    /// this.
+    #[cfg_attr(not(feature = "python"), allow(dead_code))]
+    pub load_limit: std::time::Duration,
 }
 
 /// The descriptors the adoption document names, captured before the pipes are
@@ -284,6 +294,8 @@ pub struct Supervisor<'a> {
     adoption: Option<Adoption>,
     /// The cycle in flight, if any.
     cycle: Option<Cycle>,
+    /// The load probe of a save that is being checked before it drains anything.
+    probe: Option<load_probe::LoadProbe>,
     /// Whether the dev policy channel is left in a state this image cannot
     /// trust, so no later save may report a swap it did not get (§4.6 step 2).
     ///
@@ -299,12 +311,15 @@ pub struct Supervisor<'a> {
     /// Whether this image is stopping its scheduler on purpose as part of a
     /// cycle (§4.6 step 5).
     ///
-    /// The one gate: while it is set, the scheduler's exit is the expected stop
-    /// (`component_exit`) and a closed `ctl.chan` is not a death (`ctl_closed`).
-    /// It is set by [`Supervisor::begin_cycle`] and cleared when the scheduler's
-    /// expected exit is reaped — which is the same wakeup that execs the
-    /// replacement, so a *later* genuine `scheduler-died` is fatal again.
+    /// Whether a draining cycle is in progress: from `Ctl::Reload` until the cycle
+    /// execs the replacement or is abandoned. While it is set a `SPAWN` is held, not
+    /// answered (`held.rs`). The scheduler's exit is expected only in the cycle's
+    /// `Stopping` stage ([`Supervisor::scheduler_stopping`]).
     reloading: bool,
+    /// The `SPAWN`s a draining cycle asked for and init holds (`held.rs`). They are
+    /// forked once no cycle is in progress (an abandoned or refused cycle put the old
+    /// topology back), and dropped with this image when the replacement takes over.
+    held_spawns: Vec<u32>,
 }
 
 impl<'a> Supervisor<'a> {
@@ -431,9 +446,11 @@ impl<'a> Supervisor<'a> {
             reload_source: parts.reload_source,
             adoption,
             cycle: None,
+            probe: None,
             policy_out_of_step: AtomicBool::new(false),
             boot_pairs: parts.boot_pairs,
             reloading: false,
+            held_spawns: Vec::new(),
         }
     }
 
@@ -446,9 +463,18 @@ impl<'a> Supervisor<'a> {
         ));
     }
 
+    /// One `reload.check` line: what `blastit dev` is doing now, at `info`. It is not a
+    /// warning: nothing is refused by it.
+    fn notice(&self, message: String) {
+        self.emitter.emit(&Event::now(
+            Component::Init,
+            EventKind::ReloadCheck(ReloadCheck::new(message)),
+        ));
+    }
+
     /// Kills live children, removes an adopted `dev` runtime root (`R20`), and
     /// terminates init with a fatal event.
-    fn fail(&self, message: &str) -> ! {
+    fn fail(&mut self, message: &str) -> ! {
         self.kill_all();
         if let Some(dev) = &self.dev {
             dev.cleanup();

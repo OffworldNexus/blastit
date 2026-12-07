@@ -40,9 +40,41 @@ view products GET "/products" {
 ```
 
 `entrypoint python` names `module:attribute`, and `preload` imports each module once before the
-workers fork — name the URLconf or the app module, never `settings`. Grants nest inside the `view`
-that may run them, and views are tried in the order written, so a specific pattern goes above a
-catch-all.
+workers fork — name the URLconf or the app module, never `settings`.
+
+Grants nest inside the `view` that may run them, and views are tried in the order written, so
+a specific pattern goes above a catch-all.
+
+If the app's import raises, the boot is refused before the port opens: `blastit` prints
+one line, `BLASTIT_APP (shop.wsgi:application): <the interpreter's own error>`, and exits `1`,
+so nothing serves and the first request never sees the error. An app still loading when
+`BLASTIT_PROBE_TIMEOUT_MS` passes is stopped and the boot refused the same way, exit `1`, with
+this message:
+
+```text
+the Python app did not finish loading within 120000 ms (set by BLASTIT_PROBE_TIMEOUT_MS, in
+milliseconds; 120000 by default), so it was stopped; raise BLASTIT_PROBE_TIMEOUT_MS if this
+app needs longer to start
+```
+
+The limit is in milliseconds, `120000` by default, the same one `entrypoint php` and
+`entrypoint node` use. A slow load that finishes in time is served.
+
+!!! note "Under `blastit dev`"
+
+    A save that makes the app raise or never finish loading does not stop the session:
+    `blastit dev` keeps serving the last version that loaded, prints the sentence as a warning
+    ending "; the last working version still serves, and the next save that loads is applied",
+    and applies the next save that loads. Each save's check starts with one `reload.check` line.
+
+    For an ordinary save the check runs while the last working version keeps serving, and nothing
+    queues. Only a save made while an earlier reload is still draining is checked with the views
+    stopped, so requests for the app wait in the queue: a pass answers each queued request `503`
+    (`draining`, with `Retry-After`) and the new app serves; a refusal serves the last working
+    version again. A request still waiting after `BLASTIT_QUEUE_TIMEOUT` gets `503`.
+
+    A check runs again when a file the app loads changes while it runs, at most three times;
+    after that the save is refused as "the Python app kept changing while it was checked".
 
 ## Static assets
 

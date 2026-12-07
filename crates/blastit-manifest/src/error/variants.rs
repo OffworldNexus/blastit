@@ -1214,8 +1214,8 @@ pub enum ManifestError {
         /// The trait name that resolves to nothing.
         name: String,
     },
-    /// An `entrypoint php` or `entrypoint node` whose path breaks one of the
-    /// rules of §12.2 and `ADR-0018` §5.
+    /// An `entrypoint php`, `entrypoint node` or `entrypoint vite` whose path
+    /// breaks one of the rules of §12.2 and `ADR-0018` §5.
     ///
     /// The path is never printed: a pasted token can end up in that slot
     /// (§18), so the sentence names the position and the rule instead.
@@ -1223,7 +1223,7 @@ pub enum ManifestError {
     EntrypointInvalid {
         /// Where the `entrypoint` is.
         at: Position,
-        /// `php` or `node`: the spelling the path was checked for.
+        /// `php`, `node` or `vite`: the spelling the path was checked for.
         kind: &'static str,
         /// The rule the path breaks, in that spelling's words.
         rule: &'static str,

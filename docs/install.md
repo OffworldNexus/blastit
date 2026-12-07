@@ -10,9 +10,7 @@ $ blastit dev
 
 !!! warning "musl hosts, and hosts without apt or dnf"
 
-    A musl host needs `apk add libgcc` before `blastit` runs, and a distro with
-    neither `apt-get` nor `dnf` has no repository here: the installer places the
-    signed release archive under `~/.local` and prints the `PATH` line.
+    A musl host needs `apk add libgcc` first; a distro with neither `apt-get` nor `dnf` gets the signed release archive under `~/.local`, and the installer prints the `PATH` line.
 
 ```mermaid
 flowchart LR
@@ -96,11 +94,8 @@ Each shim only *recommends* its distro runtime, so `apt-get install blastit-php-
 
 !!! note "a newer minor than the distro ships"
 
-    Debian 12 and Ubuntu 22.04 carry older PHP builds. Ubuntu:
-    `sudo add-apt-repository ppa:ondrej/php`. Debian: add a keyring-signed source
-    (`deb https://packages.sury.org/php/ bookworm main` in a `.sources` file,
-    `Signed-By` your copy of `https://packages.sury.org/php/apt.gpg`). Then
-    `sudo apt-get update` and `sudo apt-get install blastit-php-<minor>`.
+    Debian 12 and Ubuntu 22.04 carry older PHP builds. Ubuntu: `sudo add-apt-repository ppa:ondrej/php`.
+    Debian: a keyring-signed `.sources` file (`deb https://packages.sury.org/php/ bookworm main`, `Signed-By` your copy of `https://packages.sury.org/php/apt.gpg`), then `sudo apt-get update && sudo apt-get install blastit-php-<minor>`.
 
 ## Without `curl | sh`
 
@@ -113,18 +108,22 @@ $ sudo dnf install ./blastit-0.2.1-1.x86_64.rpm ./blastit-php-8.6-0.2.1-1.x86_64
 ```
 <!-- END generated:version -->
 
-The installer's own steps are readable: `sh -s -- --help` on the same URL prints every flag, including `--prefix <dir>`. A local package is verified by apt/dnf and adds no repository.
+The installer's own steps are readable: `sh -s -- --help` on the same URL prints every flag, including `--prefix <dir>`. A local package is verified by apt/dnf and adds no repository. `blastit --version` prints what is installed and `blastit --help` the preset list, both answered by the installed binary even under a project pin ([which binary runs](reference/cli.md#which-binary)).
 
-`blastit --version` prints what is installed and `blastit --help` the preset list, both answered by the installed binary even under a project pin ([which binary runs](reference/cli.md#which-binary)).
+## Node views
+
+A Node view needs **Node 22 or later** on the host (22, 24 and 26 are supported) and the shim `libblastit_node-<arch>-<libc>.node` beside the `blastit` executable. The installer, the packages and the release archives install neither Node nor the shim: run `make node-shim` in a blastit checkout and copy the file beside `blastit`.
+
+!!! warning "Debian and Ubuntu: check the Node version"
+
+    `apt install nodejs` can install a release older than 22, so run `node --version` after it and install Node 22 or later if it reports less.
 
 ## Per-project pins
 
-`uv add --dev blastit` (Python) and `composer require --dev offworldnexus/blastit` (PHP)
-install a second copy inside the project; the global binary hands `dev`, `check`, `fmt` and
-`lsp` to it (`--version`/`--help` never hand off), and `uv lock --upgrade` updates the pin.
+`uv add --dev blastit` (Python) and `composer require --dev offworldnexus/blastit` (PHP) install a second copy in the project; the global binary hands `dev`, `check`, `fmt` and `lsp` to it (`--version`/`--help` never hand off), and `uv lock --upgrade` updates the pin.
 
 ## Where next
 
 * [Getting started](getting-started.md) — two files, three steps.
 * [Command line](reference/cli.md) — every flag, and which binary answers.
-* [Settings](reference/settings.md) · [CI/CD](ci.md) · [Deployments](deploy/index.md).
+* [Settings](reference/settings.md) · [CI/CD](ci.md) · [Vite & Node](frameworks/node/index.md) · [Deployments](deploy/index.md).

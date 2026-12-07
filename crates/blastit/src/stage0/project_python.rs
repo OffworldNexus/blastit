@@ -25,7 +25,6 @@ use blastit_py_sapi::discovery::{
     self, DevEnv, DiscoveredPython, DiscoveryEnv, ProductionEnv, SUPPORTED_MINORS,
 };
 use blastit_py_sapi::loader::gate_libpython;
-use blastit_py_sapi::{default_minor, supported_minors_sentence};
 use blastit_sys::pin::SharedObject;
 
 use crate::config::{Config, PythonHandoff};
@@ -106,7 +105,8 @@ pub(super) fn boot(
     manifest: &Manifest,
     boot: Boot,
 ) -> Result<Option<PythonBoot>, String> {
-    if !plan(config, manifest) {
+    // `#520`: a Vite view with no entry is Node's, so no interpreter is searched for.
+    if config.node_entryless || !plan(config, manifest) {
         return Ok(None);
     }
     let env = discovery_env(boot);
@@ -116,7 +116,7 @@ pub(super) fn boot(
     // and stage 1 re-checks the loaded shim against it (`MinorMismatch`), so a
     // boot whose shim is another CPython is still the named both-versions
     // refusal — never a fatal `init_fs_encoding` inside the interpreter.
-    agree_minor(boot, &found)?;
+    agree_minor(boot, &found, &config.manifest_dir)?;
     discover(&found, config, boot).map(Some)
 }
 
@@ -128,22 +128,18 @@ pub(super) fn boot(
 /// CPython is a different action from reinstalling one. The runtime half — the
 /// loaded shim's own `py_minor` against the discovered one — is the loader's
 /// (`LoadError::MinorMismatch`), which names both in dotted form too.
-fn agree_minor(boot: Boot, found: &DiscoveredPython) -> Result<(), String> {
+fn agree_minor(boot: Boot, found: &DiscoveredPython, manifest_dir: &Path) -> Result<(), String> {
     // `SUPPORTED_MINORS` is the minor alone (`14`, `13`); the discovery record is
     // the wire encoding (`314`, `313`).
-    if SUPPORTED_MINORS.contains(&(found.py_minor % 100)) {
+    let minor = found.py_minor % 100;
+    if SUPPORTED_MINORS.contains(&minor) {
         return Ok(());
     }
-    Err(format!(
-        "blastit {}: CPython {} at {} is not supported for WSGI views ({} are supported); run \
-         uv python install {} && uv venv --python {}",
-        boot.verb(),
-        dotted_py_minor(found.py_minor),
-        found.interpreter.display(),
-        supported_minors_sentence(),
-        default_minor(),
-        default_minor()
-    ))
+    // Discovery refuses an unsupported minor with this same sentence before it
+    // gets here, so this check only guards the two tables drifting apart.
+    let refusal =
+        discovery::unsupported_minor(boot.verb(), minor, &found.interpreter, manifest_dir);
+    Err(refusal.to_string())
 }
 
 /// The process environment, in the shape this boot may read it.

@@ -36,7 +36,7 @@ pub struct PythonHandoff {
     pub sys_path: Vec<Vec<u8>>,
     /// `(descriptor, st_dev, st_ino)` of the pinned `libpython`.
     pub lib: (RawFd, u64, u64),
-    /// The same for the `libblastit_py3{13,14}-<arch>-<libc>.so` shim.
+    /// The same for the `libblastit_py3{13,14,15,16}-<arch>-<libc>.so` shim.
     pub shim: (RawFd, u64, u64),
 }
 
@@ -55,6 +55,10 @@ pub struct NodeHandoff {
     /// symbolic link on the way to the file, a link to a directory included. `None`
     /// when the path named the file itself (`#420`).
     pub link: Option<PathBuf>,
+    /// What `node --version` printed, without its `v` (`22.11.0`): the version
+    /// the boot's `runtime` line names. The gate asked for it once, so no later
+    /// stage runs `node` a second time to learn it.
+    pub version: String,
 }
 
 impl PythonHandoff {
@@ -207,16 +211,16 @@ impl SpawnMode {
     }
 }
 
-/// When §9.2 #7's heap immortalisation runs (`BLASTIT_IMMORTALIZE`).
+/// When §9.2 #9's heap immortalisation runs (`BLASTIT_IMMORTALIZE`).
 ///
-/// Every CPython 3.12–3.14 has a marker that holds its reference counts still —
-/// 3.14's is its own, the split word `blastit_view_python::immortal::marker`
+/// Every CPython 3.12–3.15 has a marker that holds its reference counts still —
+/// 3.14 and 3.15 use their own, the split word `blastit_view_python::immortal::marker`
 /// writes — so the default runs the pass on every interpreter blastit knows,
 /// and skips the ones it does not (32-bit, big-endian, free-threaded,
 /// `Py_TRACE_REFS`, or a version outside that range).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Immortalize {
-    /// Immortalise wherever the marker is known — CPython 3.12 to 3.14, as
+    /// Immortalise wherever the marker is known — CPython 3.12 to 3.15, as
     /// `blastit_view_python::immortal::supported` decides — and skip it
     /// everywhere else. The default.
     Auto,

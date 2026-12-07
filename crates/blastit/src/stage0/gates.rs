@@ -20,6 +20,15 @@ pub(crate) use php::php_boot_gate;
 mod node;
 #[cfg(feature = "node")]
 pub(crate) use node::node_refusal;
+mod build;
+mod vite;
+mod vite_production;
+#[cfg(feature = "node")]
+pub(crate) use vite::vite_root;
+pub(crate) use vite::{declared_vite_refusal, entryless_vite, vite_refusal};
+#[cfg(feature = "node")]
+pub(crate) use vite::{not_installed, vite_install, vite_project};
+pub(crate) use vite_production::resolve_production;
 
 /// Which caller asks the Node gate, so each one finds the binary and checks the
 /// build as `ADR-0018` §4 and §6 say: `blastit` searches the fixed directories,
@@ -221,7 +230,8 @@ pub(crate) fn no_python_support(
              run a build with --features python"
         ));
     }
-    if runs_own_executors(manifest) {
+    // `#520`: a `blastit dev` Vite view with no entry needs no interpreter: its views are Node's.
+    if runs_own_executors(manifest) || config.node_entryless {
         return None;
     }
     if let Some(app) = config.app.as_deref() {
@@ -290,18 +300,29 @@ pub(super) fn emit_runtime(emitter: &Emitter, config: &Config, python: Option<(&
     let entrypoint_php = config.php.is_some();
     #[cfg(not(feature = "php"))]
     let entrypoint_php = false;
+    // The Node gate has already probed `node` and kept its version and path, so a
+    // Node boot names both, Node view beside static mounts included. Ahead of the
+    // static fallback, which would otherwise say "serving static assets only".
     // A standalone `entrypoint python` boot has no interpreter in *this*
     // process, so [`runtime_shape`] honestly says nothing — but stage 0
     // discovered the interpreter the project will run on, and that pair is
     // exactly what the line exists to name (design §2.4).
-    let runtime = runtime_shape(entrypoint_php, config.app.is_some()).or_else(|| {
-        python.map(|(version, environment)| {
-            Runtime::python(version.to_string(), environment.to_string())
-        })
-    });
+    let runtime = node_runtime(config.node_handoff.as_ref())
+        .or_else(|| runtime_shape(entrypoint_php, config.app.is_some()))
+        .or_else(|| {
+            python.map(|(version, environment)| {
+                Runtime::python(version.to_string(), environment.to_string())
+            })
+        });
     if let Some(runtime) = runtime {
         emitter.emit(&Event::now(Component::Init, EventKind::Runtime(runtime)));
     }
+}
+
+/// `ADR-0018` §4, §8.1: the `runtime` line of an `entrypoint node` boot, from the
+/// handoff the Node gate built. `None` when the file declares no Node view.
+fn node_runtime(node: Option<&crate::config::NodeHandoff>) -> Option<Runtime> {
+    node.map(|node| Runtime::node(node.version.clone(), node.binary.display().to_string()))
 }
 
 /// The decision table behind [`emit_runtime`], as a value: which shape a boot

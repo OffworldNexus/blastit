@@ -2,7 +2,7 @@
 //! then the signal, `ctl.chan`, log-pipe and reload wakeups it found ready (§4.5).
 
 use std::os::fd::{AsRawFd, BorrowedFd};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use blastit_events::{Component, Event, EventKind, ManifestWarning};
 use blastit_frame::{Ctl, Frame};
@@ -20,7 +20,9 @@ impl<'a> Supervisor<'a> {
         loop {
             self.poll_once();
             self.reap_children();
+            self.progress_probe();
             self.progress_cycle();
+            self.resume_held_spawns_when_idle();
             self.progress_shutdown();
         }
     }
@@ -40,10 +42,17 @@ impl<'a> Supervisor<'a> {
         }
         // A cycle between wakeups needs a bounded timeout of its own: the
         // scheduler retires views and exits without a reload descriptor or a
-        // shutdown deadline ever being armed.
-        if let Some(cycle) = self.cycle.as_ref() {
+        // shutdown deadline ever being armed. A cycle that is checking the app has
+        // the probe's tick instead, and its deadline is not the probe's clock (#537).
+        if let Some(cycle) = self.cycle.as_ref().filter(|cycle| !cycle.checking()) {
             let left = cycle.deadline.left();
             timeout = Some(timeout.map_or(left, |current| current.min(left)));
+        }
+        // A load probe has no descriptor in the poll set: it is looked at on a short
+        // tick until it ends (its `SIGCHLD` wakes the loop too).
+        if self.probe.is_some() {
+            let tick = Duration::from_millis(25);
+            timeout = Some(timeout.map_or(tick, |current| current.min(tick)));
         }
         // The reload's descriptors are appended last: the watcher's poll
         // duplicate first, then every live report end (§4.5).
@@ -281,8 +290,8 @@ impl<'a> Supervisor<'a> {
     ///
     /// While shutting down that is the normal end of the drain: the scheduler
     /// left, so init stops polling a dead channel and moves on to terminating
-    /// everyone else. During a reload **cycle** it is the scheduler being
-    /// stopped on purpose (§4.6 step 5), so it is not a death either. At any
+    /// everyone else. In a reload cycle's `Stopping` stage it is the scheduler
+    /// being stopped on purpose (§4.6 step 5), so it is not a death either. At any
     /// other time it means the scheduler died without being reaped, which is
     /// fatal (§8).
     fn ctl_closed(&mut self) {
@@ -301,7 +310,7 @@ impl<'a> Supervisor<'a> {
         // A cycle stopped the scheduler on purpose: its exit is expected, and
         // the pid is kept until it is reaped so `progress_cycle` never execs
         // over a live scheduler that still owns `http.chan`.
-        if self.reloading {
+        if self.scheduler_stopping() {
             return;
         }
         self.fail("ctl.chan: the scheduler closed the channel");
@@ -321,14 +330,16 @@ impl<'a> Supervisor<'a> {
             // init is the sender of SPAWNED, EXITED, DRAIN and RELOAD; a
             // scheduler that sends one back has broken the protocol, but that
             // is not worth killing a process over.
-            Ctl::Drain | Ctl::Reload | Ctl::Exited { .. } | Ctl::Spawned { .. } => {
-                self.emitter.emit(&Event::now(
-                    Component::Init,
-                    EventKind::ManifestWarning(ManifestWarning::new(
-                        "the scheduler sent a ctl.chan message init sends; ignored",
-                    )),
-                ))
-            }
+            Ctl::Drain
+            | Ctl::ReloadDrain
+            | Ctl::Reload
+            | Ctl::Exited { .. }
+            | Ctl::Spawned { .. } => self.emitter.emit(&Event::now(
+                Component::Init,
+                EventKind::ManifestWarning(ManifestWarning::new(
+                    "the scheduler sent a ctl.chan message init sends; ignored",
+                )),
+            )),
         }
     }
 }

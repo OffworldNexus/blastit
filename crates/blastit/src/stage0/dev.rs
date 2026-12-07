@@ -25,7 +25,10 @@ use self::abort::dev_refuse;
 use self::abort::{dev_fail, fail_dev_root};
 use self::exec::{DevExec, exec_stage1_dev, fork_dbproxy_dev};
 use self::sockets::{dev_policy_channel, dev_view_sockets};
-use super::gates::{app_rule, emit_runtime, static_root_permission};
+use super::gates::{
+    app_rule, declared_vite_refusal, emit_runtime, entryless_vite, static_root_permission,
+    vite_refusal,
+};
 #[cfg(not(feature = "php"))]
 use super::no_php_support;
 #[cfg(not(feature = "python"))]
@@ -57,7 +60,7 @@ pub(super) struct DevBoot<'a> {
 /// watermark; with no view yet there is nothing to evict, so a boot here would
 /// serve nothing and say nothing — every request would wait out
 /// `BLASTIT_QUEUE_TIMEOUT` and answer `503`. A reading that cannot be taken is
-/// not pressure, exactly as in the scheduler (§9.2 #8).
+/// not pressure, exactly as in the scheduler (§9.2 #10).
 pub(super) fn memory_reading() -> Option<mem_usage::Usage> {
     mem_usage::read(Path::new("/"))
 }
@@ -139,6 +142,19 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
         Ok(parsed) => parsed,
         Err(errors) => dev_fail(&format!("{errors}")),
     };
+    // `#520`: a Vite project's views with no entry are served by Vite; set before the gates
+    // below, which the flag exempts (no interpreter, no app, no entry).
+    config.node_entryless = entryless_vite(&config, &manifest);
+    // `#543`: a Blastfile's own `entrypoint vite` is refused by what keeps its Vite root from
+    // serving, in Vite's terms, before any sentence about Python or WSGI can answer for it.
+    if let Some(message) = declared_vite_refusal(&config, &manifest, cfg!(feature = "node")) {
+        dev_fail(&message);
+    }
+    // `#520` follow-up: a Vite project that this build cannot serve, or has no entry for, is
+    // named as such, before any sentence about Python, `BLASTIT_APP` or WSGI can answer for it.
+    if let Some(message) = vite_refusal(&config, &manifest, cfg!(feature = "node")) {
+        dev_fail(&message);
+    }
     // `R13`: a site whose mounts answer every request needs no `app`; anything
     // else still names the setting, and a `BLASTIT_APP`
     // that could never run is refused rather than ignored.
@@ -185,7 +201,9 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
         Err(message) => dev_fail(&message),
     };
     config.node_handoff = node_gate.handoff;
-    if let Err(message) = app_rule(&config, &manifest) {
+    if !config.node_entryless
+        && let Err(message) = app_rule(&config, &manifest)
+    {
         dev_fail(&message);
     }
     // `R13` steps 4–5: the root has to exist, be listable, and be readable by

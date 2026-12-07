@@ -99,6 +99,17 @@ pub enum Frame {
         /// A close code RFC 6455 §7.4 allows on the wire.
         code: u16,
     },
+    /// The client has its `101`: `http` wrote the accept, and the socket is open
+    /// (`WS_OPENED`, `http` to scheduler). Nothing follows the code.
+    WsOpened,
+    /// The scheduler never dispatched this request, and a reload is replacing it
+    /// (`RETRY`, scheduler → http). http re-sends the request to the replacement,
+    /// or answers `503` itself when it cannot. `wait_ms` is how much longer the
+    /// request may wait, from the scheduler's own queue timeout.
+    Retry {
+        /// Milliseconds left of the request's queue wait.
+        wait_ms: u32,
+    },
     /// A `ctl.chan` message; always sent with `id == 0`.
     Ctl(Ctl),
 }
@@ -123,11 +134,13 @@ impl Frame {
             Self::Cost { .. } => TypeCode::Cost.code(),
             Self::Ready => TypeCode::Ready.code(),
             Self::Window { .. } => TypeCode::Window.code(),
+            Self::Retry { .. } => TypeCode::Retry.code(),
             Self::WsConnect { .. } => TypeCode::WsConnect.code(),
             Self::WsAccept { .. } => TypeCode::WsAccept.code(),
             Self::WsRecv(_) | Self::WsPong(_) => TypeCode::WsRecv.code(),
             Self::WsSend(_) => TypeCode::WsSend.code(),
             Self::WsDisconnect { .. } => TypeCode::WsDisconnect.code(),
+            Self::WsOpened => TypeCode::WsOpened.code(),
             Self::Ctl(msg) => msg.code(),
         }
     }
@@ -189,6 +202,10 @@ impl Frame {
                 sink.put_u32(*bytes);
                 Ok(())
             }
+            Self::Retry { wait_ms } => {
+                sink.put_u32(*wait_ms);
+                Ok(())
+            }
             Self::WsConnect { head, subprotocols } => {
                 write_req_head(sink, head)?;
                 write_subprotocols(sink, subprotocols)
@@ -210,7 +227,7 @@ impl Frame {
                 sink.put_u16(*code);
                 Ok(())
             }
-            Self::ReqEnd | Self::Cancel | Self::RespEnd | Self::Ready => Ok(()),
+            Self::ReqEnd | Self::Cancel | Self::RespEnd | Self::Ready | Self::WsOpened => Ok(()),
             Self::Ctl(msg) => msg.write_payload(sink),
         }
     }
@@ -294,6 +311,7 @@ impl Frame {
                 Self::WsDisconnect { code }
             }
             TypeCode::Ready => Self::Ready,
+            TypeCode::WsOpened => Self::WsOpened,
             TypeCode::Window => {
                 let bytes = reader.u32("bytes")?;
                 if bytes == 0 {
@@ -304,12 +322,16 @@ impl Frame {
                 }
                 Self::Window { bytes }
             }
+            TypeCode::Retry => Self::Retry {
+                wait_ms: reader.u32("wait_ms")?,
+            },
             TypeCode::Spawn
             | TypeCode::Spawned
             | TypeCode::Retire
             | TypeCode::Exited
             | TypeCode::Drain
-            | TypeCode::Reload => Self::Ctl(Ctl::decode(code, &mut reader)?),
+            | TypeCode::Reload
+            | TypeCode::ReloadDrain => Self::Ctl(Ctl::decode(code, &mut reader)?),
         };
         reader.finish()?;
         Ok(frame)

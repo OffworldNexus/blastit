@@ -31,24 +31,13 @@ mod document;
 pub(super) struct BootConfig {
     /// The parsed configuration.
     pub(super) config: Config,
-    /// The `entrypoint php` probe's limits (`ADR-0010` §3).
-    pub(super) probe_limits: ProbeLimits,
+    /// The boot probe's clock limit, `BLASTIT_PROBE_TIMEOUT_MS` (`ADR-0010` §3).
+    pub(super) probe_timeout: Duration,
     /// The exact document bytes, re-supplied through a fresh pipe by a reload
     /// cycle (§4.6 step 6).
     pub(super) bytes: Vec<u8>,
     /// Stage 0's stage-1 program prefix, for the cycle.
     pub(super) restart: Option<Vec<String>>,
-}
-
-/// The `entrypoint php` probe's limits as plain data: the CPU budget, and the
-/// wall backstop when the document states one. The view crate's `ProbeBudget`
-/// is built from these in `boot::php`, so this module needs no view dependency.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ProbeLimits {
-    /// The CPU budget: `BLASTIT_PROBE_TIMEOUT_MS`, default 5000 ms.
-    pub(super) cpu: Duration,
-    /// The explicit wall backstop from `php_probe_wall_ms`, if the document has one.
-    pub(super) wall: Option<Duration>,
 }
 
 pub(super) fn read_config(
@@ -72,10 +61,6 @@ pub(super) fn read_config(
         .get(crate::stage0::PROBE_TIMEOUT_MEMBER)
         .and_then(serde_json::Value::as_u64)
         .map_or(crate::stage0::PROBE_TIMEOUT_DEFAULT, Duration::from_millis);
-    let probe_wall = value
-        .get(crate::stage0::PROBE_WALL_MEMBER)
-        .and_then(serde_json::Value::as_u64)
-        .map(Duration::from_millis);
     // Stage 0's handover of the stage-1 program prefix (§4.6 step 6). Kept in
     // the configuration document, never in the environment: a `BLASTIT_*`
     // variable would be inherited by views, and this token must not be.
@@ -92,10 +77,7 @@ pub(super) fn read_config(
     match Config::from_json(&value) {
         Ok(config) => BootConfig {
             config,
-            probe_limits: ProbeLimits {
-                cpu: probe_timeout,
-                wall: probe_wall,
-            },
+            probe_timeout,
             bytes,
             restart,
         },
@@ -278,7 +260,7 @@ pub(super) fn dev_root_from_cmdline() -> Result<std::path::PathBuf, String> {
         .ok_or_else(|| "reload: this image has no `--dev-root` in its argv".to_string())
 }
 
-/// §9.2 #7's pass as the shim reported it through `preload`.
+/// §9.2 #9's pass as the shim reported it through `preload`.
 ///
 /// The pass itself runs inside `blastit_py_abi_v1`'s `preload` (design §1.2);
 /// this crate only carries the numbers to the boot line. `on` is
@@ -333,7 +315,7 @@ pub(super) fn emit_preload(
 
 /// The `boot` payload of the preload phase (§8.1).
 ///
-/// `immortalize` says whether §9.2 #7's pass ran, and `immortalize_reason` why
+/// `immortalize` says whether §9.2 #9's pass ran, and `immortalize_reason` why
 /// it did not; `immortalized` and `immortalize_ms` describe the pass itself
 /// and are therefore a zero and a nothing when there was none. Apart from the
 /// emitting, so that a test can read the fields back without a log.

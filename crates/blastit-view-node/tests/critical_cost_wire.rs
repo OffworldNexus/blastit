@@ -86,7 +86,7 @@ fn with_view(
     check: fn(&mut Launched) -> Result<(), String>,
 ) -> Result<(), String> {
     common::write_file(entry, source)?;
-    let runtime = common::prepare(host, &root.join("boot"), entry)?;
+    let runtime = common::prepare(host, entry)?;
     let mut launched = common::launch(&runtime, &root.join("work"), common::swapped_env())?;
     let ready = launched.wire.ready();
     let outcome = ready.and_then(|()| check(&mut launched));

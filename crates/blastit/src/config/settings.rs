@@ -111,7 +111,7 @@ pub struct Config {
     pub view_mem_estimate: u64,
     /// `BLASTIT_MEM_HIGH_WATERMARK`, as a percentage of `MemTotal`.
     pub mem_high_watermark_percent: f64,
-    /// `BLASTIT_IMMORTALIZE`: when §9.2 #7's heap immortalisation runs.
+    /// `BLASTIT_IMMORTALIZE`: when §9.2 #9's heap immortalisation runs.
     pub immortalize: Immortalize,
     /// `BLASTIT_MAX_HEADER_BYTES`.
     pub max_header_bytes: usize,
@@ -258,6 +258,11 @@ pub struct Config {
     /// composition root only, like [`Config::python`], and read by stage 1's
     /// Node bind.
     pub node_handoff: Option<NodeHandoff>,
+    /// `blastit dev` only (`ADR-0018` point 6, #520 and `#543`): the file's views are served by
+    /// Vite with no entry, so the boot has no app and no Python. That is a declared
+    /// `entrypoint vite`, or a Vite project the shortcut finds beside a file with views only. Stage 0's dev boot sets it, and stage 1
+    /// reads it from the document.
+    pub node_entryless: bool,
     /// The application environment stage 0 prepared (`blastit-env`): the names and
     /// values every view starts with. Stage 0 execs stage 1 with it, and the document
     /// carries it so stage 1 starts Node views from the same typed value.
@@ -289,6 +294,7 @@ impl Default for Config {
             manifest_dir: PathBuf::new(),
             node: None,
             node_handoff: None,
+            node_entryless: false,
             app_env: BTreeMap::new(),
             script_name: None,
             log_format: LogFormat::Json,

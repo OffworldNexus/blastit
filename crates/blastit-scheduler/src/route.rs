@@ -100,7 +100,17 @@ pub fn routes_from_manifest(manifest: &Manifest, layout: &UidLayout) -> Vec<Rout
 /// table here too. The one place a route's websocket setting is decided: a Node
 /// entry takes upgrades on every route, and no other runtime does (ADR-0018 point 8).
 pub fn routes_with_uids(manifest: &Manifest, uid_of: impl Fn(usize) -> u32) -> Vec<RouteInfo> {
-    let upgrades = manifest.node().is_some();
+    routes_with_upgrades(manifest, uid_of, manifest.node().is_some())
+}
+
+/// [`routes_with_uids`] with the websocket setting given by `upgrades`. A `blastit dev`
+/// Vite view with no `entrypoint node` is a Node view all the same, so its boot passes
+/// `true` (`ADR-0018` point 8, #520).
+pub fn routes_with_upgrades(
+    manifest: &Manifest,
+    uid_of: impl Fn(usize) -> u32,
+    upgrades: bool,
+) -> Vec<RouteInfo> {
     manifest
         .routes()
         .iter()

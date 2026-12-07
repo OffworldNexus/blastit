@@ -49,9 +49,7 @@ mod sockets;
 
 pub use dev::run_dev;
 
-pub(crate) use document::{
-    PROBE_TIMEOUT_DEFAULT, PROBE_TIMEOUT_MEMBER, PROBE_WALL_MEMBER, RESTART_MEMBER,
-};
+pub(crate) use document::{PROBE_TIMEOUT_DEFAULT, PROBE_TIMEOUT_MEMBER, RESTART_MEMBER};
 #[cfg(feature = "php")]
 pub use gates::deployment_boot_check;
 #[cfg(not(feature = "php"))]
@@ -60,10 +58,13 @@ pub(crate) use gates::no_php_support;
 pub(crate) use gates::no_python_support;
 #[cfg(feature = "php")]
 pub(crate) use gates::php_boot_gate;
+pub(crate) use gates::resolve_production;
 pub(crate) use gates::{NodeScope, node_refusal};
 pub(crate) use gates::{
     app_rule, is_static_only, raw_ingress_gate, static_app_refusal, static_root_permission,
 };
+#[cfg(feature = "node")]
+pub(crate) use gates::{not_installed, vite_install, vite_project, vite_root};
 pub(crate) use sockets::route_declares_proxy;
 
 use dbproxy::fork_dbproxy;
@@ -293,6 +294,13 @@ pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
         Ok(parsed) => parsed,
         Err(errors) => fail(&emitter, &errors.to_string()),
     };
+    // `#543`: an `entrypoint vite` is served from the output its build left, found by
+    // convention, before any gate reads the file. Nothing here runs the project's code.
+    let (manifest, resolved) = match resolve_production(&config.manifest_dir, manifest) {
+        Ok(resolved) => resolved,
+        Err(message) => fail(&emitter, &message),
+    };
+    let warnings: Vec<_> = warnings.into_iter().chain(resolved).collect();
     // `R13`: `BLASTIT_APP` is required unless the file answers every request
     // itself (§9.5). The manifest is parsed first, because that is a property of
     // the file, not of the environment — and a missing `./Blastfile` is still

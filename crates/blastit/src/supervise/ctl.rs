@@ -54,11 +54,7 @@ impl<'a> Supervisor<'a> {
     /// the channel during or after `drain` is the closed-fd arm by another
     /// name, and a message nobody can act on must not turn a clean `SIGTERM`
     /// into exit `1` (§1.1, finding F4).
-    pub(super) fn send_ctl(&self, message: &Ctl) {
-        let Some(ctl) = self.ctl.as_ref().map(AsFd::as_fd) else {
-            // The scheduler is gone; nothing can act on the message any more.
-            return;
-        };
+    pub(super) fn send_ctl(&mut self, message: &Ctl) {
         let mut bytes = Vec::new();
         if let Err(err) = self
             .limits
@@ -66,9 +62,14 @@ impl<'a> Supervisor<'a> {
         {
             self.fail(&format!("encoding a ctl.chan message: {err}"));
         }
+        let Some(ctl) = self.ctl.as_ref().map(AsFd::as_fd) else {
+            // The scheduler is gone; nothing can act on the message any more.
+            return;
+        };
         match write_ctl(ctl, &bytes, Deadline::after(SEND_CTL_TIMEOUT)) {
             Ok(()) => {}
-            Err(err) if !ctl_failure_is_fatal(self.shutting_down, self.reloading, &err) => {}
+            Err(err)
+                if !ctl_failure_is_fatal(self.shutting_down, self.scheduler_stopping(), &err) => {}
             Err(err) => self.ctl_fail(&err),
         }
     }
@@ -81,12 +82,13 @@ impl<'a> Supervisor<'a> {
     /// [`Supervisor::send_ctl`]. A view whose `SPAWNED` never arrives must not
     /// outlive init: the child's `PR_SET_PDEATHSIG` is what makes that true,
     /// and init does not get past this point anyway.
-    pub(super) fn send_spawned(&self, bytes: &[u8], fd: BorrowedFd<'_>) {
-        let Some(ctl) = self.ctl.as_ref().map(AsFd::as_fd) else {
-            self.fail("ctl.chan is closed; SPAWNED cannot be sent");
-        };
+    pub(super) fn send_spawned(&mut self, bytes: &[u8], fd: BorrowedFd<'_>) {
         let deadline = Deadline::after(SEND_CTL_TIMEOUT);
         loop {
+            // Re-read per turn: a `fail` below must not hold the channel's borrow.
+            let Some(ctl) = self.ctl.as_ref().map(AsFd::as_fd) else {
+                self.fail("ctl.chan is closed; SPAWNED cannot be sent");
+            };
             match send_with_fd(ctl, bytes, fd) {
                 Ok(written) if written == bytes.len() => return,
                 Ok(_) => self.fail("SPAWNED was written short"),
@@ -108,7 +110,7 @@ impl<'a> Supervisor<'a> {
     }
 
     /// Ends init over a failed `ctl.chan` write (§8).
-    fn ctl_fail(&self, error: &CtlWriteError) -> ! {
+    fn ctl_fail(&mut self, error: &CtlWriteError) -> ! {
         match error {
             CtlWriteError::Write(err) => self.fail(&format!("ctl.chan: {err}")),
             CtlWriteError::Wedged(reason) => self.fail(&format!("ctl.chan: {reason}")),
@@ -168,8 +170,8 @@ fn wait_for_room(fd: BorrowedFd<'_>, deadline: Deadline) -> Result<(), CtlWriteE
 ///   peer *is* a dead scheduler init must not pretend is alive, and a scheduler
 ///   that took nothing for [`SEND_CTL_TIMEOUT`] is treated as dead whenever it
 ///   happens: that budget is what keeps init from wedging with it (§8).
-fn ctl_failure_is_fatal(shutting_down: bool, reloading: bool, error: &CtlWriteError) -> bool {
-    !((shutting_down || reloading) && error.peer_gone())
+fn ctl_failure_is_fatal(shutting_down: bool, stopping: bool, error: &CtlWriteError) -> bool {
+    !((shutting_down || stopping) && error.peer_gone())
 }
 
 /// Whether `raw` errno says the scheduler's end of `ctl.chan` is gone.

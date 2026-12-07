@@ -1,49 +1,31 @@
 # Getting started
 
 Blastit is a **Linux** application server: three steps from a `./Blastfile`, no root, no `sudo`.
-One binary serves Python WSGI, embedded NTS PHP (one shim per `libphp` minor — the [install table](install.md#one-package-per-language-version) lists them) and static sites.
+One binary serves Python WSGI, embedded NTS PHP (one shim per `libphp` minor — the [install table](install.md#one-package-per-language-version) lists them), Node (Vite) and static sites.
 
 ## 1. Install
 
+Python views need CPython 3.13, 3.14 or 3.15 on the host ([install table](install.md#one-package-per-language-version)); on another version use the [pinned path](#or-pin-it-in-your-project) below.
+
 ```console
 $ curl -fsSL https://offworldnexus.github.io/blastit/install.sh | sh
+$ export PATH="$HOME/.local/bin:$PATH"   # bash/zsh; fish: fish_add_path ~/.local/bin
 ```
 
-The installer adds the signed Blastit APT (Debian/Ubuntu) or RPM (Fedora/RHEL/Rocky/Alma)
-repository and installs `blastit` plus a shim per runtime it finds, or the archive under `~/.local`.
+The installer adds the signed Blastit APT (Debian/Ubuntu) or RPM (Fedora/RHEL/Rocky/Alma) repository and installs `blastit` plus a shim per runtime it finds; with no root it uses `~/.local/bin` and prints the `PATH` line above when that directory is not already on `PATH`. musl needs `apk add libgcc` ([install reference](install.md)).
 
-!!! warning "musl hosts need one more package"
-
-    A musl wheel and the musl archive load a Rust runtime that needs `apk add libgcc`
-    (`_Unwind_*` symbols are not in musl).
-
-??? note "Escape hatches — one line each"
-
-    * `--nightly` — the nightly repository component instead of the releases.
-    * `--user` — no root: the archive under `~/.local`, then the `PATH` line it prints.
-    * `--develop [ref]` — the branch build CI made, with the digest you pass in `BLASTIT_SHA256`.
-    * Alpine/musl, or neither `apt-get` nor `dnf` — the installer takes the `.tar.gz` itself;
-      every flag: `curl -fsSL …/install.sh | sh -s -- --help`.
-
-### Or pin it in your project lockfile
-
-Per-project pins are theirs to upgrade: `uv lock --upgrade` / `composer update`.
+### Or pin it in your project
 
 ```console
-$ uv init --app
+$ uv init --app --python 3.14
 $ uv add --dev blastit
 ```
-
-```console
-$ composer require --dev offworldnexus/blastit
-```
-
-The global `blastit` hands `dev`, `check`, `fmt` and `lsp` to `.venv/bin/blastit`,
-`vendor/bin/blastit` or `node_modules/.bin/blastit`, so a pin runs without a prefix.
 
 ## 2. Write two files
 
 === "Python (WSGI)"
+    `blastit check` runs `pytest -q`, so the project needs it: `uv add --dev pytest`.
+
     ```python title="hello.py"
     def application(environ, start_response):
         start_response("200 OK", [("Content-Type", "text/plain")])
@@ -57,6 +39,12 @@ The global `blastit` hands `dev`, `check`, `fmt` and `lsp` to `.venv/bin/blastit
 
     view hello GET "/*" {
     }
+    ```
+
+    ```console
+    $ blastit dev
+      blastit dev · single-uid simulation · http://127.0.0.1:8080
+      view  hello  GET, HEAD  /.*
     ```
 
 === "PHP"
@@ -79,11 +67,35 @@ The global `blastit` hands `dev`, `check`, `fmt` and `lsp` to `.venv/bin/blastit
     }
     ```
 
+    ```console
+    $ blastit dev
+      view    app  GET, HEAD  /.*
+      static  /    GET, HEAD  public
+      http · scheduler · dbproxy · 1 route
+    ```
+
+=== "Node (Vite)"
+    Node views need a `blastit` that has `entrypoint node` and the shim beside it: the installer's 0.2.1 stops on a Node file with `expected python or php, found node`.
+    `make node-shim` writes only `target/node-shim/libblastit_node-<arch>-<libc>.node`, which `blastit dev` and `blastit check` find when run from that `target/`. Vite 6+ must be in `node_modules`, beside the `Blastfile` or at its workspace root ([monorepo](frameworks/node/monorepo.md)), with a `vite.config.*` or an `index.html` beside the `Blastfile`; `blastit check` on a Node file runs the Node gate, then exits `2` with one sentence and runs no suite ([CLI](reference/cli.md#blastit-check)).
+
+    ```js title="handler.mjs"
+    export default {
+      fetch: () => new Response("hello from your handler\n", { headers: { "content-type": "text/plain" } }),
+    };
+    ```
+
+    ```text title="Blastfile"
+    app "site"
+
+    entrypoint node "handler.mjs"
+
+    view site GET "/*" {
+    }
+    ```
+
 === "Static & SPA"
     ```text title="public/index.html"
-    <!doctype html>
-    <title>hello</title>
-    <p>hello from blastit</p>
+    <!doctype html><title>hello</title><p>hello from blastit</p>
     ```
 
     ```text title="Blastfile"
@@ -92,38 +104,26 @@ The global `blastit` hands `dev`, `check`, `fmt` and `lsp` to `.venv/bin/blastit
     }
     ```
 
-`entrypoint python` names the WSGI callable; `entrypoint php` the front controller.
+    ```console
+    $ blastit dev
+      http · scheduler · dbproxy · 0 routes
+      static  /  GET, HEAD  public
+    ```
+
+`entrypoint` names the WSGI callable, the PHP front controller or the Node handler (a `.mjs`, `.js` or `.cjs` file exporting `handler` or `default`; Node 22 or later).
 
 ## 3. Run it
 
-```console
-$ blastit dev
-  blastit dev · single-uid simulation · http://127.0.0.1:8080
-  Not a sandbox. Production `blastit` refuses to run like this.
-  http · scheduler · dbproxy · 1 route
-  view  hello  GET, HEAD  /.*
-```
+Run `blastit dev` in the directory with the `Blastfile`: one request, one view, one process, no credential in that path. `blastit check` is the gate ([CI/CD](ci.md)).
 
-`blastit dev` reads `./Blastfile`, forks production's processes on one uid, and prints a
-clickable link — one request, one view, one process, no credential in that path. `blastit
-check` is the gate that proves nothing was forgotten ([CI/CD](ci.md)).
+```console
+$ blastit dev                # keep this one running
+$ curl -i localhost:8080/    # in a second terminal
+```
 
 ```mermaid
 flowchart LR
-    curl(["curl :8080"]) --> ingress["ingress<br/>method + path"]
-    ingress -- "scheduler" --> view["view hello<br/>own process"]
-    view --> app["hello:application<br/>200 OK"]
+    curl(["curl :8080"]) --> ingress["ingress"] -- "scheduler" --> view["view hello<br/>own process"] --> app["hello:application"]
 ```
 
-??? note "Linux targets, one wheel, one binary"
-
-    Linux x86_64 and aarch64, glibc and musl: one `py3-none` wheel per platform runs
-    `blastit check`, `fmt` and `fold` on any CPython 3.12+; serving WSGI needs one of the
-    CPython minors the [install table](install.md#one-package-per-language-version) lists on
-    the host. The same binary serves PHP on the NTS `libphp` and static sites.
-
-## Where next
-
-* [The Blastfile](blastfile.md) — views, grants and one-line edits.
-* [Install reference](install.md) — package manager, repositories, upgrade.
-* [Local](local.md) · [CI/CD](ci.md) · [Deployments](deploy/index.md).
+Next: [The Blastfile](blastfile.md) · [Vite & Node](frameworks/node/index.md) · [Install](install.md) · [Local](local.md) · [CI/CD](ci.md) · [Deployments](deploy/index.md)

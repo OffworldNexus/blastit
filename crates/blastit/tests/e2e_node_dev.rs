@@ -13,7 +13,7 @@
 //!
 //! * a GET, a POST with a body (plain and chunked) and a 2 MiB stream complete,
 //!   and a page Vite renders is served;
-//! * `F1`: the view starts in the project root, where `svelte.config.js` lives;
+//! * `F1`: the view starts in the project root, where `vite.config.ts` lives;
 //! * `/@fs/<a file outside the allow-list>` and `/.env` are refused (`403` under
 //!   Vite), and the secret never appears in any response body;
 //! * no `BLASTIT_*` name, and no credential the test set on `blastit dev`, reaches
@@ -48,8 +48,8 @@ mod ports;
 mod views;
 
 use node_boot::{
-    APPS, BINARY, Boot, BootSpec, Leg, NodeUnderTest, READ, Served, copy_tree, for_each_leg,
-    node_env, nodes_under_test, prepared_served,
+    APPS, BINARY, Boot, BootSpec, Leg, NodeUnderTest, READ, SVELTEKIT_SCAFFOLD, Served, copy_tree,
+    for_each_leg, node_env, nodes_under_test, prepared_served,
 };
 use ports::{boot_on_free_port, output_lost_the_port};
 use views::Response;
@@ -399,15 +399,19 @@ fn serve_mode_never_imports_vite_and_vite_mode_does() {
         let _ = fs::remove_file(&marker);
         // `--view-fd=999` is not open in the child, so the bootstrap stops at its
         // socket, after every import it makes before READY.
-        let mut child = Command::new(&node.path)
-            .arg("--disable-proto=delete")
+        // The bootstrap takes its shim as a descriptor (`--shim-fd`), as the spawn passes it:
+        // the shell opens the shim on descriptor 9, which `node` inherits across its exec.
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(
+                "exec 9<\"$0\" && exec \"$1\" --disable-proto=delete \"$2\" --view-fd=999 \
+                 --shim-fd=9 --entry=\"$3\" --mode=\"$4\" --frame-max=1048576",
+            )
+            .arg(shim_path())
+            .arg(&node.path)
             .arg(BOOTSTRAP)
-            .arg("--view-fd=999")
-            .arg(format!("--shim={}", shim_path().display()))
-            .arg(format!("--entry={}", dir.join("server.mjs").display()))
-            .arg(format!("--mode={mode}"))
-            // The spawn always passes the frame limit; the bootstrap refuses to start without it.
-            .arg("--frame-max=1048576")
+            .arg(dir.join("server.mjs"))
+            .arg(mode)
             .current_dir(&dir)
             .env_clear()
             .stdin(Stdio::null())
@@ -451,12 +455,22 @@ fn view_pid(boot: &Boot) -> u32 {
     reply.body.trim().parse().expect("the view's pid")
 }
 
-/// Puts the fixture's own sources back into a leg's project copy. It runs between
-/// boots, when no watcher is live, so a restore is never a save that a reload sees.
-/// React Router's project is scaffolded, and its fixture files are not edited.
+/// Puts the leg's own sources back into its project copy, before each boot. It runs when
+/// no watcher is live, so a restore is never a save that a reload sees.
+///
+/// SvelteKit's project is the official scaffold with its overlay: the whole scaffold is
+/// copied back first, because the cold-edit leg appends to its `package.json` and
+/// `vite.config.ts`, then the overlay. `copy_tree` only copies over the project and removes
+/// nothing, so the `node_modules` the install put there stays. React Router's project is
+/// scaffolded and its fixture is not copied here; every other app is copied from its fixture.
 fn restore_fixture(app: &str, project: &Path) {
-    if app != "react-router" {
-        copy_tree(&Path::new(APPS).join(app), project);
+    match app {
+        "react-router" => {}
+        "sveltekit" => {
+            copy_tree(&Path::new(APPS).join(SVELTEKIT_SCAFFOLD), project);
+            copy_tree(&Path::new(APPS).join(app), project);
+        }
+        _ => copy_tree(&Path::new(APPS).join(app), project),
     }
     fs::write(project.join(".env"), format!("SECRET={CREDENTIAL}\n")).expect("the project's .env");
     if app == "sveltekit" {
@@ -506,7 +520,7 @@ fn write_many_modules(project: &Path) {
     blastit_testkit::fs::create_dirs(&route).expect("the route directory");
     fs::write(
         route.join("+server.js"),
-        "import { ids } from '$lib/many/index.js';\n\nexport function GET() {\n\treturn new Response(ids.join(','), { headers: { 'content-type': 'text/plain' } });\n}\n",
+        "import { ids } from '#lib/many/index.js';\n\nexport function GET() {\n\treturn new Response(ids.join(','), { headers: { 'content-type': 'text/plain' } });\n}\n",
     )
     .expect("the route");
 }
@@ -639,16 +653,21 @@ fn dev_starts_a_node_another_uid_can_write_without_a_line_about_it() {
         let reply = boot.get("/");
         assert_eq!(reply.status, 200, "mode {mode:o}: {}", boot.log());
         assert_eq!(reply.body, "hello from your handler", "mode {mode:o}");
-        let shown = copy.display().to_string();
+        let shown = fs::canonicalize(&copy)
+            .expect("the copy's canonical path")
+            .display()
+            .to_string();
+        // The `runtime` line names the binary on purpose (`ADR-0018` §8.1: what the
+        // boot runs). Every other line, advisories included, must stay silent.
         let named: Vec<String> = boot
             .log()
             .lines()
-            .filter(|line| line.contains(&shown))
+            .filter(|line| line.contains(&shown) && !line.contains("\"event\":\"runtime\""))
             .map(str::to_owned)
             .collect();
         assert!(
             named.is_empty(),
-            "mode {mode:o}: no line names the binary: {named:?}\n{}",
+            "mode {mode:o}: no line but `runtime` names the binary: {named:?}\n{}",
             boot.log()
         );
     }
@@ -885,7 +904,10 @@ fn sveltekit_hot_edits_show_on_the_next_get_in_the_same_view_on_every_node_line(
             "{line}: one save"
         );
         let reload = &reloads_of(boot, "hot.js")[0];
-        assert_eq!(reload["reason"], "loaded", "{line}");
+        assert_eq!(
+            reload["reason"], "hot",
+            "{line}: a Vite module refreshes in place"
+        );
         assert_eq!(reload["routes"], serde_json::json!(["site"]), "{line}");
         assert_eq!(reloads_of(boot, "Hot.svelte").len(), 1, "{line}: one save");
         // F1: the view still starts in the project root.
@@ -905,18 +927,28 @@ fn sveltekit_config_and_package_edits_restart_the_view_on_the_same_url_on_every_
         assert_eq!(boot.get("/hot").body, "hot-js-v1", "{line}");
         settle();
 
-        // A cold file: the view restarts, on the same URL.
-        let config = boot.project.join("vite.config.js");
-        let mut edited = fs::read_to_string(&config).expect("vite.config.js");
+        // Each boot starts from the scaffold's own files: an edit an earlier boot made must
+        // not be here, or this leg would append a second copy to a manifest it already edited.
+        for name in ["vite.config.ts", "package.json"] {
+            let text = fs::read_to_string(boot.project.join(name)).expect(name);
+            assert!(
+                !text.contains("edited by the test"),
+                "{line}: {name} starts edited"
+            );
+        }
+
+        // A cold file: the view restarts, on the same URL. The scaffold's config is TypeScript.
+        let config = boot.project.join("vite.config.ts");
+        let mut edited = fs::read_to_string(&config).expect("vite.config.ts");
         edited.push_str("\n// edited by the test\n");
-        fs::write(&config, edited).expect("edit vite.config.js");
-        let restarted = await_new_pid(boot, before, "vite.config.js", line);
+        fs::write(&config, edited).expect("edit vite.config.ts");
+        let restarted = await_new_pid(boot, before, "vite.config.ts", line);
         assert_eq!(
             boot.get("/hot").body,
             "hot-js-v1",
             "{line}: the new view serves"
         );
-        assert_eq!(reloads_of(boot, "vite.config.js").len(), 1, "{line}");
+        assert_eq!(reloads_of(boot, "vite.config.ts").len(), 1, "{line}");
         settle();
 
         // package.json is cold too.
@@ -978,6 +1010,107 @@ fn hono_entry_edits_restart_the_view_where_no_vite_is_installed_on_every_node_li
         assert_ne!(after, before, "{line}");
         assert_eq!(reloads_of(boot, "handler.mjs").len(), 1, "{line}");
     });
+}
+
+/// A Node app's `Blastfile` and handler in `CARGO_TARGET_TMPDIR/<test>`, with `extra`
+/// (a static mount) written before its one view.
+fn runtime_project(test: &str, extra: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(test);
+    blastit_testkit::fs::create_dirs(&dir).expect("the runtime project");
+    fs::write(
+        dir.join("Blastfile"),
+        format!(
+            "app \"site\"\n\nentrypoint node \"handler.mjs\"\n\n{extra}view site \"/*\" {{}}\n"
+        ),
+    )
+    .expect("the Blastfile");
+    fs::write(
+        dir.join("handler.mjs"),
+        "export default {\n  fetch: () => new Response(\"hello from node\", { headers: { \"content-type\": \"text/plain\" } }),\n};\n",
+    )
+    .expect("the handler");
+    dir
+}
+
+/// The `runtime` line of each Node boot in `dir` names `node`, the version and the
+/// binary the gate resolved (`ADR-0018` §8.1): the pretty line a person reads, and
+/// the JSON event, which carry the same facts.
+fn assert_runtime_names_node(dir: &Path) {
+    let nodes = nodes_under_test();
+    let pretty = BootSpec {
+        tag: "runtime-pretty",
+        env: &[("BLASTIT_LOG_FORMAT", "pretty")],
+        args: &[],
+        ready: "/",
+    };
+    Boot::on_each_node(
+        &nodes,
+        dir,
+        &pretty,
+        |_| {},
+        |boot, node| {
+            let version = node.version.trim_start_matches('v');
+            let binary = fs::canonicalize(&node.path).expect("the node under test");
+            let want = format!("node {version}  binary {}", binary.display());
+            let line = boot
+                .log()
+                .lines()
+                .find(|line| line.contains(" runtime "))
+                .unwrap_or_default()
+                .to_owned();
+            assert!(
+                line.ends_with(&want),
+                "{}: the runtime line is {line:?}, not {want:?}:\n{}",
+                node.version,
+                boot.log()
+            );
+        },
+    );
+    let json = BootSpec {
+        tag: "runtime-json",
+        env: &[],
+        args: &[],
+        ready: "/",
+    };
+    Boot::on_each_node(
+        &nodes,
+        dir,
+        &json,
+        |_| {},
+        |boot, node| {
+            let version = node.version.trim_start_matches('v');
+            let binary = fs::canonicalize(&node.path).expect("the node under test");
+            let runtime = events_named(boot, "runtime");
+            assert_eq!(runtime.len(), 1, "{}: {}", node.version, boot.log());
+            assert_eq!(runtime[0]["entrypoint"], "node", "{}", node.version);
+            assert_eq!(runtime[0]["version"], version, "{}", node.version);
+            assert_eq!(
+                runtime[0]["binary"],
+                binary.display().to_string(),
+                "{}",
+                node.version
+            );
+        },
+    );
+}
+
+/// `ADR-0018` §8.1: a Node app's boot says `node`, not `static`, on its first line.
+#[test]
+fn a_node_boot_names_node_its_version_and_binary_on_the_runtime_line() {
+    assert_runtime_names_node(&runtime_project("node-dev-runtime-line", ""));
+}
+
+/// A Node view beside a static mount is still a Node boot: the static mount does not
+/// change what runs, so the line still names `node`.
+#[test]
+fn a_node_view_beside_static_mounts_still_names_node_on_the_runtime_line() {
+    let dir = runtime_project(
+        "node-dev-runtime-static",
+        "static \"/assets\" {\n    root \"public\"\n}\n\n",
+    );
+    blastit_testkit::fs::create_dirs(&dir.join("public")).expect("the static root");
+    fs::write(dir.join("public/hello.txt"), "static\n").expect("the static file");
+    assert_runtime_names_node(&dir);
 }
 
 /// The inotify watches a process holds, from `/proc/<pid>/fdinfo`: every inotify

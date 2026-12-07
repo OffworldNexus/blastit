@@ -27,13 +27,20 @@
 #   3. one static route is served (`200` with `Cache-Control: no-cache`) and an
 #      unmatched path is Blastit's own `404` — with no WSGI route and no
 #      interpreter in the manifest, so nothing here depends on Python *inside*
-#      the app, only on the interpreter that loaded the package.
+#      the app, only on the interpreter that loaded the package;
+#   4. the Node view addon `libblastit_node-<arch>-<libc>.node` travels beside
+#      `_bin/blastit` (`ADR-0018` §4), which `blastit dev` needs for an
+#      `entrypoint node` view. When a `node` >= 22 is on PATH (or `BLASTIT_NODE`),
+#      an `entrypoint node` project is served through the installed `blastit dev`
+#      and answers `200` with its body. Without one the serve is skipped with a
+#      line saying so; `--require-node` (or `WHEEL_SMOKE_REQUIRE_NODE=1`) makes
+#      that skip a failure, for the legs that carry Node.
 #
 # `scripts/wheel-drive.sh` is the companion that drives `blastit check` and
 # `blastit-lsp`; this script stops at the serving proof so the CI legs that only
 # need "the wheel works here" stay short.
 #
-# Usage: scripts/wheel-smoke.sh [--python PATH] WHEEL [WHEEL...]
+# Usage: scripts/wheel-smoke.sh [--python PATH] [--require-node] WHEEL [WHEEL...]
 #
 # `--python` names the interpreter to install into, for a leg whose CPython is not
 # the image's own: the musllinux legs build against a `uv python install` musl
@@ -41,12 +48,25 @@
 set -euo pipefail
 
 python=""
-if [ "${1:-}" = "--python" ]; then
-    python=$2
-    shift 2
-fi
+require_node=${WHEEL_SMOKE_REQUIRE_NODE:-}
+while [ "$#" -gt 0 ] && [ "${1#--}" != "$1" ]; do
+    case "$1" in
+        --python)
+            python=${2:?--python requires an interpreter}
+            shift 2
+            ;;
+        --require-node)
+            require_node=1
+            shift
+            ;;
+        *)
+            echo "usage: $0 [--python PATH] [--require-node] WHEEL [WHEEL...]" >&2
+            exit 2
+            ;;
+    esac
+done
 if [ "$#" -eq 0 ]; then
-    echo "usage: $0 [--python PATH] WHEEL [WHEEL...]" >&2
+    echo "usage: $0 [--python PATH] [--require-node] WHEEL [WHEEL...]" >&2
     exit 2
 fi
 if [ -z "$python" ]; then
@@ -168,17 +188,28 @@ strays = [
         path.name.startswith(("libblastit_py", "libblastit_php"))
         and path.name.endswith(".so")
     )
+    and not (path.name.startswith("libblastit_node-") and path.name.endswith(".node"))
 ]
 print(", ".join(strays))
 PY
 )
 if [ -n "$strays" ]; then
     echo "error: $bin_dir holds $strays: one ELF runs every role, so \`_bin/\` is" >&2
-    echo "  \`blastit\` (--role=dbproxy included), \`blastit-lsp\` and the shims" >&2
-    echo "  (\`libblastit_py*.so\`, \`libblastit_php*.so\`) and nothing else" >&2
+    echo "  \`blastit\` (--role=dbproxy included), \`blastit-lsp\`, the shims" >&2
+    echo "  (\`libblastit_py*.so\`, \`libblastit_php*.so\`) and the Node addon" >&2
+    echo "  (\`libblastit_node-*.node\`) and nothing else" >&2
     exit 1
 fi
 echo "wheel-smoke: $binary is the wheel's only program"
+
+# The Node view addon (`ADR-0018` §4): `blastit dev` loads it from beside the
+# binary, so a wheel without it refuses every `entrypoint node` view.
+if ! ls "$bin_dir"/libblastit_node-*.node >/dev/null 2>&1; then
+    echo "error: $bin_dir holds no libblastit_node-<arch>-<libc>.node: blastit dev refuses" >&2
+    echo "  an entrypoint node view without the Node view addon beside _bin/blastit" >&2
+    exit 1
+fi
+echo "wheel-smoke: the Node view addon travels beside _bin/blastit"
 
 # 3. One static route, and a 404 that is Blastit's own.
 work=$(mktemp -d "${TMPDIR:-/tmp}/blastit-wheel-smoke.XXXXXX")
@@ -257,5 +288,71 @@ if problems:
     sys.exit(1)
 print("wheel-smoke: 200 /, 404 /no-such-path")
 PY
+
+# 4. An `entrypoint node` view, served by the installed `blastit dev`. The addon is
+# the wheel's own (checked above); the `node` that loads it is the host's, so an
+# image without Node 22 skips this, unless `--require-node` makes the skip fail.
+node_bin=${BLASTIT_NODE:-$(command -v node || true)}
+node_major=0
+if [ -n "$node_bin" ] && [ -x "$node_bin" ]; then
+    node_major=$("$node_bin" -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)
+fi
+if [ "$node_major" -lt 22 ]; then
+    if [ -n "$require_node" ]; then
+        echo "error: node >= 22 is not on PATH or in BLASTIT_NODE, and --require-node was given" >&2
+        exit 1
+    fi
+    echo "wheel-smoke: skipped: node >= 22 not on PATH (or BLASTIT_NODE); the Node view was not served"
+else
+    # The static proof above is done: stop its `blastit dev`, then serve the Node
+    # view on a free port of its own.
+    kill -TERM "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    node_port=$("$python" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    mkdir -p "$work/node"
+    cat > "$work/node/Blastfile" <<'BLASTFILE'
+app "site"
+
+entrypoint node "handler.mjs"
+
+view site GET "/*" {
+}
+BLASTFILE
+    cat > "$work/node/handler.mjs" <<'HANDLER'
+export function handler(req, res) {
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end("hello from the wheel\n");
+}
+HANDLER
+    BLASTIT_MANIFEST="$work/node/Blastfile" "$blastit_bin" dev --port "$node_port" --no-reload \
+        > "$work/node-dev.log" 2>&1 &
+    pid=$!
+    "$python" - "$node_port" <<'PY' || { cat "$work/node-dev.log" >&2; exit 1; }
+import sys
+import time
+import urllib.error
+import urllib.request
+
+url = f"http://127.0.0.1:{sys.argv[1]}/"
+deadline = time.monotonic() + 60
+while True:
+    try:
+        with urllib.request.urlopen(url, timeout=5) as response:
+            status, body = response.status, response.read().decode()
+        break
+    except urllib.error.HTTPError as error:
+        print(f"FAIL / answered {error.code}, wanted 200", file=sys.stderr)
+        sys.exit(1)
+    except OSError:
+        if time.monotonic() > deadline:
+            print("FAIL / never answered on the Node view's port", file=sys.stderr)
+            sys.exit(1)
+        time.sleep(0.25)
+if status != 200 or "hello from the wheel" not in body:
+    print(f"FAIL / wanted 200 with the hello body, got {status} {body!r}", file=sys.stderr)
+    sys.exit(1)
+print(f"wheel-smoke: entrypoint node served {status} / from the installed wheel")
+PY
+fi
 
 echo "wheel-smoke: $version wheel ok"

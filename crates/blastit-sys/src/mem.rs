@@ -1,8 +1,8 @@
 //! Machine memory, from `/proc/meminfo` and the cgroup files (ARCHITECTURE.md
-//! §8 Sizing, §9.2 #8).
+//! §8 Sizing, §9.2 #10).
 //!
 //! §8 sizes `BLASTIT_MAX_VIEW_PROCESSES` from the memory that is *free*, and
-//! §9.2 #8 records where that number comes from on App Platform: `MemTotal`
+//! §9.2 #10 records where that number comes from on App Platform: `MemTotal`
 //! from `/proc/meminfo` is the instance size, while the cgroup's own usage is
 //! the accurate one under gVisor (`VmRSS` does not move). So a reading is:
 //!

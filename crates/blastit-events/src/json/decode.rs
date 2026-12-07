@@ -6,7 +6,8 @@ use serde_json::{Map, Value};
 use crate::{
     AppOutput, DevReload, DevReloadUnavailable, Event, EventKind, ExitKind, HttpRejected, Level,
     Lifecycle, ManifestWarning, PermissionCause, PgRefused, ProcessCap, ProcessExited,
-    ProcessRetired, ProcessSpawned, ProcessUnowned, ReloadBoot, RequestInfo, Runtime, SqlDenied,
+    ProcessRetired, ProcessSpawned, ProcessUnowned, ReloadBoot, ReloadCheck, RequestInfo, Runtime,
+    SqlDenied, WebSocketOpen,
 };
 
 use super::read::{
@@ -79,6 +80,10 @@ fn decode_kind(name: &str, object: &Map<String, Value>) -> Option<EventKind> {
                 .with_remote_addr(text(object, "remote_addr")?);
             EventKind::Request(info)
         }
+        "websocket" => EventKind::WebSocket(WebSocketOpen::from_target(
+            text(object, "method")?,
+            text(object, "path")?,
+        )),
         "sql.denied" => {
             let denial = SqlDenied::new(
                 number_u32(object, "pid")?,
@@ -153,6 +158,7 @@ fn decode_kind(name: &str, object: &Map<String, Value>) -> Option<EventKind> {
         "manifest.warning" => {
             EventKind::ManifestWarning(ManifestWarning::new(text(object, "message")?))
         }
+        "reload.check" => EventKind::ReloadCheck(ReloadCheck::new(text(object, "message")?)),
         "runtime" => EventKind::Runtime(decode_runtime(object)?),
         "dev.reload" => EventKind::DevReload(DevReload::new(
             string_array(object, "routes")?,
@@ -190,6 +196,7 @@ fn decode_runtime(object: &Map<String, Value>) -> Option<Runtime> {
             optional_text(object, "php_ini")?.map(str::to_owned),
         ),
         "python" => Runtime::python(text(object, "version")?, text(object, "environment")?),
+        "node" => Runtime::node(text(object, "version")?, text(object, "binary")?),
         "static" => Runtime::Static,
         _ => return None,
     })

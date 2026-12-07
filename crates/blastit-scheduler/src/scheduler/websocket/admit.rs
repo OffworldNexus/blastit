@@ -7,7 +7,7 @@
 use blastit_frame::{Frame, WS_INBOUND_MESSAGES, WS_VIEW_INFLIGHT};
 
 use super::super::*;
-use super::{Inbound, WsPhase, ws_route_key};
+use super::{Inbound, SWITCHING_PROTOCOLS, WsPhase, ws_route_key};
 
 impl Scheduler {
     /// A websocket frame http sent for `stream_id`, judged by the stream's phase.
@@ -49,11 +49,29 @@ impl Scheduler {
                 self.dropped += 1;
                 Ok(())
             }
-            (WsPhase::Open | WsPhase::Closed, Frame::WsDisconnect { code }) => {
-                self.disconnect(stream_id, code)
+            // http's `WS_OPENED` after its own `WS_DISCONNECT`: the stream already
+            // ended, with the outcome that disconnect gave it. It is dropped, so a
+            // late frame cannot rewrite that outcome or close the stream twice.
+            (WsPhase::Disconnected, Frame::WsOpened) => {
+                self.dropped += 1;
+                Ok(())
             }
-            // Before the handshake, after `WS_DISCONNECT`, or a body or an end
-            // on a socket: the order is broken.
+            (
+                WsPhase::Accepting | WsPhase::Open | WsPhase::Closed,
+                Frame::WsDisconnect { code },
+            ) => self.disconnect(stream_id, code),
+            // The client has its `101`, once, before the socket's first frame. A
+            // view that closed first still learns the socket is open, so its close
+            // is ordered after the `101` it went out with.
+            (WsPhase::Accepting | WsPhase::Closed, Frame::WsOpened)
+                if !self.ws_opened(stream_id) =>
+            {
+                self.ws_open(stream_id);
+                Ok(())
+            }
+            // Before the handshake, after `WS_DISCONNECT`, a second `WS_OPENED`, a
+            // message before the socket is open, or a body or an end on a socket:
+            // the order is broken.
             _ => self.ws_fault(stream_id),
         }
     }
@@ -171,11 +189,53 @@ impl Scheduler {
         }
     }
 
+    /// `WS_OPENED` from http: the client has its `101`, so the socket is open. The
+    /// request now reports `101`, and the socket is logged open while it stays so.
+    /// An accepting socket becomes open; a view that closed first stays closed, and
+    /// its `101` still precedes its close on the wire.
+    fn ws_open(&mut self, stream_id: u32) {
+        if self.ws_phase(stream_id) == Some(WsPhase::Accepting) {
+            self.set_ws_phase(stream_id, WsPhase::Open);
+        }
+        if let Some(request) = self.requests.get_mut(&stream_id) {
+            request.status = SWITCHING_PROTOCOLS;
+        }
+        self.emit_websocket(stream_id);
+    }
+
+    /// The `websocket` line of a socket that just opened (ADR-0018 point 8): its
+    /// upgrade's method and path, and its route.
+    fn emit_websocket(&mut self, stream_id: u32) {
+        let Some(request) = self.requests.get(&stream_id) else {
+            return;
+        };
+        let method = String::from_utf8_lossy(&request.head.method);
+        let routed_path = match &request.path_info {
+            Some(path_info) => Cow::Borrowed(path_info.as_str()),
+            None => String::from_utf8_lossy(path_of_target(&request.head.target)),
+        };
+        let info = WebSocketOpen::from_target(&*method, &routed_path);
+        let mut event = Event::now(Component::Scheduler, EventKind::WebSocket(info))
+            .with_request_id(request.request_id.clone());
+        if let Some(route) = request.route
+            && let Some(route) = self.routes.get(route)
+        {
+            event = event.with_route(route.name.clone());
+        }
+        (self.emit)(event);
+    }
+
     /// `WS_DISCONNECT` from http: the stream is over for the view. Nothing queued
-    /// is admitted after it, and only the view's `DONE` remains.
+    /// is admitted after it, and only the view's `DONE` remains. A socket the client
+    /// never had its `101` for is a failed upgrade: it is logged with no status, as
+    /// a client that went away.
     fn disconnect(&mut self, stream_id: u32, code: u16) -> Result<(), SchedulerError> {
+        let opened = self.ws_opened(stream_id);
         self.set_ws_phase(stream_id, WsPhase::Disconnected);
         self.close_intake(stream_id);
+        if !opened && let Some(request) = self.requests.get_mut(&stream_id) {
+            request.outcome = Outcome::ClientGone;
+        }
         let view = self
             .requests
             .get(&stream_id)

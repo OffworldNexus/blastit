@@ -32,6 +32,8 @@ impl<'a> Supervisor<'a> {
         if self.shutting_down {
             return;
         }
+        // A save still being probed is no longer wanted: the drain never starts.
+        self.drop_probe();
         self.shutting_down = true;
         self.shutdown = Shutdown::Drain(Deadline::after(self.cfg.graceful_timeout));
         self.emitter.emit(&Event::now(
@@ -75,6 +77,8 @@ impl<'a> Supervisor<'a> {
     /// ephemeral runtime root (`R20`). The exit code is `dev`'s: `0` clean,
     /// `1` when `--learn` refused a statement or could not write the manifest.
     fn finish(&mut self) -> ! {
+        // Nothing may outlive init: a load probe still running ends with its group (#516).
+        self.drop_probe();
         self.emitter.emit(&Event::now(
             Component::Init,
             EventKind::Shutdown(Lifecycle::default().with_stage("stopped")),
