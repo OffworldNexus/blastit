@@ -36,7 +36,7 @@ pub struct PythonHandoff {
     pub sys_path: Vec<Vec<u8>>,
     /// `(descriptor, st_dev, st_ino)` of the pinned `libpython`.
     pub lib: (RawFd, u64, u64),
-    /// The same for the `libblastit_py3{13,14}-<arch>-<libc>.so` shim.
+    /// The same for the `libblastit_py3{13,14,15,16}-<arch>-<libc>.so` shim.
     pub shim: (RawFd, u64, u64),
 }
 
@@ -211,7 +211,7 @@ impl SpawnMode {
     }
 }
 
-/// When §9.2 #7's heap immortalisation runs (`BLASTIT_IMMORTALIZE`).
+/// When §9.2 #9's heap immortalisation runs (`BLASTIT_IMMORTALIZE`).
 ///
 /// Every CPython 3.12–3.15 has a marker that holds its reference counts still —
 /// 3.14 and 3.15 use their own, the split word `blastit_view_python::immortal::marker`

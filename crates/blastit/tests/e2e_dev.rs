@@ -3320,6 +3320,104 @@ fn a_broken_save_keeps_serving_and_a_good_one_reloads_without_dropping_a_request
     assert_eq!(reloads[1]["reason"], "loaded", "{}", reloads[1]);
 }
 
+/// Polls `GET /` until its body carries `needle`, through `try_request`: a reload
+/// cycle may refuse a request in flight, so one miss is not an answer.
+#[cfg(feature = "python")]
+fn await_body(dev: &Dev, needle: &str) {
+    let deadline = Instant::now() + BOOT_TIMEOUT;
+    loop {
+        if dev
+            .try_request("GET", "/")
+            .is_some_and(|response| response.body.contains(needle))
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the boot never served `{needle}`:\n{}",
+            dev.text()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// Waits until the boot has reported `count` `dev.reload` events in all.
+#[cfg(feature = "python")]
+fn await_reloads(dev: &Dev, count: usize) {
+    let deadline = Instant::now() + BOOT_TIMEOUT;
+    while dev.events_named("dev.reload").len() < count {
+        assert!(
+            Instant::now() < deadline,
+            "the save never reloaded (wanted {count} `dev.reload`):\n{}",
+            dev.text()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// Two save shapes editors use that the suite did not cover: a sibling written
+/// and renamed over the module (vim, most IDEs), and an in-place truncate whose
+/// handle stays open while the new text is written. Each is one `loaded` reload,
+/// and the next request serves the new module.
+#[cfg(feature = "python")]
+#[test]
+fn a_python_save_by_rename_or_held_open_truncate_reloads() {
+    let project = Project::new("reload-save-shapes");
+    project.write("Blastfile", RELOAD_MANIFEST);
+    project.write("app.py", RELOAD_APP);
+    project.write("models.py", "VERSION = 1\n");
+    let mut dev = Dev::start_with(&project, &[("BLASTIT_LOG_FORMAT", "json")], &[]);
+    let dev = StopOnDrop(&mut dev);
+    dev.0.wait_ready("/");
+    dev.0.wait_event("ready");
+    require_live_reload(dev.0, "live reload of a rename or a held-open save");
+    assert!(
+        dev.0.get("/").body.contains("reload:1"),
+        "the boot serves the preloaded module:\n{}",
+        dev.0.text()
+    );
+
+    // Rename: the editor writes a sibling and moves it over the module.
+    std::fs::write(project.path("models.py.tmp"), "VERSION = 2\n").expect("the sibling write");
+    std::fs::rename(project.path("models.py.tmp"), project.path("models.py"))
+        .expect("the rename over the module");
+    await_reloads(dev.0, 1);
+    await_body(dev.0, "reload:2");
+    let reloads = dev.0.events_named("dev.reload");
+    assert_eq!(
+        reloads.len(),
+        1,
+        "one rename is exactly one reload:\n{}",
+        dev.0.text()
+    );
+    assert_eq!(reloads[0]["reason"], "loaded", "{}", reloads[0]);
+
+    // Held open: the handle truncates the module, writes the new text and stays
+    // open for a while. The change is the close, so the reload waits for it.
+    {
+        use std::io::Write as _;
+        let mut handle = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(project.path("models.py"))
+            .expect("the module, opened for an in-place save");
+        handle
+            .write_all(b"VERSION = 3\n")
+            .expect("the in-place write");
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    await_reloads(dev.0, 2);
+    await_body(dev.0, "reload:3");
+    let reloads = dev.0.events_named("dev.reload");
+    assert_eq!(
+        reloads.len(),
+        2,
+        "one held-open save is exactly one reload:\n{}",
+        dev.0.text()
+    );
+    assert_eq!(reloads[1]["reason"], "loaded", "{}", reloads[1]);
+}
+
 /// §4: editing a `.php` file the view had already loaded reloads the route and
 /// the next request serves the new source.
 #[cfg(feature = "php")]

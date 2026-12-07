@@ -40,7 +40,8 @@ impl Class {
     #[must_use]
     pub fn reason(self) -> ReloadReason {
         match self {
-            Class::Hot | Class::Loaded => ReloadReason::Loaded,
+            Class::Hot => ReloadReason::Hot,
+            Class::Loaded => ReloadReason::Loaded,
             Class::Preload => ReloadReason::Preload,
             Class::Blastfile => ReloadReason::Blastfile,
         }

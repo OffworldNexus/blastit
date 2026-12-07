@@ -120,7 +120,8 @@ pub enum EventKind {
     ManifestWarning(ManifestWarning),
     /// What the entrypoint resolved to, at boot (§8.1 `runtime`).
     Runtime(Runtime),
-    /// `blastit dev` reloaded every view together (`ADR-0014`).
+    /// `blastit dev` reloaded views after a save: every view together, or only the
+    /// views a Vite module reached (`hot`, `ADR-0014`).
     DevReload(DevReload),
     /// `blastit dev` could not watch anything at boot and serves without live
     /// reload (`ADR-0014`).
