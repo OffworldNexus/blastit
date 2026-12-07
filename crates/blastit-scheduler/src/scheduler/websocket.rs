@@ -4,7 +4,9 @@
 //! An upgrade arrives as `WS_CONNECT` and is admitted like any request
 //! ([`Scheduler::admit_raw`]), taking a worker slot to reach its view. The
 //! accept gives that slot back, and the stream keeps its view's request id until
-//! the view's `DONE`. Each inbound `WS_RECV` is a queue item under the route's
+//! the view's `DONE`. The socket is logged as open only when http's `WS_OPENED`
+//! says the client has its `101`; a `WS_DISCONNECT` before that is a failed
+//! upgrade, logged with no status. Each inbound `WS_RECV` is a queue item under the route's
 //! websocket key ([`ws_route_key`]): it never takes a worker slot, and it waits
 //! only for a live view and for room in that view (at most
 //! `blastit_frame::WS_VIEW_INFLIGHT` unacknowledged messages per socket).
@@ -48,6 +50,11 @@ pub(super) const GOING_AWAY: u16 = 1001;
 /// The reason a `1001` close carries, at most 123 UTF-8 bytes.
 pub(super) const GOING_AWAY_REASON: &str = "blastit: server shutting down";
 
+/// The status a websocket is answered with, and so the one its `request` event
+/// reports: `http` writes it, and the scheduler records it only once `WS_OPENED`
+/// says the client has it (ADR-0018 point 8).
+pub(super) const SWITCHING_PROTOCOLS: u16 = 101;
+
 /// Where a websocket stream is in its life (ADR-0018 point 8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum WsPhase {
@@ -56,7 +63,10 @@ pub(super) enum WsPhase {
     /// The view refused the upgrade with a `3xx`–`5xx` head, or a close: the
     /// refusal is the answer, and no accept can follow it.
     Refused,
-    /// The view accepted, and `WS_ACCEPT` reached http.
+    /// The view accepted, and `WS_ACCEPT` reached http, which has not yet said the
+    /// `101` went out. A `WS_DISCONNECT` now is a failed upgrade.
+    Accepting,
+    /// The client has its `101` (`WS_OPENED` arrived): the socket is open.
     Open,
     /// The view sent its close, and that close reached http.
     Closed,
@@ -162,12 +172,27 @@ impl Scheduler {
             .map(|ws| ws.phase)
     }
 
-    /// Whether `stream_id` was accepted, so it is a websocket that is or was open.
+    /// Whether `stream_id` was accepted by its view: a websocket that is, was, or
+    /// is about to be open.
     pub(super) fn ws_accepted(&self, stream_id: u32) -> bool {
         matches!(
             self.ws_phase(stream_id),
-            Some(WsPhase::Open | WsPhase::Closed | WsPhase::Disconnected | WsPhase::Ended)
+            Some(
+                WsPhase::Accepting
+                    | WsPhase::Open
+                    | WsPhase::Closed
+                    | WsPhase::Disconnected
+                    | WsPhase::Ended
+            )
         )
+    }
+
+    /// Whether http has confirmed the client has the `101` (`WS_OPENED`): the
+    /// request reports it, and the socket was logged open.
+    pub(super) fn ws_opened(&self, stream_id: u32) -> bool {
+        self.requests
+            .get(&stream_id)
+            .is_some_and(|request| request.status == SWITCHING_PROTOCOLS)
     }
 
     /// Where the stream a view request belongs to is, if it is a websocket.
@@ -208,9 +233,11 @@ impl Scheduler {
         self.queue.remove(stream_id);
     }
 
-    /// Ends an accepted stream the scheduler can no longer serve. An open socket,
-    /// or one whose client has disconnected, is closed `1011`; one the view
-    /// closed is only finished, because its close already reached http.
+    /// Ends an accepted stream the scheduler can no longer serve. A socket that is
+    /// open, still waiting for its `WS_OPENED`, or whose client has disconnected, is
+    /// closed `1011`; one the view closed is only finished, because its close
+    /// already reached http. A socket abandoned before `WS_OPENED` is logged with no
+    /// status: the scheduler never saw its `101` confirmed.
     pub(super) fn ws_abandon(
         &mut self,
         stream_id: u32,
@@ -218,7 +245,7 @@ impl Scheduler {
     ) -> Result<(), SchedulerError> {
         if matches!(
             self.ws_phase(stream_id),
-            Some(WsPhase::Open | WsPhase::Disconnected)
+            Some(WsPhase::Accepting | WsPhase::Open | WsPhase::Disconnected)
         ) {
             let close = WsOutput::Close {
                 code: 1011,

@@ -54,6 +54,9 @@ pub enum TypeCode {
     /// A request the scheduler never dispatched is handed back: http re-sends it
     /// to the replacement scheduler, or answers `503` itself.
     Retry = 0x13,
+    /// The client has its `101`: `http` wrote the view's accept, and the socket
+    /// is open (`http.chan`, ADR-0018 point 8). No payload.
+    WsOpened = 0x14,
     /// Ask init to fork a view process.
     Spawn = 0x40,
     /// Answer to `Spawn`, carrying the new pid.
@@ -103,6 +106,7 @@ impl TypeCode {
             0x11 => Ok(Self::WsSend),
             0x12 => Ok(Self::WsDisconnect),
             0x13 => Ok(Self::Retry),
+            0x14 => Ok(Self::WsOpened),
             0x40 => Ok(Self::Spawn),
             0x41 => Ok(Self::Spawned),
             0x42 => Ok(Self::Retire),
@@ -168,6 +172,7 @@ impl TypeCode {
             Self::Reload => "RELOAD",
             Self::ReloadDrain => "RELOAD_DRAIN",
             Self::Retry => "RETRY",
+            Self::WsOpened => "WS_OPENED",
         }
     }
 }

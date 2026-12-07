@@ -106,6 +106,7 @@ async fn a_pong_is_admitted_to_the_view_as_a_pong_and_never_as_a_message() {
     let mut world = World::start(options(socket(vec![accept()], Vec::new())));
     connect(&mut world, 1).await;
     assert_eq!(world.http.next_frame(1).await, accept());
+    world.http.send(1, &Frame::WsOpened).await;
 
     world.http.send(1, &pong(b"beat")).await;
     world
@@ -122,6 +123,7 @@ async fn a_pong_stays_in_order_behind_the_message_sent_before_it() {
     let mut world = World::start(options(socket(vec![accept()], Vec::new())));
     connect(&mut world, 1).await;
     assert_eq!(world.http.next_frame(1).await, accept());
+    world.http.send(1, &Frame::WsOpened).await;
 
     world.http.send(1, &text("hi")).await;
     world.http.send(1, &pong(b"beat")).await;
@@ -137,6 +139,7 @@ async fn a_pong_after_the_view_closed_is_dropped_and_the_socket_keeps_serving() 
     let mut world = World::start(options(socket(vec![accept()], vec![close(1000)])));
     connect(&mut world, 1).await;
     assert_eq!(world.http.next_frame(1).await, accept());
+    world.http.send(1, &Frame::WsOpened).await;
     world.http.send(1, &text("bye")).await;
     assert_eq!(world.http.next_frame(1).await, close(1000));
 
@@ -160,6 +163,7 @@ async fn a_ping_from_the_view_reaches_http_once_the_socket_is_open() {
     let mut world = World::start(options(socket(vec![accept()], vec![ping(b"beat")])));
     connect(&mut world, 1).await;
     assert_eq!(world.http.next_frame(1).await, accept());
+    world.http.send(1, &Frame::WsOpened).await;
 
     world.http.send(1, &text("go")).await;
     assert_eq!(world.http.next_frame(1).await, ping(b"beat"));
@@ -192,6 +196,7 @@ async fn a_ping_over_125_bytes_from_the_view_faults_the_socket_1011_and_recycles
     let mut world = World::start(options(script));
     connect(&mut world, 1).await;
     assert_eq!(world.http.next_frame(1).await, accept());
+    world.http.send(1, &Frame::WsOpened).await;
     assert_eq!(world.http.next_frame(1).await, close(1011));
     world
         .until(|w| !w.log.lock().expect("log lock").closed.is_empty())

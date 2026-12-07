@@ -111,7 +111,7 @@ pub struct Config {
     pub view_mem_estimate: u64,
     /// `BLASTIT_MEM_HIGH_WATERMARK`, as a percentage of `MemTotal`.
     pub mem_high_watermark_percent: f64,
-    /// `BLASTIT_IMMORTALIZE`: when §9.2 #7's heap immortalisation runs.
+    /// `BLASTIT_IMMORTALIZE`: when §9.2 #9's heap immortalisation runs.
     pub immortalize: Immortalize,
     /// `BLASTIT_MAX_HEADER_BYTES`.
     pub max_header_bytes: usize,

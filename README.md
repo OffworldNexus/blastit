@@ -67,7 +67,7 @@ front controller on the host's embedded NTS `libphp`, and a file with no `entryp
 > beside the executable. The `blastit` 0.2.1 the installer fetches stops on a Node file (`expected python or php, found node`).
 > `make node-shim` builds only the shim, `target/node-shim/libblastit_node-<arch>-<libc>.node`; `blastit dev` and
 > `blastit check` find it when `blastit` runs from that `target/`, and any other boot, production included, needs it beside `blastit`.
-> `blastit check` on a Node file runs the project's pytest suite.
+> `blastit check` on a Node file runs the Node gate, then exits `2` with one sentence and runs no suite, because Node has no test runner yet.
 
 With Vite 6 or later in `node_modules` beside a `vite.config.*` or an `index.html`, `blastit dev`
 runs Vite inside the view on one URL, with or without a server entry; a handler entry answers what

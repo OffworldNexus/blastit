@@ -139,6 +139,7 @@ async fn a_close_with_a_message_still_queued_frees_its_stream_without_dispatchin
     let mut world = World::start(two_routes(chat, &holds));
     connect(&mut world, 1, &[]).await;
     assert_eq!(world.http.next_frame(1).await, accept(""));
+    world.http.send(1, &Frame::WsOpened).await;
     get(&mut world, 2, PEER, "/page").await;
     get(&mut world, 3, PEER, "/page").await;
     world.http.send(1, &text("queued")).await;
@@ -175,6 +176,7 @@ async fn a_message_is_admitted_while_every_worker_is_busy() {
     let mut world = World::start(two_routes(ws(vec![accept("")]), &holds));
     connect(&mut world, 1, &[]).await;
     assert_eq!(world.http.next_frame(1).await, accept(""));
+    world.http.send(1, &Frame::WsOpened).await;
     get(&mut world, 2, PEER, "/page").await;
     get(&mut world, 3, PEER, "/page").await;
     settle().await;
@@ -289,6 +291,7 @@ async fn a_message_after_ws_disconnect_faults_1011_and_the_view_is_recycled() {
     let mut world = World::start(node(script));
     connect(&mut world, 1, &[]).await;
     assert_eq!(world.http.next_frame(1).await, accept(""));
+    world.http.send(1, &Frame::WsOpened).await;
     world
         .http
         .send(1, &Frame::WsDisconnect { code: 1000 })
@@ -327,6 +330,7 @@ async fn a_view_that_floods_ws_send_without_window_is_cut_1013_and_the_scheduler
     let mut world = World::start(two_routes(ws(frames), &holds));
     connect(&mut world, 1, &[]).await;
     assert_eq!(world.http.next_frame(1).await, accept(""));
+    world.http.send(1, &Frame::WsOpened).await;
     assert_eq!(world.http.next_frame(1).await, bytes_message(BIG));
     let cut = world.http.next_frame(1).await;
     assert!(
@@ -359,6 +363,7 @@ async fn a_window_from_http_pays_for_a_message_that_follows() {
     let mut world = World::start(node(script));
     connect(&mut world, 1, &[]).await;
     assert_eq!(world.http.next_frame(1).await, accept(""));
+    world.http.send(1, &Frame::WsOpened).await;
     assert_eq!(world.http.next_frame(1).await, bytes_message(BIG));
     world
         .http
@@ -406,6 +411,7 @@ async fn an_allowed_message_from_the_view_reaches_http() {
     let mut world = World::start(node(script));
     connect(&mut world, 1, &[]).await;
     assert_eq!(world.http.next_frame(1).await, accept(""));
+    world.http.send(1, &Frame::WsOpened).await;
     world.http.send(1, &text("ping")).await;
     let pong = Frame::WsSend(WsOutput::Message(WsMessage::Text("pong".to_string())));
     assert_eq!(world.http.next_frame(1).await, pong);
@@ -425,6 +431,7 @@ async fn a_response_frame_on_an_open_socket_closes_1011_and_recycles_the_view() 
     let mut world = World::start(node(script));
     connect(&mut world, 1, &[]).await;
     assert_eq!(world.http.next_frame(1).await, accept(""));
+    world.http.send(1, &Frame::WsOpened).await;
     world.http.send(1, &text("x")).await;
     assert_eq!(world.http.next_frame(1).await, close(1011));
     world
@@ -450,6 +457,7 @@ async fn an_upgrade_frame_from_the_view_on_an_open_socket_closes_1011() {
     let mut world = World::start(node(script));
     connect(&mut world, 1, &[]).await;
     assert_eq!(world.http.next_frame(1).await, accept(""));
+    world.http.send(1, &Frame::WsOpened).await;
     world.http.send(1, &text("x")).await;
     assert_eq!(world.http.next_frame(1).await, close(1011));
 }
@@ -488,6 +496,7 @@ async fn a_client_cancel_on_an_accepted_socket_still_sends_ws_disconnect_1013() 
     let mut world = World::start(node(ws(vec![accept("")])));
     connect(&mut world, 1, &[]).await;
     assert_eq!(world.http.next_frame(1).await, accept(""));
+    world.http.send(1, &Frame::WsOpened).await;
     world.http.send(1, &Frame::Cancel).await;
     world
         .until(|w| view_got(w, 0, &Frame::WsDisconnect { code: 1013 }))

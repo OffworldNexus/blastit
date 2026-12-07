@@ -10,6 +10,8 @@
 //! * `echo`: the `ws` and `@hono/node-ws` echoes, the drop and app-ended closes.
 //! * `malformed`: unmasked, oversized and non-UTF-8 frames, on the real wire.
 //! * `flood`: a noisy neighbour on the same view as a quiet route.
+//! * `open`: an open socket is logged `websocket` while open, and its `101` request line
+//!   comes once, at its close.
 //! * `heartbeat`: a `ws` server's ping and terminate, answered and silent clients, and
 //!   an oversize ping from the app.
 //! * `hmr`: Vite's HMR socket, edits, and a plugin that refuses a change.
@@ -52,6 +54,8 @@ mod heartbeat;
 mod hmr;
 #[cfg(feature = "node")]
 mod malformed;
+#[cfg(feature = "node")]
+mod open;
 #[cfg(feature = "node")]
 mod port_race;
 mod refusals;
