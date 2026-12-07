@@ -53,6 +53,15 @@ def library_raise():
     return json.loads("{not json")
 
 
+@app.get("/config-cause")
+def config_cause():
+    env = {}
+    try:
+        return env["DB_URL"]
+    except KeyError as e:
+        raise RuntimeError("bad config 'DB_URL'") from e
+
+
 class LoggingMiddleware:
     """A user WSGI middleware that logs and re-raises (bare raise)."""
 

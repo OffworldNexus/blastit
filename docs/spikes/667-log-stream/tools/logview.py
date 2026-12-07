@@ -286,12 +286,8 @@ def your_frame(frames):
 def core_view(excs):
     head = excs[-1]
     prev = excs[-2] if len(excs) > 1 else None
-    wraps = bool(
-        prev
-        and head.get("link") == "cause"
-        and prev["msg"]
-        and prev["msg"] == head["msg"].split(": ", 1)[-1]
-    )
+    drivers = ("sqlite3.", "psycopg", "psycopg2.", "MySQLdb.", "pymysql.")
+    wraps = bool(prev and head.get("link") == "cause" and prev["msg"] == head["msg"] and prev["cls"].startswith(drivers))
     yf = your_frame(head["frames"]) or next(
         (your_frame(e["frames"]) for e in reversed(excs) if your_frame(e["frames"])),
         None,
@@ -372,6 +368,12 @@ class Stream:
                     "warn": c(ORG, G["warn"]),
                     "err": c(RED, G["err"]),
                 }[cls]
+                if "--quiet-stdout" in ARGS and cls == "out":  # owner option 5B
+                    continue
+                if "--one-glyph" in ARGS:  # owner option 4B
+                    bar = {"out": c(DIM, "┃"), "warn": c(ORG, "┃"), "err": c(RED, "┃")}[cls]
+                if "--tag" in ARGS:  # owner option 4C
+                    bar = {"out": c(DIM, "out"), "warn": c(ORG, "err"), "err": c(B + RED, "ERR")}[cls]
                 self.wrap(
                     f"{bar} ",
                     f"{bar} ",

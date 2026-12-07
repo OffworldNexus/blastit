@@ -57,7 +57,10 @@ def decide(exc):
     yf = your_frame(exc)
     kind, prev = link_of(exc)
     # wrapper rule: an explicit cause with the same message is a wrapper (Django's DB errors)
-    wraps = kind == "cause" and str(prev) and str(prev) in str(exc)
+    # a wrapper only when the message is the SAME and the cause is a database driver's error
+    # (Django's DatabaseErrorWrapper); anything else keeps its 'caused by' line
+    drivers = ("sqlite3", "psycopg", "psycopg2", "MySQLdb", "pymysql", "cx_Oracle", "oracledb")
+    wraps = kind == "cause" and str(prev) == str(exc) and type(prev).__module__.split(".")[0] in drivers
     if wraps:
         out["head"] += f"   (wraps {type(prev).__module__}.{type(prev).__qualname__})"
     if yf is None:
@@ -106,6 +109,7 @@ def run_flask():
         "/from-none",
         "/group",
         "/library-raise",
+        "/config-cause",
     ):
         try:
             client.get(path)

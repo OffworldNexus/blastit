@@ -32,7 +32,7 @@ CASE  Flask /implicit-context
 CASE  Flask /from-none
 --- what Python prints (36 lines; first 3 and last 3) ---
    Traceback (most recent call last):
-     File "<project>/chain_lab.py", line 111, in run_flask
+     File "<project>/chain_lab.py", line 115, in run_flask
        client.get(path)
       ...
      File "<project>/shop_flask.py", line 35, in from_none
@@ -46,7 +46,7 @@ CASE  Flask /from-none
 CASE  Flask /group
 --- what Python prints (78 lines; first 3 and last 3) ---
      + Exception Group Traceback (most recent call last):
-     |   File "<project>/chain_lab.py", line 111, in run_flask
+     |   File "<project>/chain_lab.py", line 115, in run_flask
      |     client.get(path)
       ...
        |                                                                               ~~^^^
@@ -64,7 +64,7 @@ CASE  Flask /group
 CASE  Flask /library-raise
 --- what Python prints (46 lines; first 3 and last 3) ---
    Traceback (most recent call last):
-     File "<project>/chain_lab.py", line 111, in run_flask
+     File "<project>/chain_lab.py", line 115, in run_flask
        client.get(path)
       ...
        obj, end = self.scan_once(s, idx)
@@ -74,6 +74,21 @@ CASE  Flask /library-raise
    head       JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
    your code  shop_flask.py:53 in library_raise
    folded     14 library frame(s)
+====================================================================================================
+CASE  Flask /config-cause
+--- what Python prints (44 lines; first 3 and last 3) ---
+   Traceback (most recent call last):
+     File "<project>/shop_flask.py", line 60, in config_cause
+       return env["DB_URL"]
+      ...
+     File "<project>/shop_flask.py", line 62, in config_cause
+       raise RuntimeError("bad config 'DB_URL'") from e
+   RuntimeError: bad config 'DB_URL'
+--- decision ---
+   head       RuntimeError: bad config 'DB_URL'
+   your code  shop_flask.py:62 in config_cause
+   secondary  caused by KeyError: 'DB_URL' at shop_flask.py:60 in config_cause
+   folded     11 library frame(s)
 ====================================================================================================
 CASE  Flask + user middleware re-raise
 --- what Python prints (32 lines; first 3 and last 3) ---
@@ -107,7 +122,7 @@ CASE  Django /orders
 CASE  Django /template
 --- what Python prints (36 lines; first 3 and last 3) ---
    Traceback (most recent call last):
-     File "<project>/chain_lab.py", line 141, in run_django
+     File "<project>/chain_lab.py", line 145, in run_django
        client.get(path)
       ...
        return HttpResponse(page.render(Context({"cart": [object()]})) + str(1 / 0))
