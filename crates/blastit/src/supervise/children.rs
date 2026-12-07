@@ -8,7 +8,7 @@ use blastit_events::{
     Component, Event, EventKind, ExitKind, Level, Lifecycle, ManifestWarning, ProcessExited,
 };
 use blastit_frame::Ctl;
-use blastit_sys::{ExitStatus, Pid, Signal, kill, reap};
+use blastit_sys::{ExitStatus, Pid, Signal, kill, reap_with_probe};
 
 use crate::child::Deadline;
 use crate::dev_reload::EndId;
@@ -124,7 +124,14 @@ impl<'a> Supervisor<'a> {
     /// is what tells the shutdown drain ([`Supervisor::reap_every_child`]) that
     /// there is nothing more to wait for.
     pub(super) fn reap_children(&mut self) -> bool {
-        match reap() {
+        // The sweep ends the load probe's group itself when it finds the probe exited
+        // (`reap_with_probe`, #516): the probe is never collected without it.
+        let probe = self
+            .probe
+            .as_ref()
+            .filter(|probe| probe.exited.is_none())
+            .map(|probe| probe.pid);
+        match reap_with_probe(probe) {
             Ok(reaped) => {
                 self.handle_reaped(reaped.ended);
                 reaped.exhausted
@@ -142,7 +149,8 @@ impl<'a> Supervisor<'a> {
         for (pid, status) in reaped {
             let raw = pid.as_raw();
             // The load probe is no view and no component: its status is the answer
-            // its save waits for (#513), kept until `progress_probe` reads it.
+            // its save waits for (#513), kept until `progress_probe` reads it. The sweep
+            // ended its group before reporting it (#516).
             if let Some(probe) = self
                 .probe
                 .as_mut()
@@ -244,17 +252,25 @@ impl<'a> Supervisor<'a> {
 
     /// `signal` to every live child.
     pub(super) fn signal_all(&self, signal: Signal) {
+        self.signal_children(signal);
+        self.signal_probe(signal);
+    }
+
+    /// `signal` to every live child and component of init, not the load probe.
+    fn signal_children(&self, signal: Signal) {
         for raw in self.children.pids().chain(self.components.keys().copied()) {
             if let Some(pid) = Pid::from_raw(raw) {
                 let _ = kill(pid, signal);
             }
         }
-        self.signal_probe(signal);
     }
 
-    /// `SIGKILL` to every live child.
+    /// `SIGKILL` to every live child, and the load probe's group with them: a probe still
+    /// running is ended first, so no path that kills everything leaves its group alive
+    /// (#516). Every caller is leaving init or has dropped the probe already.
     pub(super) fn kill_all(&self) {
-        self.signal_all(Signal::KILL);
+        self.end_live_probe();
+        self.signal_children(Signal::KILL);
     }
 
     /// Reaps for at most `budget`, so a killed child is gone before init exits.
