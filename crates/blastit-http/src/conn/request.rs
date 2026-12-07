@@ -2,15 +2,16 @@
 //! (ARCHITECTURE.md §2.3).
 
 use blastit_events::RejectReason;
-use blastit_frame::{Frame, ReqHead};
+use blastit_frame::{Frame, INITIAL_WINDOW, ReqHead};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::time::Instant;
 
-use super::Conn;
+use super::chunked_body::Buffered;
 use super::credit::{Credit, CreditWait};
 use super::reject::too_large;
 use super::relay::Relay;
 use super::wire::{BodyFill, Filled};
+use super::{Conn, Resend};
 use crate::chan::Stream;
 use crate::error::HttpError;
 use crate::head::{BodyFraming, Parsed, Reject, RequestHead};
@@ -172,6 +173,9 @@ where
             return Ok(false);
         }
 
+        // Kept before the head is sent, while `frame` is still whole: a reload may
+        // hand this request back (`Frame::Retry`), and then it is sent again.
+        self.resend = self.resend_copy(&frame, buffered.as_ref(), head.body);
         match stream.send_frame(frame).await {
             Ok(()) => {}
             // The scheduler is gone: answer the one request that is in hand,
@@ -316,6 +320,50 @@ where
             Ok(()) => BodyOutcome::Sent,
             Err(_) => BodyOutcome::ChannelClosed,
         }
+    }
+}
+
+/// The most body a request keeps for a re-send: 64 KiB. A copy held per request in
+/// flight is bounded by this, and a larger body is answered `503` instead.
+const RESEND_BODY_BYTES: u64 = 64 * 1024;
+/// A kept copy is sent in one go, inside the stream's initial request-body credit.
+const _: () = assert!(RESEND_BODY_BYTES <= INITIAL_WINDOW as u64);
+
+impl<IO> Conn<'_, IO> {
+    /// The request as frames, kept for a re-send, when it is cheap to keep: its head,
+    /// its whole body (a buffered chunked body within [`RESEND_BODY_BYTES`], or none),
+    /// and its end. A streamed body is never kept: its bytes already went to the
+    /// scheduler, so `None`, and the connection answers `503` if the request is
+    /// handed back.
+    ///
+    /// The copy is charged to the shared buffer budget, as a buffered body is, so
+    /// the copies of every connection add up to no more than the budget. It is
+    /// held until the response head arrives (`relay.rs`). A budget that cannot hold
+    /// the copy keeps nothing, and the request is answered `503` if it is handed back.
+    fn resend_copy(
+        &self,
+        head: &Frame,
+        buffered: Option<&Buffered>,
+        body: BodyFraming,
+    ) -> Option<Resend> {
+        let mut frames = vec![head.clone()];
+        let mut charge = self.budget.reservation();
+        match (buffered, body) {
+            (Some(held), _) => {
+                let length = held.length();
+                if length > RESEND_BODY_BYTES || !charge.grow(length as usize) {
+                    return None;
+                }
+                frames.extend(held.frames());
+            }
+            (None, BodyFraming::None | BodyFraming::ContentLength(0)) => {}
+            (None, _) => return None,
+        }
+        frames.push(Frame::ReqEnd);
+        Some(Resend {
+            frames,
+            _charge: charge,
+        })
     }
 }
 

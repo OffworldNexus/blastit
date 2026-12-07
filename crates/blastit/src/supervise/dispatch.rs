@@ -330,14 +330,16 @@ impl<'a> Supervisor<'a> {
             // init is the sender of SPAWNED, EXITED, DRAIN and RELOAD; a
             // scheduler that sends one back has broken the protocol, but that
             // is not worth killing a process over.
-            Ctl::Drain | Ctl::Reload | Ctl::Exited { .. } | Ctl::Spawned { .. } => {
-                self.emitter.emit(&Event::now(
-                    Component::Init,
-                    EventKind::ManifestWarning(ManifestWarning::new(
-                        "the scheduler sent a ctl.chan message init sends; ignored",
-                    )),
-                ))
-            }
+            Ctl::Drain
+            | Ctl::ReloadDrain
+            | Ctl::Reload
+            | Ctl::Exited { .. }
+            | Ctl::Spawned { .. } => self.emitter.emit(&Event::now(
+                Component::Init,
+                EventKind::ManifestWarning(ManifestWarning::new(
+                    "the scheduler sent a ctl.chan message init sends; ignored",
+                )),
+            )),
         }
     }
 }

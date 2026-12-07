@@ -2,12 +2,12 @@
 //! (§4.3, §4.5). Which runtime forks is boot data on the slot, never a question
 //! about the request.
 
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::AsFd;
 
 use blastit_events::{Component, Event, EventKind, ManifestWarning};
 use blastit_frame::{Ctl, Frame};
 use blastit_scheduler::RouteInfo;
-use blastit_sys::{Pid, Signal, kill};
+use blastit_sys::{Signal, kill};
 
 use crate::dev_reload::{self, Class, EndId};
 use crate::logs::{LineBuffer, Pipe};
@@ -15,6 +15,7 @@ use crate::logs::{LineBuffer, Pipe};
 use super::Source;
 use super::Supervisor;
 use super::children::{ChildTable, ViewChild};
+use super::forked::Forked;
 #[cfg(feature = "php")]
 use blastit_view::spawn::ForkProtocol;
 #[cfg(any(feature = "php", feature = "python"))]
@@ -86,45 +87,6 @@ struct Spawn<'a> {
 /// `check`, `--no-reload`.
 type ViewReport = Option<blastit_view::LoadedReport>;
 
-/// A freshly forked worker of either runtime, as the parent sees it.
-/// `ForkedView` (WSGI) and `ForkedPhpView` (embedded PHP) describe the same
-/// five things, so the supervisor's bookkeeping — `SPAWNED`, the two log pipes,
-/// the pid maps, the `process.spawned` event — is written once instead of once
-/// per backend (§4.3).
-pub(crate) struct Forked {
-    pub(crate) pid: Pid,
-    pub(crate) scheduler_end: OwnedFd,
-    pub(crate) stdout: OwnedFd,
-    pub(crate) stderr: OwnedFd,
-    pub(crate) fork_ms: f64,
-}
-
-#[cfg(feature = "python")]
-impl From<crate::py_view::ForkedView> for Forked {
-    fn from(view: crate::py_view::ForkedView) -> Self {
-        Self {
-            pid: view.pid,
-            scheduler_end: view.scheduler_end,
-            stdout: view.stdout,
-            stderr: view.stderr,
-            fork_ms: view.fork_ms,
-        }
-    }
-}
-
-#[cfg(feature = "php")]
-impl From<blastit_view_php::ForkedPhpView> for Forked {
-    fn from(view: blastit_view_php::ForkedPhpView) -> Self {
-        Self {
-            pid: view.pid,
-            scheduler_end: view.scheduler_end,
-            stdout: view.stdout,
-            stderr: view.stderr,
-            fork_ms: view.fork_ms,
-        }
-    }
-}
-
 impl<'a> Supervisor<'a> {
     /// `SPAWN`: fork a view process for `route` and answer `SPAWNED` (§4).
     ///
@@ -134,17 +96,9 @@ impl<'a> Supervisor<'a> {
     /// kept is init's own fork bound — see [`may_fork`] — because the scheduler
     /// must not be the only thing deciding how many processes init holds.
     pub(super) fn spawn(&mut self, route: u32) {
-        // A cycle has asked every view to retire and may replace this image:
-        // forking a view now would fork the **old** pre-fork heap after the reload,
-        // which is exactly the mixed-version bug the cycle exists to prevent. The
-        // `SPAWN` is held rather than refused: a refusal reaches the scheduler as a
-        // failed fork (a warning and a backoff) for a route that failed nothing.
-        // [`Supervisor::resume_held_spawns_when_idle`] forks it once the old topology
-        // serves again, and the replacement image drops it when the cycle execs.
+        // A cycle may replace this image: the `SPAWN` is held, not forked (`held.rs`).
         if self.reloading {
-            if !self.held_spawns.contains(&route) {
-                self.held_spawns.push(route);
-            }
+            self.hold_spawn(route);
             return;
         }
         let index = route as usize;
@@ -280,26 +234,6 @@ impl<'a> Supervisor<'a> {
             }),
             Some(end),
         ))
-    }
-
-    /// Forks the `SPAWN`s a cycle held, once the old topology serves again: no
-    /// reload is draining, no cycle is in progress and no probe is checking a save.
-    /// An abandoned drain whose one retry is also refused or abandoned ends here,
-    /// and so does a refused check. A retry that is still checking or draining keeps
-    /// them held, since its `Ctl::Reload` would retire a view forked now. Nothing is
-    /// forked during shutdown.
-    pub(super) fn resume_held_spawns_when_idle(&mut self) {
-        if self.reloading
-            || self.cycle.is_some()
-            || self.probe.is_some()
-            || self.shutting_down
-            || self.held_spawns.is_empty()
-        {
-            return;
-        }
-        for route in std::mem::take(&mut self.held_spawns) {
-            self.spawn(route);
-        }
     }
 
     /// `SPAWNED` with pid 0 is the one answer that names no process: this

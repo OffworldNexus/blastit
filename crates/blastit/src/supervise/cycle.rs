@@ -53,7 +53,7 @@ enum CycleStage {
     Draining,
     /// No view is left, and a probe checks the app the disk holds before the scheduler
     /// is stopped (#537). The scheduler stays up, and while `reloading` is set init
-    /// holds every `SPAWN` (`spawn.rs`), so a request for the route waits in the queue.
+    /// holds every `SPAWN` (`held.rs`), so a request for the route waits in the queue.
     /// If the check passes, `DRAIN` follows at once and every request still queued is
     /// answered `503` with `Retry-After` (the scheduler's `draining` reason); the
     /// replacement serves what comes after. If the check refuses, the cycle is abandoned:
@@ -382,7 +382,9 @@ impl<'a> Supervisor<'a> {
             cycle.stage = CycleStage::Stopping;
             cycle.deadline = Deadline::after(CYCLE_GRACE);
         }
-        self.send_ctl(&Ctl::Drain);
+        // A reload's drain: what the scheduler never dispatched is handed back to
+        // http for the replacement, not refused (`Ctl::ReloadDrain`).
+        self.send_ctl(&Ctl::ReloadDrain);
     }
 
     /// Whether the scheduler's exit is the expected stop of a cycle: only in the

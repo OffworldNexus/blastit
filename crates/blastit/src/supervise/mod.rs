@@ -30,7 +30,9 @@ mod children;
 mod ctl;
 mod cycle;
 mod dispatch;
+mod forked;
 mod handoff;
+mod held;
 pub(crate) mod load_probe;
 mod policy;
 mod reexec;
@@ -41,6 +43,8 @@ mod spawn;
 
 use children::ChildTable;
 use cycle::Cycle;
+#[cfg(feature = "node")]
+pub(crate) use forked::Forked;
 pub(crate) use handoff::receive_manifest;
 pub(crate) use policy::policy_pairs;
 #[cfg(feature = "python")]
@@ -48,8 +52,6 @@ pub use reload::open_preload_report;
 pub use reload::{announce_reload, boot_reload};
 pub(crate) use reload::{reload_stopped, reload_unavailable};
 use shutdown::Shutdown;
-#[cfg(feature = "node")]
-pub(crate) use spawn::Forked;
 #[cfg(feature = "node")]
 pub(crate) use spawn::{view_home, view_nproc};
 
@@ -311,10 +313,10 @@ pub struct Supervisor<'a> {
     ///
     /// Whether a draining cycle is in progress: from `Ctl::Reload` until the cycle
     /// execs the replacement or is abandoned. While it is set a `SPAWN` is held, not
-    /// answered (`spawn.rs`). The scheduler's exit is expected only in the cycle's
+    /// answered (`held.rs`). The scheduler's exit is expected only in the cycle's
     /// `Stopping` stage ([`Supervisor::scheduler_stopping`]).
     reloading: bool,
-    /// The `SPAWN`s a draining cycle asked for and init holds (`spawn.rs`). They are
+    /// The `SPAWN`s a draining cycle asked for and init holds (`held.rs`). They are
     /// forked once no cycle is in progress (an abandoned or refused cycle put the old
     /// topology back), and dropped with this image when the replacement takes over.
     held_spawns: Vec<u32>,

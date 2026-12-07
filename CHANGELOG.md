@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** under `blastit dev`, a request that arrives while a save reloads the app now waits and is answered by the new app, instead of a `503` and the warning `the view process could not be started`. It gets the `503` with `Retry-After` only if the app is not up within the queue limit, or when its body was streamed rather than buffered (over 64 KiB). A scheduler that dies during a reload now ends the dev session instead of leaving a topology that claims to serve (#545).
 - **Fixed:** under `blastit dev`, a broken Python app saved while an earlier reload is still draining no longer ends the session: its load check runs before the scheduler is stopped, and a refused save leaves the last working version serving.
 - **Changed:** `blastit dev` prints one `reload.check` line when a save's Python load check starts, so a slow import is visible while it runs.
 - **Changed:** the probe limit sentence names the limit in plain words: `BLASTIT_PROBE_TIMEOUT_MS` sets it, in milliseconds, and the default is 120000.

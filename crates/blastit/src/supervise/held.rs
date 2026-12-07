@@ -1,0 +1,38 @@
+//! The `SPAWN`s a reload cycle holds (#545).
+//!
+//! While a cycle may replace this image, init does not fork a view for a `SPAWN`: it
+//! holds it, because a refusal would reach the scheduler as a failed fork (a warning
+//! and a backoff) for a route that failed nothing, and because a fork now would fork
+//! the old pre-fork heap after the reload. A held route is forked once the old
+//! topology serves again, or dropped with this image when the cycle execs.
+
+use super::Supervisor;
+
+impl<'a> Supervisor<'a> {
+    /// Holds a `SPAWN` for `route` while a cycle drains (one per route is enough).
+    pub(super) fn hold_spawn(&mut self, route: u32) {
+        if !self.held_spawns.contains(&route) {
+            self.held_spawns.push(route);
+        }
+    }
+
+    /// Forks the `SPAWN`s a cycle held, once the old topology serves again: no reload
+    /// is draining, no cycle is in progress and no probe is checking a save. An
+    /// abandoned drain whose one retry is also refused or abandoned ends here, and so
+    /// does a refused check. A retry that is still checking or draining keeps them
+    /// held, since its `Ctl::Reload` would retire a view forked now. Nothing is forked
+    /// during shutdown.
+    pub(super) fn resume_held_spawns_when_idle(&mut self) {
+        if self.reloading
+            || self.cycle.is_some()
+            || self.probe.is_some()
+            || self.shutting_down
+            || self.held_spawns.is_empty()
+        {
+            return;
+        }
+        for route in std::mem::take(&mut self.held_spawns) {
+            self.spawn(route);
+        }
+    }
+}

@@ -13,6 +13,7 @@
 use std::collections::VecDeque;
 
 use blastit_events::RejectReason;
+use blastit_frame::Frame;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::time::Instant;
 
@@ -66,6 +67,18 @@ impl Buffered {
     /// The decoded length of the body.
     pub(super) fn length(&self) -> u64 {
         self.length
+    }
+
+    /// The whole body as the `REQ_BODY` frames it is sent in, in order.
+    ///
+    /// Used to keep a copy of a small body for a re-send (see `request.rs`), so
+    /// it is cut exactly as [`Conn::forward_buffered`] cuts it.
+    pub(super) fn frames(&self) -> Vec<Frame> {
+        self.pieces
+            .iter()
+            .flat_map(|piece| piece.chunks(FRAME_BODY))
+            .map(|chunk| Frame::ReqBody(chunk.to_vec()))
+            .collect()
     }
 }
 

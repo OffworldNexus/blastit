@@ -1,7 +1,10 @@
 //! Relaying one response to the client, frame by frame (ARCHITECTURE.md §3.2).
 
+use std::time::Duration;
+
 use blastit_frame::{Frame, INITIAL_WINDOW};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::time::{Instant, timeout_at};
 
 use super::Conn;
 use crate::chan::Stream;
@@ -160,6 +163,8 @@ where
                     resp.framing = prepared.framing;
                     resp.close = !prepared.keep_alive;
                     resp.head_written = true;
+                    // The answer came: nothing needs sending again.
+                    self.resend = None;
                 }
                 Frame::RespBody(chunk) => {
                     if !self.write_body(stream, &mut resp, chunk).await {
@@ -196,11 +201,60 @@ where
                 // not seen anything yet, otherwise close abruptly — for a
                 // chunked body, without ever writing the terminating chunk.
                 Frame::RespAbort { .. } => return Ok(self.fail(&mut resp, 502).await),
+                // The scheduler never dispatched the request and a reload is replacing
+                // it. A kept request is sent again and waited for no longer than the
+                // scheduler's queue wait left it; anything else, or a replacement that
+                // cannot take it, is answered `503` now, as the scheduler would have.
+                Frame::Retry { wait_ms } => {
+                    let retry_after = wait_ms.div_ceil(1000).max(1);
+                    let kept = if resp.head_written {
+                        None
+                    } else {
+                        self.resend.take().filter(|_| *wait_ms > 0)
+                    };
+                    let Some(kept) = kept else {
+                        return Ok(self.unavailable(stream, &resp, retry_after).await);
+                    };
+                    // The wait bounds only the re-send, which can wait on the writer.
+                    // Once the request is on the replacement's channel, its own queue
+                    // and request timeouts apply, and a dispatched request is never
+                    // cancelled at this wait (#545).
+                    let until = Instant::now() + Duration::from_millis(u64::from(*wait_ms));
+                    match timeout_at(until, stream.resend(kept.frames)).await {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            return Ok(self.unavailable(stream, &resp, retry_after).await);
+                        }
+                        Err(_) => {
+                            let _ = stream.send_cancel().await;
+                            return Ok(self.unavailable(stream, &resp, retry_after).await);
+                        }
+                    }
+                }
                 _ => {}
             }
             // The frame is off the connection's hands, so a client that is
             // keeping up never counts against its own buffer.
             stream.release(&frame);
+        }
+    }
+
+    /// Answers `503` with `Retry-After` for a request the scheduler handed back that
+    /// no replacement took. Once a response has started a second head cannot be
+    /// written: the request is cancelled and the connection abandoned, as [`Self::fail`]
+    /// does.
+    async fn unavailable(&mut self, stream: &Stream, resp: &Resp, retry_after: u32) -> Relay {
+        if resp.head_written {
+            let _ = stream.send_cancel().await;
+            return Relay::Abort;
+        }
+        match self
+            .io
+            .write_all(&response::simple_retry(503, retry_after))
+            .await
+        {
+            Ok(()) => Relay::Close,
+            Err(_) => Relay::Abort,
         }
     }
 
