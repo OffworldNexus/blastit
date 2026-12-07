@@ -10,11 +10,21 @@ names, their payload and their dependency are declared once in
 | --- | --- | --- | --- |
 | `blastit` | `lib/{blastit,blastit-lsp}`, `LICENSE`, `python/blastit/*.py`, `/usr/bin` symlinks | measured `libc6` floor (`+ libgcc-s1` when measured) | — |
 | `blastit-php-8.4` — a worked example; every [`languages.tsv`](languages.tsv) row is the same shape, one package per interpreter minor | `lib/libblastit_php84-<arch>-gnu.so` | `blastit (= <version>)`, `libc6 (>= its floor)` | `Recommends: libphp8.4-embed` (deb) / `php-embedded` (rpm) |
+| `blastit-node` — the Node view addon, one per architecture (N-API serves every Node version) | `lib/libblastit_node-<arch>-gnu.node` (mode 0644) | `blastit (= <version>)`, `nodejs (>= 22)`, `libc6 (>= its floor)` | — |
 
 `blastit` is the interpreter-free server: it `dlopen`s a shim, never links
 `libpython`/`libphp`. A shim package is useless without `blastit` (hence the hard
 `= <version>` dependency) and `blastit` serves static routes and `check` without
 any shim, so the split costs a host nothing it does not use.
+
+`blastit-node` is the one shim whose relation is **hard**: an `entrypoint node`
+view cannot run without a Node, so the package depends on `nodejs (>= 22)` (deb
+`Depends:`, rpm `Requires: nodejs >= 22`). It never provides, conflicts with,
+replaces or bundles nodejs, and never depends on `npm`. Debian's own `nodejs` is
+below 22 on bookworm, trixie, Ubuntu 22.04 and 24.04, so apt refuses the package
+there with that dependency message; NodeSource's Node 22 or 24 installs it. The
+package is declared once, in [`package-set.sh`](package-set.sh)
+(`BLASTIT_NODE_*`), beside the language rows it is not one of.
 
 ## Why the version is (only) in the dependency, not the name
 
@@ -42,8 +52,8 @@ nightly channel before it is in a stable release:
 
 | Channel | Package set |
 | --- | --- |
-| `stable` | the core package plus every row whose `channels` names `stable` (`blastit-python-3.13/3.14/3.15`, the four PHP shims): 8 packages, 32 artifacts |
-| `nightly` | the same plus every nightly-only row (`blastit-python-3.16` built from `cpython-3.16.0a2`): 9 packages |
+| `stable` | the core package plus every row whose `channels` names `stable` (`blastit-python-3.13/3.14/3.15`, the four PHP shims) plus `blastit-node`: 9 packages, 36 artifacts |
+| `nightly` | the same plus every nightly-only row (`blastit-python-3.16` built from `cpython-3.16.0a2`): 10 packages |
 
 The **runtime** is not channel-scoped: one `blastit` binary selects any minor the
 table declares, so a nightly-only shim is loadable from a stable build too.

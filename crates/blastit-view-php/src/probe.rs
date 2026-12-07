@@ -46,7 +46,7 @@ pub struct PhpProbeBoot<'a> {
     /// Stage 0's record, for the `(PHP X.Y, <arch>-<libc>)` half of a refusal.
     pub libphp: Option<&'a PhpRuntime>,
     /// How long the probe child may take to load: `BLASTIT_PROBE_TIMEOUT_MS`, a
-    /// clock-time limit that stage 0 parses.
+    /// limit that stage 0 parses.
     pub limit: Duration,
     /// The fork protocol this image needs; the forker refuses a disagreement.
     pub protocol: ForkProtocol,

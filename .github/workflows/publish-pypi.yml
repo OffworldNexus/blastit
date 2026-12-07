@@ -34,6 +34,13 @@ name: Publish
 #     even when dispatched on a tag;
 #   * pushing an explicit `v*` tag still works as an idempotent manual fallback.
 #
+# On a pull request only a `release/*` branch runs the full build. Any other pull
+# request runs it only when its diff changes one of this pipeline's own inputs
+# (the `publish_inputs` list in `guard`). On every pull request `ci.yml` proves the
+# runner-glibc wheel (`wheel-smoke`) and the debug standalone binary (`standalone`).
+# The musl, glibc-floor and manylinux builds are rehearsed on `release/*` PRs and on
+# PRs that touch the publish inputs.
+#
 # The one-time PyPI setup (trusted publisher, environments) is in RELEASING.md.
 
 # Runners are pinned, never `*-latest`. A runner-image bump is a deliberate PR
@@ -52,12 +59,19 @@ on:
         default: true
   pull_request:
     branches: [develop]
+    # Cargo.toml and CHANGELOG.md start a `release/*` PR. The other entries are the
+    # pipeline's inputs (the `publish_inputs` list in `guard` decides which of them
+    # rehearse). README.md is not one: its long description is checked on release PRs.
     paths:
       - "pyproject.toml"
       - "Cargo.toml"
+      - "**/Cargo.toml"
+      - "Cargo.lock"
       - "CHANGELOG.md"
       - "scripts/**"
-      - "README.md"
+      - "packaging/**"
+      - "docs/install.sh"
+      - "e2e/run_packaging.py"
       - ".github/actions/**"
       - ".github/workflows/publish-pypi.yml"
 
@@ -98,8 +112,16 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
           HEAD_REF: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
+          # What a non-release pull request must change to rehearse this pipeline: its
+          # own files (this workflow, its actions, the release scripts, pyproject, the
+          # Cargo manifests and lockfile, the package table and the install story it
+          # runs). The Makefile, the crate sources and the php/py shim harnesses are
+          # proven per pull request by ci.yml, php-sapi.yml and py-sapi.yml, so they
+          # are not listed here.
+          publish_inputs='^(pyproject\.toml|docs/install\.sh|e2e/run_packaging\.py|packaging/|\.github/actions/|\.github/workflows/publish-pypi\.yml$|scripts/(check-release-tag|release-notes|version|dnf-retry|platform_matrix|languages|universal_binary|readme-absolute-links|check-long-description|composer_sha256|repack_universal_wheel|build-wheel|build-musl-wheel|build-standalone|build-standalone-in-image|collect-shim|check-exec-env|standalone-runtime-check|build-lsp|check-portable-elf|lsp_smoke)\.(sh|py)$)|(^|/)Cargo\.(toml|lock)$'
           version=$(awk '
               /^\[workspace\.package\]/ { inside = 1; next }
               /^\[/ { inside = 0 }
@@ -146,6 +168,7 @@ jobs:
               fi
           else
               scripts/check-release-tag.sh "$tag"
+              build=true
               if [[ $EVENT_NAME == "pull_request" && $HEAD_REF == release/* ]]; then
                   expected_branch="release/$version"
                   if [[ $HEAD_REF != "$expected_branch" ]]; then
@@ -158,9 +181,22 @@ jobs:
                   fi
                   scripts/release-notes.sh --require-dated "$tag" > /dev/null
                   echo "Release PR $HEAD_REF -> develop: version $version, dated changelog entry, and unused tag $tag verified."
+              elif [[ $EVENT_NAME == "pull_request" ]]; then
+                  # Captured first: `grep -q` closing the pipe would SIGPIPE `git diff`,
+                  # and under pipefail that reads as "no match".
+                  changed=$(git diff --no-renames --name-only "$BASE_SHA...HEAD")
+                  build=false
+                  if grep -Eq "$publish_inputs" <<< "$changed"; then
+                      build=true
+                  fi
+                  if [[ $build == true ]]; then
+                      echo "Pull request $HEAD_REF changes a publish input: rehearsing the release pipeline."
+                  else
+                      echo "Pull request $HEAD_REF changes no publish input: the release pipeline is not rehearsed here (the release PR rehearses it)."
+                  fi
               fi
               {
-                  echo "should_build=true"
+                  echo "should_build=$build"
                   echo "release=false"
                   echo "tag=$tag"
                   echo "version=$version"
@@ -170,6 +206,9 @@ jobs:
 
   matrix:
     name: the legs (scripts/platform_matrix.py)
+    # Gated like every build job: a pull request that builds nothing needs no leg list.
+    needs: guard
+    if: needs.guard.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     outputs:
       wheels_gnu: ${{ steps.legs.outputs.wheels_gnu }}
@@ -302,6 +341,8 @@ jobs:
           mkdir -p /tmp/artifact
           tar -C /tmp/artifact -xzf "dist/${{ matrix.archive }}"
           binary="/tmp/artifact/blastit-${{ matrix.target }}/blastit"
+          # The Node view's addon (#517) must travel with the binary it serves.
+          test -f "/tmp/artifact/blastit-${{ matrix.target }}/libblastit_node-${{ matrix.arch }}-gnu.node"
           IFS=, read -ra smoke <<< "${{ matrix.smoke_images }}"
           images=("${{ matrix.builder_image }}" "${smoke[@]}")
           args=()
@@ -398,8 +439,11 @@ jobs:
                   # `PY_MINORS` is the Makefile default: `packaging/languages.tsv`.
                   make py-sapi \
                       PY_SAPI_OUT=/src/target/py-sapi PY_SAPI_ARCH="$arch" PY_SAPI_LIBC=musl
+                  make node-shim-release NODE_SHIM_OUT=/src/target/node-shim-musl \
+                      NODE_SHIM_ARCH="$arch" NODE_SHIM_LIBC=musl
                   bash scripts/build-standalone.sh --target "$TARGET" \
                       --shim-dir dist/shims --require-shims "$OWED" \
+                      --node-shim-dir /src/target/node-shim-musl \
                       --builder-image "$BUILDER_IMAGE"
               '
       - name: Prove the shipped musl archive in a bare Alpine (no CPython)
@@ -408,6 +452,7 @@ jobs:
           mkdir -p /tmp/artifact
           tar -C /tmp/artifact -xzf "dist/${{ matrix.archive }}"
           binary="/tmp/artifact/blastit-${{ matrix.target }}/blastit"
+          test -f "/tmp/artifact/blastit-${{ matrix.target }}/libblastit_node-${{ matrix.arch }}-musl.node"
           # `MB.3.63`: the verdict below is only worth what its reading is worth, and
           # on this leg it once read a musl artifact as a glibc ELF needing 2.0 —
           # a floor no aarch64 glibc has. Print the ELF's own answer first, so a

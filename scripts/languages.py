@@ -22,8 +22,10 @@ Derivation rules, implemented here once:
 
 from __future__ import annotations
 
+import functools
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -79,6 +81,50 @@ class Language(NamedTuple):
 
     def package_row(self) -> tuple[str, str, str, str, str]:
         return (self.package, self.kind, self.shim, self.deb_runtime, self.rpm_runtime)
+
+
+class NodePackage(NamedTuple):
+    """The Node view package (#517), declared once in `packaging/package-set.sh`."""
+
+    package: str
+    glob: str
+    runtime: str
+    min_major: str
+    deb_depends: str
+    rpm_requires: str
+
+
+@functools.cache
+def node_package() -> NodePackage:
+    """The Node package, read through `packaging/package-set.sh --node` (never copied).
+
+    The table of language rows is `packaging/languages.tsv`; the Node package is a
+    row-less declaration (a hard `nodejs` dependency, not an interpreter minor), so
+    it lives in the shell file that names the core package, and this is its reader.
+    """
+    script = DEFAULT_TSV.parent / "package-set.sh"
+    result = subprocess.run(
+        ["bash", str(script), "--node"], capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:
+        raise LanguageError(
+            f"`bash {script} --node` exits {result.returncode}: {result.stderr.strip()}"
+        )
+    fields = dict(
+        line.partition("=")[::2] for line in result.stdout.splitlines() if "=" in line
+    )
+    keys = ("name", "glob", "runtime", "min_major", "deb_depends", "rpm_requires")
+    missing = [key for key in keys if key not in fields]
+    if missing:
+        raise LanguageError(f"`package-set.sh --node` printed no {', '.join(missing)}")
+    return NodePackage(
+        fields["name"],
+        fields["glob"],
+        fields["runtime"],
+        fields["min_major"],
+        fields["deb_depends"],
+        fields["rpm_requires"],
+    )
 
 
 def check_channel(channel: str) -> str:

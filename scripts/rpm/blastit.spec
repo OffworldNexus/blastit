@@ -1,4 +1,4 @@
-# Packs a staged Blastit bundle (`make install PREFIX=<dir>`) as eight RPM
+# Packs a staged Blastit bundle (`make install PREFIX=<dir>`) as nine RPM
 # packages (`universal-distribution.md` §6.1, `MB.65`).
 #
 # `scripts/build-rpm.sh` drives this spec; it defines `blastit_version`,
@@ -6,7 +6,7 @@
 # package — `blastit_glibc_<tag>`/`blastit_libgcc_<tag>`: the floor
 # `scripts/check-portable-elf.sh --max-glibc` measured **for that package's own
 # ELFs** and whether its measured `DT_NEEDED` set needs `libgcc_s.so.1`. The tags
-# are `core`, `py313`, `py314`, `py315`, `php83`, `php84`, `php85`, `php86`. The spec's
+# are `core`, `py313`, `py314`, `py315`, `php83`, `php84`, `php85`, `php86`, `node`. The spec's
 # only job is to move that tree into the buildroot and declare those measured
 # relationships; it never compiles anything.
 #
@@ -45,6 +45,15 @@
 # `__os_install_post` is disabled so the payload stays byte-identical to the
 # bundle that was measured: a strip or a build-id relink would make the floor a
 # fact about a file nobody measured.
+#
+# # The Node view addon needs a hard Node, and says so
+#
+# `blastit-node` `Requires: nodejs >= 22`: an `entrypoint node` view
+# runs in the host's Node, and an addon without one can serve nothing, so the
+# relation is hard where the language shims' is a `Recommends:`. One addon
+# serves every Node version (N-API is ABI-stable), so the package is per
+# architecture and libc, never per Node. It never `Provides:`/`Conflicts:`
+# nodejs, never bundles it, and never requires `npm`.
 #
 # # The packager writes the files, the package owns them
 #
@@ -87,6 +96,8 @@
 %{!?blastit_libgcc_php85:%global blastit_libgcc_php85 0}
 %{!?blastit_glibc_php86:%global blastit_glibc_php86 2.17}
 %{!?blastit_libgcc_php86:%global blastit_libgcc_php86 0}
+%{!?blastit_glibc_node:%global blastit_glibc_node 2.17}
+%{!?blastit_libgcc_node:%global blastit_libgcc_node 0}
 
 Name: blastit
 Version: %{blastit_version}
@@ -106,7 +117,8 @@ Blastit runs 12-factor web applications as isolated per-route sandboxes, validat
 every inbound byte, and keeps credentials behind protocol-aware capability proxies.
 This package ships the interpreter-free server, the native language server, the
 licence and the pure-Python helper package; the language shims are the
-`blastit-python-*` and `blastit-php-*` subpackages beside it.
+`blastit-python-*` and `blastit-php-*` subpackages beside it, and `blastit-node`
+is the Node view addon.
 
 %package -n blastit-python-3.13
 Summary: CPython 3.13 view shim for blastit
@@ -220,6 +232,25 @@ The libblastit_php86 shim lets blastit run PHP view scripts through the host's
 embedded NTS libphp 8.6. It is loaded by the blastit binary; install it together
 with blastit and a PHP 8.6 embedded build, never instead of it.
 
+%package -n blastit-node
+Summary: Node.js view addon for blastit (entrypoint node)
+Requires: glibc >= %{blastit_glibc_node}
+%if "%{blastit_libgcc_node}" == "1"
+Requires: libgcc
+%endif
+Requires: blastit = %{version}-%{release}
+Requires: nodejs >= 22
+AutoReq: no
+AutoProv: no
+
+%description -n blastit-node
+The libblastit_node shim is the Node-API addon that lets blastit serve
+`entrypoint node` views in the host's Node.js, version 22 or later. The
+blastit binary loads it into that node; it needs no Node of its own and
+never bundles one. The package requires nodejs.
+Debian and Ubuntu ship a nodejs older than 22: install Node 22 or later first
+(NodeSource, or any nodejs >= 22 package), or use the release archive with --user.
+
 %prep
 
 %build
@@ -265,3 +296,7 @@ cp -a %{blastit_bundle}/usr %{buildroot}/
 %files -n blastit-php-8.6
 %defattr(-,root,root,-)
 %{_datadir}/blastit/lib/libblastit_php86-*.so
+
+%files -n blastit-node
+%defattr(-,root,root,-)
+%{_datadir}/blastit/lib/libblastit_node-*.node

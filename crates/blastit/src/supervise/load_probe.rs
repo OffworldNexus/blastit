@@ -2,18 +2,35 @@
 //!
 //! A save that makes the app raise or never finish loading used to be found by the
 //! replacement image, after the old views had gone, and that failure ended `blastit
-//! dev`. Now a throwaway `blastit --role=load-probe` child loads the app first, while
-//! the old topology keeps serving. Its end decides: a clean exit that printed
-//! [`LOADED`] lets the cycle drain as it always did; a refusal ([`REFUSED`] with its
-//! sentence on stderr), a clean exit without [`LOADED`] (the app ended the process
-//! while it loaded) and a signal (the app crashed while it loaded) refuse the save with
-//! one warning and drain nothing. Any other end is inconclusive and drains as it
-//! always did, so a probe bug never refuses a good save. The probe's clock is the
+//! dev`. Now a throwaway `blastit --role=load-probe` child loads the app first. Its end
+//! decides: a clean exit that printed [`LOADED`] lets the cycle go on as it always did;
+//! a refusal ([`REFUSED`] with its sentence on stderr), a clean exit without [`LOADED`]
+//! (the app ended the process while it loaded) and a signal (the app crashed while it
+//! loaded) refuse the save with one warning. Any other end is inconclusive and goes on
+//! as it always did, so a probe bug never refuses a good save. The probe's clock is the
 //! supervisor's: `load_limit`, the limit the boot's own watchdog uses, after which the
 //! probe is killed and the save refused.
+//!
+//! The probe checks a save twice over: before a cycle drains ([`Then::Drain`]), and
+//! again before a draining cycle stops its scheduler, for a save that it deferred
+//! (#537, [`Then::Stop`]). The second check is what keeps the replacement's import from
+//! being the first to see a broken app.
+//!
+//! An answer covers the disk as it was when the probe was spawned. A change made while
+//! it ran is seen two ways: the stamps of the app files the reload watcher holds are
+//! compared with their stamps at spawn, which does not wait for the watcher's debounce;
+//! and the deferred cycle saves are counted. Either change runs the check again
+//! ([`Supervisor::recheck`]), at most [`MAX_MOVED_RECHECKS`] times, after which the save
+//! is refused.
+//!
+//! Stated limits of that comparison: a file the watcher holds no stamp for is seen only
+//! through the deferred-save count, and only if the watcher reports it before the answer;
+//! and a rewrite that keeps the inode, the length and the mtime and ctime in one clock tick
+//! (a same-length write within the kernel's coarse tick) is not seen by the stamp at all.
 
 use std::os::fd::{AsFd, OwnedFd};
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[cfg(feature = "python")]
@@ -49,6 +66,20 @@ const STDERR_CAP: usize = 8 * 1024;
 /// The sentence for a probe that refused but left no line behind.
 const SILENT_REFUSAL: &str = "the Python app did not load, so the save was not applied";
 
+/// How many times one save's check runs again because its answer moved: a file changed
+/// while the probe ran (the app's own import, or a save). The next moved answer after
+/// these refuses the save, so a file rewritten on every import cannot hold the cycle.
+pub(super) const MAX_MOVED_RECHECKS: u8 = 3;
+
+/// The refusal for a save whose answers kept moving ([`MAX_MOVED_RECHECKS`]).
+const KEPT_CHANGING: &str =
+    "the Python app kept changing while it was checked, so the save was not applied";
+
+/// A file's identity and change stamps: inode, length, then the mtime and the ctime, each
+/// as seconds and nanoseconds. Two equal stamps mean the file was neither written nor
+/// replaced in between. `None` is a file that cannot be stat'ed.
+pub(super) type Stamp = Option<(u64, u64, i64, i64, i64, i64)>;
+
 /// A save a probe is checking: everything `start_cycle` validated, kept until the app
 /// is known to load (or not).
 pub(super) struct Pending {
@@ -60,8 +91,33 @@ pub(super) struct Pending {
     pub(super) retried: bool,
 }
 
-/// A running probe: the child, its stderr (non-blocking), its clock and the save it
-/// decides for. A build without `python` never starts one.
+/// What a probe's answer does, once it has ended.
+pub(super) enum Then {
+    /// A save not yet applied: its cycle drains when the app loads, and the save is
+    /// refused when it does not.
+    Drain(Box<Pending>),
+    /// A draining cycle whose views are all gone: its scheduler is stopped when the app
+    /// loads, and the cycle is abandoned when it does not (#537).
+    Stop,
+}
+
+impl Then {
+    /// The check's start line: what the developer can expect while the check runs.
+    pub(super) fn announcement(&self) -> &'static str {
+        match self {
+            Self::Drain(_) => {
+                "live reload: checking that the Python app loads; the last working version still serves"
+            }
+            Self::Stop => {
+                "live reload: checking that the Python app loads before the save is applied; requests for it wait until the check answers"
+            }
+        }
+    }
+}
+
+/// A running probe: the child, its stderr (non-blocking), its clock, what its answer
+/// decides, what the app files looked like when it was spawned, and how many times this
+/// save's check has already run again. A build without `python` never starts one.
 #[cfg_attr(not(feature = "python"), allow(dead_code))]
 pub(super) struct LoadProbe {
     pub(super) pid: Pid,
@@ -71,47 +127,61 @@ pub(super) struct LoadProbe {
     captured: Vec<u8>,
     deadline: Deadline,
     limit: Duration,
-    pending: Pending,
+    then: Then,
+    /// The deferred cycle saves ([`Supervisor::cycle_saves`]) that predate this probe.
+    checked: usize,
+    /// The stamps of the app files at spawn ([`Supervisor::snapshot_app`]).
+    seen: Vec<(PathBuf, Stamp)>,
+    /// The re-checks of this save's check that came before this probe.
+    moves: u8,
+}
+
+/// What a probe that ended says about the save it checked.
+enum Verdict {
+    /// The app loaded, or the probe itself failed, which says nothing about the app: the
+    /// save goes ahead as it always did.
+    Proceed,
+    /// The app did not load: the save is refused with this sentence.
+    Refused(String),
 }
 
 impl Supervisor<'_> {
-    /// Asks a probe whether the app loads, and drains the cycle only after an answer
-    /// that allows it. A save that arrives while a probe runs replaces that probe: the
-    /// newer save wins. Without `python` no probe ever starts, and the save drains.
-    pub(super) fn probe_or_drain(&mut self, pending: Pending) {
-        self.drop_probe();
-        match self.spawn_probe() {
-            Some((pid, stderr, limit)) => {
-                self.probe = Some(LoadProbe {
-                    pid,
-                    exited: None,
-                    stderr,
-                    captured: Vec::new(),
-                    deadline: Deadline::after(limit),
-                    limit,
-                    pending,
-                });
-            }
-            None => self.drain_cycle(pending),
-        }
-    }
-
-    /// Spawns the probe when this boot can: a build with an interpreter, a pinned
-    /// runtime, and the descriptors a reload re-execs with. Returns the child, its
-    /// stderr and its clock; `None` (the save drains at once, as it always did) when
-    /// there is no such boot or the spawn fails.
+    /// Whether a probe can be spawned in this boot: a reload that re-execs, a pinned
+    /// runtime, and the interpreter descriptors. Asked before the app files are stamped,
+    /// so a boot that cannot probe stamps nothing and spawns nothing.
     #[cfg(feature = "python")]
-    fn spawn_probe(&self) -> Option<(Pid, OwnedFd, Duration)> {
-        let source = self.reload_source.as_ref()?;
-        let (lib, shim) = self.adoption.as_ref()?.py_fds.as_ref()?;
-        self.runtime.as_ref()?;
-        let (pid, stderr) = spawn(source, (lib.as_raw_fd(), shim.as_raw_fd()), self.mask).ok()?;
-        Some((pid, stderr, source.load_limit))
+    pub(super) fn probe_possible(&self) -> bool {
+        self.reload_source.is_some()
+            && self.runtime.is_some()
+            && self
+                .adoption
+                .as_ref()
+                .is_some_and(|adoption| adoption.py_fds.is_some())
     }
 
     /// A build without `python` has no interpreter to load an app with: no probe.
     #[cfg(not(feature = "python"))]
-    fn spawn_probe(&self) -> Option<(Pid, OwnedFd, Duration)> {
+    pub(super) fn probe_possible(&self) -> bool {
+        false
+    }
+
+    /// Spawns the probe when [`Self::probe_possible`] holds. Returns the child, its
+    /// stderr and its clock; `None` (the save goes ahead at once, as it always did) when
+    /// the spawn fails.
+    #[cfg(feature = "python")]
+    pub(super) fn spawn_probe(&self) -> Option<(Pid, OwnedFd, Duration)> {
+        if !self.probe_possible() {
+            return None;
+        }
+        let source = self.reload_source.as_ref()?;
+        let (lib, shim) = self.adoption.as_ref()?.py_fds.as_ref()?;
+        let (pid, stderr) = spawn(source, (lib.as_raw_fd(), shim.as_raw_fd()), self.mask).ok()?;
+        Some((pid, stderr, source.load_limit))
+    }
+
+    /// A build without `python` never spawns a probe.
+    #[cfg(not(feature = "python"))]
+    pub(super) fn spawn_probe(&self) -> Option<(Pid, OwnedFd, Duration)> {
         None
     }
 
@@ -119,18 +189,18 @@ impl Supervisor<'_> {
     /// probe leads its own process group (`prepare_child`), so the app's helpers go with
     /// it, and `end_probe` reaps it (#516).
     pub(super) fn drop_probe(&mut self) {
+        self.end_live_probe();
+    }
+
+    /// Ends the running probe's process group and reaps the probe, then forgets the entry,
+    /// so its pid is never signalled again (#516). A probe that already exited is only
+    /// forgotten: its group is left alone, since its pid was reaped by then.
+    pub(super) fn end_live_probe(&mut self) {
         if let Some(probe) = self.probe.take()
             && probe.exited.is_none()
         {
-            let _ = blastit_sys::end_probe(probe.pid, Duration::ZERO);
-        }
-    }
-
-    /// Ends the running probe's process group, reaping the probe, and leaves the entry
-    /// in place: only for a caller that is leaving init, or has dropped the probe
-    /// already. The entry's pid is no longer signalled after this (#516).
-    pub(super) fn end_live_probe(&self) {
-        if let Some(probe) = self.probe.as_ref().filter(|probe| probe.exited.is_none()) {
+            // The status `end_probe` returns is discarded on purpose: nobody is waiting for
+            // this probe's answer any more, so there is no refusal to word from it.
             let _ = blastit_sys::end_probe(probe.pid, Duration::ZERO);
         }
     }
@@ -142,56 +212,96 @@ impl Supervisor<'_> {
         }
     }
 
-    /// Moves the probe along: reads what it wrote, then acts once it has ended, or
-    /// kills it and refuses the save when its clock has run out.
+    /// The stamps of every non-directory file the reload watcher holds: the modules the
+    /// zygote imported before the fork, which a probe's import reads again, and whatever
+    /// the views reported since. A file the watcher does not hold is not here.
+    pub(super) fn snapshot_app(&mut self) -> Vec<(PathBuf, Stamp)> {
+        let Some(reload) = self.reload.as_mut() else {
+            return Vec::new();
+        };
+        reload
+            .policy()
+            .union()
+            .iter()
+            .filter(|(_, entry)| !entry.is_dir)
+            .map(|(path, _)| (path.clone(), stamp(path)))
+            .collect()
+    }
+
+    /// Moves the probe along: a probe still running when its clock has run out is
+    /// killed. Once it has ended, a change since its spawn runs the check again, up to
+    /// [`MAX_MOVED_RECHECKS`] times; past that bound the save is refused. Otherwise the
+    /// answer decides, through [`Then`].
     pub(super) fn progress_probe(&mut self) {
         let Some(probe) = self.probe.as_mut() else {
             return;
         };
         probe.capture();
-        if probe.exited.is_none() {
-            if !probe.deadline.expired() {
-                return;
-            }
-            let limit = probe.limit;
-            self.drop_probe();
-            self.refuse_save(&blastit_sys::not_loaded_refusal("Python app", limit));
+        let timed_out = probe.exited.is_none() && probe.deadline.expired();
+        if probe.exited.is_none() && !timed_out {
             return;
         }
         let Some(LoadProbe {
+            pid,
             exited,
             captured,
-            pending,
+            limit,
+            then,
+            checked,
+            seen,
+            moves,
             ..
         }) = self.probe.take()
         else {
             return;
         };
-        match exited {
-            Some(ExitStatus::Code(0)) if last_line(&captured).as_deref() == Some(LOADED) => {
-                self.drain_cycle(pending);
+        // A probe still running at its limit ends with its whole process group, as every
+        // probe ends (`end_probe`, #516): a grandchild the import started goes with it.
+        if exited.is_none() {
+            // The status `end_probe` returns is discarded on purpose: the refusal below quotes
+            // the limit that ran out, not an exit, and the probe has no status of its own to
+            // quote.
+            let _ = blastit_sys::end_probe(pid, Duration::ZERO);
+        }
+        // The watcher reports a save only after its debounce, so the answer is checked
+        // against the disk too: a file whose stamp moved since the spawn was read by a
+        // different import than the one this answer describes.
+        let moved = seen.iter().any(|(path, before)| stamp(path) != *before)
+            || self.cycle_saves() != checked;
+        if moved && moves < MAX_MOVED_RECHECKS {
+            self.recheck(then, moves + 1);
+            return;
+        }
+        let verdict = if moved {
+            Verdict::Refused(KEPT_CHANGING.to_string())
+        } else {
+            match exited {
+                Some(status) => judge(status, &captured),
+                None => Verdict::Refused(blastit_sys::not_loaded_refusal("Python app", limit)),
             }
-            Some(ExitStatus::Code(0)) => {
-                self.refuse_save("the Python app ended the process while it was loading");
-            }
-            Some(ExitStatus::Code(REFUSED)) => {
-                let sentence = last_line(&captured).unwrap_or_else(|| SILENT_REFUSAL.to_string());
-                self.refuse_save(&sentence);
-            }
-            Some(ExitStatus::Signal(signal)) => self.refuse_save(&format!(
-                "the Python app crashed while loading (killed by signal {signal})"
-            )),
-            // Exit 1 (the probe could not start the app's import at all) or 127 (the
-            // probe did not exec): the probe itself failed, which says nothing about the
-            // app. Drain as it always did.
-            _ => self.drain_cycle(pending),
+        };
+        self.decide(then, verdict);
+    }
+
+    /// Acts on a probe's verdict: a drain goes on or is refused, a stop goes ahead or the
+    /// cycle is abandoned.
+    fn decide(&mut self, then: Then, verdict: Verdict) {
+        match then {
+            Then::Drain(pending) => match verdict {
+                Verdict::Proceed => self.drain_cycle(*pending),
+                Verdict::Refused(sentence) => self.refuse_save(&sentence),
+            },
+            Then::Stop => match verdict {
+                Verdict::Proceed => self.finish_drain(),
+                Verdict::Refused(sentence) => self.abandon_refused_cycle(&sentence),
+            },
         }
     }
 
     /// Refuses the save a probe checked, and says why. Every warning a probe produces is
     /// built here, so they all end alike: the last working version still serves, and the
     /// next save that loads is the one applied.
-    fn refuse_save(&self, sentence: &str) {
+    pub(super) fn refuse_save(&self, sentence: &str) {
         self.warn(format!(
             "{sentence}; the last working version still serves, and the next save that loads is applied"
         ));
@@ -199,6 +309,28 @@ impl Supervisor<'_> {
 }
 
 impl LoadProbe {
+    /// A probe that was just spawned, with its clock started.
+    pub(super) fn started(
+        (pid, stderr, limit): (Pid, OwnedFd, Duration),
+        then: Then,
+        checked: usize,
+        seen: Vec<(PathBuf, Stamp)>,
+        moves: u8,
+    ) -> Self {
+        Self {
+            pid,
+            exited: None,
+            stderr,
+            captured: Vec::new(),
+            deadline: Deadline::after(limit),
+            limit,
+            then,
+            checked,
+            seen,
+            moves,
+        }
+    }
+
     /// Reads what the probe has written so far, keeping the last [`STDERR_CAP`] bytes.
     fn capture(&mut self) {
         let mut buffer = [0u8; 4096];
@@ -214,6 +346,40 @@ impl LoadProbe {
                 Err(_) => return,
             }
         }
+    }
+}
+
+/// The stamp of `path` now.
+pub(super) fn stamp(path: &Path) -> Stamp {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((
+        meta.ino(),
+        meta.len(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+    ))
+}
+
+/// What a probe that exited with `status` and wrote `captured` on stderr says about the
+/// save it checked.
+fn judge(status: ExitStatus, captured: &[u8]) -> Verdict {
+    match status {
+        ExitStatus::Code(0) if last_line(captured).as_deref() == Some(LOADED) => Verdict::Proceed,
+        ExitStatus::Code(0) => {
+            Verdict::Refused("the Python app ended the process while it was loading".to_string())
+        }
+        ExitStatus::Code(REFUSED) => {
+            Verdict::Refused(last_line(captured).unwrap_or_else(|| SILENT_REFUSAL.to_string()))
+        }
+        ExitStatus::Signal(signal) => Verdict::Refused(format!(
+            "the Python app crashed while loading (killed by signal {signal})"
+        )),
+        // Exit 1 (the probe could not start the app's import at all) or 127 (the probe did
+        // not exec): the probe itself failed, which says nothing about the app. Go on as
+        // it always did.
+        _ => Verdict::Proceed,
     }
 }
 

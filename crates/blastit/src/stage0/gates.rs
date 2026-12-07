@@ -299,18 +299,29 @@ pub(super) fn emit_runtime(emitter: &Emitter, config: &Config, python: Option<(&
     let entrypoint_php = config.php.is_some();
     #[cfg(not(feature = "php"))]
     let entrypoint_php = false;
+    // The Node gate has already probed `node` and kept its version and path, so a
+    // Node boot names both, Node view beside static mounts included. Ahead of the
+    // static fallback, which would otherwise say "serving static assets only".
     // A standalone `entrypoint python` boot has no interpreter in *this*
     // process, so [`runtime_shape`] honestly says nothing — but stage 0
     // discovered the interpreter the project will run on, and that pair is
     // exactly what the line exists to name (design §2.4).
-    let runtime = runtime_shape(entrypoint_php, config.app.is_some()).or_else(|| {
-        python.map(|(version, environment)| {
-            Runtime::python(version.to_string(), environment.to_string())
-        })
-    });
+    let runtime = node_runtime(config.node_handoff.as_ref())
+        .or_else(|| runtime_shape(entrypoint_php, config.app.is_some()))
+        .or_else(|| {
+            python.map(|(version, environment)| {
+                Runtime::python(version.to_string(), environment.to_string())
+            })
+        });
     if let Some(runtime) = runtime {
         emitter.emit(&Event::now(Component::Init, EventKind::Runtime(runtime)));
     }
+}
+
+/// `ADR-0018` §4, §8.1: the `runtime` line of an `entrypoint node` boot, from the
+/// handoff the Node gate built. `None` when the file declares no Node view.
+fn node_runtime(node: Option<&crate::config::NodeHandoff>) -> Option<Runtime> {
+    node.map(|node| Runtime::node(node.version.clone(), node.binary.display().to_string()))
 }
 
 /// The decision table behind [`emit_runtime`], as a value: which shape a boot

@@ -1,0 +1,8 @@
+app "node-hello"
+
+# The packaged Node view (#517): the host's node loads the blastit-node addon and
+# runs this module. `handler.mjs` answers every path with one fixed body.
+entrypoint node "handler.mjs"
+
+view hello "/*" {
+}

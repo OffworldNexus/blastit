@@ -70,6 +70,9 @@ tree=${tree%.tar.gz}
 mkdir -p "$tree"
 printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$fixture_version" >"$tree/blastit"
 printf 'fixture license\n' >"$tree/LICENSE"
+# The Node view's addon travels in the archive beside `blastit` (#517): (a) proves
+# the installer puts it in the prefix's lib directory at mode 0644.
+printf 'fixture node addon\n' >"$tree/libblastit_node-x86_64-gnu.node"
 chmod 0755 "$tree/blastit"
 tar -czf "$scratch/site/$asset" -C "$scratch/tree" "${tree##*/}"
 (cd "$scratch/site" && sha256sum "$asset" >SHA256SUMS)
@@ -115,7 +118,10 @@ version=$("$scratch/prefix/bin/blastit" --version)
     fail "(a) bin/blastit is not the §6.1 symlink"
 grep -q 'verified .* sha256' "$log_a" || fail "(a) the digest was never reported as verified"
 grep -q 'archive installs do not upgrade themselves' "$log_a" || fail "(a) the upgrade caveat is missing"
-pass "(a) --user installs into a scratch prefix; blastit --version runs ($version)"
+node_addon=$scratch/prefix/share/blastit/lib/libblastit_node-x86_64-gnu.node
+[ "$(stat -c %a "$node_addon" 2>/dev/null)" = 644 ] ||
+    { log "$log_a"; fail "(a) the Node addon was not installed beside blastit at mode 0644"; }
+pass "(a) --user installs into a scratch prefix; blastit --version runs ($version); the Node addon lands at 0644"
 
 # (b) a wrong digest ----------------------------------------------------------
 log_b=$scratch/b.log

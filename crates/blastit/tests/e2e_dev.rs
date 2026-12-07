@@ -70,6 +70,11 @@ mod project;
 #[path = "common/proc.rs"]
 mod proc;
 
+/// The banner row a no-method view prints, asserted by the Python and PHP legs.
+#[cfg(any(feature = "python", feature = "php"))]
+#[path = "common/banner.rs"]
+mod banner;
+
 /// Writing the fixture interpreters this suite's refusals read.
 #[path = "common/exec.rs"]
 #[allow(dead_code)]
@@ -248,12 +253,18 @@ fn run_dev(project: &Project, extra: &[(&str, &str)]) -> Outcome {
 
 /// [`run_dev`] with `flags` on the command line.
 fn run_dev_with(project: &Project, extra: &[(&str, &str)], flags: &[&str]) -> Outcome {
+    run_dev_at(&project.dir, extra, flags)
+}
+
+/// [`run_dev_with`] started in `dir`, a directory of the project: a leg whose
+/// Blastfile sits below a parent pin boots from there.
+fn run_dev_at(dir: &Path, extra: &[(&str, &str)], flags: &[&str]) -> Outcome {
     let _serial = boot_lock();
     // A refusal never binds, so `EADDRINUSE` in its output means the boot *tried*
     // to serve and another process held the port: a fresh port is taken.
     // Killed and reaped at the bound, with both pipes read to their end.
     boot_on_free_port(
-        |port| outcome_of(dev_boot(&project.dir, port, extra, flags).run(wait::PATIENCE)),
+        |port| outcome_of(dev_boot(dir, port, extra, flags).run(wait::PATIENCE)),
         lost_port,
     )
 }
@@ -1376,18 +1387,15 @@ fn an_unusable_interpreter_is_refused_with_its_documented_sentence() {
         &[("BLASTIT_PYTHON", old.to_str().expect("a UTF-8 path"))],
     );
     outcome.refused_with("an unsupported minor must refuse the boot");
-    for expected in [
-        "blastit dev: CPython 3.12 at",
-        "is not supported for WSGI views",
-        "CPython 3.13, 3.14, 3.15 and 3.16 are supported",
-        "run uv python install 3.16 && uv venv --python 3.16",
-    ] {
-        assert!(
-            outcome.stderr.contains(expected),
-            "the refusal names `{expected}`:\n{}",
-            outcome.stderr
-        );
-    }
+    let sentence = format!(
+        "blastit dev: CPython 3.12 at {} is not supported for WSGI views (CPython 3.13, 3.14, 3.15 and 3.16 are supported; Python 3.12+ runs blastit check, fmt, and fold): run uv python install 3.15 && uv venv --python 3.15 --clear && uv sync",
+        old.display()
+    );
+    assert!(
+        outcome.stderr.lines().any(|line| line == sentence),
+        "the refusal is the documented sentence `{sentence}`:\n{}",
+        outcome.stderr
+    );
 
     let free = executable(&project, "pyt/bin/python3.14t");
     let outcome = run_dev(
@@ -1395,17 +1403,15 @@ fn an_unusable_interpreter_is_refused_with_its_documented_sentence() {
         &[("BLASTIT_PYTHON", free.to_str().expect("a UTF-8 path"))],
     );
     outcome.refused_with("a free-threaded interpreter must refuse the boot");
-    for expected in [
-        "CPython 3.14t at",
-        "is free-threaded and cannot serve WSGI views",
-        "uv python install cpython-3.16",
-    ] {
-        assert!(
-            outcome.stderr.contains(expected),
-            "the refusal names `{expected}`:\n{}",
-            outcome.stderr
-        );
-    }
+    let sentence = format!(
+        "blastit dev: CPython 3.14t at {} is free-threaded and cannot serve WSGI views; reinstall it without --free-threaded (uv python install cpython-3.15)",
+        free.display()
+    );
+    assert!(
+        outcome.stderr.lines().any(|line| line == sentence),
+        "the refusal is the documented sentence `{sentence}`:\n{}",
+        outcome.stderr
+    );
 
     let venv = project.path(".venv");
     let missing = project.path("missing/python3.14");
@@ -1423,6 +1429,107 @@ fn an_unusable_interpreter_is_refused_with_its_documented_sentence() {
             outcome.stderr
         );
     }
+}
+
+/// A FIFO at `path`. A pin reader that opened it would block until a writer came,
+/// so the refusal must decide from its metadata alone.
+#[cfg(feature = "python")]
+fn make_fifo(path: &Path) {
+    let status = Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("mkfifo runs");
+    assert!(status.success(), "mkfifo {}", path.display());
+}
+
+/// The unsupported-minor refusal names the pin steps only when a file in the
+/// Blastfile's own directory pins the minor: `.python-version` or `requires-python`
+/// does. A parent directory's pin, another minor's pin, a FIFO where the pin file
+/// should be, and a `requires-python` that names other minors do not, and the plain
+/// fix stays one sentence.
+#[cfg(feature = "python")]
+#[test]
+fn an_unsupported_minor_names_the_pin_steps_only_when_the_project_pins_it() {
+    let project = Project::new("py-pin");
+    project.write("service/Blastfile", PARALLEL_MANIFEST);
+    project.write("service/app.py", PARALLEL_APP);
+    let service = project.path("service");
+    let old = executable(&project, "py312/bin/python3.12");
+    let env = [("BLASTIT_PYTHON", old.to_str().expect("a UTF-8 path"))];
+    let refusal = |fix: &str| {
+        format!(
+            "blastit dev: CPython 3.12 at {} is not supported for WSGI views (CPython 3.13, 3.14, \
+             3.15 and 3.16 are supported; Python 3.12+ runs blastit check, fmt, and fold): {fix}",
+            old.display()
+        )
+    };
+    let plain = refusal("run uv python install 3.15 && uv venv --python 3.15 --clear && uv sync");
+    let pinned = "run uv python install 3.15 && uv python pin 3.15 && uv venv --python 3.15 --clear && uv sync";
+    let check = |case: &str, sentence: &str| {
+        let outcome = run_dev_at(&service, &env, NO_RELOAD);
+        outcome.refused_with(&format!("{case}: the boot must refuse"));
+        assert!(
+            outcome.stderr.lines().any(|line| line == sentence),
+            "{case}: the refusal is the documented sentence `{sentence}`:\n{}",
+            outcome.stderr
+        );
+    };
+    let remove = |relative: &str| {
+        std::fs::remove_file(project.path(relative)).expect("a fixture file");
+    };
+
+    check("no pin", &plain);
+
+    // The parent directory's pin is not this project's: the Blastfile's directory decides.
+    project.write(".python-version", "3.12\n");
+    check("a parent directory's pin", &plain);
+    remove(".python-version");
+
+    // Another minor, pinned here, does not name 3.12.
+    project.write("service/.python-version", "3.13\n");
+    check("another minor's pin", &plain);
+    remove("service/.python-version");
+
+    // A FIFO is not a pin file: the refusal reads its metadata and never opens it.
+    make_fifo(&project.path("service/.python-version"));
+    check("a FIFO where the pin file is", &plain);
+    remove("service/.python-version");
+
+    // The optional `cpython@` prefix still names the minor.
+    project.write("service/.python-version", "cpython@3.12\n");
+    check(
+        ".python-version",
+        &refusal(&format!(
+            "{pinned} # uv python pin rewrites .python-version, which names 3.12"
+        )),
+    );
+    remove("service/.python-version");
+
+    project.write(
+        "service/pyproject.toml",
+        "[project]\nrequires-python = \">=3.12\"\n",
+    );
+    check(
+        "requires-python",
+        &refusal(&format!(
+            "{pinned} # if pyproject.toml's requires-python names 3.12, set it to \">=3.13\" so uv sync keeps 3.13 or newer"
+        )),
+    );
+
+    project.write("service/.python-version", "3.12\n");
+    check(
+        "both files",
+        &refusal(&format!(
+            "{pinned} # uv python pin rewrites .python-version, which names 3.12; if pyproject.toml's requires-python names 3.12, set it to \">=3.13\" so uv sync keeps 3.13 or newer"
+        )),
+    );
+    remove("service/.python-version");
+
+    project.write(
+        "service/pyproject.toml",
+        "[project]\nrequires-python = \">=3.13\"\n",
+    );
+    check("requires-python naming other minors", &plain);
 }
 
 /// §2/§4: two WSGI views of one project import the module the **project venv**
@@ -3936,6 +4043,44 @@ fn the_banner_names_every_view_and_mount() {
     );
     assert_eq!(row("view"), ["view", "hello", "GET,", "HEAD", "/hello/.*"]);
     assert_eq!(row("static"), ["static", "/site", "GET,", "HEAD", "site"]);
+}
+
+/// Boots `blastfile` with the entry file `entry` (its name and contents) under
+/// `runtime`, and asserts the no-method banner row (`common/banner.rs`). The view
+/// is `hello` at `/hello/*` with no method list, so it answers every method.
+#[cfg(any(feature = "python", feature = "php"))]
+fn boot_any_method_banner(runtime: &str, blastfile: &str, entry: (&str, &str)) {
+    let project = Project::new(&format!("banner-any-method-{runtime}"));
+    project.write("Blastfile", blastfile);
+    project.write(entry.0, entry.1);
+    // `start_with` is ungated: `start` exists only under python or static.
+    let mut dev = Dev::start_with(&project, &[], NO_RELOAD);
+    let dev = StopOnDrop(&mut dev);
+    dev.0.wait_ready("/hello/x");
+    banner::assert_any_method_row(&dev.0.text(), runtime);
+}
+
+/// §4: a view with no method list answers every method, and the banner says so in
+/// words on Python.
+#[cfg(feature = "python")]
+#[test]
+fn the_banner_says_any_method_for_a_view_with_no_method_on_python() {
+    boot_any_method_banner(
+        "python",
+        "app \"app\"\nentrypoint python \"app:app\"\n\nview hello \"/hello/*\" {}\n",
+        ("app.py", PARALLEL_APP),
+    );
+}
+
+/// §4: the same banner row for the same no-method view on PHP.
+#[cfg(feature = "php")]
+#[test]
+fn the_banner_says_any_method_for_a_view_with_no_method_on_php() {
+    boot_any_method_banner(
+        "php",
+        "app \"app\"\nentrypoint php \"public/index.php\"\n\nview hello \"/hello/*\" {}\n",
+        ("public/index.php", "<?php\necho \"hello\\n\";\n"),
+    );
 }
 
 /// §4: `--no-reload` watches nothing, so a save and a worker-cache write change

@@ -14,9 +14,13 @@
 //!   loaded-module save is an all-views reload. A save that needs the cycle is
 //!   applied by the retry, which re-imports every module, so the retry names it
 //!   and its reason; a give-up has no retry to apply it.
+//!
+//! A drain whose deferred save breaks the app is abandoned by
+//! [`Supervisor::abandon_refused_cycle`] instead (#537): one warning, no retry, since
+//! a retry would probe the same broken file again.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::dev_reload::{Effect, Fire, Source};
 
@@ -43,6 +47,22 @@ struct HotNotice {
     sources: BTreeSet<Source>,
 }
 
+impl Deferred {
+    /// How many of the reloads kept need the cycle and may have changed an app file.
+    /// A save that names only the Blastfile changes nothing a probe loads (the probe
+    /// runs the boot's own configuration), so it does not count. An overflow names no
+    /// file at all, and it counts.
+    fn cycle_saves(&self, manifest: &Path) -> usize {
+        self.reloads
+            .iter()
+            .filter(|fire| {
+                fire.needs_cycle()
+                    && (fire.files.is_empty() || fire.files.iter().any(|file| file != manifest))
+            })
+            .count()
+    }
+}
+
 impl<'a> Supervisor<'a> {
     /// Keeps a reload or hot notice that arrived while the cycle drains. Nothing
     /// else reaches it: only [`Effect::Reload`] and [`Effect::Hot`] are deferred.
@@ -61,6 +81,15 @@ impl<'a> Supervisor<'a> {
         }
     }
 
+    /// How many deferred reloads of the draining cycle may have changed an app file: the
+    /// saves a probe of the disk must see before the scheduler is stopped (#537). `0`
+    /// without a cycle.
+    pub(super) fn cycle_saves(&self) -> usize {
+        self.cycle
+            .as_ref()
+            .map_or(0, |cycle| cycle.deferred.cycle_saves(&self.cfg.manifest))
+    }
+
     /// Drops a cycle whose views never drained, and says so once (§4.6 step 4).
     ///
     /// Nothing is signalled: `http`, dbproxy and the scheduler keep running with
@@ -77,7 +106,7 @@ impl<'a> Supervisor<'a> {
             files,
             reason,
             retried,
-            deferred: Deferred { reloads, hot },
+            deferred,
             ..
         } = cycle;
         self.warn(if retried {
@@ -85,27 +114,52 @@ impl<'a> Supervisor<'a> {
         } else {
             retrying_warning(wedged)
         });
-        let mut retry_files = files;
-        let mut retry_reason = reason;
-        for fire in reloads {
-            if !fire.needs_cycle() {
-                self.reload_all(&fire);
-            } else if !retried {
-                // The most recent reload the retry carries names the retry's reason.
+        let cycle_saves = self.replay_plain(deferred);
+        if !retried {
+            // The most recent save that needs the cycle names the retry's reason, and the
+            // retry carries every file such a save changed.
+            let mut retry_files = files;
+            let mut retry_reason = reason;
+            for fire in cycle_saves {
                 retry_reason = fire.reason;
                 retry_files.extend(fire.files);
             }
+            retry_files.sort();
+            retry_files.dedup();
+            self.start_cycle(&retry_files, retry_reason, true);
+        }
+    }
+
+    /// Drops a cycle whose app does not load, and says why once (#537). The old
+    /// topology keeps serving, and no retry starts: a retry would probe the same broken
+    /// file and warn again. The plain deferred reloads and the hot notice are replayed
+    /// as in an abandon. A deferred save that needs the cycle is dropped on purpose: the
+    /// next save that loads starts a cycle that re-reads the Blastfile and the app, so
+    /// nothing a later save would apply is lost with it.
+    pub(super) fn abandon_refused_cycle(&mut self, sentence: &str) {
+        let Some(cycle) = self.cycle.take() else {
+            return;
+        };
+        self.reloading = false;
+        self.refuse_save(sentence);
+        self.replay_plain(cycle.deferred);
+    }
+
+    /// Replays the deferred reloads that need no cycle, once each, and the hot notice.
+    /// Returns the reloads that need the cycle, for the caller to apply or drop.
+    fn replay_plain(&mut self, deferred: Deferred) -> Vec<Fire> {
+        let Deferred { reloads, hot } = deferred;
+        let (cycle_saves, plain): (Vec<Fire>, Vec<Fire>) =
+            reloads.into_iter().partition(|fire| fire.needs_cycle());
+        for fire in &plain {
+            self.reload_all(fire);
         }
         if let Some(HotNotice { files, sources }) = hot {
             let files: Vec<PathBuf> = files.into_iter().collect();
             let sources: Vec<Source> = sources.into_iter().collect();
             self.reload_hot(&files, &sources);
         }
-        if !retried {
-            retry_files.sort();
-            retry_files.dedup();
-            self.start_cycle(&retry_files, retry_reason, true);
-        }
+        cycle_saves
     }
 }
 

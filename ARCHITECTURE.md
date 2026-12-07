@@ -1840,7 +1840,7 @@ with `request` events.
 | `BLASTIT_MAX_VIEW_PROCESSES` | derived from memory | live view process cap (LRU retirement) |
 | `BLASTIT_VIEW_MEM_ESTIMATE` | `32 MiB` | expected cost per view process: the starting divisor of the derived cap, and the floor of the measured one |
 | `BLASTIT_MEM_HIGH_WATERMARK` | `85%` | of `total` (the smaller of `MemTotal` and the cgroup limit), over the non-reclaimable reading of §8 Sizing; above it one idle view process per 2 s check is retired, and `blastit dev` refuses to boot |
-| `BLASTIT_IMMORTALIZE` | `auto` | `auto` \| `1` \| `0`: mark the preloaded heap immortal before the fork (§9.2 #9), each version with the marker CPython itself writes there. `auto` and `1` both do it on 3.12–3.14 and skip any interpreter whose marker blastit does not know (32-bit, big-endian, free-threaded, `Py_TRACE_REFS`, or a version outside that range), with the reason in the `boot` event; `0` never |
+| `BLASTIT_IMMORTALIZE` | `auto` | `auto` \| `1` \| `0`: mark the preloaded heap immortal before the fork (§9.2 #9), each version with the marker CPython itself writes there. `auto` and `1` both do it on 3.12–3.15 and skip any interpreter whose marker blastit does not know (32-bit, big-endian, free-threaded, `Py_TRACE_REFS`, or a version outside that range), with the reason in the `boot` event; `0` never |
 | `BLASTIT_MAX_HEADER_BYTES` / `BLASTIT_MAX_BODY_BYTES` | `64 KiB` / `100 MiB` | HTTP limits |
 | `BLASTIT_HEADER_TIMEOUT` / `BLASTIT_KEEPALIVE_TIMEOUT` | `10s` / `75s` | HTTP timeouts (keep-alive above the LB's) |
 | `BLASTIT_CLIENT_IP_HEADER` | `x-forwarded-for` | header the client address is read from, and only from a trusted peer; a chain entry is a bare or bracketed address, so `1.2.3.4:5678` makes the whole header unreadable and the peer is the client |
@@ -1976,7 +1976,7 @@ is written up in
    and writes CPython's own immortal marker over its reference count, the pair
    `_Py_SetImmortalUntracked` writes: the low 32 bits of `ob_refcnt` —
    `0xFFFFFFFF` on 3.12 and 3.13, where `Py_INCREF` adds one to that half and
-   skips the write when it wraps — and, on 3.14, `0xC0000000` plus
+   skips the write when it wraps — and, on 3.14 and 3.15, `0xC0000000` plus
    `_Py_IMMORTAL_FLAGS` in the `u16` `ob_flags` at offset 6 (PEP 683). Incref
    and decref then never write to those objects. Measured on DO:
 
@@ -2012,12 +2012,12 @@ is written up in
    that pair a 3.14 app served 3,000 requests across 5 processes with no drift and
    no crash — and the immortalised heap numbers above are unchanged, because the
    marker is never written to on either version. So `BLASTIT_IMMORTALIZE=auto`
-   (the default) marks 3.12, 3.13 **and** 3.14; `BLASTIT_IMMORTALIZE=1` asks for
+   (the default) marks 3.12, 3.13, 3.14 **and** 3.15; `BLASTIT_IMMORTALIZE=1` asks for
    the same interpreters, and differs only in who asked; and
    `BLASTIT_IMMORTALIZE=0` turns it off everywhere.
 
    The marker also depends on the CPython version, so any other interpreter —
-   32-bit, big-endian, outside 3.12–3.14, free-threaded, `Py_TRACE_REFS` — is
+   32-bit, big-endian, outside 3.12–3.15, free-threaded, `Py_TRACE_REFS` — is
    skipped the same way, with the reason in the `boot` event, rather than
    refusing to start. Immortal objects are never freed, which is fine for a
    heap that lives as long as the container.

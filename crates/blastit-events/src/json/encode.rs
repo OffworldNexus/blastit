@@ -117,6 +117,9 @@ pub(super) fn encode_into_with(out: &mut Vec<u8>, event: &Event, truncated: &[&'
         EventKind::ManifestWarning(info) => {
             push_str_member(out, "message", &info.message);
         }
+        EventKind::ReloadCheck(info) => {
+            push_str_member(out, "message", &info.message);
+        }
         EventKind::Runtime(info) => {
             // §8.1's `runtime` rows: the entrypoint, then only the fields that
             // row lists. `php_ini` is the one nullable field, written as `null`
@@ -136,6 +139,11 @@ pub(super) fn encode_into_with(out: &mut Vec<u8>, event: &Event, truncated: &[&'
                     push_str_member(out, "entrypoint", "python");
                     push_str_member(out, "version", &py.version);
                     push_str_member(out, "environment", &py.environment);
+                }
+                Runtime::Node(node) => {
+                    push_str_member(out, "entrypoint", "node");
+                    push_str_member(out, "version", &node.version);
+                    push_str_member(out, "binary", &node.binary);
                 }
                 Runtime::Static => push_str_member(out, "entrypoint", "static"),
             }

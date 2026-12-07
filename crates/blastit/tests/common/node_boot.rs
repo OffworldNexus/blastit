@@ -52,8 +52,8 @@ pub use node_app::plain_project;
 #[allow(unused_imports)]
 #[cfg(feature = "node")]
 pub use node_app::{
-    APPS, Served, copy_tree, prepared_app, prepared_in_folder, prepared_served, remove_tree,
-    vite_served, write_project, write_vite_dev_blastfile,
+    APPS, SVELTEKIT_SCAFFOLD, Served, copy_tree, prepared_app, prepared_in_folder, prepared_served,
+    remove_tree, vite_served, write_project, write_vite_dev_blastfile,
 };
 
 /// The binary cargo built for the suite that includes this module.
@@ -134,7 +134,8 @@ pub fn for_each_leg(leg: &Leg, restore: impl Fn(&Path), body: impl Fn(&Boot, &st
     let nodes = nodes_under_test();
     let project = prepared_served(leg.served, leg.app, leg.test, &nodes[0]);
     if leg.serve.is_some() {
-        fs::remove_file(project.join("vite.config.js"))
+        // The scaffold's Vite config is `vite.config.ts` (see `vite-scaffolds.md`).
+        fs::remove_file(project.join("vite.config.ts"))
             .expect("drop the Vite config: this leg is the serve path");
     }
     let tag = format!("{}-{}", leg.app, leg.test);
