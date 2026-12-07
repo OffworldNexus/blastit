@@ -16,6 +16,7 @@ use super::Source;
 use super::Supervisor;
 use super::children::{ChildTable, ViewChild};
 use super::forked::Forked;
+use super::shutdown::Shutdown;
 #[cfg(feature = "php")]
 use blastit_view::spawn::ForkProtocol;
 #[cfg(any(feature = "php", feature = "python"))]
@@ -92,13 +93,28 @@ impl<'a> Supervisor<'a> {
     ///
     /// Each worker gets its own `view.chan` from its own `socketpair`, and
     /// sharing the route's scratch directory is the pool's design, so a route
-    /// may own several processes: there is no held `SPAWN` any more. What is
-    /// kept is init's own fork bound — see [`may_fork`] — because the scheduler
-    /// must not be the only thing deciding how many processes init holds.
+    /// may own several processes. What is kept is init's own fork bound — see
+    /// [`may_fork`] — because the scheduler must not be the only thing deciding
+    /// how many processes init holds.
+    ///
+    /// Three states decide before anything is forked:
+    ///
+    /// * a reload cycle may replace this image: the `SPAWN` is held (`held.rs`);
+    /// * `Terminate` has sent `SIGTERM` to every child, so a view forked now would
+    ///   outlive the drain's kill sweep: nothing is forked, and the scheduler is
+    ///   answered `SPAWNED` with pid 0;
+    /// * `Drain` forks as usual, because the requests a drain still serves need
+    ///   their workers.
     pub(super) fn spawn(&mut self, route: u32) {
         // A cycle may replace this image: the `SPAWN` is held, not forked (`held.rs`).
         if self.reloading {
             self.hold_spawn(route);
+            return;
+        }
+        // Init has signalled every child (`shutdown.rs`): a view forked now escapes
+        // that sweep, so the `SPAWN` is refused rather than forked.
+        if matches!(self.shutdown, Shutdown::Terminate(_)) {
+            self.send_spawn_refused(route);
             return;
         }
         let index = route as usize;

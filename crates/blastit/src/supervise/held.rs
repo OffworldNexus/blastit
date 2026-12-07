@@ -20,13 +20,15 @@ impl<'a> Supervisor<'a> {
     /// is draining, no cycle is in progress and no probe is checking a save. An
     /// abandoned drain whose one retry is also refused or abandoned ends here, and so
     /// does a refused check. A retry that is still checking or draining keeps them
-    /// held, since its `Ctl::Reload` would retire a view forked now. Nothing is forked
-    /// during shutdown.
+    /// held, since its `Ctl::Reload` would retire a view forked now.
+    ///
+    /// A shutdown does not hold them back: each resumed `SPAWN` goes through
+    /// [`Supervisor::spawn`] like a fresh one, so `Drain` forks it and `Terminate`
+    /// answers it with pid 0 instead of forking a view the drain would not reach.
     pub(super) fn resume_held_spawns_when_idle(&mut self) {
         if self.reloading
             || self.cycle.is_some()
             || self.probe.is_some()
-            || self.shutting_down
             || self.held_spawns.is_empty()
         {
             return;
