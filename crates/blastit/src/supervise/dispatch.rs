@@ -41,8 +41,9 @@ impl<'a> Supervisor<'a> {
         }
         // A cycle between wakeups needs a bounded timeout of its own: the
         // scheduler retires views and exits without a reload descriptor or a
-        // shutdown deadline ever being armed.
-        if let Some(cycle) = self.cycle.as_ref() {
+        // shutdown deadline ever being armed. A cycle that is checking the app has
+        // the probe's tick instead, and its deadline is not the probe's clock (#537).
+        if let Some(cycle) = self.cycle.as_ref().filter(|cycle| !cycle.checking()) {
             let left = cycle.deadline.left();
             timeout = Some(timeout.map_or(left, |current| current.min(left)));
         }

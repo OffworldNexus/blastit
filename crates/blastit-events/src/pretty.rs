@@ -148,6 +148,7 @@ fn summary(event: &Event, color: bool) -> String {
         | EventKind::Ready(lifecycle)
         | EventKind::Shutdown(lifecycle) => lifecycle_summary(lifecycle),
         EventKind::ManifestWarning(info) => escape_inline(&info.message),
+        EventKind::ReloadCheck(info) => escape_inline(&info.message),
         EventKind::Runtime(info) => runtime_summary(info),
         // §4.9's frozen shape: the route column (no route, so `-`), then the
         // counts and the reason word.

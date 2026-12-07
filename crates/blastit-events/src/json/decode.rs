@@ -6,7 +6,8 @@ use serde_json::{Map, Value};
 use crate::{
     AppOutput, DevReload, DevReloadUnavailable, Event, EventKind, ExitKind, HttpRejected, Level,
     Lifecycle, ManifestWarning, PermissionCause, PgRefused, ProcessCap, ProcessExited,
-    ProcessRetired, ProcessSpawned, ProcessUnowned, ReloadBoot, RequestInfo, Runtime, SqlDenied,
+    ProcessRetired, ProcessSpawned, ProcessUnowned, ReloadBoot, ReloadCheck, RequestInfo, Runtime,
+    SqlDenied,
 };
 
 use super::read::{
@@ -153,6 +154,7 @@ fn decode_kind(name: &str, object: &Map<String, Value>) -> Option<EventKind> {
         "manifest.warning" => {
             EventKind::ManifestWarning(ManifestWarning::new(text(object, "message")?))
         }
+        "reload.check" => EventKind::ReloadCheck(ReloadCheck::new(text(object, "message")?)),
         "runtime" => EventKind::Runtime(decode_runtime(object)?),
         "dev.reload" => EventKind::DevReload(DevReload::new(
             string_array(object, "routes")?,
