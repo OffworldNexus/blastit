@@ -824,8 +824,9 @@ flowchart LR
         fd["raw fd 1/2: C code, subprocesses,<br/>pino via sonic-boom, Monolog to php://stderr"]
     end
     ring -- "I/O thread drains in FIFO order,<br/>non-blocking view.chan;<br/>WINDOW at the next frame boundary" --> sched["scheduler"]
-    sched -- "ONE ordered non-blocking event queue:<br/>rows and errors never dropped;<br/>OUT lines over 1 MiB → drop oldest, count" --> init["init: the one writer<br/>(lane · rows · trees)"]
-    fd -- "pipe, as today" --> init
+    sched -- "ONE ordered non-blocking event queue<br/>(bounds: item 5)" --> init["init: always drains every pipe"]
+    fd -- "pipe, always drained" --> init
+    init -- "non-blocking sink, POLLOUT;<br/>full → drop oldest app lines, count" --> term["terminal or JSON stdout"]
 ```
 
 **The chronology guarantee, stated plainly.**
@@ -874,10 +875,21 @@ adds the channel table to `codes.rs`.
 4. **Ordering at a response's end follows from the FIFO.** A request's `OUT` lines and NOTE were appended before its end frames, so they go out first. That is how a NOTE precedes its `Done` (§4.2), and a request's output precedes its row.
    - **This is protocol order only, not an added wait.** The request row is emitted when `RespEndCost`, then `Cost`, then `Done` arrive, as today. Those frames simply sit behind the lines queued before them on the same socket.
    - This design adds no wait, window, hold or timer. `print()`, logger calls and the request handler never wait on the ring.
-5. **The scheduler routes every event through one ordered, non-blocking queue to init:** rows, `error` events, `app.output` from `OUT`, and lifecycle events. That keeps arrival order, and removes today's blocking write in the scheduler loop (`crates/blastit/src/roles.rs`, `Emit`'s contract in `scheduler/mod.rs`).
-   - Rows and `error` events are **never dropped**, and do not count toward the cap; they are bounded by the work in flight.
-   - `OUT`-derived lines are the only droppable kind. Over 1 MiB of them, the oldest are dropped, and one `app.output.dropped {route, count, where}` event takes their place, in order.
-   - The queue does not reuse `logs/lines.rs`'s `write_line`, whose first write error marks the sink dead forever.
+5. **The scheduler routes every event through one ordered, non-blocking queue to init:** rows, `error` events, `app.output` from `OUT`, and lifecycle events. That keeps arrival order, and removes today's blocking write in the scheduler loop (`crates/blastit/src/roles.rs`, `Emit`'s contract in `scheduler/mod.rs`). The queue does not reuse `logs/lines.rs`'s `write_line`, whose first write error marks the sink dead forever.
+6. **Init always drains every pipe, and never blocks on the terminal.** Today init writes with a blocking `write_bytes` (`logs/lines.rs`). A paused `blastit dev | less`, or an XOFF, would stop init's loop; the raw pipes would then fill, and the app's direct writes would block: pino via sonic-boom, Monolog to `php://stderr`, C code, subprocesses. In dev, therefore:
+   - init's poll loop reads the scheduler's pipe and every view's raw pipes on every wake-up, and only **appends** formatted lines to a bounded **sink queue**;
+   - the sink writes to the terminal (or the JSON stdout) with non-blocking writes when `poll` reports `POLLOUT`, which is armed only while the queue is non-empty. A partly written line is finished first;
+   - to stay non-blocking without changing the file description the shell shares, the sink opens its own description of fd 1: `/proc/self/fd/1` with `O_NONBLOCK` for a terminal, pipe or file, or `send` with `MSG_DONTWAIT` for a socket. Only if neither is possible does it set `O_NONBLOCK` on fd 1, restoring the flag at exit.
+7. **Honest bounds**, the same in the scheduler's queue (item 5) and init's sink queue (item 6):
+
+   | Kind | Bound | When it is full |
+   |---|---|---|
+   | app output lines, from `OUT` or a pipe | 1 MiB | the oldest are dropped; one `app.output.dropped {route, count, where}` takes their place |
+   | rows, `error` events, lifecycle events | 4 MiB, about 15,000 rows | the oldest are dropped; one `log.dropped {count}` takes their place |
+
+   - Rows are dropped only after app lines are gone, and only when the reader has stalled long enough to fill 4 MiB. A terminal that keeps reading loses nothing but what it falls behind on.
+   - Memory is bounded in every case, and the app never waits.
+   - **These bounded, dropping sinks exist in dev only.** In production, init keeps today's blocking writes, because production logs everything.
 
 **What each adapter captures** (dev only):
 
@@ -1014,7 +1026,7 @@ It gains three generic blocks, which know no Blastit noun:
 Glyphs live in the `Glyphs` table (§12.4); the S2 paths include `cli-ux.md`'s glyph
 table. Request rows use a dev `RowSpec`, `time · glyph · status · method path → view ·
 duration`. Lane and tree lines wrap at word boundaries with their mark or hanging indent,
-and tokens wider than the width are split. Event rows wrap at word boundaries under their text column, never mid-word.
+and tokens wider than the width are split. **Request rows never wrap** (cli-ux R7). A `·` note row, which carries Blastit's own sentence (`view shop: vite dev server …`), wraps at word boundaries under its text column, never mid-word. This amends R7 for note rows only.
 
 ### 12.8 The JSON log
 
@@ -1051,7 +1063,7 @@ The dx page shows the recommended answers, marked as pending #651.
 
 | Slice | Content | Paths | Blocked by |
 |---|---|---|---|
-| **S2.0** (new) | The `OUT` frame codec, `requires_zero_id`, dev gating, refusal on `http.chan` and in production, the `codes.rs` channel table; the view `Writer` made non-blocking (`try_write_frame`, one parked partial frame, WINDOW at the next frame boundary), and the FIFO ring for `OUT`, NOTE and the end frames (`RespEnd`/`RespEndCost`/`RespAbort`, `Cost`, `Done`) with its reserved share; a parked frame always finished before a direct frame; the scheduler's single ordered non-blocking event queue to init, where only `OUT` is droppable, plus `app.output.dropped`. Red first, over `UnixStream::pair()` with a peer that stops reading: an `OUT` flood never blocks the print loop or the request handler (both return); once the peer reads again, it receives a byte stream that decodes cleanly (no interleaved frame), that request's `OUT` lines and NOTE before its `RespEndCost`, `Cost` and `Done` in that order, the queued WINDOW within one frame, and one drop notice. A second case parks an `OUT` frame and then writes a `RespBody` once the socket has room: the frames arrive whole and in order. A third case appends a request's last end frame while the scheduler sends nothing: its `Done` arrives with no further scheduler traffic. Also: a forged `OUT` in production is refused | `crates/blastit-frame/src/frame/{codes,message}.rs`, `crates/blastit-frame/tests/out.rs`, `crates/blastit-view/src/{wire,flow}.rs`, `crates/blastit-view/tests/out_ring.rs`, `crates/blastit-scheduler/src/scheduler/{mod,run,view_reply}.rs`, `crates/blastit-scheduler/tests/out.rs`, `crates/blastit/src/roles.rs`, `crates/blastit/src/stage1/boot.rs` | S1 |
+| **S2.0** (new) | The `OUT` frame codec, `requires_zero_id`, dev gating, refusal on `http.chan` and in production, the `codes.rs` channel table; the view `Writer` made non-blocking (`try_write_frame`, one parked partial frame, WINDOW at the next frame boundary), and the FIFO ring for `OUT`, NOTE and the end frames (`RespEnd`/`RespEndCost`/`RespAbort`, `Cost`, `Done`) with its reserved share; a parked frame always finished before a direct frame; the scheduler's single ordered non-blocking event queue to init, where only `OUT` is droppable, plus `app.output.dropped`. Red first, against the real binary: **stdout stops reading** (a pipe that nobody reads, like a paused pager) while the app floods a **raw fd** (a C-level write to fd 2). The app's writes return, its requests still answer 200, memory stays bounded, and once the reader resumes, one drop notice appears. Then, over `UnixStream::pair()` with a peer that stops reading: an `OUT` flood never blocks the print loop or the request handler (both return); once the peer reads again, it receives a byte stream that decodes cleanly (no interleaved frame), that request's `OUT` lines and NOTE before its `RespEndCost`, `Cost` and `Done` in that order, the queued WINDOW within one frame, and one drop notice. A second case parks an `OUT` frame and then writes a `RespBody` once the socket has room: the frames arrive whole and in order. A third case appends a request's last end frame while the scheduler sends nothing: its `Done` arrives with no further scheduler traffic. Also: a forged `OUT` in production is refused | `crates/blastit-frame/src/frame/{codes,message}.rs`, `crates/blastit-frame/tests/out.rs`, `crates/blastit-view/src/{wire,flow}.rs`, `crates/blastit-view/tests/out_ring.rs`, `crates/blastit-scheduler/src/scheduler/{mod,run,view_reply}.rs`, `crates/blastit-scheduler/tests/out.rs`, `crates/blastit/src/roles.rs`, `crates/blastit/src/stage1/boot.rs`, `crates/blastit/src/{logs/**,supervise/**}`, `crates/blastit/tests/e2e_dev_log_stall.rs` | S1 |
 | **S2** (#660, reworked) | The log stream renderer: `Lane`/`Join`/`Tree`, classification, the dev `RowSpec`, block collapse, the ASCII table, the §12.8 JSON fields, `check --json` `errors`, the repeated-crash E2E | `crates/blastit-term/src/{lane,tree}.rs`, `crates/blastit-events/src/{app.rs,json/**}`, `crates/blastit/src/{logs/**,dev_errors/**,check/**}`, `crates/blastit/tests/e2e_dev_log_stream.rs`, `crates/blastit/tests/e2e_dev_errors_crash.rs`, `docs/design/cli-ux.md` (glyph table), `docs/reference/log-events.md` | S2.0, #610 S3 |
 | **S3 / S4** (extended) | The §12.2 output capture and the §12.5 dedup per runtime. Red-first E2E: one lane line per `print`/`console.log`/`error_log`, before its request row when written during the request; a line from a PHP shutdown function shown after the row; the Python handler created before and after the fork; Blastit's own Node lines as event rows | as in §8, plus `crates/blastit-view-python/src/zygote.rs`, `crates/blastit-view-node/bootstrap/{errors,view}.mjs`, `crates/blastit-php-sapi/c/blastit_php_sapi.c` | S2.0, and S3.0 / S4.0 |
 | **S5** (#665) | Adds #651 choices 4 and 5 | as in §8 | #651 |
@@ -1064,7 +1076,7 @@ The dx page shows the recommended answers, marked as pending #651.
 - **Information is not alarming:** Lines a logging library marks as informational are shown quietly, even when the library writes them to standard error. Only warnings and errors stand out.
 - **A logged error appears once:** When the app logs an error and the request fails with it, the error is shown once, with the file and line in the developer's own code.
 - **Readable without colour:** With colour off, each kind of output is still told apart by its mark on the left. On a plain terminal the marks are plain characters.
-- **The app is never held up by its output:** However much the app prints, its requests are answered as fast as without Blastit; if the terminal cannot keep up, Blastit drops old lines and says how many.
+- **The app is never held up by its output:** However much the app prints, and even when the terminal is paused or cannot keep up, the app's writes return and its requests are still answered. Blastit drops the oldest lines and says how many.
 
 ### 12.12 Security additions
 
@@ -1093,7 +1105,7 @@ no such data today; the S3/S4 adapters close it, as the simulated casts show.
 | raw Node `throw`, today | ✓ | ✗ | ✗ | data gap: the view sends only the class name |
 | raw Node `throw`, simulated adapter | ✓ | ✓ | ✓ | each path's first failure carries its full tree |
 | pino / winston | ✓ | ✓ | ✓ | a lane tree with no tree glyph; pino writes past the adapter, so its lines can follow their row |
-| SvelteKit | ✓ | ✓ | ✓ | event rows wrap at words; Vite's four `404 GET /ok` probes collapse to one `(4×)` line |
+| SvelteKit | ✓ | ✓ | ✓ | the `·` note row wraps at words (request rows never wrap); Vite's four `404 GET /ok` probes collapse to one `(4×)` line |
 | plain PHP | ✓ | ✓ | ✓ | `error_log` lines are orange (no level) |
 | Monolog | ✓ | ✓ | ✓ | a lane tree; its core error can follow its row (written straight to `php://stderr`) |
 | Express 4 / 5 | ✓ | ✗ | ✓ | `at (none in your code, inside node:internal/http/incoming)`: the crash is a Blastit bug (follow-up) |
@@ -1158,3 +1170,11 @@ bug. No rendering defect is left open.
 - **Confirmed by the reviewer:** a body frame cannot arrive after its end or after `Done`.
 
 **review-arch round 5** ([MAJOR] the I/O thread's wake-up was unspecified): **fixed.** It `poll`s on `POLLIN`, on `POLLOUT` armed only while there is work, and on an `eventfd` signalled by each append to an empty ring. An S2.0 red case covers it (§12.2, item 3).
+
+**Strategist, acceptance pass 1** (#667 comment):
+- **[MAJOR]** The last hop could still block the app, and rows had no real bound. **Fixed:**
+  - init always drains every pipe, and its sink writes with non-blocking writes to its own file description (§12.2, item 6);
+  - honest bounds apply in the scheduler and in init: app lines at 1 MiB, rows at 4 MiB, the oldest dropped with a count (item 7);
+  - the false "bounded by work in flight" claim is gone, and the stall test and the `logs/**`, `supervise/**` paths are in S2.0;
+  - the claims in the TESTING_PLAN story, the dx page and #651 now say what is true.
+- **[MINOR]** Row wrapping disagreed. **Fixed:** request rows never wrap (cli-ux R7), and only `·` note rows wrap at words (§12.7, ADR-0022 Decision 8).

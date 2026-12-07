@@ -35,7 +35,7 @@ The captures showed:
      - Node: `console.*` and `process.stdout/stderr.write`. Blastit's own lines use the saved original `write`;
      - PHP: the shim's `log_message`, with a view-scoped sink for lines outside a request.
    - Each line becomes a dev-only **`OUT` frame (`0x16`, id always 0)**: `stream`, `log_level`, `logger`, `text`, and `note_seq`.
-   - Raw fd writes stay on the pipes, as today.
+   - Raw fd writes stay on the pipes, which init always drains (Decision 2).
    - Production is unchanged.
 2. **The app is never blocked by its output.**
    - **One FIFO ring per view process** (256 KiB) carries `OUT`, NOTE and each request's end frames (`RespEnd`/`RespEndCost`/`RespAbort`, `Cost`, `Done`), in production order.
@@ -48,7 +48,12 @@ The captures showed:
      - WINDOW jumps the FIFO at the next frame boundary.
      - The I/O thread `poll`s on `POLLIN`, on `POLLOUT` (armed only while there is work) and on an `eventfd` signalled by each append to an empty ring, so an end frame never waits for scheduler traffic.
    - So a request's output and NOTE precede its end frames, in protocol order on one socket. The row is emitted when `RespEndCost`, `Cost` and `Done` arrive, as today. There is no added wait, window or timer, and `print()` and logger calls never wait.
-   - The scheduler routes every event through **one ordered non-blocking queue** to init. In it, only `OUT` lines are droppable (over 1 MiB), with one `app.output.dropped` event. Rows and `error` events are never dropped.
+   - The scheduler routes every event through **one ordered non-blocking queue** to init.
+   - **Init always drains every pipe** and only appends to a bounded sink queue. The sink writes the terminal or the JSON stdout with non-blocking writes on its own file description (`/proc/self/fd/1` with `O_NONBLOCK`, or `MSG_DONTWAIT` on a socket). So a paused pager or an XOFF never fills the raw pipes, and never blocks the app's direct writes.
+   - **Bounds**, in the scheduler and in init:
+     - app output lines: 1 MiB, the oldest dropped with one `app.output.dropped`;
+     - rows, errors and lifecycle events: 4 MiB, the oldest dropped with one `log.dropped`. This happens only after app lines are gone and the reader has stalled that long.
+   - These dropping sinks are dev only; production keeps its blocking writes and logs everything.
    - There is no backpressure from logs onto the app, no rate limit on `OUT`, and no timer.
 3. **Order is arrival order at the one writer.**
    - A request's row is written when its response ends.
@@ -78,7 +83,7 @@ The captures showed:
    - The scheduler marks the line `noted` only if it accepted the NOTE. Otherwise the full text is kept.
    - The report-once marker is keyed by exception identity per process.
 7. **Python chains and groups** follow the design §12.6 table, proven on real objects. A "wrapper" requires the **same message** and a **database-driver** cause; anything else keeps its `caused by` line. Node and PHP use the same table.
-8. **`blastit-term` gains** `Lane`, `Join` and `Tree { attached }`, all generic. The `Glyphs` table has ASCII fallbacks, and request rows use a dev `RowSpec`. Lane and tree lines wrap with their mark or indent. Rows never wrap.
+8. **`blastit-term` gains** `Lane`, `Join` and `Tree { attached }`, all generic. The `Glyphs` table has ASCII fallbacks, and request rows use a dev `RowSpec`. Lane and tree lines wrap with their mark or indent. Request rows never wrap (cli-ux R7); only a `·` note row wraps at word boundaries.
 9. **JSON, dev only:** `app.output` gains `log_level`, `logger`, `source` and `noted` (a boolean), and there is a new `app.output.dropped`. Production JSON is unchanged.
 10. **Owner choices, added to #651:**
     - **4.** Marks and colours. Recommended: three marks, three colours. Captures exist for one mark and for a tag.
@@ -89,7 +94,7 @@ The captures showed:
 - New:
   - one dev-only frame (`OUT`) and its channel-table entry;
   - a non-blocking `view.chan` writer, and a FIFO ring in the view crate;
-  - one ordered non-blocking event queue in the scheduler;
+  - one ordered non-blocking event queue in the scheduler, and a non-blocking, bounded sink in init that always drains the pipes;
   - output capture in the three view adapters;
   - `Lane`/`Join`/`Tree` in `blastit-term`;
   - the classifier;

@@ -85,8 +85,8 @@ never guesses which request printed what.
 | `reload` | a save that does not load | the last working version keeps serving |
 | `refusal` | the port is already in use | `blastit dev` stops and says what to change |
 
-Blastit never slows your app down because of its output. If your terminal cannot keep up,
-old lines are dropped and one line says how many.
+Your app never waits for the terminal. If the terminal is paused, as in a scrolled-back
+`less`, or cannot keep up, the oldest lines are dropped and one line says how many.
 
 ## Without colour
 
