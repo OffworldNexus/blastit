@@ -7,6 +7,13 @@ builds-on: "#614 (reproduction matrix), #610 / ADR-0020 (CLI strategy, blastit-t
 ---
 # Dev error reporting: one model for Python, Node and PHP
 
+!!! note "Amended (owner ruling, 2026-12-07)"
+    Blastit never takes the app offline or withholds a request on its own in dev. A crash
+    is reported, and the next request starts the view again, exactly as today. The crash
+    pause, the backoff, the `503` holds, the `Held` response state and the 10 s
+    "still waiting" row are removed (ADR-0021, Amendment). The browser page is decided
+    from the response head, with no hold.
+
 When something fails under `blastit dev`, the developer gets **one `error` event**.
 It says the same things, in the same shape, on every runtime:
 - what failed;
@@ -133,7 +140,7 @@ views table, an error list with counts, the latest trace and a 5-line log tail:
 Three things the developer sees are **open questions for the owner in #651**. This
 document writes the recommended options (1B, 2c, 3A) wherever an example or a
 requirement needs a concrete form; that is a recommendation, not a decision. The
-capture path, the `error` event, its provenance, the scheduler ownership, the backoff,
+capture path, the `error` event, its provenance, the scheduler ownership,
 the log layer (layer 1) and production behaviour are the same under every option. The
 dependent slice is **S5** under every answer.
 
@@ -142,12 +149,12 @@ dependent slice is **S5** under every answer.
 | **1A** log only | R8 withdrawn | no `Panel`, no `dev_errors/panel.rs` | the pty panel lab is withdrawn | "The current error stays in sight" is withdrawn | "In the terminal" section removed | drop `crates/blastit-term/src/panel.rs`, `crates/blastit/src/dev_errors/panel.rs`, `e2e_dev_errors_panel.rs` | 5(2) becomes "none"; no `Panel` in Consequences |
 | **1B** sticky panel (recommended) | as written | as written | as written | as written | as written | as written | as written |
 | **1C** `--ui` dashboard | R8 becomes: drawn only with `--ui` on a TTY stdout; **reads the keyboard** (raw mode); restored on exit, Ctrl-C and panic | `Dashboard` + an input module instead of `Panel` (~1 500 LOC); a new `--ui` flag | the pty lab adds key input and the raw-mode restore | reworded: "a full-screen error dashboard on request" | "In the terminal" rewritten for `--ui` | `crates/blastit-term/src/dashboard.rs`, `crates/blastit/src/dev_errors/{dashboard,input}.rs`, `e2e_dev_errors_ui.rs` | 5(2) and 7 rewritten. **1C reopens ADR-0020 / `cli-ux.md`'s non-goal "a TUI" and §5.1's "never reads the terminal"**: it needs an ADR-0020 amendment, which S5 proposes before any code |
-| **2a** overlay relay only | R9 applies to the relay (dev, loopback bind); R15 (`Loopback` proof for `DevPage`) and R16's HTML half are withdrawn | no `Held` state, no `blastit-devpage`; the relay in `errors.mjs` only | the page lab is withdrawn; the CDP overlay lab stays | "Errors in the browser" reworded: "a Vite app shows server errors in its error overlay" | "In the browser" keeps only the overlay sentence; the warning admonition drops the page | drop `crates/blastit-devpage/**`, `scheduler/{held,view_reply}.rs`, `e2e_dev_errors_page.rs` | 5(3), 6 and 7 lose the page; Consequences lose `blastit-devpage` and the dev 5xx delay |
-| **2b** Blastit page only | as written, minus the relay | `Held` + `blastit-devpage`; no relay | the CDP overlay lab is withdrawn | as written, without the overlay | the overlay sentence is removed | drop the relay part of `errors.mjs` | 5(3) loses the relay |
+| **2a** overlay relay only | R9 applies to the relay (dev, loopback bind); R15 (`Loopback` proof for `DevPage`) and R16's HTML half are withdrawn | no `blastit-devpage`, no head decision in the scheduler; the relay in `errors.mjs` only | the page lab is withdrawn; the CDP overlay lab stays | "Errors in the browser" reworded: "a Vite app shows server errors in its error overlay" | "In the browser" keeps only the overlay sentence; the warning admonition drops the page | drop `crates/blastit-devpage/**`, `scheduler/view_reply.rs`, `e2e_dev_errors_page.rs` | 5(3), 6 and 7 lose the page; Consequences lose `blastit-devpage` |
+| **2b** Blastit page only | as written, minus the relay | the head decision + `blastit-devpage`; no relay | the CDP overlay lab is withdrawn | as written, without the overlay | the overlay sentence is removed | drop the relay part of `errors.mjs` | 5(3) loses the relay |
 | **2c** both (recommended) | as written | as written | as written | as written | as written | as written | as written |
-| **2d** neither | R9, R15 and R16's HTML half are withdrawn | no `Held`, no `blastit-devpage`, no relay | the page and CDP labs are withdrawn | "Errors in the browser" withdrawn | "In the browser" removed; the warning admonition removed | S5 is the terminal view only | 5(3), 6 and 7 lose the page and relay; Consequences lose `blastit-devpage` and the 5xx delay |
+| **2d** neither | R9, R15 and R16's HTML half are withdrawn | no head decision, no `blastit-devpage`, no relay | the page and CDP labs are withdrawn | "Errors in the browser" withdrawn | "In the browser" removed; the warning admonition removed | S5 is the terminal view only | 5(3), 6 and 7 lose the page and relay; Consequences lose `blastit-devpage` |
 | **3A** keep framework pages (recommended) | R9's last bullet as written | the §5.3 replacement rule as written | "React Router's and Django DEBUG's pages are kept" | as written | as written | — | 5(3) as written |
-| **3B** always Blastit's page | R9's last bullet becomes "replaces every held 5xx" | the replacement rule becomes "every held 5xx" | that lab inverts: the framework page is replaced | as written | the "kept" sentence is removed | — | 5(3) reworded |
+| **3B** always Blastit's page | R9's last bullet becomes "replaces every app 5xx whose error was reported before its head" | the replacement rule becomes that | that lab inverts: the framework page is replaced | as written | the "kept" sentence is removed | — | 5(3) reworded |
 
 Choice 3 only matters under 2b or 2c.
 
@@ -157,7 +164,7 @@ Choice 3 only matters under 2b or 2c.
 - One `error` event schema for every error class and runtime.
 - One capture path: a structured, request-tagged `NOTE` frame from each view crate, never re-parsed stderr text.
 - The three layers.
-- One crash and backoff authority.
+- One crash authority: the scheduler reports crashes; it never pauses or delays a view.
 - Production behaviour.
 - The ordered migration, with #614's bugs linked.
 
@@ -167,7 +174,8 @@ Choice 3 only matters under 2b or 2c.
 - a type checker (`tsc`/`svelte-check` are the app's tools);
 - redacting the app's own messages;
 - remote error reporting;
-- a TUI library.
+- a TUI library;
+- any timer, hold, pause, backoff or throttle that acts on the app or its requests: in dev, Blastit reports; it never takes the app offline or withholds a request on its own.
 
 ## 3. Requirements
 
@@ -189,12 +197,8 @@ User-visible. Each maps to a §9 story and to an E2E test against the real binar
   - a first-boot Node import, syntax or top-level error: message and stack;
   - a first-boot Python import error: its traceback.
 - **R5** A response that failed after its head was sent is reported as failed: `the response had started; the client got a cut body`. The status is shown as sent, never as a success (#647).
-- **R6** In dev, a view that crashes 3 times in 60 s is paused. The delay starts at 1 s and doubles up to 30 s. During the pause:
-  - requests get `503` with `Retry-After`;
-  - the event says `paused after 3 crashes`.
-
-  Saving any watched file resumes the view at once.
-- **R7** In dev, a request still waiting after 10 s gets one `warn` row (`still waiting: GET /hang (10 s)`) before its timeout.
+- **R6** A crash is reported (one `error {kind: crash}`), and the next request starts the view again, exactly as today. Blastit adds no pause, delay or `503` of its own, however often the view crashes; repeats collapse in the display (R3).
+- **R7** *(removed by the owner ruling: no "still waiting" row. A request that runs past the existing request timeout is reported as `kind: timeout` when the timeout answers it, as today.)*
 - **R8** The terminal view (#651 choice 1):
   - is drawn only when **stdout** (the event stream, §4.6) is a TTY, `TERM` is not `dumb`, `-q` is not set, and the terminal is at least 16 rows;
   - reads no keyboard input;
@@ -204,7 +208,7 @@ User-visible. Each maps to a §9 story and to an E2E test against the real binar
   - never appears with `--host` exposure, in `check`, or in production;
   - never replaces a response whose head was already sent;
   - under #651 choice 3A, keeps a framework page that already shows the error.
-- **R10** Production logs the same `error` event with every field. The client gets the app's own response, or Blastit's plain `500`/`502`/`503`/`504`, with no trace.
+- **R10** Production logs the same `error` event with every field. The client gets the app's own response, or Blastit's plain `500`/`502`/`504`, with no trace.
 - **R11** `blastit check` lists the test run's `error` events in its human report and in `--json` under `errors`. They are not new findings: a suite that passes with an app error logged stays passing.
 - **R12** A broken save keeps the last good version serving, and a broken first boot is refused, on every runtime (#643 and #644 carry the fixes, using the `reload` and `boot` kinds).
 
@@ -213,7 +217,7 @@ Internal, enforced by types, the wire codec and the lab:
 - **R13** `NOTE` (`0x15`) is accepted on `view.chan` only; `http.chan` rejects it. It is bounded to `min(16 KiB, BLASTIT_FRAME_MAX)`, 64 frames, cause depth 3. String caps: class 256 B, message 4 KiB, file 1 KiB, function 256 B. One `blastit-frame` codec applies those caps on encode and checks them on decode. Decoding never panics, and a malformed NOTE is dropped and counted.
 - **R13a** A NOTE may carry only `kind` `exception`, `warning` or `compile` on `view.chan`, and only `boot` on the load probe's socket. Anything else is rejected and counted. `crash`, `timeout`, `reload`, `refusal`, `exit`, `serving`, `after_head` and `dropped` are **Blastit facts**: the scheduler or init sets them, and `ErrorNote` has no field for them. A NOTE's `class` must match `[A-Za-z0-9_.:\\$<>-]{1,256}`, so it cannot pose as one of Blastit's sentences.
 - **R13b** Every field a view supplied is marked as app-originated: it sits under `app` in the event (§4.4), and the renderer shows it in the app's `Class: message` form, never in Blastit's own wording.
-- **R14** The **scheduler** enforces the rate: a token bucket per `ViewKey`, 50 NOTEs/s with a burst of 50. The excess is dropped and counted into the next `error`'s `dropped`. The scheduler stamps `route`, `pid` and `request_id` from the channel. A NOTE naming a request id that is not in flight on that channel becomes an off-request NOTE.
+- **R14** The **scheduler** enforces the rate of **error reports**: a token bucket per `ViewKey`, 50 NOTEs/s with a burst of 50. The excess reports are dropped and counted into the next `error`'s `dropped`. This limits only reports a view sends about itself (a forged flood); it never touches a request, a response or the view. The scheduler stamps `route`, `pid` and `request_id` from the channel. A NOTE naming a request id that is not in flight on that channel becomes an off-request NOTE.
 - **R15** The dev page is constructible only with a `Loopback` value, which only `Loopback::from_bind(addr)` returns, for a loopback address. The dev composition alone holds one. The production composition has no `DevPage` value (ADR-0021).
 - **R16** Error text reaches a terminal only through `blastit-term`'s `Text` (cli-ux R18, CWE-150). It reaches the dev page HTML-escaped, with no script, the CSP `default-src 'none'; style-src 'unsafe-inline'`, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
 
@@ -232,18 +236,18 @@ flowchart LR
     php -- "NOTE 0x15" --> sched
     node -- "NOTE 0x15" --> sched
     init["init: reaps, sends Ctl::Exited<br/>(route, pid, status)"] -- "Ctl::Exited" --> sched
-    sched["blastit-scheduler<br/>validate · rate · stamp · join<br/>crash owner · dev backoff · dev hold"] -- "error + request events" --> emit["init Emitter<br/>(single writer)"]
+    sched["blastit-scheduler<br/>validate · rate · stamp · join<br/>crash owner · dev page decision at the head"] -- "error + request events" --> emit["init Emitter<br/>(single writer)"]
     emit --> log["1 · log rows / JSON log (stdout)"]
     emit --> panel["2 · terminal view (stdout TTY, dev)"]
-    sched -- "held 5xx + error" --> page["3 · blastit-devpage (dev, loopback)"]
+    sched -- "5xx head + its error" --> page["3 · blastit-devpage (dev, loopback)"]
     node -. "3 · overlay relay (Vite views, dev)" .-> browser(["browser"])
     page --> browser
 ```
 
 **One owner.** The scheduler emits every `error` event that belongs to a request or to
-a view process: exceptions, warnings, crashes, timeouts and compile errors. It also
-owns the dev crash backoff, next to its `spawn_failed` handling
-(`blastit-scheduler/src/scheduler/spawn.rs`), and the dev hold.
+a view process: exceptions, warnings, crashes, timeouts and compile errors. It reports;
+it never pauses, delays or holds anything. Respawn stays exactly as today: the next
+request starts the view.
 
 Init reaps and reports `Ctl::Exited { route, pid, status }`, as it does today. It also
 emits the `boot` and `refusal` events of its own boot, and the `reload` events of the
@@ -262,15 +266,17 @@ sequenceDiagram
     V->>V: raise (caught by the WSGI wrapper)
     V->>S: NOTE id=7 {exception, ValueError, msg, frames}
     V->>S: RESP_HEAD 500
-    Note over S: dev + DevPage: Held (head + ≤64 KiB)
+    Note over S: dev + DevPage: decided at the head (no hold)
+    S->>B: dev page (or the app's head and body, unchanged)
     V->>S: RESP_BODY…, RESP_END, DONE id=7 Errored
-    S->>I: error {error_id, request_id, route, pid, class, frames, serving: yes}
+    S->>I: error {error_id, request_id, route, pid, app: {class, frames}, serving: yes}
     S->>I: request {status 500, error_id}
-    S->>B: dev page (or the app's body if kept / not dev)
 ```
 
-The NOTE travels on the same channel as its request, before that request's `DONE`.
-The scheduler therefore holds the error when it settles the response. It needs no time
+The NOTE travels on the same channel as its request, before that request's head in the
+cases that matter (the WSGI wrapper, the logging handler, the PHP error callback and the
+Node catch all report before the 500 is written), and always before its `DONE`. The
+scheduler therefore already has the error when the head arrives. It needs no time
 window, and it correlates nothing by pid.
 
 The prototype's text grouping shows why this matters: in a single short run it attached
@@ -296,8 +302,8 @@ request in flight is one `error {kind: crash}`, emitted from `Ctl::Exited`.
 | warning, notice, deprecation | `warning` | `warnings.showwarning` | `E_WARNING`/`E_NOTICE`/`E_DEPRECATED` (dev ini, §4.6) | `process.on('warning')` | `yes` |
 | off-request throw (timer, unhandled rejection) | `exception`, no request | `threading.excepthook` | n/a | hooks send a NOTE, then `process.exit(1)` | `restarting` |
 | error after the head was sent | `exception` + `after_head` | as above | as above | as above | `yes` |
-| process death (signal, `exit(n)`, a clean `exit(0)` mid-request) | `crash` | `Ctl::Exited` status; in dev `faulthandler` prints the Python stack on SIGSEGV as `app.output` | `DONE{Bailed}` + exit status (spike, §4.6) | `Ctl::Exited` status | `restarting` / `paused` |
-| timeout | `timeout` | 10 s `warn` (R7), then the timeout | same | same | `yes` |
+| process death (signal, `exit(n)`, a clean `exit(0)` mid-request) | `crash` | `Ctl::Exited` status; in dev `faulthandler` prints the Python stack on SIGSEGV as `app.output` | `DONE{Bailed}` + exit status (spike, §4.6) | `Ctl::Exited` status | `restarting` |
+| timeout (the existing request timeout, unchanged) | `timeout` | reported when the timeout answers the request | same | same | `yes` |
 | first-boot load failure | `boot` (init) | the traceback, on the probe's NOTE socket | compile check of the entry, refused (#644) | boot NOTE (#645) | `no` |
 | broken save while serving | `reload` (init) | keeps the last good version | keeps it too (#643) | keeps it too (#643) | `old_version` |
 | compile / transform (Vite, server side) | `compile` | — | — | Vite logger at error level (`err.id`, `err.loc`, `err.plugin`); `vite.config` errors in full (#648) | `yes` |
@@ -358,8 +364,7 @@ received (R2).
   | `PermissionError`/`EPERM`, `ECONNREFUSED` on connect | "this view has no egress grant for that address" |
   | `ModuleNotFoundError` / `ERR_MODULE_NOT_FOUND` / PHP `Failed opening required` | "install it in the environment Blastit runs (`<python>`, `node_modules`, `vendor`)" |
   | `crash` with `SIGSEGV` | "a native extension crashed; run the request again with `-v` for the stack" |
-  | `paused` | "saving a file resumes this view" |
-  | `timeout` | "the request ran past its timeout; it is still running in pid N until it is retired" |
+  | `timeout` | "the request ran past the request timeout" |
   | `boot` with a syntax error | the file and line, plus "fix and save: `blastit dev` restarts on its own" |
 
 - **Size.** One JSON line stays at or under `MAX_EVENT_BYTES` (2048). The `error` line carries every field. Any string over its share is cut, by the existing `truncated` rule: `app.message`, `hint.text`, `app.cause.message`, a frame's `file` or `function`. Frames that do not fit move to `error.part` continuation events (same `error_id`, `part`/`parts`), which also carry the remainder of every cut string. Production therefore keeps everything (R10). This extends `split.rs`, which today splits only `app.output`.
@@ -372,7 +377,6 @@ renderer, the panel, the page and the user page all use these words:
 | `yes` | `still serving` | the panel and the page only (the log row omits it) |
 | `old_version` | `serving the last version that loaded` | always |
 | `restarting` | `restarting on the next request` | always |
-| `paused` | `paused after N crashes; saving a file resumes it` | always |
 | `no` | `not serving` | always |
 
 ### 4.5 The `NOTE` frame (wire)
@@ -412,19 +416,17 @@ the view is what hid the Node sync throw (#614 finding 2).
   - `hints.rs` and `collapse.rs` (fingerprints, per reload generation, at most 1024, LRU);
   - `panel.rs`, which redraws on events through `blastit-term`'s new `Panel` block. `blastit` is already a dependent of `blastit-term`, so the ADR-0020 graph rule holds.
 - **`blastit-scheduler`**:
-  - `notes.rs`: validation, the rate bucket, stamping and the join;
-  - `backoff.rs`: R6, dev only, constructed by the dev root;
-  - a `Held` state on the request (§5.3).
+  - `notes.rs`: validation, the report-rate bucket, stamping and the join;
+  - the dev page decision at the response head (§5.3), in `view_reply.rs`, with no new state on the request.
 - **`blastit-devpage`**, a new small crate for the HTML page. It depends on nothing but `blastit-events` (for `ErrorEvent`), it does its own HTML escaping, and it does **not** depend on `blastit-term`. The scheduler therefore stays off `blastit-term`'s dependent list (ADR-0020's `cargo tree -i` rule).
-- **Wiring.** The scheduler's `run` is at its 6-argument limit, so the emitter and the dev page are bundled into one `SchedulerWiring { emit, dev: Option<DevWiring { page: DevPage, backoff: Backoff, slow_after: Duration }> }`, built by the composition root. Only the `BootMode::Dev` root with a `Loopback` builds `Some`.
+- **Wiring.** The scheduler's `run` is at its 6-argument limit, so the emitter and the dev page are bundled into one `SchedulerWiring { emit, dev_page: Option<DevPage> }`, built by the composition root. Only the `BootMode::Dev` root with a `Loopback` builds `Some`.
 - Nothing reads the environment below the root.
 
 ### 4.8 Budgets
 
 - **NOTE:** at most `min(16 KiB, BLASTIT_FRAME_MAX)`, and 50/s per view (scheduler-enforced).
-- **Collapse table:** 1024 fingerprints.
-- **Dev hold:** one held 5xx head plus up to 64 KiB of body per request (§5.3).
-- **Panel:** at most 20 redraws a second, on events only.
+- **Collapse table:** 1024 fingerprints (display memory only).
+- **Panel:** redrawn once per event; no timer.
 
 ## 5. The three layers
 
@@ -475,9 +477,9 @@ Refused whatever the owner picks:
 |---|---|---|
 | Runtimes | Vite views (SvelteKit, React Router, plain Vite) | all |
 | Clients | HTML pages with Vite's client loaded | any; `curl` and API callers get plain text |
-| Crashes, timeouts, pauses | no (no page is served to carry it) | yes (`502`/`503`/`504` pages) |
-| New code (estimate) | ~150 LOC in `errors.mjs` (ws sender, clear on fix) | the scheduler's `Held` state ~200 LOC + `blastit-devpage` ~300 LOC |
-| Failure modes | the first relay can fire before the page's HMR socket opens (#614 saw Vite replay it; the mechanism is not isolated); clear-on-fix by `full-reload` is designed, **not yet tested** | a 5xx is delayed until `DONE` (bounded by the request timeout); a 5xx larger than 64 KiB, or streamed, passes through unreplaced |
+| Crashes, timeouts | no (no page is served to carry it) | yes (Blastit's existing `502`/`504` answers become the page) |
+| New code (estimate) | ~150 LOC in `errors.mjs` (ws sender, clear on fix) | the head decision ~80 LOC in `view_reply.rs` + `blastit-devpage` ~300 LOC |
+| Failure modes | the first relay can fire before the page's HMR socket opens (#614 saw Vite replay it; the mechanism is not isolated); clear-on-fix by `full-reload` is designed, **not yet tested** | an error reported only after the head (after-head failures, a late log call) cannot change the response; the log still has it |
 | Prototype | #614 idea (a) | #614 idea (b), from raw stderr |
 
 **(a) relay.** The bootstrap owns Vite's startup, so it registers a sender. On a request
@@ -487,19 +489,13 @@ using the already-mapped frames. After the next `dev.reload` that loads, it send
 `{type:'full-reload'}`, so a server-side fix clears the overlay (#614: today it only
 clears on a client HMR update).
 
-**(b) page.** It needs a mechanism the scheduler does not have today, because
-`forward_head` pushes `RESP_HEAD` straight to http (`view_reply.rs`). The design adds a
-**`Held` request state**, present only when `dev` is `Some`:
-- **Entering it.** A `RESP_HEAD` with status ≥ 500 is kept, not forwarded.
-- **While held.** `RESP_BODY` chunks are buffered up to 64 KiB. The view's `WINDOW` credit is granted from that buffer as usual, so the view is not stalled.
-- **What flushes it:**
-  - `DONE` decides the response: the page replaces it, or the held head and body go out unchanged;
-  - over 64 KiB, the held head and body are forwarded unchanged and the stream continues;
-  - the view dies: the crash page;
-  - the request timeout: the timeout page.
-
-  No new timer is added; the request timeout bounds the hold. The client-visible latency is that a 5xx arrives at `DONE` instead of at its head.
-- **What the page replaces.** The response is replaced when its body is empty, or is at most 4 KiB and does not contain the error's message. That is #651 choice 3A; under 3B it replaces every held 5xx.
+**(b) page.** It is decided **at the response head**, from what the scheduler already
+has, with no hold, no buffer and no timer; nothing waits for it:
+- **Blastit's own answers.** The `502` of a crash and the `504` of the existing request timeout are written by the scheduler today; in dev on loopback they become the page.
+- **The view crate's own fallback 5xx.** The 500 a view crate writes itself (PHP's bailout answer, Node's `handler failed`, Python's fallback 500) carries a flag on its `RESP_HEAD`, set by the view crate. When the request's error was already reported, the page replaces it.
+- **An app-rendered 5xx** (the framework wrote the body), whose error was reported before its head: under #651 choice 3A the page replaces it only when the head declares a body of at most 4 KiB (`Content-Length`), so a framework page that shows the error (Django DEBUG, React Router's ErrorBoundary: larger or streamed) is kept; under 3B the page replaces it whatever its size.
+- **Everything else** goes out unchanged, as it does today: no error reported before the head, a head already forwarded, or a non-5xx status.
+- When the page replaces a response, the view's body frames that follow are consumed and discarded (window credit granted as usual), so the view is never stalled.
 - **What the page shows.** Built from the `error` event: request, time, route, class, message, app frames first, folded library frames, hint, `serving`, and for a crash the exit status or signal plus "its last output is in the terminal".
 - **Format.** `Accept: text/html` gets HTML (R16). Anything else gets plain text.
 - **Host check.** A request whose `Host` is not the loopback address or `localhost` gets the plain body, which blocks DNS rebinding (R9).
@@ -511,8 +507,8 @@ rather than (b) alone: Vite developers already watch the overlay for compile err
 ### 5.4 Production
 
 - The views send NOTE, and the scheduler emits `error` events into the JSON log in full, split if needed (§4.4).
-- There is no panel, no page, no overlay and no hold: those values are not constructed (R15).
-- There is no backoff. Production keeps its respawn behaviour and logs one `warn` per minute while a view crash-loops.
+- There is no panel, no page and no overlay: those values are not constructed (R15).
+- Respawn behaviour is unchanged. Every crash is one `error` event.
 - The client gets the app's response, or Blastit's plain status body.
 
 ## 6. Security analysis
@@ -538,12 +534,12 @@ rather than (b) alone: Vite developers already watch the overlay for compile err
 - `0x15` on `http.chan` is refused.
 - A bounded corpus replay plus property tests run in-crate under `make fast-check` (no nightly `cargo fuzz`).
 - **Against the real scheduler over `UnixStream::pair()`:**
-  - a flood of 500 NOTEs in 1 s gives at most 50 forwarded and `dropped` counted;
+  - a flood of 500 NOTEs in 1 s gives at most 50 reports forwarded and `dropped` counted, while the requests of that view are served normally;
   - a forged foreign request id becomes off-request;
   - a NOTE claiming `kind` `crash`, `timeout`, `reload` or `refusal`, or `boot` on `view.chan`, is rejected and counted, and emits nothing;
   - a NOTE whose `class` is a sentence (`view stopped by SIGSEGV`) is rejected;
   - a crash mid-request gives exactly one `error`;
-  - a held 5xx with no `DONE` becomes the crash page on view death, and the timeout page on timeout.
+  - a 5xx head whose error was reported first becomes the page; one with no earlier report goes out unchanged.
 
 ### Real-binary E2E, red first
 
@@ -557,7 +553,7 @@ New files `crates/blastit/tests/e2e_dev_errors_{python,php,node,vite,crash}.rs`,
 - a Python first-boot traceback;
 - a response failing after its head;
 - a clean `exit(0)` mid-request;
-- a timeout's 10 s row.
+- the existing request timeout, reported as `kind: timeout`.
 
 Each test asserts, from the JSON log:
 - exactly one `error` per incident, with class, message, the app frame's `file:line`, and `serving`;
@@ -569,11 +565,12 @@ From the pretty log at `COLUMNS=120`, it asserts the exact rows.
 
 The #614 bugs #643–#650 carry their own tests in their own tasks.
 
-### Crash loop
+### Repeated crashes
 
-Four `SIGSEGV`s give a pause after 3, then `503` with `Retry-After`; a save resumes the
-view (R6). In dev, `faulthandler` runs under the view's seccomp filter
-(`zygote.rs`), and the test checks that its stack reaches `app.output`.
+Four `SIGSEGV` requests give four `crash` reports (collapsed as `(N×)` in the pretty log),
+and each next request is served by a freshly started view, exactly as today: no `503`,
+no delay (R6). In dev, `faulthandler` runs under the view's seccomp filter (`zygote.rs`),
+and the test checks that its stack reaches `app.output`.
 
 ### Panel
 
@@ -587,8 +584,7 @@ A pty run (`script -qec` at a fixed size), asserted through ADR-0020's `vt100` l
 - Loopback gives the page.
 - A `--host` exposed bind, and a foreign `Host` header, give the plain body.
 - Production gives the plain body (privileged leg).
-- A body over 64 KiB passes through.
-- React Router's and Django DEBUG's pages are kept (3A).
+- An app 5xx with no earlier error report, and an app 5xx whose head declares more than 4 KiB, go out unchanged (3A); React Router's and Django DEBUG's pages are kept.
 - Adversarial messages render inert: `</pre><script>`, CSI and OSC sequences, U+202E.
 
 ### Overlay relay
@@ -607,12 +603,12 @@ existing behaviour. A slice that does edit one lists it by name, with its reason
 | # | Slice | Paths | Blocked by |
 |---|---|---|---|
 | **S1** | **Wire and scheduler.** `Frame::Note` + `ErrorNote` + `note::origin` + caps; `Done` exit status; the channel table; the `ErrorEvent` + split (`error.part`) in `blastit-events`; the scheduler's `notes.rs` (validation, rate bucket, stamping, join, the crash owner, `error_id` on `request`); the corpus replay and the `UnixStream::pair()` tests. | `crates/blastit-frame/src/**`, `crates/blastit-frame/tests/note.rs`, `crates/blastit-events/src/**`, `crates/blastit-scheduler/src/scheduler/{notes,frames,views,view_reply}.rs`, `crates/blastit-scheduler/tests/notes.rs`, `docs/reference/log-events.md` | the TESTING_PLAN validation |
-| **S2** | **Log, backoff and check.** `blastit::dev_errors::{hints, collapse}`; the scheduler's `backoff.rs` (R6) and the 10 s row (R7); `SchedulerWiring`; the log rendering through `Trace`; `check --json` `errors` (R11); the crash-loop E2E. | `crates/blastit/src/{dev_errors/**,logs/**,check/**,stage1/**}`, `crates/blastit-scheduler/src/scheduler/{backoff,run,spawn}.rs`, `crates/blastit/tests/e2e_dev_errors_crash.rs` | S1, #610 S3 |
+| **S2** | **Log and check.** `blastit::dev_errors::{hints, collapse}`; `SchedulerWiring`; the log rendering through `Trace`; `check --json` `errors` (R11); the repeated-crash E2E (four crash reports, four fresh views, no `503`). | `crates/blastit/src/{dev_errors/**,logs/**,check/**,stage1/**}`, `crates/blastit-scheduler/src/scheduler/run.rs`, `crates/blastit/tests/e2e_dev_errors_crash.rs` | S1, #610 S3 |
 | **S3.0** | **Spike, PHP 8.3–8.6 `exit()` (its own task; blocks the rest of S3).** On each minor: does `exit()` unwind (unwind-exit exception) or bail out; where the exit status is read (`EG(exit_status)` after the unwind); whether `DONE{Bailed}` and the `R19` retire logic still classify it; reading the uncaught exception's frames while `EG(exception)` is set. Output: a research note and the exact hook points. | `docs/research/php-exit-unwind.md`, throwaway branch | S1 |
 | **S3** | **Python and PHP adapters.** It builds on S3.0's findings. Python: the WSGI wrapper, root handler (`lastResort` kept), the Django signal, warnings, the boot NOTE on the probe socketpair, the report-once marker. PHP: the `zend_error_cb` wrap, the dev ini, the exit status, the boot compile check. Red-first E2E. | `crates/blastit-view-python/src/**`, `crates/blastit-py-shim/**`, `crates/blastit-view-php/src/**`, `crates/blastit-php-sapi/**`, `crates/blastit/src/supervise/load_probe.rs`, `crates/blastit/src/stage1/load_probe.rs`, `crates/blastit/tests/e2e_dev_errors_{python,php}.rs` | S3.0 (PHP half); S1 (Python half) |
 | **S4.0** | **Spike, Vite 8.4 APIs (its own task; blocks the rest of S4).** Whether `customLogger` (or a wrap of `server.config.logger`) sees every compile error with `err.id`, `err.loc` and `err.plugin`; whether `server.ssrRewriteStacktrace(stack)` exists and returns a mapped string without mutating the error; how to detect an error Vite already rewrote. **Fallback** if `ssrRewriteStacktrace` does not exist: `server.ssrFixStacktrace(err)`, called at most once per error and skipped when the error is already rewritten. Output: a research note. | `docs/research/vite-error-apis.md`, throwaway branch | S1 |
 | **S4** | **Node and Vite adapters.** It builds on S4.0's findings. `bootstrap/errors.mjs`: the catch, the hooks with `process.exit(1)`, the boot NOTE, the Vite logger, mapping once. Red-first E2E. | `crates/blastit-view-node/bootstrap/errors.mjs`, `crates/blastit-view-node/bootstrap/view.mjs` (import only), `crates/blastit-view-node/src/**`, `crates/blastit-node-shim/**`, `crates/blastit/tests/e2e_dev_errors_{node,vite}.rs` | S4.0 |
-| **S5** | **Terminal view and browser, as answered in #651** (paths per option in §1.5). `Panel` + `dev_errors/panel.rs` (1B) or the dashboard (1C, after an ADR-0020 amendment); `blastit-devpage` + the `Held` state (2b/2c) and/or the relay (2a/2c). The pty and CDP tests. Publish `docs/reference/dev-errors.md`: drop the Draft note, rebase the links. | `crates/blastit-term/src/panel.rs`, `crates/blastit/src/dev_errors/panel.rs`, `crates/blastit-devpage/**`, `crates/blastit-scheduler/src/scheduler/{held,view_reply}.rs`, `crates/blastit-view-node/bootstrap/errors.mjs`, `Cargo.toml`, `Cargo.lock`, `crates/blastit/tests/e2e_dev_errors_{panel,page}.rs`, `docs/reference/**`, `docs/design/dx-dev-errors.md`, `zensical.toml` | S2, S3, S4, #651 |
+| **S5** | **Terminal view and browser, as answered in #651** (paths per option in §1.5). `Panel` + `dev_errors/panel.rs` (1B) or the dashboard (1C, after an ADR-0020 amendment); `blastit-devpage` + the head decision (2b/2c) and/or the relay (2a/2c). The pty and CDP tests. Publish `docs/reference/dev-errors.md`: drop the Draft note, rebase the links. | `crates/blastit-term/src/panel.rs`, `crates/blastit/src/dev_errors/panel.rs`, `crates/blastit-devpage/**`, `crates/blastit-scheduler/src/scheduler/view_reply.rs`, the view crates' fallback-500 flag (`crates/blastit-frame/src/frame/**`, `crates/blastit-view-{python,php}/src/**`), `crates/blastit-view-node/bootstrap/errors.mjs`, `Cargo.toml`, `Cargo.lock`, `crates/blastit/tests/e2e_dev_errors_{panel,page}.rs`, `docs/reference/**`, `docs/design/dx-dev-errors.md`, `zensical.toml` | S2, S3, S4, #651 |
 
 ### 8.1 Migration table: today → the model, with the #614 bugs
 
@@ -626,13 +622,13 @@ existing behaviour. A slice that does edit one lists it by name, with its reason
 | PHP broken entry served as an empty 500 | Boot compile check, refused | S3 + **#644** |
 | A broken save kills the view on Node and PHP | `reload`, `serving: old_version` everywhere | **#643** |
 | `200 view_died` / `outcome: ok` after the head | `after_head`, the status as sent, `error_id` | S1 + **#647** |
-| `vite.config` error cut off; respawn per request | `compile` in full; backoff | S4 + S2 + **#648** |
+| `vite.config` error cut off; respawn per request | `compile` in full; each respawn reported once, repeats collapsed | S4 + S2 + **#648** |
 | A planned reload logged as `WARN process.exited signal=9`; `RETIRE … not a live view` | `info process.retired reason=reload`; an unplanned SIGKILL (OOM) stays a `crash` | **#649** |
 | Port in use and missing entry worn as `app.output` | A `refusal` (ADR-0020 `Refusal`) | **#650** |
 | A Node project with no entrypoint refused in WSGI wording | A runtime-neutral refusal | **#646** |
-| A crash respawns on every request | Pause and backoff (dev) | S2 |
+| A crash respawns on every request, with nothing but `signal=11` | Unchanged respawn; one `crash` report each time, repeats collapsed | S1, S2 |
 | A clean `exit(0)` mid-request is a bare 502 | A `crash` with `status 0` | S1 |
-| A hang is silent until 30 s or 120 s | The 10 s row | S2 |
+| A hang is silent until the 30 s / 120 s timeout | Unchanged timeout; reported as `kind: timeout` when it answers | S1 |
 
 ### 8.2 Out of scope from #614 (follow-ups the planner files)
 
@@ -647,12 +643,10 @@ existing behaviour. A slice that does edit one lists it by name, with its reason
 
 These are added to §4 "Local Development". They refine the existing stories "An app that cannot start does not hang the browser" and "Live reload with syntax-error resilience".
 
-- **One readable error per failure:** When the app raises, crashes, times out or fails to load, the log shows it once, as one entry. The entry names the error, the file and line in the developer's own code first, the request it broke, and whether the app still serves. A repeat is one line with a count.
+- **One readable error per failure:** When the app raises, crashes, times out or fails to load, the log shows it once, as one entry, and the app keeps being served exactly as it is today. The entry names the error, the file and line in the developer's own code first, the request it broke, and whether the app still serves. A repeat is one line with a count.
 - **The same error looks the same in every language:** Python, PHP and Node apps that fail the same way produce the same kind of entry with the same facts. That includes the cases that print nothing useful today: a bare Node throw, Django with debug off, PHP `exit(1)`, and a first-boot import error.
 - **A broken save keeps the app up, and a broken start is refused:** A save that breaks the app leaves the last working version serving, in every language. An app that cannot load at start is refused, with the error shown.
 - **A failed response is never reported as a success:** When a response fails after it started, the log says so, even though the browser already received a success status.
-- **A crash loop slows down and says so:** A view that keeps crashing is paused, with a growing delay. Requests during the pause say why. Saving a file resumes it.
-- **A slow request is visible before it times out.**
 - **The current error stays in sight** *(depends on #651 choice 1: withdrawn under 1A, reworded under 1C)*: While the log scrolls, the latest unresolved error stays visible in the terminal, and is marked resolved once the route answers again.
 - **Errors in the browser, only on the developer's machine** *(depends on #651 choice 2: reworded under 2a, withdrawn under 2d)*: A page that fails shows what went wrong while developing locally. It never does so when the server is reachable from other machines.
 
@@ -676,11 +670,18 @@ This is added to §7:
 - **A dev-only NOTE.** Rejected. The production log would lose facts, and a dev/prod split is what hid the Node throw.
 - **A TUI library for C.** Rejected (§5.2).
 - **Redacting by variable name.** Rejected: it misses what the app prints.
+- **A dev crash pause with backoff, `503` holds, a held 5xx response state, a "still waiting" row.** Proposed in the first accepted version, **rejected by the owner** (2026-12-07): Blastit never takes the app offline or withholds a request on its own in dev.
 
 ## 11. Review Resolution
 
+**Owner ruling (2026-12-07), applied:** the crash pause and backoff (old R6), the
+`503`/`Retry-After` holds, the `Held` response state, the 10 s "still waiting" row (old
+R7), the dev 5xx delay and the production crash-loop `warn` per minute are removed. The
+browser page is decided at the response head. The report-rate limit stays: it drops
+reports only.
+
 **Strategist (first acceptance pass, #616 comment 7485399673)**, all six fixed:
-(1) §1.5 maps every #651 option to R8/R9/R15/R16, the `Held` state and
+(1) §1.5 maps every #651 option to R8/R9/R15/R16, the page decision and
 `blastit-devpage`, the labs, the §9 stories, the dx page, S5's paths and ADR-0021
 5–7, and says 1C reopens ADR-0020's "no TUI" and "never reads the terminal"; #651's
 body names the slice S5. (2) Provenance: the view's fields sit under `app`, a NOTE's
@@ -697,11 +698,11 @@ pass.
 
 **review-arch**
 
-- [BLOCKER] No hold mechanism existed. **Fixed** in §5.3: the `Held` state, its flushes, its window credit and its latency; the request timeout bounds it.
+- [BLOCKER] No mechanism for the page existed. Fixed then with a `Held` state; **that state was removed by the owner ruling**, and the page is now decided at the response head (§5.3).
 - [BLOCKER] The 50/s cap was enforced only by the view. **Fixed:** a scheduler token bucket (R14), with raw-socket tests.
 - [BLOCKER] The load probe has no report pipe. **Fixed:** a new socketpair, with the verdict from the exit code (§4.5).
 - [BLOCKER] A crash produced two events. **Fixed:** the scheduler is the single owner, `Ctl::Exited` arrives in either order, and there is no second event (§4.2).
-- [MAJOR] The backoff owner. **Fixed:** the scheduler, next to `spawn_failed`.
+- [MAJOR] The backoff owner. **Moot:** the owner ruling removed the backoff.
 - [MAJOR] `run` would take 7 arguments. **Fixed:** `SchedulerWiring`.
 - [MAJOR] Python reported twice. **Fixed:** the report-once marker and the thread-local request id.
 - [MAJOR] PHP `exit` unwinding, `display_errors`, and the frames. **Fixed:** the dev ini, and the S3 spike.
@@ -710,7 +711,7 @@ pass.
 - [MAJOR] Splitting covered frames only. **Fixed:** every string, by the `truncated` rule (§4.4).
 - [MAJOR] The production-message reversal was not acknowledged. **Fixed** in §6.
 - [MAJOR] Paths and slice size. **Fixed:** five slices, test files named, the `critical_*` rule stated.
-- [MAJOR] Lab gaps. **Fixed:** flood and forged-id tests, the password check, a hold with no `DONE`, `faulthandler` under seccomp, and an in-crate corpus.
+- [MAJOR] Lab gaps. **Fixed:** flood and forged-id tests, the password check, `faulthandler` under seccomp, and an in-crate corpus (the held-response test went with the `Held` state).
 - [MINOR] `0x15` on `http.chan`, `Done` matching with `..`, caps and `origin` defined once, `blastit-devpage` kept off `blastit-term`, the `Loopback` proof, the frame-max floor, the dangling references: **all fixed**.
 
 **review-ux**
