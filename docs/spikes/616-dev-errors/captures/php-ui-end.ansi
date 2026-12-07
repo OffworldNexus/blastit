@@ -1,0 +1,32 @@
+[1m blastit dev [0;2m· single-uid simulation · [0m[36mhttp://127.0.0.1:21675[39m
+[2m views[0m
+   [31m●[39m app          last 500
+[2m errors[0m
+   14:15:47   2×  app      [1mRuntimeException[0m: uncaught boom SECRET-XYZ-123 in /sync-throw
+   14:15:46   1×  app      [1mPHP Warning[0m: Undefined variable $nope_xyz
+[2m latest[0m
+   [1mRuntimeException[0m: uncaught boom SECRET-XYZ-123 in /sync-throw
+   at {main} ./public/index.php:11
+[2m log[0m
+                                 at {main}       [1m./public/index.php[0m:11
+   [2m14:15:46.755[0m [33mWARN [39m error      GET /sync-throw → app  [31m500[39m  [1mPHP Warning[0m: Undefined variable $nope_
+                                 at              [1m./public/index.php[0m:22
+   [2m14:15:47.362[0m [31mERROR[39m error      GET /sync-throw → app  [31m500[39m  [1mRuntimeException[0m: uncaught boom SECRET
+   [2m14:15:48.155[0m [33mWARN [39m request    GET /exit1 → app  [31m500[39m  [2mbailed[0m  53.6ms
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

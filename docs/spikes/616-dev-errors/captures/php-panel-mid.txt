@@ -1,0 +1,32 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+14:15:37.805 INFO  ready      1 views
+14:15:38.247 INFO  request    GET /ok → app  200  47.4ms
+14:15:38.267 INFO  request    GET /ok → app  200  1.9ms
+14:15:38.906 ERROR error      GET /sync-throw → app  500  RuntimeException: uncaught boom SECRET-XYZ-123 in /s
+ync-throw
+                              at {main}       ./public/index.php:11
+14:15:39.717 INFO  request    GET /warn-undef-var → app  200  82.4ms
+14:15:39.718 WARN  error      GET /sync-throw → app  500  PHP Warning: Undefined variable $nope_xyz
+                              at              ./public/index.php:22
+14:15:40.333 ERROR error      GET /exit1 → app  500  RuntimeException: uncaught boom SECRET-XYZ-123 in /sync-t
+hrow · same as 14:15:38.906 (2×)
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ● 2 open · 3 errors this session · last 14:15:40
+   RuntimeException: uncaught boom SECRET-XYZ-123 in /sync-throw
+   app  ./public/index.php:11  still serving
+

@@ -1,0 +1,32 @@
+[1m blastit dev [0;2m· single-uid simulation · [0m[36mhttp://127.0.0.1:21016[39m
+[2m views[0m
+   [31m●[39m all          last 502  [2m3 crash(es) in 60 s[0m
+[2m errors[0m
+   14:15:23   2×  all      [1mValueError[0m: sync boom SECRET-XYZ-123 in /sync-raise
+   14:15:24   1×  all      [1mRuntimeError[0m: mid-stream boom after headers SECRET-XYZ-123
+   14:15:26   3×  all      [1mview stopped by SIGSEGV[0m: pid 3422269
+[2m latest[0m
+   [1mview stopped by SIGSEGV[0m: pid 3422269
+[2m log[0m
+                                 at gen          [1m./app.py[0m:42
+   [2m14:15:25.406[0m [31mERROR[39m error      GET /segv → all  [31m502[39m  [1mview stopped by SIGSEGV[0m: pid 3422269
+                                 [33mserving: restarting on the next request[39m
+   [2m14:15:26.183[0m [31mERROR[39m error      GET /segv → all  [31m502[39m  [1mview stopped by SIGSEGV[0m: pid 3422927 [2m· s[0m
+[2m   14:15:26.944[0m [31mERROR[39m error      GET /segv → all  [31m502[39m  [1mview stopped by SIGSEGV[0m: pid 3422994 [2m· s[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

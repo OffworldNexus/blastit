@@ -1,0 +1,32 @@
+
+
+
+14:15:11.167 INFO  ready      1 views
+14:15:11.195 INFO  request    GET /ok → all  200  514.6ms
+14:15:11.229 INFO  request    GET /ok → all  200  1.4ms
+14:15:11.874 ERROR error      GET /sync-raise → all  500  ValueError: sync boom SECRET-XYZ-123 in /sync-raise
+                              … 4 library frames
+                              at dispatch     ./app.py:23
+14:15:12.621 INFO  request    GET /ok → all  200  1.3ms
+14:15:13.288 ERROR error      GET /sync-raise → all  500  ValueError: sync boom SECRET-XYZ-123 in /sync-raise
+· same as 14:15:11.874 (2×)
+14:15:14.378 INFO  app        stderr  blastit dev: request 6: the response had already started; the dev page c
+annot replace it
+14:15:14.378 INFO  request    GET /gen-mid → all  200  313.5ms
+14:15:14.380 ERROR error      GET /segv → all  502  RuntimeError: mid-stream boom after headers SECRET-XYZ-123
+                              … 2 library frames
+                              at gen          ./app.py:42
+14:15:15.012 ERROR error      GET /segv → all  502  view stopped by SIGSEGV: pid 3419263
+                              serving: restarting on the next request
+14:15:15.802 WARN  request    GET /segv → all  502  view_died  21.9ms
+14:15:15.807 ERROR error      GET /segv → all  502  view stopped by SIGSEGV: pid 3420478 · same as 14:15:15.01
+2 (2×)
+14:15:16.593 ERROR error      GET /segv → all  502  view stopped by SIGSEGV: pid 3420632 · same as 14:15:15.01
+2 (3×)
+14:15:18.430 INFO  request    GET /ok → all  200  21.4ms
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ✓ resolved · 6 errors this session · last 14:15:16
+   view stopped by SIGSEGV: pid 3419263
+   all    restarting on the next request
+

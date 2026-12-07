@@ -1,0 +1,32 @@
+ blastit dev · single-uid simulation · http://127.0.0.1:21675
+ views
+   ● app          last 500
+ errors
+   14:15:47   2×  app      RuntimeException: uncaught boom SECRET-XYZ-123 in /sync-throw
+   14:15:46   1×  app      PHP Warning: Undefined variable $nope_xyz
+ latest
+   RuntimeException: uncaught boom SECRET-XYZ-123 in /sync-throw
+   at {main} ./public/index.php:11
+ log
+                                 at {main}       ./public/index.php:11
+   14:15:46.755 WARN  error      GET /sync-throw → app  500  PHP Warning: Undefined variable $nope_
+                                 at              ./public/index.php:22
+   14:15:47.362 ERROR error      GET /sync-throw → app  500  RuntimeException: uncaught boom SECRET
+   14:15:48.155 WARN  request    GET /exit1 → app  500  bailed  53.6ms
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

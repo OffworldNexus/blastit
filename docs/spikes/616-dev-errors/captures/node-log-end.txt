@@ -1,0 +1,32 @@
+14:15:51.971 INFO  ready      1 views
+14:15:52.360 INFO  app        stderr  blastit view: serving the handler export
+14:15:52.360 INFO  request    GET /ok → app  200  120.4ms
+14:15:52.386 INFO  request    GET /ok → app  200  3.0ms
+14:15:53.035 ERROR error      GET /sync-throw → app  500  Error
+                              hint: the view printed only the class name; the design makes it send the stack
+14:15:53.792 ERROR error      GET /reject → app  502  Error: rejected promise SECRET-XYZ-123
+                              at Object.handler [as app] ./handler.mjs:16
+                              … 2 library frames
+14:15:53.797 ERROR error      app  view exited with status 1: pid 3429299
+                              serving: restarting on the next request
+14:15:54.634 INFO  app        stderr  blastit view: serving the handler export
+14:15:54.634 INFO  request    GET /ok → app  200  90.4ms
+14:15:55.291 WARN  request    GET /segv → app  502  view_died  15.7ms
+14:15:55.303 ERROR error      app  view stopped by SIGSEGV: pid 3429591
+                              serving: restarting on the next request (2× in 60 s; backoff after 3)
+14:15:56.112 INFO  app        stderr  blastit view: serving the handler export
+14:15:56.112 WARN  request    GET /segv → app  502  view_died  107.4ms
+14:15:56.113 ERROR error      app  view stopped by SIGSEGV: pid 3429727 · same as 14:15:55.303 (2×)
+14:15:57.966 INFO  app        stderr  blastit view: serving the handler export
+14:15:57.966 INFO  request    GET /ok → app  200  108.0ms
+
+
+
+
+
+
+
+
+
+
+

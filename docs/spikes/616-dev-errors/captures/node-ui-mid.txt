@@ -1,0 +1,32 @@
+ blastit dev · single-uid simulation · http://127.0.0.1:21370
+ views
+   ● app          last 502  2 crash(es) in 60 s
+ errors
+   14:16:09   1×  app      Error:
+   14:16:10   1×  app      Error: rejected promise SECRET-XYZ-123
+   14:16:10   1×  app      view exited with status 1: pid 3433510
+   14:16:11   1×  app      view stopped by SIGSEGV: pid 3434586
+ latest
+   view stopped by SIGSEGV: pid 3434586
+ log
+   14:16:11.729 WARN  request    GET /segv → app  502  view_died  13.3ms
+   14:16:11.731 ERROR error      app  view stopped by SIGSEGV: pid 3434586
+                                 serving: restarting on the next request (2× in 60 s; backoff after 3)
+   14:16:12.650 INFO  app        stderr  blastit view: serving the handler export
+   14:16:12.650 WARN  request    GET /segv → app  502  view_died  158.0ms
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

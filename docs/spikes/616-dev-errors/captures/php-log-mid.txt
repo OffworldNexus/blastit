@@ -1,0 +1,32 @@
+14:15:30.638 INFO  ready      1 views
+14:15:31.102 INFO  request    GET /ok → app  200  54.5ms
+14:15:31.133 INFO  request    GET /ok → app  200  1.5ms
+14:15:31.758 ERROR error      GET /sync-throw → app  500  RuntimeException: uncaught boom SECRET-XYZ-123 in /s
+ync-throw
+                              at {main}       ./public/index.php:11
+14:15:32.564 WARN  error      app  PHP Warning: Undefined variable $nope_xyz
+                              at              ./public/index.php:22
+14:15:32.569 INFO  request    GET /warn-undef-var → app  200  79.5ms
+14:15:33.222 ERROR error      GET /sync-throw → app  500  RuntimeException: uncaught boom SECRET-XYZ-123 in /s
+ync-throw · same as 14:15:31.758 (2×)
+14:15:34.034 WARN  request    GET /exit1 → app  500  bailed  64.6ms
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

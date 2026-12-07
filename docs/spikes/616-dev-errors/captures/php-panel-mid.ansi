@@ -1,0 +1,32 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m14:15:37.805[0m INFO  ready      1 views
+[2m14:15:38.247[0m INFO  request    GET /ok → app  [32m200[39m  47.4ms
+[2m14:15:38.267[0m INFO  request    GET /ok → app  [32m200[39m  1.9ms
+[2m14:15:38.906[0m [31mERROR[39m error      GET /sync-throw → app  [31m500[39m  [1mRuntimeException[0m: uncaught boom SECRET-XYZ-123 in /s
+ync-throw
+                              at {main}       [1m./public/index.php[0m:11
+[2m14:15:39.717[0m INFO  request    GET /warn-undef-var → app  [32m200[39m  82.4ms
+[2m14:15:39.718[0m [33mWARN [39m error      GET /sync-throw → app  [31m500[39m  [1mPHP Warning[0m: Undefined variable $nope_xyz
+                              at              [1m./public/index.php[0m:22
+[2m14:15:40.333[0m [31mERROR[39m error      GET /exit1 → app  [31m500[39m  [1mRuntimeException[0m: uncaught boom SECRET-XYZ-123 in /sync-t
+hrow [2m· same as 14:15:38.906 (2×)[0m
+
+[2m─────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[31m ● 2 open[39m · 3 errors this session · last 14:15:40
+   [1mRuntimeException[0m: uncaught boom SECRET-XYZ-123 in /sync-throw
+   app  ./public/index.php:11  [2mstill serving[0m
+

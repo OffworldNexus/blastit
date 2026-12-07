@@ -1,0 +1,32 @@
+[1m blastit dev [0;2m· single-uid simulation · [0m[36mhttp://127.0.0.1:21370[39m
+[2m views[0m
+   [31m●[39m app          last 502  [2m2 crash(es) in 60 s[0m
+[2m errors[0m
+   14:16:09   1×  app      [1mError[0m:
+   14:16:10   1×  app      [1mError[0m: rejected promise SECRET-XYZ-123
+   14:16:10   1×  app      [1mview exited with status 1[0m: pid 3433510
+   14:16:11   1×  app      [1mview stopped by SIGSEGV[0m: pid 3434586
+[2m latest[0m
+   [1mview stopped by SIGSEGV[0m: pid 3434586
+[2m log[0m
+   [2m14:16:11.729[0m [33mWARN [39m request    GET /segv → app  [31m502[39m  [2mview_died[0m  13.3ms
+   [2m14:16:11.731[0m [31mERROR[39m error      app  [1mview stopped by SIGSEGV[0m: pid 3434586
+                                 [33mserving: restarting on the next request (2× in 60 s; backoff after 3)[39m
+   [2m14:16:12.650[0m INFO  app        [2mstderr[0m  blastit view: serving the handler export
+   [2m14:16:12.650[0m [33mWARN [39m request    GET /segv → app  [31m502[39m  [2mview_died[0m  158.0ms
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

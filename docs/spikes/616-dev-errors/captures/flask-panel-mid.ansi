@@ -1,0 +1,32 @@
+
+
+
+
+[2m14:15:11.167[0m INFO  ready      1 views
+[2m14:15:11.195[0m INFO  request    GET /ok → all  [32m200[39m  514.6ms
+[2m14:15:11.229[0m INFO  request    GET /ok → all  [32m200[39m  1.4ms
+[2m14:15:11.874[0m [31mERROR[39m error      GET /sync-raise → all  [31m500[39m  [1mValueError[0m: sync boom SECRET-XYZ-123 in /sync-raise
+                              [2m… 4 library frames[0m
+                              at dispatch     [1m./app.py[0m:23
+[2m14:15:12.621[0m INFO  request    GET /ok → all  [32m200[39m  1.3ms
+[2m14:15:13.288[0m [31mERROR[39m error      GET /sync-raise → all  [31m500[39m  [1mValueError[0m: sync boom SECRET-XYZ-123 in /sync-raise
+[2m· same as 14:15:11.874 (2×)
+14:15:14.378[0m INFO  app        [2mstderr[0m  blastit dev: request 6: the response had already started; the dev page c
+annot replace it
+[2m14:15:14.378[0m INFO  request    GET /gen-mid → all  [32m200[39m  313.5ms
+[2m14:15:14.380[0m [31mERROR[39m error      GET /segv → all  [31m502[39m  [1mRuntimeError[0m: mid-stream boom after headers SECRET-XYZ-123
+                              [2m… 2 library frames[0m
+                              at gen          [1m./app.py[0m:42
+[2m14:15:15.012[0m [31mERROR[39m error      GET /segv → all  [31m502[39m  [1mview stopped by SIGSEGV[0m: pid 3419263
+                              [33mserving: restarting on the next request[39m
+[2m14:15:15.802[0m [33mWARN [39m request    GET /segv → all  [31m502[39m  [2mview_died[0m  21.9ms
+[2m14:15:15.807[0m [31mERROR[39m error      GET /segv → all  [31m502[39m  [1mview stopped by SIGSEGV[0m: pid 3420478 [2m· same as 14:15:15.01
+2 (2×)[0m
+[2m14:15:16.593[0m [31mERROR[39m error      GET /segv → all  [31m502[39m  [1mview stopped by SIGSEGV[0m: pid 3420632 [2m· same as 14:15:15.01
+2 (3×)[0m
+
+[2m─────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[31m ● 2 open[39m · 6 errors this session · last 14:15:16
+   [1mview stopped by SIGSEGV[0m: pid 3419263
+   all    [2mrestarting on the next request[0m
+

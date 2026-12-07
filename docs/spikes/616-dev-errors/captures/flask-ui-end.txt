@@ -1,0 +1,32 @@
+ blastit dev · single-uid simulation · http://127.0.0.1:21016
+ views
+   ● all          last 502  3 crash(es) in 60 s
+ errors
+   14:15:23   2×  all      ValueError: sync boom SECRET-XYZ-123 in /sync-raise
+   14:15:24   1×  all      RuntimeError: mid-stream boom after headers SECRET-XYZ-123
+   14:15:26   3×  all      view stopped by SIGSEGV: pid 3422269
+ latest
+   view stopped by SIGSEGV: pid 3422269
+ log
+                                 at gen          ./app.py:42
+   14:15:25.406 ERROR error      GET /segv → all  502  view stopped by SIGSEGV: pid 3422269
+                                 serving: restarting on the next request
+   14:15:26.183 ERROR error      GET /segv → all  502  view stopped by SIGSEGV: pid 3422927 · s
+   14:15:26.944 ERROR error      GET /segv → all  502  view stopped by SIGSEGV: pid 3422994 · s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

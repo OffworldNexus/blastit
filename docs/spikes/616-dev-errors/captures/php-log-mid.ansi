@@ -1,0 +1,32 @@
+[2m14:15:30.638[0m INFO  ready      1 views
+[2m14:15:31.102[0m INFO  request    GET /ok → app  [32m200[39m  54.5ms
+[2m14:15:31.133[0m INFO  request    GET /ok → app  [32m200[39m  1.5ms
+[2m14:15:31.758[0m [31mERROR[39m error      GET /sync-throw → app  [31m500[39m  [1mRuntimeException[0m: uncaught boom SECRET-XYZ-123 in /s
+ync-throw
+                              at {main}       [1m./public/index.php[0m:11
+[2m14:15:32.564[0m [33mWARN [39m error      app  [1mPHP Warning[0m: Undefined variable $nope_xyz
+                              at              [1m./public/index.php[0m:22
+[2m14:15:32.569[0m INFO  request    GET /warn-undef-var → app  [32m200[39m  79.5ms
+[2m14:15:33.222[0m [31mERROR[39m error      GET /sync-throw → app  [31m500[39m  [1mRuntimeException[0m: uncaught boom SECRET-XYZ-123 in /s
+ync-throw [2m· same as 14:15:31.758 (2×)[0m
+[2m14:15:34.034[0m [33mWARN [39m request    GET /exit1 → app  [31m500[39m  [2mbailed[0m  64.6ms
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

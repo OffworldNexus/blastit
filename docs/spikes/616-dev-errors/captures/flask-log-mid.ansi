@@ -1,0 +1,32 @@
+[2m14:15:00.856[0m INFO  ready      1 views
+[2m14:15:00.883[0m INFO  request    GET /ok → all  [32m200[39m  1085.4ms
+[2m14:15:00.943[0m INFO  request    GET /ok → all  [32m200[39m  16.2ms
+[2m14:15:01.621[0m [33mWARN [39m request    GET /sync-raise → all  [31m500[39m  [2mok[0m  18.2ms
+[2m14:15:01.624[0m [31mERROR[39m error      all  [1mValueError[0m: sync boom SECRET-XYZ-123 in /sync-raise
+                              [2m… 4 library frames[0m
+                              at dispatch     [1m./app.py[0m:23
+[2m14:15:02.379[0m INFO  request    GET /ok → all  [32m200[39m  19.2ms
+[2m14:15:03.063[0m [31mERROR[39m error      GET /sync-raise → all  [31m500[39m  [1mValueError[0m: sync boom SECRET-XYZ-123 in /sync-raise
+[2m· same as 14:15:01.624 (2×)
+14:15:04.200[0m INFO  app        [2mstderr[0m  blastit dev: request 6: the response had already started; the dev page c
+annot replace it
+[2m14:15:04.200[0m INFO  request    GET /gen-mid → all  [32m200[39m  323.3ms
+[2m14:15:04.215[0m [31mERROR[39m error      GET /segv → all  [31m502[39m  [1mRuntimeError[0m: mid-stream boom after headers SECRET-XYZ-123
+                              [2m… 2 library frames[0m
+                              at gen          [1m./app.py[0m:42
+[2m14:15:04.856[0m [31mERROR[39m error      GET /segv → all  [31m502[39m  [1mview stopped by SIGSEGV[0m: pid 3415288
+                              [33mserving: restarting on the next request[39m
+[2m14:15:05.639[0m [33mWARN [39m request    GET /segv → all  [31m502[39m  [2mview_died[0m  19.9ms
+[2m14:15:05.660[0m [31mERROR[39m error      GET /segv → all  [31m502[39m  [1mview stopped by SIGSEGV[0m: pid 3416992 [2m· same as 14:15:04.85
+6 (2×)[0m
+
+
+
+
+
+
+
+
+
+
+

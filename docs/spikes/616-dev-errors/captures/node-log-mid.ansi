@@ -1,0 +1,32 @@
+[2m14:15:51.971[0m INFO  ready      1 views
+[2m14:15:52.360[0m INFO  app        [2mstderr[0m  blastit view: serving the handler export
+[2m14:15:52.360[0m INFO  request    GET /ok → app  [32m200[39m  120.4ms
+[2m14:15:52.386[0m INFO  request    GET /ok → app  [32m200[39m  3.0ms
+[2m14:15:53.035[0m [31mERROR[39m error      GET /sync-throw → app  [31m500[39m  [1mError[0m
+                              [36mhint: [39mthe view printed only the class name; the design makes it send the stack
+[2m14:15:53.792[0m [31mERROR[39m error      GET /reject → app  [31m502[39m  [1mError[0m: rejected promise SECRET-XYZ-123
+                              at Object.handler [as app] [1m./handler.mjs[0m:16
+                              [2m… 2 library frames[0m
+[2m14:15:53.797[0m [31mERROR[39m error      app  [1mview exited with status 1[0m: pid 3429299
+                              [33mserving: restarting on the next request[39m
+[2m14:15:54.634[0m INFO  app        [2mstderr[0m  blastit view: serving the handler export
+[2m14:15:54.634[0m INFO  request    GET /ok → app  [32m200[39m  90.4ms
+[2m14:15:55.291[0m [33mWARN [39m request    GET /segv → app  [31m502[39m  [2mview_died[0m  15.7ms
+[2m14:15:55.303[0m [31mERROR[39m error      app  [1mview stopped by SIGSEGV[0m: pid 3429591
+                              [33mserving: restarting on the next request (2× in 60 s; backoff after 3)[39m
+[2m14:15:56.112[0m INFO  app        [2mstderr[0m  blastit view: serving the handler export
+[2m14:15:56.112[0m [33mWARN [39m request    GET /segv → app  [31m502[39m  [2mview_died[0m  107.4ms
+
+
+
+
+
+
+
+
+
+
+
+
+
+
