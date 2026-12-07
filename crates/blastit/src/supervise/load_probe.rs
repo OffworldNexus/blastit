@@ -185,12 +185,23 @@ impl Supervisor<'_> {
         None
     }
 
-    /// Kills and forgets the running probe, if any: its answer is no longer wanted.
+    /// Ends and forgets the running probe, if any: its answer is no longer wanted. The
+    /// probe leads its own process group (`prepare_child`), so the app's helpers go with
+    /// it, and `end_probe` reaps it (#516).
     pub(super) fn drop_probe(&mut self) {
         if let Some(probe) = self.probe.take()
             && probe.exited.is_none()
         {
-            let _ = blastit_sys::kill(probe.pid, Signal::KILL);
+            let _ = blastit_sys::end_probe(probe.pid, Duration::ZERO);
+        }
+    }
+
+    /// Ends the running probe's process group, reaping the probe, and leaves the entry
+    /// in place: only for a caller that is leaving init, or has dropped the probe
+    /// already. The entry's pid is no longer signalled after this (#516).
+    pub(super) fn end_live_probe(&self) {
+        if let Some(probe) = self.probe.as_ref().filter(|probe| probe.exited.is_none()) {
+            let _ = blastit_sys::end_probe(probe.pid, Duration::ZERO);
         }
     }
 
@@ -455,6 +466,9 @@ fn prepare_child(
     let mut kept = vec![0, 1, 2];
     kept.extend_from_slice(keep);
     blastit_sys::close_fds_except(&kept)?;
+    // Its own group, so the supervisor ends everything the app starts with the probe
+    // (`end_probe`, #516). No filter is installed in this child, so `setpgid` is allowed.
+    blastit_sys::child::set_process_group()?;
     blastit_sys::harden_child(Signal::KILL)?;
     blastit_sys::restore_signal_mask_in_child(mask)
 }
