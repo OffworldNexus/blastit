@@ -238,6 +238,32 @@ impl StagedNode {
     }
 }
 
+impl StagedNode {
+    /// `npm <args>` in `project` (`run build`, for the app's own build step), run by the
+    /// staged `node` and npm the way [`StagedNode::install`] runs `npm ci`.
+    #[allow(dead_code)] // only the root legs of `e2e_vite_production` build an app
+    pub fn run(&self, project: &Path, args: &[&str]) {
+        let home = self.dir.join("home");
+        blastit_testkit::fs::create_dirs(&home).expect("npm's home directory");
+        let status = Command::new(self.path())
+            .arg(self.dir.join("lib/node_modules/npm/bin/npm-cli.js"))
+            .args(args)
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", self.dir.display()))
+            .env("HOME", &home)
+            .env("npm_config_cache", home.join("cache"))
+            .env("npm_config_update_notifier", "false")
+            .current_dir(project)
+            .status()
+            .expect("run npm with the staged Node");
+        assert!(
+            status.success(),
+            "npm {args:?} failed in {}",
+            project.display()
+        );
+    }
+}
+
 /// Copies one file and makes it `0755`, as an executable's copy must be.
 fn copy_file(from: &Path, to: &Path) {
     fs::copy(from, to).unwrap_or_else(|err| panic!("copy {}: {err}", from.display()));

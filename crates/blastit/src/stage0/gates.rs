@@ -20,14 +20,15 @@ pub(crate) use php::php_boot_gate;
 mod node;
 #[cfg(feature = "node")]
 pub(crate) use node::node_refusal;
+mod build;
 mod vite;
+mod vite_production;
 #[cfg(feature = "node")]
 pub(crate) use vite::vite_project;
 #[cfg(feature = "node")]
 pub(crate) use vite::vite_root;
-pub(crate) use vite::{
-    declared_vite_refusal, entryless_vite, production_vite_refusal, vite_refusal,
-};
+pub(crate) use vite::{declared_vite_refusal, entryless_vite, vite_refusal};
+pub(crate) use vite_production::resolve_production;
 
 /// Which caller asks the Node gate, so each one finds the binary and checks the
 /// build as `ADR-0018` §4 and §6 say: `blastit` searches the fixed directories,

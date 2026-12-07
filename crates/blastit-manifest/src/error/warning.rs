@@ -12,6 +12,19 @@ use crate::model::ProxyName;
 /// are `validate::warnings`' and did not change.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ManifestWarning {
+    /// A `view` that no process serves, because `entrypoint vite` serves the built folder at `/`
+    /// in production (`#543`): the mount answers its paths and the view never starts.
+    #[error(
+        "view {} is not served: entrypoint vite serves the built folder {} at /",
+        quoted(.view),
+        quoted(.folder)
+    )]
+    ViewNotServed {
+        /// The view's name, as the Blastfile writes it.
+        view: String,
+        /// The folder the built output is served from, as the `entrypoint vite` line writes it.
+        folder: String,
+    },
     /// A `trait` that no view `use`s and no global `groups` entry references:
     /// it grants nothing (§11.3).
     #[error(

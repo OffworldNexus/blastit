@@ -58,7 +58,7 @@ pub(crate) use gates::no_php_support;
 pub(crate) use gates::no_python_support;
 #[cfg(feature = "php")]
 pub(crate) use gates::php_boot_gate;
-pub(crate) use gates::production_vite_refusal;
+pub(crate) use gates::resolve_production;
 pub(crate) use gates::{NodeScope, node_refusal};
 pub(crate) use gates::{
     app_rule, is_static_only, raw_ingress_gate, static_app_refusal, static_root_permission,
@@ -294,11 +294,13 @@ pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
         Ok(parsed) => parsed,
         Err(errors) => fail(&emitter, &errors.to_string()),
     };
-    // `#543`, temporary: production does not serve `entrypoint vite` yet, so the file is refused
-    // by name before the interpreter and Node gates can answer for it (slice 3 removes this).
-    if let Some(message) = production_vite_refusal(&manifest) {
-        fail(&emitter, &message);
-    }
+    // `#543`: an `entrypoint vite` is served from the output its build left, found by
+    // convention, before any gate reads the file. Nothing here runs the project's code.
+    let (manifest, resolved) = match resolve_production(&config.manifest_dir, manifest) {
+        Ok(resolved) => resolved,
+        Err(message) => fail(&emitter, &message),
+    };
+    let warnings: Vec<_> = warnings.into_iter().chain(resolved).collect();
     // `R13`: `BLASTIT_APP` is required unless the file answers every request
     // itself (§9.5). The manifest is parsed first, because that is a property of
     // the file, not of the environment — and a missing `./Blastfile` is still
