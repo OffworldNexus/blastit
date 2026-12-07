@@ -4,7 +4,7 @@ Every Node view takes websockets. Export an `upgrade` function next to your hand
 
 ## Add an `upgrade` export
 
-With `ws`, run `npm install ws` once. Then add these lines to `handler.mjs`, keeping the `export default` object above them:
+With `ws`, run `npm install ws` once. Then add these lines to `handler.mjs`:
 
 ```js title="handler.mjs"
 import { WebSocketServer } from "ws";
@@ -97,7 +97,7 @@ Close codes at a glance:
 ## Where next
 
 - [The Blastfile for Node](blastfile.md): the handler contract and the boot probe.
-- [blastit dev and hot reload](dev.md): Vite inside the view, and what a save reloads.
+- [blastit dev](index.md#blastit-dev): the watched set, and what a save reloads.
 - [Production](production.md): the prebuilt handler that `blastit` serves.
 - [Security rules](security.md): what the view can and cannot reach.
 - [Troubleshooting](troubleshooting.md): each refusal and its fix.

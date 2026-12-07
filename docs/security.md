@@ -115,8 +115,8 @@ view. The banner says so, the `boot` event reports `"privilege": "unprivileged-d
 
 ## The full harness
 
-The end-to-end tests drive real frameworks over real sockets against PostgreSQL 18. `run_prod.py`
-(`make e2e-prod`) runs both presets in real containers and checks the boundary from `/proc`, not through
+The end-to-end tests drive real frameworks over real sockets against PostgreSQL 18. The production run
+starts both presets in real containers and checks the boundary from `/proc`, not through
 the app: each view's uid and `Seccomp:` mode, the capability sets of every child, and the password's absence.
 
 ## Where next
@@ -124,4 +124,4 @@ the app: each view's uid and `Seccomp:` mode, the capability sets of every child
 * [How it works](how-it-works.md) — the same machine, role by role.
 * [Deployments](deploy/index.md) — real uids, capabilities and the trust boundary in production.
 * [Troubleshooting](troubleshooting.md) — the symptom each refusal prints.
-* [Vite & Node security](frameworks/node/security.md) — the ownership rules for a Node view.
+* [Node views and ownership rules](frameworks/node/security.md) — the ownership rules for a Node view.
