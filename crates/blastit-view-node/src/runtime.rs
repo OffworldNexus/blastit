@@ -140,15 +140,6 @@ impl NodeRuntime {
         Self::prepare_objects(node, shim, Some(entry), identity, mode, None)
     }
 
-    /// The boot with no entry file (`ADR-0018` point 6, #520): `blastit dev` on a
-    /// project whose Blastfile names no entry, in `mode`, which must be
-    /// [`NodeMode::Vite`]: a served view has nothing to import, so it is refused here.
-    /// Vite answers every request, so no file of the application is pinned or named.
-    ///
-    /// # Errors
-    ///
-    /// As [`NodeRuntime::prepare`], without the entry's checks; a served view names an
-    /// entry, so `mode` of [`NodeMode::Serve`] is refused.
     /// The boot `entrypoint vite` gives `blastit dev` (`ADR-0018` point 6, `#543`): Vite
     /// runs in the working directory, from `config` when one is named and from Vite's own
     /// lookup when not. `config` is absolute; stage 0 has already judged that it exists

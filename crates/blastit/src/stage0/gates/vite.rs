@@ -132,33 +132,37 @@ pub(crate) fn vite_root(manifest_dir: &Path, written: Option<&str>) -> Result<Vi
             config: None,
         });
     };
-    let named = manifest_dir.join(written);
     let missing = || {
         format!(
-            "no Vite config at {written:?}; the path is relative to the Blastfile's folder, and the file must exist"
+            "no Vite config at {written:?}; create that file, or correct the path in entrypoint vite"
         )
     };
-    let folder = named
-        .parent()
-        .and_then(|dir| std::fs::canonicalize(dir).ok())
-        .ok_or_else(missing)?;
-    if !folder.starts_with(&base) {
+    // The config is judged where it really is: a link to a file out of the project is refused
+    // whatever folder the link sits in, and the root is the folder the real file sits in.
+    let config = std::fs::canonicalize(manifest_dir.join(written)).map_err(|_| missing())?;
+    let folder = config.parent().map(Path::to_path_buf).ok_or_else(missing)?;
+    if !config.starts_with(&base) {
         return Err(format!(
-            "the Vite root of {written:?} is {}, outside the Blastfile's folder {}",
+            "the config {written} sits in {}, outside the Blastfile's folder {}; move the config inside that folder and point entrypoint vite at it",
             folder.display(),
             base.display()
         ));
     }
-    let config = named
-        .file_name()
-        .map(|file| folder.join(file))
-        .ok_or_else(missing)?;
     if !config.is_file() {
         return Err(missing());
     }
     Ok(ViteRoot {
         folder,
         config: Some(config),
+    })
+}
+
+/// TEMPORARY (`#543`, PR A): production and `check` do not serve `entrypoint vite` yet, so a
+/// declared one is refused by name before any listener binds. Slice 3 replaces this function
+/// and its two call sites; nothing else depends on it.
+pub(crate) fn production_vite_refusal(manifest: &Manifest) -> Option<String> {
+    manifest.vite().map(|_| {
+        "entrypoint vite: this blastit serves Vite only under blastit dev; run blastit dev, or name a built handler with entrypoint node \"<file>\"".to_string()
     })
 }
 

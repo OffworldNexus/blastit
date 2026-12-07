@@ -208,6 +208,11 @@ fn execute(host: &Host, options: &CheckOptions, colour: Colour) -> Result<u8, St
     if let Some(message) = crate::stage0::no_php_support(&manifest) {
         return Err(message);
     }
+    // `#543`, temporary: production does not serve `entrypoint vite` yet, so `check` names the
+    // same refusal the boot gives (slice 3 removes this with the boot's).
+    if let Some(message) = crate::stage0::production_vite_refusal(&manifest) {
+        return Err(message);
+    }
     // `ADR-0018` §4, §6: the Node binary and the prebuilt entry, the same gate
     // `blastit` runs, so `check` fails with the sentence the server would print.
     let node_gate = node_refusal(&config, &manifest, NodeScope::Check)?;

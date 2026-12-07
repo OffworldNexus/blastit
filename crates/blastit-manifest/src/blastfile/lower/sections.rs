@@ -26,6 +26,9 @@ pub(super) struct EntryRules {
     kind: &'static str,
     endings: &'static [&'static str],
     must_end: &'static str,
+    /// Whether no segment may start with a dot (`.env`, `web/.secret/x`). Only the `entrypoint
+    /// vite` spellings set it (`#543`): a dotfile is never a Vite root or target.
+    no_dotfiles: bool,
 }
 
 /// `entrypoint php "…"`: one `.php` front controller (§12.2).
@@ -33,6 +36,7 @@ const PHP_ENTRY: EntryRules = EntryRules {
     kind: "php",
     endings: &[".php"],
     must_end: MUST_END_IN_PHP,
+    no_dotfiles: false,
 };
 
 /// `entrypoint node "…"`: one built module (`ADR-0018` §5).
@@ -40,6 +44,7 @@ const NODE_ENTRY: EntryRules = EntryRules {
     kind: "node",
     endings: &[".mjs", ".js", ".cjs"],
     must_end: MUST_END_IN_MODULE,
+    no_dotfiles: false,
 };
 
 /// `entrypoint vite "…"` config: a Vite config file, in any extension Vite loads.
@@ -47,6 +52,7 @@ const VITE_CONFIG: EntryRules = EntryRules {
     kind: "vite",
     endings: &[".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"],
     must_end: MUST_END_IN_VITE_CONFIG,
+    no_dotfiles: true,
 };
 
 /// `entrypoint vite "…" "…"` target: a built server file or a folder of built
@@ -55,6 +61,7 @@ const VITE_TARGET: EntryRules = EntryRules {
     kind: "vite",
     endings: &[],
     must_end: "",
+    no_dotfiles: true,
 };
 
 impl<'a> Lowering<'a> {
@@ -174,6 +181,8 @@ impl<'a> Lowering<'a> {
             Some(NO_BACKSLASH)
         } else if entry.split('/').any(|segment| segment == "..") {
             Some(NO_PARENT_SEGMENT)
+        } else if rules.no_dotfiles && entry.split('/').any(is_dotfile_segment) {
+            Some(NO_DOTFILE_SEGMENT)
         } else if entry.bytes().any(|byte| byte < 0x20) {
             Some(NO_CONTROL_BYTE)
         } else if !rules.endings.is_empty()

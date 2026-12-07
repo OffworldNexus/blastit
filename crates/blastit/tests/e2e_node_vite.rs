@@ -748,6 +748,107 @@ fn declared_vite_with_blastit_app_set_is_refused_by_dev() {
     );
 }
 
+/// A config that is a link to a file out of the project is refused, whatever folder the link
+/// sits in (`#543`): the root is the folder the real file sits in, and that must stay inside
+/// the project.
+#[test]
+fn declared_config_that_is_a_file_linked_outside_the_blastfile_is_refused_by_dev() {
+    let outside = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("node-vite-declared")
+        .join("outside-file");
+    remove_tree(&outside);
+    blastit_testkit::fs::create_dirs(&outside).expect("the folder outside the project");
+    fs::write(outside.join("vite.config.mjs"), SUBFOLDER_CONFIG).expect("the outside config");
+    let project = refusal_project(
+        "linked-file-outside",
+        SUBFOLDER_BLASTFILE,
+        &[
+            ("web/index.html", "<p>linked</p>\n"),
+            ("node_modules/vite/package.json", VITE_PACKAGE),
+        ],
+    );
+    std::os::unix::fs::symlink(
+        outside.join("vite.config.mjs"),
+        project.join("web/vite.config.mjs"),
+    )
+    .expect("a link to a file out of the project");
+    assert_dev_refuses(&project, &[], "outside the Blastfile's folder");
+}
+
+/// The sentence production and `check` give a declared `entrypoint vite` until slice 3 serves
+/// it (`#543`, temporary). Its quotes are JSON-escaped on stdout, so the text is read unescaped.
+const PRODUCTION_VITE_SENTENCE: &str = "entrypoint vite: this blastit serves Vite only under blastit dev; run blastit dev, or name a built handler with entrypoint node \"<file>\"";
+
+/// Production refuses a declared `entrypoint vite` (`#543`, temporary): it serves no Vite, so
+/// the file has no executor, and nothing listens. An unprivileged production boot stops at its
+/// capability gate before the manifest is read, so the sentence is asserted through `blastit
+/// check`, which runs the same manifest gate unprivileged; a root run names it on production's
+/// own stream too.
+#[test]
+fn production_refuses_a_declared_vite_entrypoint() {
+    let project = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("node-vite")
+        .join("production-declared");
+    copy_tree(&Path::new(APPS).join(VANILLA.app), &project);
+    write_project(&project, DECLARED_BLASTFILE, &[]);
+    let port = ports::free_port();
+    let mut child = std::process::Command::new(node_boot::BINARY)
+        .current_dir(&project)
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("HOME", std::env::var_os("HOME").unwrap_or_default())
+        .env("PORT", port.to_string())
+        .env("BLASTIT_MEM_HIGH_WATERMARK", "100")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("run blastit");
+    let collected = blastit_testkit::child::collect(&mut child, REFUSAL_BOUND);
+    let stdout = String::from_utf8_lossy(&collected.stdout);
+    let stderr = String::from_utf8_lossy(&collected.stderr);
+    let code = collected.status.and_then(|status| status.code());
+    assert!(
+        code.is_some_and(|code| code != 0),
+        "production served a declared vite entrypoint (exit {code:?}):\n{stdout}{stderr}"
+    );
+    assert!(
+        !stdout.contains("\"event\":\"ready\""),
+        "nothing is served: {stdout}"
+    );
+    assert!(
+        TcpStream::connect(("127.0.0.1", port)).is_err(),
+        "a refused boot left something listening on port {port}"
+    );
+    if rustix::process::geteuid().as_raw() == 0 {
+        let text = format!("{stdout}{stderr}").replace("\\\"", "\"");
+        assert!(
+            text.contains(PRODUCTION_VITE_SENTENCE),
+            "production names the refusal:\n{text}"
+        );
+    }
+
+    let check = std::process::Command::new(node_boot::BINARY)
+        .arg("check")
+        .current_dir(&project)
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("HOME", std::env::var_os("HOME").unwrap_or_default())
+        .output()
+        .expect("run blastit check");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    )
+    .replace("\\\"", "\"");
+    assert!(!check.status.success(), "check passed:\n{text}");
+    assert!(
+        text.contains(PRODUCTION_VITE_SENTENCE),
+        "check names the refusal:\n{text}"
+    );
+}
+
 /// Asserts the `Content-Type` of `reply` starts with one of `want`.
 fn assert_type(reply: &Response, want: &[&str], what: &str, line: &str) {
     let got = reply.header("content-type").unwrap_or("");

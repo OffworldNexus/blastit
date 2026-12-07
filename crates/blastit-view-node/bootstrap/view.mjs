@@ -126,7 +126,16 @@ process.env.PROTOCOL_HEADER = SCHEME_HEADER;
 // The Vite config file a `blastit dev` boot names (`entrypoint vite "<config>"`, #543), absolute,
 // or `undefined` for Vite's own lookup in `root`.
 const viteConfig = flags['vite-config'];
-const vite = flags.mode === 'vite' ? await startVite(root, viteConfig) : null;
+// A Vite boot that does not start is the view's one line and an exit, like every other refusal
+// here: a malformed package.json or a failed createServer is not an unhandled rejection.
+let vite = null;
+if (flags.mode === 'vite') {
+  try {
+    vite = await startVite(root, viteConfig);
+  } catch (err) {
+    fatal(`vite did not start: ${String(err?.message ?? err).split('\n')[0]}`);
+  }
+}
 // The no-entry answers and the dev failure sentences (`entryless.mjs`), once Vite runs.
 const entryless = vite === null
   ? null
