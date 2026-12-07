@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use blastit_frame::Limits;
 use blastit_manifest::Manifest;
-use blastit_scheduler::RouteInfo;
+use blastit_scheduler::{RouteInfo, SchedulerConfig};
 use blastit_sys::SignalMask;
 use blastit_view::spawn::{ForkProtocol, Forker, SpawnContext};
 use blastit_view_node::{BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn};
@@ -29,6 +29,19 @@ use crate::supervise::{Forked, view_home, view_nproc};
 /// The descriptor budget a Node view has: the same one a WSGI view gets
 /// (`py_view::VIEW_NOFILE`), so the two runtimes are bounded alike.
 pub(crate) const VIEW_NOFILE: u64 = 1024;
+
+/// The dispatch deadline of a `blastit dev` boot that has a Node view.
+///
+/// A Node view's first answer can be slow: Vite's dependency optimizer runs in the first
+/// request that needs it, on a cold `node_modules/.vite` or a loaded host. So a dispatched
+/// request may take up to the one load limit (`BLASTIT_PROBE_TIMEOUT_MS`, 120 s by
+/// default), instead of `BLASTIT_REQUEST_TIMEOUT`, and never less: a shorter setting is
+/// raised, not refused. The wait is bounded by that limit, not unbounded. The raise applies
+/// to every route of the boot, not only the Node one. Production never calls this.
+pub(crate) fn dev_patience(mut cfg: SchedulerConfig, load_limit: Duration) -> SchedulerConfig {
+    cfg.dispatch_timeout = Some(cfg.request_timeout.max(load_limit));
+    cfg
+}
 
 /// The Node half of one boot: the pinned objects every Node view is forked from,
 /// the first slot a Node view serves, and the environment the views start with.
