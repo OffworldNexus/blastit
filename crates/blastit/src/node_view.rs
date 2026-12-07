@@ -24,7 +24,7 @@ use crate::child::Privileges;
 use crate::config::Config;
 use crate::dev_learn::Dev;
 use crate::py::PyForkHooks;
-use crate::stage0::{vite_project, vite_root};
+use crate::stage0::{not_installed, vite_install, vite_project, vite_root};
 use crate::stage1::ViewChildPlans;
 use crate::supervise::{Forked, view_home, view_nproc};
 
@@ -348,6 +348,12 @@ pub fn bind(
     } else {
         NodeMode::Serve
     };
+    // `#578`: a Vite boot imports Vite from the folder the search finds from the project (its own
+    // `node_modules`, or a workspace root's above it), the same search stage 0 judged. A served
+    // boot never looks, and production never reaches this line with `Vite`.
+    let install = (mode == NodeMode::Vite)
+        .then(|| vite_install(&project).ok_or_else(|| refuse(&not_installed(&project))))
+        .transpose()?;
     // Only Vite can answer a view with no entry: a served view has nothing to import.
     if config.node_entryless && (dev.is_none() || mode != NodeMode::Vite) {
         return Err(refuse(
@@ -377,15 +383,21 @@ pub fn bind(
     };
     // No entry means Vite answers every request (`node_entryless`), which is a Vite boot by
     // the refusal above. Its form is the `entrypoint vite` the file declares, or the shortcut.
-    let vite = match &declared {
+    let vite = install.as_deref().map(|install| match &declared {
         Some(root) => ViteBoot::Declared {
             config: root.config.as_deref(),
+            install,
         },
-        None => ViteBoot::Shortcut,
-    };
-    let runtime = match &entry {
-        Some(entry) => NodeRuntime::prepare_in_mode(&binary, &shim, entry, identity, mode),
-        None => NodeRuntime::prepare_vite(&binary, &shim, identity, vite),
+        None => ViteBoot::Shortcut { install },
+    });
+    let runtime = match (&entry, vite) {
+        (Some(entry), vite) => NodeRuntime::prepare_in_mode(&binary, &shim, entry, identity, vite),
+        (None, Some(form)) => NodeRuntime::prepare_vite(&binary, &shim, identity, form),
+        (None, None) => {
+            return Err(refuse(
+                &"the Blastfile names no entrypoint, and no Vite project is set up to serve it; run blastit dev on a project with Vite installed",
+            ));
+        }
     }
     .map_err(|err| refuse(&err))?;
     Ok(Some(NodeBoot {

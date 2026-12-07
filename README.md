@@ -69,7 +69,7 @@ front controller on the host's embedded NTS `libphp`, and a file with no `entryp
 > `blastit check` find it when `blastit` runs from that `target/`, and any other boot, production included, needs it beside `blastit`.
 > `blastit check` on a Node file runs the project's pytest suite.
 
-With Vite 6 or later in `node_modules` beside a `vite.config.*` or an `index.html`, `blastit dev`
+With Vite 6 or later in `node_modules` (beside the Blastfile or at the workspace root) and a `vite.config.*` or an `index.html` beside the Blastfile, `blastit dev`
 runs Vite inside the view on one URL, with or without a server entry; a handler entry answers what
 Vite passes on.
 

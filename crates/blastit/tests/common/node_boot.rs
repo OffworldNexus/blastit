@@ -52,8 +52,9 @@ pub use node_app::plain_project;
 #[allow(unused_imports)]
 #[cfg(feature = "node")]
 pub use node_app::{
-    APPS, SVELTEKIT_SCAFFOLD, Served, copy_tree, prepared_app, prepared_in_folder, prepared_served,
-    remove_tree, vite_served, write_project, write_vite_dev_blastfile,
+    APPS, SVELTEKIT_SCAFFOLD, Served, copy_tree, prepared_app, prepared_in_folder,
+    prepared_monorepo, prepared_served, remove_tree, vite_served, write_project,
+    write_vite_dev_blastfile,
 };
 
 /// A Node handler for a busy-view leg (`e2e_node_dev_queue_wait`, and the production twin in

@@ -80,6 +80,17 @@ pub fn prepared_in_folder(app: &str, folder: &str, test: &str, node: &NodeUnderT
     dest
 }
 
+/// A fresh copy of the npm workspaces monorepo `app` (`#578`), installed with `npm ci` at
+/// its root, so the Vite that npm hoists sits one or more folders above the member
+/// `member`. Returns the member's folder: the Blastfile's folder, and the Vite root a
+/// `blastit dev` boot serves.
+#[cfg(feature = "node")]
+pub fn prepared_monorepo(app: &str, member: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
+    let dest = target_tmp("node-dev-apps").join(format!("{app}-{test}"));
+    install_fresh(&dest, &Path::new(APPS).join(app), &node_path(node));
+    dest.join(member)
+}
+
 /// Replaces `dest` with a fresh copy of the sources at `src`, then installs its lock
 /// with `npm ci` under `path`, which must succeed.
 #[cfg(feature = "node")]

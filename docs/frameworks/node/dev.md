@@ -8,18 +8,18 @@ Vite runs only in `blastit dev`, and only when both conditions hold:
 
 | Condition | Where it is checked |
 |---|---|
-| Vite 6 or later is installed | `node_modules/vite/package.json` |
+| Vite 6 or later is installed | `node_modules/vite/package.json`, searched up to the workspace root ([monorepo](#a-vite-app-in-a-monorepo)) |
 | A Vite config or an `index.html` sits beside the `Blastfile` | `vite.config.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`, or `index.html` |
 
 An older Vite stops the boot. The message names the version you have, for example `vite 5.4.0 is installed; blastit dev needs vite 6 or later`. Without Vite, the view serves the entry as it is, and a `Blastfile` with views and no entry is refused ([troubleshooting](troubleshooting.md#dev-with-vite)).
 
-With `entrypoint vite` the file says so, and its refusals name the path: a Vite that is not installed beside the config, or a config that does not exist, stops the boot with exit `1`. [Troubleshooting](troubleshooting.md#entrypoint-vite-refusals) lists each sentence.
+With `entrypoint vite` the file says so, and a Vite the search does not find, or a config that does not exist, stops the boot with exit `1`. [Troubleshooting](troubleshooting.md#entrypoint-vite-refusals) lists each sentence.
 
 `npm init -y` writes a CommonJS package. Vite then warns about an ESM `vite.config.js`, so set `"type": "module"` in `package.json`.
 
 ## A Vite app from source
 
-A client-only app needs no server file and no build. `entrypoint vite` on its own line names the project; without it, Vite is still found beside the Blastfile:
+A client-only app needs no server file and no build. `entrypoint vite` on its own line names the project; without it, Vite is still found from the Blastfile's folder:
 
 ```console
 $ npm create vite@latest my-app -- --template react
@@ -34,43 +34,55 @@ view site "/*" {
 
 With the keyword, the file is `entrypoint vite` and the same view. `entrypoint vite "web/vite.config.ts"` names a config in another folder, and that folder becomes Vite's root. In `blastit dev` the production target is ignored.
 
-Without an `entrypoint`, the `Blastfile` declares views and no `app`, so Vite answers every request: `index.html` transformed with the HMR client, the modules, and the files of `public/`. A path with no extension that asks for a page (`Accept` with `text/html` or `*/*`) gets that `index.html`, so deep links work.
+Without an `entrypoint`, the `Blastfile` declares views and no `app`, so Vite answers every request: `index.html` with the HMR client, the modules, and the files of `public/`. A path with no extension that asks for a page gets that `index.html`, so deep links work.
+
+## A Vite app in a monorepo
+
+In an npm, pnpm, yarn or bun workspace the install is hoisted to the root. `blastit dev` checks `node_modules/vite` in the Blastfile's folder, then in each folder above it, nearest first, and stops at the workspace root: the first folder with a lockfile, a `pnpm-workspace.yaml`, or a `package.json` with `workspaces`. A member with its own lockfile is its own root.
+
+```text
+repo/                    package.json with "workspaces": ["apps/*"], vite, a lockfile
+└── apps/web/            Blastfile, vite.config.ts, index.html
+```
+
+```console
+$ cd repo && npm install        # the workspace root
+$ cd apps/web && blastit dev    # open the URL it prints
+```
+
+```text title="Blastfile"
+entrypoint vite "vite.config.ts"
+
+view site "/*" {
+}
+```
 
 ```mermaid
 flowchart LR
-    browser(["browser"]) -->|"GET, modules, assets"| http["blastit http"]
-    http --> view["node view: Vite"]
-    view -->|"index.html or a module"| page["transformed by Vite"]
-    view -->|"nothing matches, no entry"| nf["404: says what is missing"]
-    view -->|"named entry file exists"| entry["your handler"]
-    browser -.->|"HMR socket, same URL"| http
+    web["apps/web"] -->|"no"| apps["apps"] -->|"no"| root["repo: workspace root"]
+    web & apps & root -->|"yes"| run(["Vite runs"])
+    root -->|"no"| stop(["refused: search stops here"])
 ```
+
+!!! note "Dev only, bounded at the root"
+
+    Production and `blastit check` never load Vite. Outside the Blastfile's folder the search reads only that one Vite package, never anything above the workspace root, and a link out of the root does not count. Vite's file access is its default, the workspace root, and `.env*` stays denied.
 
 ## Requests
 
-With Vite, Vite's middleware runs first on every request. A request Vite does not answer reaches the entry the `Blastfile` names, if it names one. The entry loads on the first request it receives, not at boot. A named entry whose file is missing answers `404`, and the file is picked up on the next request once it exists, with no restart. A file that exists but fails to load answers `500`, and the next request retries the load.
+With Vite, Vite's middleware runs first on every request. A request Vite does not answer reaches the entry the `Blastfile` names, if it names one. The entry loads on the first request it receives, not at boot. A named entry whose file is missing answers `404` until the file exists, with no restart. A file that exists but fails to load answers `500`, and the next request retries the load.
 
-In a `blastit dev` boot that has a Node view, a dispatched request may take up to `BLASTIT_PROBE_TIMEOUT_MS` (default 120 s) instead of `BLASTIT_REQUEST_TIMEOUT`; every route of that boot, not only the Node one, gets that longer wait, and production keeps `BLASTIT_REQUEST_TIMEOUT`.
-
-| Symptom | Cause |
-|---|---|
-| `/` answers `500` with `blastit dev: the entry "dist/server/handler.mjs" did not load; the error is in this terminal.` | The entry file exists and loading it threw. The terminal line `blastit view: the entry did not load:` names the error. |
-| A path nothing answers gets `404` with `blastit dev: nothing answers GET /x: no file in this project matches it.`, and the entrypoint clause when the named file is missing | Vite has no file for the path, and no entry answers it. An entry under `dist/` exists only after `npm run build`. Every `404` and `500` sentence is in [troubleshooting](troubleshooting.md#dev-with-vite). |
+In a `blastit dev` boot that has a Node view, a dispatched request may take up to `BLASTIT_PROBE_TIMEOUT_MS` (default 120 s) instead of `BLASTIT_REQUEST_TIMEOUT`; every route of that boot gets the longer wait, and production keeps `BLASTIT_REQUEST_TIMEOUT`. Each `404` and `500` sentence, with its fix, is in [troubleshooting](troubleshooting.md#dev-with-vite).
 
 ## Saving changes
 
 ```mermaid
 sequenceDiagram
-    participant you as You
-    participant sup as blastit
-    participant view as node view
-    participant browser as browser
-    you->>sup: save a module Vite loaded
-    sup->>view: hot file changed
+    you->>blastit: save a module Vite loaded
+    blastit->>view: hot file changed
     view->>browser: HMR update, same URL, same process
-    you->>sup: save vite.config.js
-    sup->>view: cold file changed
-    Note over sup,view: the view restarts on the same URL
+    you->>blastit: save vite.config.js
+    blastit->>view: cold file changed
 ```
 
 | You save | Result |
