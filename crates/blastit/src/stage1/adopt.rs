@@ -260,7 +260,7 @@ pub(super) fn dev_root_from_cmdline() -> Result<std::path::PathBuf, String> {
         .ok_or_else(|| "reload: this image has no `--dev-root` in its argv".to_string())
 }
 
-/// §9.2 #7's pass as the shim reported it through `preload`.
+/// §9.2 #9's pass as the shim reported it through `preload`.
 ///
 /// The pass itself runs inside `blastit_py_abi_v1`'s `preload` (design §1.2);
 /// this crate only carries the numbers to the boot line. `on` is
@@ -315,7 +315,7 @@ pub(super) fn emit_preload(
 
 /// The `boot` payload of the preload phase (§8.1).
 ///
-/// `immortalize` says whether §9.2 #7's pass ran, and `immortalize_reason` why
+/// `immortalize` says whether §9.2 #9's pass ran, and `immortalize_reason` why
 /// it did not; `immortalized` and `immortalize_ms` describe the pass itself
 /// and are therefore a zero and a nothing when there was none. Apart from the
 /// emitting, so that a test can read the fields back without a log.

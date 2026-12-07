@@ -43,7 +43,7 @@ pub(crate) struct Zygote {
     pub(crate) app: Py<PyAny>,
 }
 
-/// What `preload` reports about §9.2 #7's pass.
+/// What `preload` reports about §9.2 #9's pass.
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct Answer {
     /// `"on"` or `"off"`.
@@ -208,7 +208,7 @@ if 'django' in sys.modules:
 gc.collect()
 ";
 
-/// §9.2 #7: freeze the heap, whether or not it could be immortalised.
+/// §9.2 #9: freeze the heap, whether or not it could be immortalised.
 const FREEZE: &CStr = c"
 import gc
 gc.freeze()

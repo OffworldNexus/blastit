@@ -52,7 +52,7 @@ impl Default for InitPaths {
     }
 }
 
-/// When §9.2 #7's heap immortalisation runs, as the boot's own token.
+/// When §9.2 #9's heap immortalisation runs, as the boot's own token.
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Immortalize {
