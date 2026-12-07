@@ -58,6 +58,8 @@ pub(crate) use gates::no_php_support;
 pub(crate) use gates::no_python_support;
 #[cfg(feature = "php")]
 pub(crate) use gates::php_boot_gate;
+#[cfg(feature = "node")]
+pub(crate) use gates::vite_project;
 pub(crate) use gates::{NodeScope, node_refusal};
 pub(crate) use gates::{
     app_rule, is_static_only, raw_ingress_gate, static_app_refusal, static_root_permission,

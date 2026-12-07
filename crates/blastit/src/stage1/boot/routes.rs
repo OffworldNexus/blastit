@@ -14,6 +14,7 @@ pub(super) fn route_table(
     layout: &UidLayout,
     dev: Option<&Dev>,
     learn: bool,
+    node_entryless: bool,
 ) -> (Vec<blastit_scheduler::RouteInfo>, Vec<bool>) {
     // `blastit dev` gives every role one identity — the caller's — so the uid
     // layout is not consulted at all: every `RouteInfo` names the same uid, and
@@ -27,15 +28,24 @@ pub(super) fn route_table(
     // websocket setting (ADR-0018 point 8). The `--learn` fallback slot is not: it keeps
     // `upgrades` false, because an upgrade that matches nothing is answered `404`, never
     // handed to the fallback (`request_begin.rs`: "never the --learn fallback").
+    // A Node view takes upgrades, and so does the `blastit dev` Vite view with no entry
+    // (`node_entryless`, #520): the two are one runtime to the scheduler.
+    let upgrades = manifest.node().is_some() || node_entryless;
     let routes: Vec<blastit_scheduler::RouteInfo> = match (&dev, learn) {
         (Some(_), true) => std::iter::once(blastit_scheduler::RouteInfo::new(
             crate::dev_learn::LEARN_FALLBACK_ROUTE,
             false,
             dev_uid,
         ))
-        .chain(blastit_scheduler::routes_with_uids(manifest, |_| dev_uid))
+        .chain(blastit_scheduler::routes_with_upgrades(
+            manifest,
+            |_| dev_uid,
+            upgrades,
+        ))
         .collect(),
-        (Some(_), false) => blastit_scheduler::routes_with_uids(manifest, |_| dev_uid),
+        (Some(_), false) => {
+            blastit_scheduler::routes_with_upgrades(manifest, |_| dev_uid, upgrades)
+        }
         (None, _) => routes_from_manifest(manifest, layout),
     };
     // §7.3: a view may keep `AF_INET`/`AF_INET6` only when its route says so;

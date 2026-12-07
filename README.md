@@ -69,10 +69,9 @@ front controller on the host's embedded NTS `libphp`, and a file with no `entryp
 > `blastit check` find it when `blastit` runs from that `target/`, and any other boot, production included, needs it beside `blastit`.
 > `blastit check` on a Node file runs the project's pytest suite.
 
-With Vite 6 or later in `node_modules` and a `vite.config.*` beside the `Blastfile`, `blastit dev`
-runs Vite inside the view: Vite answers modules and assets on one URL, and the entry file answers
-what Vite passes on. A client-only Vite app (`index.html`, `src/main.js`, no server entry) is not
-served by `blastit dev`: add a handler entry.
+With Vite 6 or later in `node_modules` beside a `vite.config.*` or an `index.html`, `blastit dev`
+runs Vite inside the view on one URL, with or without a server entry; a handler entry answers what
+Vite passes on.
 
 ```mermaid
 flowchart LR
@@ -87,6 +86,22 @@ flowchart LR
 > `blastit dev` runs every process as you: the credential barrier and the grants
 > are real, the uid split is not. Production `blastit` refuses to boot without
 > root or the capabilities a preset names.
+
+## Try it with Vite
+
+```console
+$ npm create vite@latest my-app -- --template react
+$ cd my-app && npm install      # then write the Blastfile beside package.json
+$ blastit dev                   # open the URL it prints
+```
+
+```text title="Blastfile"
+view site "/*" {
+}
+```
+
+The React app runs from source on that one URL, with HMR through Vite's socket and no second port.
+`npm run build` writes `dist/` for a `static` mount in production; the entry rules and the production build are in [Vite & Node](https://offworldnexus.github.io/blastit/frameworks/node/).
 
 ## What `blastit check` prints
 

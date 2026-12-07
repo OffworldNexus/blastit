@@ -103,6 +103,30 @@ impl PermissionCause {
     }
 }
 
+/// The start of a save's Python load check in `blastit dev` (`reload.check`, `info`).
+///
+/// One record per check, printed before the check waits on the app, so a slow import
+/// is visible while it runs. `message` is the sentence a reader sees; it says which
+/// check it is and what the developer's requests do meanwhile.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReloadCheck {
+    pub(crate) message: String,
+}
+
+impl ReloadCheck {
+    /// A check's start, with its sentence.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+
+    /// The sentence, for example `live reload: checking that the Python app loads`.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
 /// `blastit dev` could not watch anything at boot, and serves without live
 /// reload (§4.7 `dev.reload.unavailable`, §4.9).
 ///

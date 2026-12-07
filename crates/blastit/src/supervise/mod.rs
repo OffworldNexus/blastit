@@ -33,6 +33,7 @@ mod dispatch;
 mod handoff;
 pub(crate) mod load_probe;
 mod policy;
+mod reexec;
 mod reload;
 mod retry;
 mod shutdown;
@@ -58,7 +59,7 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use blastit_events::{Component, Event, EventKind, ManifestWarning};
+use blastit_events::{Component, Event, EventKind, ManifestWarning, ReloadCheck};
 use blastit_frame::{Decoder, Limits};
 use blastit_scheduler::RouteInfo;
 use blastit_sys::{SignalFd, SignalMask};
@@ -97,6 +98,7 @@ pub struct ComponentPipes {
 /// first `--stage=1` token, or the handover stage 0 recorded), so a wheel
 /// re-execs `python -I -m blastit` and a standalone binary re-execs itself —
 /// never `/proc/self/exe`, which for a wheel is the interpreter.
+#[derive(Clone)]
 pub struct ReloadSource {
     /// The configuration document bytes this image received.
     pub config: Vec<u8>,
@@ -455,9 +457,18 @@ impl<'a> Supervisor<'a> {
         ));
     }
 
+    /// One `reload.check` line: what `blastit dev` is doing now, at `info`. It is not a
+    /// warning: nothing is refused by it.
+    fn notice(&self, message: String) {
+        self.emitter.emit(&Event::now(
+            Component::Init,
+            EventKind::ReloadCheck(ReloadCheck::new(message)),
+        ));
+    }
+
     /// Kills live children, removes an adopted `dev` runtime root (`R20`), and
     /// terminates init with a fatal event.
-    fn fail(&self, message: &str) -> ! {
+    fn fail(&mut self, message: &str) -> ! {
         self.kill_all();
         if let Some(dev) = &self.dev {
             dev.cleanup();

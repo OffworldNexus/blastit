@@ -44,7 +44,7 @@ A statement a view is not granted fails with `42501`.
 
 ## The handler contract
 
-- The entry is a `.mjs`, `.js` or `.cjs` file. Its path is relative to the `Blastfile`, and it may not contain `..`. The file must exist. With Vite in `blastit dev`, a missing entry answers `500` ([dev.md](dev.md) shows the symptom). Without Vite, the entry is imported at boot, so a missing or unusable entry refuses the boot with exit `1`, naming the file.
+- The entry is a `.mjs`, `.js` or `.cjs` file. Its path is relative to the `Blastfile`, and it may not contain `..`. The file must exist for production and for a boot without Vite, where the entry is imported at boot, so a missing or unusable entry refuses the boot with exit `1`, naming the file. With Vite in `blastit dev`, a missing entry answers `404` that names it, and a file that fails to load answers `500` ([dev.md](dev.md) shows both).
 - `handler` wins over `default`. When `handler` is exported, `default` is not read.
 - The export is a `(req, res)` function, as SvelteKit's `adapter-node` builds, or an object with `fetch`, as the quick start exports.
 - A view that declares no `body` answers a request with a body `413`.
@@ -65,7 +65,7 @@ export const handler = createRequestListener({ build });
 
 ## The boot probe
 
-Before the listener binds, `blastit` loads the entry once in a contained probe view. Top-level side effects in your entry therefore run one extra time. The probe is bounded by `BLASTIT_PROBE_TIMEOUT_MS`, a clock-time limit in milliseconds that defaults to `120000`; a probe still loading at that limit is stopped, and the refusal names the setting. `blastit dev` with Vite skips the probe and loads the entry on the first request.
+Before the listener binds, `blastit` loads the entry once in a contained probe view. Top-level side effects in your entry therefore run one extra time. The probe is bounded by `BLASTIT_PROBE_TIMEOUT_MS`, a limit in milliseconds that defaults to `120000`; a probe still loading at that limit is stopped, and the refusal names the setting. `blastit dev` with Vite skips the probe and loads the entry on the first request.
 
 ```mermaid
 flowchart TB

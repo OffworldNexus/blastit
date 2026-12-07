@@ -23,6 +23,10 @@ name: Docs
 # of an orphan page on the site. It needs no wheel and no cargo, only the
 # repository.
 #
+# It also runs `make docs-blocks-check`: the generated blocks of `docs/install.md`
+# and `docs/install.sh` must match `packaging/languages.tsv` and `Cargo.toml`. No
+# other pull-request workflow runs that check, so a stale block is red here.
+#
 # The installer the README's hero advertises is a *served asset*, not a page:
 # https://offworldnexus.github.io/blastit/install.sh must be the exact bytes this
 # repository reviewed. The "Publish and prove install.sh" step makes that a fact
@@ -147,6 +151,12 @@ jobs:
               sys.exit(1)
           print(f"pages: {len(named)} nav pages, 0 orphan pages")
           PY
+      # The generated install blocks are rendered from `packaging/languages.tsv` and
+      # `Cargo.toml` (`scripts/gen_language_blocks.py --check`). This is the only
+      # pull-request check of them; the local `make check` gate runs the same target.
+      # No cargo and no network.
+      - name: The generated install blocks match the table and the version
+        run: make docs-blocks-check
       - name: Install Zensical
         run: pipx install "zensical==$ZENSICAL_VERSION"
       # `--strict` aborts on a warning, and link validation is on by default:
