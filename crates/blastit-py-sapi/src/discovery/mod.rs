@@ -29,6 +29,7 @@ mod minor;
 
 pub use self::error::DiscoveryError;
 pub use self::install::Pins;
+pub(crate) use self::install::install_minor;
 
 use self::minor::{minor_of, python_home, read_pyvenv};
 

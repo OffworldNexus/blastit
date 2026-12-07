@@ -160,11 +160,11 @@ pub fn run(host: &Host, options: &CheckOptions, colour: Colour) -> u8 {
 }
 
 /// What `check` says for an `entrypoint node` file, in place of the pytest install
-/// hint: true today (no Node runner exists, and `dev` does serve the app), and it
-/// names no command that does not work. The `blastit check: ` head comes from `run`.
-const NODE_CHECK_REFUSAL: &str = "the check suite is pytest, which needs a Python entrypoint; \
-     this file's entrypoint is Node, and Node has no test runner yet (planned, ADR-0018), so \
-     nothing ran: blastit dev serves the app";
+/// hint: the suite it would run, why nothing ran, and the command that works today.
+/// The `blastit check: ` head comes from `run`, so the sentence does not repeat it.
+const NODE_CHECK_REFUSAL: &str = "the check suite runs Python tests (pytest), but this app's \
+     entrypoint is Node, and Node has no test runner yet, so nothing ran: run blastit dev to \
+     serve it";
 
 /// One `blastit check` run.
 ///
@@ -254,8 +254,10 @@ fn execute(host: &Host, options: &CheckOptions, colour: Colour) -> Result<u8, St
     }
 
     // `ADR-0018` point 9: the suite `check` runs is pytest, and a Node file has no
-    // Python entrypoint to run it with. Refused before the runtime directory, a
-    // proxy or any interpreter is touched, so exit `2` means nothing ran.
+    // Python entrypoint to run it with. It comes after the Node gate above, so a
+    // binary, version, shim or build problem is still named first; a Node app that
+    // clears every one of them gets this sentence, and exit `2` with nothing run.
+    // The runtime directory, the proxies and pytest are not started.
     if manifest.node().is_some() {
         return Err(NODE_CHECK_REFUSAL.to_string());
     }

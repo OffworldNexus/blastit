@@ -27,6 +27,11 @@ use blastit_testkit::{child, scratch::Scratch};
 #[path = "common/ports.rs"]
 mod ports;
 
+/// Running the installed copy the refusal test makes, with the retry on `ETXTBSY`.
+#[path = "common/exec.rs"]
+#[allow(dead_code)]
+mod exec;
+
 use ports::{boot_on_free_port, output_lost_the_port};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
@@ -230,15 +235,16 @@ fn an_installed_blastit_without_its_shim_names_the_package_and_the_archive() {
         "gnu"
     };
     let shim = format!("libblastit_node-{}-{libc}.node", std::env::consts::ARCH);
-    let check = Command::new(&copy)
-        .arg("check")
-        .env_clear()
-        .env("PATH", fixture.dir.join("empty"))
-        .env("BLASTIT_NODE", fixture.node22())
-        .current_dir(&fixture.dir)
-        .stdin(Stdio::null())
-        .output()
-        .expect("run the installed blastit");
+    let check = exec::output(
+        Command::new(&copy)
+            .arg("check")
+            .env_clear()
+            .env("PATH", fixture.dir.join("empty"))
+            .env("BLASTIT_NODE", fixture.node22())
+            .current_dir(&fixture.dir)
+            .stdin(Stdio::null()),
+    )
+    .expect("run the installed blastit");
     assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
     assert_line(
         &check,
@@ -358,7 +364,7 @@ fn a_node_22_or_later_passes_the_gate_and_the_view_is_forked_from_the_pins() {
 /// with nothing run, where the pytest install hint used to be.
 #[test]
 fn check_on_a_node_file_says_it_ran_nothing_and_names_dev_not_a_pytest_install() {
-    const SENTENCE: &str = "the check suite is pytest, which needs a Python entrypoint; this file's entrypoint is Node, and Node has no test runner yet (planned, ADR-0018), so nothing ran: blastit dev serves the app";
+    const SENTENCE: &str = "the check suite runs Python tests (pytest), but this app's entrypoint is Node, and Node has no test runner yet, so nothing ran: run blastit dev to serve it";
     let fixture = Fixture::new("check-node-no-pytest");
     fixture.built_project(Some("pnpm-lock.yaml"));
     let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);

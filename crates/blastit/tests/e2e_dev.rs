@@ -1495,7 +1495,7 @@ fn an_unsupported_minor_names_the_pin_steps_only_when_the_project_pins_it() {
     check(
         ".python-version",
         &refusal(&format!(
-            "{pinned}; uv python pin rewrites .python-version, which names 3.12"
+            "{pinned} # uv python pin rewrites .python-version, which names 3.12"
         )),
     );
     remove("service/.python-version");
@@ -1507,7 +1507,7 @@ fn an_unsupported_minor_names_the_pin_steps_only_when_the_project_pins_it() {
     check(
         "requires-python",
         &refusal(&format!(
-            "{pinned}; if pyproject.toml's requires-python names 3.12, set it to \">=3.13\" so uv sync keeps 3.13 or newer"
+            "{pinned} # if pyproject.toml's requires-python names 3.12, set it to \">=3.13\" so uv sync keeps 3.13 or newer"
         )),
     );
 
@@ -1515,7 +1515,7 @@ fn an_unsupported_minor_names_the_pin_steps_only_when_the_project_pins_it() {
     check(
         "both files",
         &refusal(&format!(
-            "{pinned}; uv python pin rewrites .python-version, which names 3.12; if pyproject.toml's requires-python names 3.12, set it to \">=3.13\" so uv sync keeps 3.13 or newer"
+            "{pinned} # uv python pin rewrites .python-version, which names 3.12; if pyproject.toml's requires-python names 3.12, set it to \">=3.13\" so uv sync keeps 3.13 or newer"
         )),
     );
     remove("service/.python-version");

@@ -643,7 +643,10 @@ fn dev_starts_a_node_another_uid_can_write_without_a_line_about_it() {
         let reply = boot.get("/");
         assert_eq!(reply.status, 200, "mode {mode:o}: {}", boot.log());
         assert_eq!(reply.body, "hello from your handler", "mode {mode:o}");
-        let shown = copy.display().to_string();
+        let shown = fs::canonicalize(&copy)
+            .expect("the copy's canonical path")
+            .display()
+            .to_string();
         // The `runtime` line names the binary on purpose (`ADR-0018` §8.1: what the
         // boot runs). Every other line, advisories included, must stay silent.
         let named: Vec<String> = boot

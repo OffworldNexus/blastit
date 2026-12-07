@@ -328,8 +328,9 @@ fn is_executable(path: &Path) -> bool {
 /// Runs `binary --version` with an empty environment and refuses anything below
 /// [`MIN_MAJOR`], naming the version it saw and `BLASTIT_NODE` as the way out.
 ///
-/// On success it returns the version without its `v` (`22.11.0`), which the handoff
-/// keeps for the boot's `runtime` line.
+/// The version is the answer's first word (`v22.11.0`): whatever a `--version` prints
+/// after it is not read as the version. On success it returns that version without
+/// its `v` (`22.11.0`), which the handoff keeps for the boot's `runtime` line.
 fn require_version(found: &Located) -> Result<String, String> {
     let answer = Command::new(&found.binary)
         .arg("--version")
@@ -339,17 +340,18 @@ fn require_version(found: &Located) -> Result<String, String> {
         .output()
         .ok()
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
-    match answer.as_deref().and_then(major_of) {
-        Some(major) if major >= MIN_MAJOR => Ok(answer
-            .unwrap_or_default()
-            .trim_start_matches('v')
-            .to_owned()),
+    let shown = answer
+        .as_deref()
+        .and_then(|text| text.split_whitespace().next())
+        .unwrap_or_default();
+    let version = shown.trim_start_matches('v');
+    match major_of(version) {
+        Some(major) if major >= MIN_MAJOR => Ok(version.to_owned()),
         Some(_) => Err(format!(
-            "node at {} is {}; Node {MIN_MAJOR} or later is required: install Node \
+            "node at {} is {shown}; Node {MIN_MAJOR} or later is required: install Node \
              {MIN_MAJOR} or later (NodeSource packages it), or set BLASTIT_NODE to a Node \
              {MIN_MAJOR}+ binary",
-            found.at(),
-            answer.unwrap_or_default()
+            found.at()
         )),
         None => Err(format!(
             "node at {} did not print a Node version for `--version`: install Node \
@@ -359,15 +361,10 @@ fn require_version(found: &Located) -> Result<String, String> {
     }
 }
 
-/// The major version of a `vMAJOR.MINOR.PATCH` line, or `None` for anything
-/// else.
+/// The major version of a `MAJOR.MINOR.PATCH` version without its `v`, or `None`
+/// for anything else.
 fn major_of(version: &str) -> Option<u32> {
-    version
-        .strip_prefix('v')?
-        .split('.')
-        .next()?
-        .parse::<u32>()
-        .ok()
+    version.split('.').next()?.parse::<u32>().ok()
 }
 
 /// The production provenance decision, reached through a link. Production refuses

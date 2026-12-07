@@ -115,7 +115,7 @@ serving. A resolved runtime is not a problem.
 A field a row does not list is absent from the object, never `null`. Blastit
 strips `PHPRC` and `PHP_INI_SCAN_DIR` from the view's environment, so `php_ini`
 is the file actually opened. `pretty` prints the entrypoint and `version`, then
-the labelled fields `libphp`, `php.ini`, `environment` or `binary`, two spaces
+the entrypoint's own labelled field (`libphp`, `php.ini`, `environment` or `binary`), two spaces
 apart; a `null` `php_ini` prints `php.ini none`, and `static` is followed by
 `serving static assets only`. A `node` line reads, for example,
 `node 22.11.0  binary /usr/bin/node`.

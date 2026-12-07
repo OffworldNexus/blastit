@@ -20,7 +20,7 @@ use crate::{DEFAULT_MINOR, PREFERRED_MINORS, SUPPORTED_MINORS};
 const PIN_FILE_LIMIT: usize = 64 * 1024;
 
 /// The CPython release a refusal tells a developer to install, dotted (`3.15`).
-pub(super) fn install_minor() -> String {
+pub(crate) fn install_minor() -> String {
     PREFERRED_MINORS
         .first()
         .map_or_else(|| DEFAULT_MINOR.to_owned(), |minor| format!("3.{minor}"))
@@ -130,8 +130,9 @@ fn names_minor(line: &str, found: &str) -> bool {
 
 /// The fix a refusal prints after its colon, for the unsupported minor `found`.
 ///
-/// The command comes first and ends at a `;`, so the part before it is the
-/// `uv` steps alone. The notes about the pin files follow that `;`.
+/// The bare `uv` steps come first. With a pin, the notes about the pin files follow
+/// after ` # `, a shell comment: pasting the whole line runs the steps and nothing
+/// else. Without a pin the fix is the bare steps alone.
 pub(super) fn fix(found: &str, pins: Pins) -> String {
     let install = install_minor();
     if !pins.any() {
@@ -154,6 +155,6 @@ pub(super) fn fix(found: &str, pins: Pins) -> String {
     let notes = notes.join("; ");
     format!(
         "run uv python install {install} && uv python pin {install} && uv venv --python \
-         {install} --clear && uv sync; {notes}"
+         {install} --clear && uv sync # {notes}"
     )
 }
