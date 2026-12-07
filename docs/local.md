@@ -36,7 +36,7 @@ $ blastit dev --learn
 
 === "Node (Vite)"
     ```console
-    $ blastit dev              # Vite runs in the view when it has a server entry
+    $ blastit dev              # Vite runs in the view when Vite 6+ sits beside an index.html or a vite.config.*
     ```
 
 === "Static & SPA"
@@ -55,8 +55,8 @@ flowchart LR
     req -- "--learn" --> record["learn: 1 route, 1 query"]
 ```
 
-`blastit dev` runs Vite inside a Node view that has a server entry and Vite 6 or later in `node_modules`:
-one process and one URL, with HMR for saved modules. A client-only app is not served; the [Node dev rules](frameworks/node/dev.md) say which saves reload.
+`blastit dev` runs Vite inside a Node view when Vite 6 or later sits in `node_modules` beside an `index.html` or a `vite.config.*`:
+one process and one URL, with HMR for saved modules. A server handler is optional; the [Node dev rules](frameworks/node/dev.md) say which saves reload.
 
 ## PostgreSQL and `DATABASE_URL`
 

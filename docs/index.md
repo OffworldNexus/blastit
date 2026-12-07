@@ -116,7 +116,7 @@ $ blastit check     # exits 3 with "no tests ran" until you add a test
 
 !!! note "Node needs a blastit built with the Node view"
 
-    The installer's `blastit` 0.2.1 stops on a Node file. A Node view needs `entrypoint node` and the shim beside `blastit`; `make node-shim` writes `target/node-shim/libblastit_node-<arch>-<libc>.node`, which `blastit dev` and `blastit check` find only when run from that `target/`. With Vite 6+ in `node_modules` and a `vite.config.*`, `blastit dev` runs Vite inside the view; a client-only Vite app (`index.html`, `src/main.js`, no server entry) is not served by `blastit dev`: add a handler entry.
+    The installer's `blastit` 0.2.1 stops on a Node file. A Node view needs `entrypoint node` and the shim beside `blastit`; `make node-shim` writes `target/node-shim/libblastit_node-<arch>-<libc>.node`, which `blastit dev` and `blastit check` find only when run from that `target/`. With Vite 6+ in `node_modules` beside a `vite.config.*` or an `index.html`, `blastit dev` runs Vite inside the view, with or without a server entry; a handler entry adds `entrypoint node`.
 
 ```mermaid
 flowchart LR

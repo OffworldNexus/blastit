@@ -9,23 +9,47 @@ Vite runs only in `blastit dev`, and only when both conditions hold:
 | Condition | Where it is checked |
 |---|---|
 | Vite 6 or later is installed | `node_modules/vite/package.json` |
-| A Vite config sits beside the `Blastfile` | `vite.config.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts` |
+| A Vite config or an `index.html` sits beside the `Blastfile` | `vite.config.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`, or `index.html` |
 
-An older Vite stops the boot. The message names the version you have, for example `vite 5.4.0 is installed; blastit dev needs vite 6 or later`. Without Vite, the view serves the entry as it is.
+An older Vite stops the boot. The message names the version you have, for example `vite 5.4.0 is installed; blastit dev needs vite 6 or later`. Without Vite, the view serves the entry as it is, and a `Blastfile` with views and no entry is refused ([troubleshooting](troubleshooting.md#dev-with-vite)).
 
 `npm init -y` writes a CommonJS package. Vite then warns about an ESM `vite.config.js`, so set `"type": "module"` in `package.json`.
 
+## A Vite app from source
+
+A client-only app needs no server file and no build:
+
+```console
+$ npm create vite@latest my-app -- --template react
+$ cd my-app && npm install      # then write the Blastfile beside package.json
+$ blastit dev                   # open the URL it prints
+```
+
+```text title="Blastfile"
+view site "/*" {
+}
+```
+
+The `Blastfile` declares views and no `entrypoint` and no `app`, so Vite answers every request: `index.html` transformed with the HMR client, the modules, and the files of `public/`. A path with no extension that asks for a page (`Accept` with `text/html` or `*/*`) gets that `index.html`, so deep links work.
+
+```mermaid
+flowchart LR
+    browser(["browser"]) -->|"GET, modules, assets"| http["blastit http"]
+    http --> view["node view: Vite"]
+    view -->|"index.html or a module"| page["transformed by Vite"]
+    view -->|"nothing matches, no entry"| nf["404: says what is missing"]
+    view -->|"named entry file exists"| entry["your handler"]
+    browser -.->|"HMR socket, same URL"| http
+```
+
 ## Requests
 
-With Vite, Vite's middleware runs first on every request. It answers modules, assets, `/@vite/*` and whatever your framework's dev server answers. A request Vite does not answer reaches the entry in the `Blastfile`, which must exist as a file. The entry loads on that first request, not at boot. A missing entry answers `500`, and the next request retries the load.
-
-!!! warning "Client-only Vite apps"
-
-    A project with only `index.html` and `src/main.js` is not served by `blastit dev`. Add a handler entry ([the handler contract](blastfile.md#the-handler-contract)).
+With Vite, Vite's middleware runs first on every request. A request Vite does not answer reaches the entry the `Blastfile` names, if it names one. The entry loads on the first request it receives, not at boot. A named entry whose file is missing answers `404`, and the file is picked up on the next request once it exists, with no restart. A file that exists but fails to load answers `500`, and the next request retries the load.
 
 | Symptom | Cause |
 |---|---|
-| With Vite: `/` answers `500` with the body `handler failed`. The terminal shows `blastit view: the entry did not load: Failed to load url … Does the file exist?` | The file that `entrypoint node` names in the `Blastfile` does not exist. An entry under `dist/` exists only after `npm run build`. |
+| `/` answers `500` with `blastit dev: the entry "dist/server/handler.mjs" did not load; the error is in this terminal.` | The entry file exists and loading it threw. The terminal line `blastit view: the entry did not load:` names the error. |
+| A path nothing answers gets `404` with `blastit dev: nothing answers GET /x: no file in this project matches it.`, and the entrypoint clause when the named file is missing | Vite has no file for the path, and no entry answers it. An entry under `dist/` exists only after `npm run build`. Every `404` and `500` sentence is in [troubleshooting](troubleshooting.md#dev-with-vite). |
 
 ## Saving changes
 
