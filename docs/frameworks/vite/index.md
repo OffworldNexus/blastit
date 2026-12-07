@@ -5,7 +5,8 @@ A Vite project runs as one Node view, next to your Python, PHP and static views.
 ## Requirements
 
 - Node 22 or later on `PATH` ([install](../../install.md#node-views)).
-- Vite 6 or later in `node_modules`, beside the Blastfile or at the workspace root ([monorepo](monorepo.md)).
+- Vite 6, 7 or 8 in `node_modules`, beside the Blastfile or at the workspace root ([monorepo](monorepo.md)).
+- A prerelease of one of them (such as `8.5.0-beta.1`) counts. Any other major is refused when the view starts, and the message names the supported set.
 - A `vite.config.*` or an `index.html` beside the Blastfile.
 
 ## Three steps

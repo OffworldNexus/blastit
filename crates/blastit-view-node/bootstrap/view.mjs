@@ -46,6 +46,18 @@ const OUTCOME = { completed: 0, aborted: 1, errored: 2 };
 const SCHEME_HEADER = 'x-blastit-scheme';
 // Hop-by-hop and framing headers a fetch Request must not carry from the facade.
 const DROPPED = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'host', 'content-length', 'te', 'trailer', 'proxy-connection']);
+// The Vite majors `blastit dev` supports (#613). A prerelease of one counts: 8.5.0-beta.1 is major 8.
+// Any other major is refused at boot, and that refusal names this list.
+const SUPPORTED_VITE_MAJORS = [6, 7, 8];
+// "6, 7 and 8": the list written out for the sentences that name it.
+const SUPPORTED_TEXT = listed(SUPPORTED_VITE_MAJORS, 'and');
+// "6, 7 or 8": the same list, for the sentence that names a missing internal.
+const SUPPORTED_OR = listed(SUPPORTED_VITE_MAJORS, 'or');
+
+function listed(values, conjunction) {
+  const last = values[values.length - 1];
+  return values.length < 2 ? String(last) : `${values.slice(0, -1).join(', ')} ${conjunction} ${last}`;
+}
 
 function fatal(message) {
   // The line goes straight to fd 2, not through `process.stderr`: a stream write the
@@ -143,6 +155,8 @@ const viteDeclared = flags['vite-declared'] === '1';
 const loadedPending = new Set();
 let reporting = false;
 let vite = null;
+// The Vite version startVite found, named by the refusals that check its internals (#613).
+let viteVersion = null;
 if (flags.mode === 'vite') {
   try {
     vite = await startVite(root, viteInstall, viteConfig);
@@ -353,7 +367,7 @@ function endStream(id, outcome) {
 
 // ---- HTTP -----------------------------------------------------------------
 
-// Vite is the project's own: its `vite` (6 or later) from the install folder `--vite-install`
+// Vite is the project's own: its `vite` (one of SUPPORTED_VITE_MAJORS) from the install folder `--vite-install`
 // names (#578): the project's `node_modules`, or the workspace root's when a monorepo hoists it.
 // This is the one module this view opens by name besides the entry: `node_modules/vite` under
 // that folder is read and imported, under `Shared` in `blastit dev` only, and only with Vite
@@ -375,9 +389,11 @@ async function startVite(root, install, configFile) {
   const folder = install ?? root;
   if (!isAbsolute(folder)) fatal('--vite-install must be the absolute folder Vite is installed in');
   const manifest = JSON.parse(readFileSync(join(folder, 'node_modules/vite/package.json'), 'utf8'));
-  if (!(Number(String(manifest.version).split('.')[0]) >= 6)) {
-    fatal(`vite ${manifest.version} is installed; blastit dev needs vite 6 or later`);
+  // A major outside SUPPORTED_VITE_MAJORS is refused by name, too old or too new (#613).
+  if (!SUPPORTED_VITE_MAJORS.includes(Number(String(manifest.version).split('.')[0]))) {
+    fatal(`vite ${manifest.version} is installed; blastit dev supports vite ${SUPPORTED_TEXT}: switch the project to one of them`);
   }
+  viteVersion = manifest.version;
   const target = importTarget(manifest.exports?.['.']) ?? manifest.module ?? manifest.main;
   if (typeof target !== 'string') fatal('vite has no ESM entry');
   const { createServer, DevEnvironment } = await import(
@@ -400,23 +416,89 @@ async function startVite(root, install, configFile) {
       fs: { strict: true, deny: ['.env*'] },
     },
   });
+  verifyViteInternals(server, DevEnvironment, manifest.version);
   // Vite starts its plugins when it listens, and this server never does, so the
   // start it would run runs here, before the first request: `buildStart`, then the
   // `listen(server)` of each environment that is Vite's own `DevEnvironment` (its HMR
   // channel, the dependency optimizer, the warm-up). A plugin's environment may bind a
-  // socket in its own `listen`, so it is never started (#283). Vite 6 to 8 all define
-  // `DevEnvironment.prototype.listen`; if the class is missing, no environment starts.
-  const container = server.environments?.client?.pluginContainer ?? server.pluginContainer;
-  await container.buildStart({});
+  // socket in its own `listen`, so it is never started (#283).
+  await server.environments.client.pluginContainer.buildStart({});
   await Promise.all(
-    Object.values(server.environments ?? {})
-      .filter(
-        (environment) =>
-          DevEnvironment !== undefined && environment.listen === DevEnvironment.prototype.listen,
-      )
+    Object.values(server.environments)
+      .filter((environment) => environment.listen === DevEnvironment.prototype.listen)
       .map((environment) => environment.listen(server)),
   );
   return server;
+}
+
+// ---- Vite internals this view relies on (#613) ----------------------------------------
+// Each internal is listed once, with where this view uses it. Each was checked on a real
+// `createServer` with this view's options, in a scratch project, on the exact versions
+// named: vite 6.4.6, 7.3.8 and 8.4.1. A Vite that lacks one is refused at boot by name.
+//   DevEnvironment.prototype.listen  startVite: each environment of Vite's own class starts
+//                                    with listen(server) (its HMR channel, the warm-up).
+//   environments.client              startVite (buildStart), graphFiles, invalidateFile.
+//   moduleGraph.idToModuleMap        graphFiles: the modules of each environment (.values()).
+//   moduleGraph.getModulesByFile     invalidateFile: the modules a changed file maps to.
+//   moduleGraph.invalidateModule     invalidateFile: drops each module the change reaches.
+//   module.file                      graphFiles, invalidateFile: a string, or null if virtual.
+//   module.importers                 invalidateFile: a Set of the modules that import one.
+//                                    The graph is empty at boot, so module.file and
+//                                    module.importers are checked by `checkModuleShape` on the
+//                                    first module a request loads, once, after that request.
+//   watcher.listeners                invalidateFile: Vite's change listeners (`watch: null`
+//                                    runs no watcher, so this view runs them).
+//   middlewares                      onRequest: every request enters vite.middlewares.
+//   transformIndexHtml               onRequest's entry-less page transform (Entryless.create).
+//   ssrLoadModule                    loadViteModule: the entry, loaded through Vite's graph.
+//   pluginContainer.buildStart       startVite: the plugins' start, before the first request.
+//   config.server.hmr.server         the hmr.server emitter startVite passes: Vite's HMR
+//                                    socket listens on it, and the upgrade facade feeds it.
+//   config                           coldFiles, at boot, reads config.configFile (absent when
+//                                    there is no config file: skipped), config.configFileDependencies
+//                                    (absent: none) and config.envDir (absent: the root). Only
+//                                    `config` itself is checked; those three members are optional.
+// A miss exits the view with one line naming the internal and the Vite version (`lacks`).
+function lacks(version, name) {
+  fatal(`vite ${version} lacks ${name}, which blastit dev relies on: install an official vite ${SUPPORTED_OR} release in the project`);
+}
+
+function verifyViteInternals(server, DevEnvironment, version) {
+  const missing = (name) => lacks(version, name);
+  const isFn = (value) => typeof value === 'function';
+  const isObject = (value) => value !== null && typeof value === 'object';
+  if (!isFn(DevEnvironment?.prototype?.listen)) missing('DevEnvironment.prototype.listen');
+  const environments = server.environments;
+  if (!isObject(environments?.client)) missing('environments.client');
+  for (const environment of Object.values(environments)) {
+    const graph = environment.moduleGraph;
+    if (!isObject(graph) || !isFn(graph.idToModuleMap?.values)) missing('moduleGraph.idToModuleMap');
+    if (!isFn(graph.getModulesByFile)) missing('moduleGraph.getModulesByFile');
+    if (!isFn(graph.invalidateModule)) missing('moduleGraph.invalidateModule');
+  }
+  if (!isFn(environments.client.pluginContainer?.buildStart)) missing('pluginContainer.buildStart');
+  if (!isFn(server.watcher?.listeners)) missing('watcher.listeners');
+  if (!isFn(server.middlewares)) missing('middlewares');
+  if (!isFn(server.transformIndexHtml)) missing('transformIndexHtml');
+  if (!isFn(server.ssrLoadModule)) missing('ssrLoadModule');
+  if (!isObject(server.config)) missing('config');
+  if (!isFn(server.config.server?.hmr?.server?.on)) missing('config.server.hmr.server');
+}
+
+// `module.file` and `module.importers` are checked on the first module a request loads: the
+// graph is empty at boot, so this runs once, after the request that first puts a module there
+// (`afterRequest`). The response is already written by then, so a miss exits the view by name.
+let moduleShapeChecked = false;
+function checkModuleShape() {
+  if (moduleShapeChecked || vite === null) return;
+  for (const environment of Object.values(vite.environments)) {
+    for (const mod of environment.moduleGraph.idToModuleMap.values()) {
+      moduleShapeChecked = true;
+      if (!(typeof mod.file === 'string' || mod.file === null)) lacks(viteVersion, 'module.file');
+      if (!(mod.importers instanceof Set)) lacks(viteVersion, 'module.importers');
+      return;
+    }
+  }
 }
 
 // The `import` target of a package.json `exports` value, through its conditions.
@@ -636,6 +718,7 @@ function flushLoaded() {
 // Runs after each request: the modules that request loaded are reported, so a save
 // to any of them after this point is watched.
 function afterRequest() {
+  checkModuleShape();
   if (report === null || vite === null) return;
   try {
     const fresh = graphFiles().filter((file) => !report.reported.has(file));
