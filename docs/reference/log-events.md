@@ -44,15 +44,18 @@ a file and leaving `(unmatched)` for a path nothing claimed:
 | `boot`, `ready`, `shutdown` | the server's lifecycle | see below |
 | `runtime` | what the entrypoint resolved to, at boot and after a change that alters it | `entrypoint` (`php`, `python`, `node`, `static`), and only the fields its row lists — see below |
 | `manifest.warning` | the manifest is usable but has a problem | `message` |
-| `dev.reload` | `blastit dev` replaced every view after a save | `routes` (all of them), `files` (what changed), `reason` (`loaded`, `preload`, `blastfile`, `overflow`) |
+| `dev.reload` | `blastit dev` reloaded views after a save: every view, or the ones a Vite module reached (`hot`) | `routes` (every route serving after the reload, or the views a `hot` change reached), `files` (what changed), `reason` (`loaded`, `preload`, `blastfile`, `overflow`, `hot`) |
 | `dev.reload.unavailable` | `blastit dev` could not watch anything at boot; the server serves | `errno`, `filesystem`, `cause` (`EPERM` only) |
 | `reload.check` | `blastit dev` started checking that a saved Python app loads; for an ordinary save the last working version serves meanwhile, and only a drain-end check holds requests | `message` (the sentence a reader sees: which check, and what requests do meanwhile) |
 
-`dev.reload` is `info`: one reload of every view, never a subset. On any tracked
-change `routes` lists every route serving after the reload, `files` the absolute
-paths that triggered it, and `reason` is `loaded` (a file the app loaded), `preload`
-(a `preload` module), `blastfile` (the `Blastfile`) or `overflow` (changes were
-dropped, so it reloads all). `dev.reload.unavailable` is a `warn` at boot:
+`dev.reload` is `info`: one reload of every view, never a subset, except a `hot`
+change (below). On any tracked change `routes` lists every route serving after the
+reload, `files` the absolute paths that triggered it, and `reason` is `loaded` (a
+file the app loaded, and the app restarted), `preload` (a `preload` module),
+`blastfile` (the `Blastfile`), `overflow` (changes were dropped, so it reloads
+all) or `hot` (a Vite module changed; the view refreshed in place, nothing
+restarted). A `hot` reload names in `routes` only the views the change reached,
+and no `process.spawned` follows it. `dev.reload.unavailable` is a `warn` at boot:
 watching is a dev convenience, so the server serves without it; `errno` is the
 symbolic name (`"EPERM"`), `filesystem` the filesystem type (`"xfs"`); `cause` is set only on an `"EPERM"` whose reason the process shows, as `"seccomp"` or `"capability"`.
 `--no-reload` emits neither, `blastit check` and `blastit test` never watch, and
@@ -81,6 +84,8 @@ believed.
 Websocket close codes are not a field of any event. A socket the scheduler closes
 `1013` ends with outcome `debt_cap` or `websocket_backlog`; the codes a Node websocket
 receives are on the [Node websockets page](../frameworks/node/websockets.md).
+
+A websocket is one `request`, logged when it closes: `status` is the `101` its upgrade was accepted with, and `duration_ms` runs from the upgrade's arrival to the close, so it is how long the socket was open, not the handshake.
 
 ## The three `boot` lines
 

@@ -647,6 +647,64 @@ fn a_drain_end_check_that_times_out_takes_its_grandchild_down() {
     running.terminate();
 }
 
+/// How many `→ app  200` request lines the boot has logged.
+fn ok_lines(running: &Running) -> usize {
+    text(running)
+        .lines()
+        .filter(|line| line.contains("→ app  200"))
+        .count()
+}
+
+/// Waits until the boot has logged more `→ app  200` request lines than `than`, so a
+/// request answered after a save is logged before the scan that follows it.
+fn wait_for_more_ok_lines(running: &Running, than: usize) {
+    let deadline = Instant::now() + wait::PATIENCE;
+    while ok_lines(running) <= than {
+        assert!(
+            Instant::now() < deadline,
+            "the boot never logged the request answered after the save:\n{}",
+            text(running)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// One save of the app file is a restart, and the log says so: its `dev.reload` reads
+/// `loaded`, the requests on either side of it are logged with their status, and no
+/// request line reads `0`. The pin for the hot path: a Python module that is not hot
+/// stays `loaded` (#570).
+#[test]
+fn a_save_of_the_app_file_is_logged_as_loaded_and_no_request_line_reads_status_zero() {
+    let project = project("reload-loaded-log", "old");
+    let mut running = boot_on_free_port(
+        |port| dev_boot(&project.dir, port, Forwarded::default()).spawn(port),
+        |running| lost_the_port(&text(running)),
+    );
+    answers(&mut running, "old");
+    output_names(&mut running, "→ app  200");
+    let before = ok_lines(&running);
+
+    project.write("app.py", answering("new"));
+    let reload = running
+        .wait_event("dev.reload", wait::PATIENCE)
+        .unwrap_or_else(|err| panic!("the save started no reload: {err}"));
+    assert!(
+        reload.contains("reason=loaded"),
+        "a restart of the app is `loaded`: {reload}\n{}",
+        text(&running)
+    );
+
+    answers(&mut running, "new");
+    wait_for_more_ok_lines(&running, before);
+    let log = text(&running);
+    let zero: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains(" → ") && line.contains("  0  "))
+        .collect();
+    assert!(zero.is_empty(), "a request line reads status 0:\n{log}");
+    running.terminate();
+}
+
 /// A save that makes the app raise is refused with its sentence: the boot is still
 /// running, the old app still answers, and the next good save is served.
 #[test]
