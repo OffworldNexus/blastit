@@ -19,8 +19,10 @@ $ BLASTIT_LOG_FORMAT=json blastit dev      # terminal 1, instead: the same repor
 
 !!! note "Draft"
     This page describes design `dev-errors.md` (#616). It is published as
-    `docs/reference/dev-errors.md` when the behaviour ships. The terminal view and the
-    browser page show the recommended answers to the owner's open choices (#651).
+    `docs/reference/dev-errors.md` when the behaviour ships. The outputs shown here are
+    the target form, drawn by a stand-in renderer from the binary's events. None of
+    them was captured from `blastit` itself. The terminal view and the browser page
+    show the recommended answers to the owner's open choices (#651).
 
 ## How a failure reaches you
 

@@ -2,7 +2,15 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-07
-- **Node:** #616. The evidence is #614 (branch `614-errors-matrix` @ `2f3dfa12`). This builds on ADR-0020 (`blastit-term`, `Row`/`Trace`) and **supersedes ADR-0020 decision 8 and `cli-ux.md` §5.10** on three points: the event name, the repeat wording, and the frame order.
+- **Node:** #616. The evidence is #614 (branch `614-errors-matrix` @ `2f3dfa12`). This builds on ADR-0020 (`blastit-term`, `Row`/`Trace`) and **supersedes in part ADR-0020 decision 8 and `cli-ux.md` §5.10, R15, the §1.2 exception example and the S3 row**, on six points:
+  1. the event name: `error`, with `kind: exception`;
+  2. the repeat wording: `(N×)`;
+  3. the frame order: app frames first;
+  4. the size rule: lossless `error.part` instead of dropping middle frames, which redefines `frames_omitted`;
+  5. `component` and provenance: the emitting process, with the view's text under `app`;
+  6. `request`-row folding.
+
+  ADR-0020's Status and `cli-ux.md` §5.10/R15 carry the pointer.
 - **Owner:** architect
 - **Design:** `docs/design/dev-errors.md`, `docs/design/dx-dev-errors.md`.
 - **Prototypes:**
@@ -29,13 +37,14 @@
 ## Decision
 
 1. **One capture path: `Frame::Note` (`0x15`), on `view.chan` only.**
-   - It carries an `ErrorNote`: kind, severity, class, message, frames, cause (≤ 3 deep), `after_head`, `dropped`.
+   - It carries an `ErrorNote`: kind, severity, class, message, frames, cause (≤ 3 deep), `frames_omitted`.
+   - **Provenance.** A NOTE may carry only the kinds `exception`, `warning` and `compile` on `view.chan`, and `boot` on the probe socket only. The rest are Blastit facts that `ErrorNote` cannot express: `crash`, `timeout`, `reload`, `refusal`, `exit`, `serving`, `after_head` and `dropped`. A NOTE carrying any other kind is rejected and counted. Its `class` must match an identifier charset.
    - It is tagged with the request id, or `0`, and sent before that request's `DONE` on the same channel.
    - The record is binary and bounded: at most `min(16 KiB, BLASTIT_FRAME_MAX)`, 64 frames, with caps on every string.
    - One codec in `blastit-frame` owns the caps and the `origin` rule. It never panics, and it ships with a corpus replay.
    - `Done` gains an optional exit status.
    - A boot failure travels on a new socketpair of the load probe, whose verdict comes from its exit code.
-2. **One event: `error`** (`blastit-events::ErrorEvent`).
+2. **One event: `error`** (`blastit-events::ErrorEvent`). `component` is the emitting Blastit process. Every view-supplied field (class, message, cause, frames, `frames_omitted`) sits under `app`, with `source: view`, and is rendered in the app's `Class: message` form. `frames_omitted` counts only the frames the view could not send.
    - `kind`: `exception | warning | crash | timeout | boot | reload | compile | refusal`.
    - It also carries the request (status as sent, `after_head`), `serving` (`yes | old_version | restarting | paused | no`, with one table of human words), a `hint` from Blastit's table, `repeat`, `exit` and `dropped`.
    - The `request` event of a failed request carries `error_id`.
@@ -58,6 +67,16 @@
    - Whether framework error pages are kept is owner choice 3.
 
    This ADR fixes the constraints on the layers, not which of them ship.
+
+   **Pending owner choices (#651).** Decisions 5(2), 5(3), 6 and 7 and the Consequences hold for the recommended options 1B, 2c and 3A. Under the others:
+   - **1A** drops `Panel`.
+   - **1C** replaces it with a keyboard-driven `--ui` dashboard. That **reopens ADR-0020 / `cli-ux.md`'s non-goal "a TUI" and §5.1's "never reads the terminal"**, so it needs an ADR-0020 amendment first.
+   - **2a** drops `blastit-devpage`, the `Held` state, the `Loopback` page proof and the dev 5xx delay, and keeps only the relay.
+   - **2b** drops the relay.
+   - **2d** drops both.
+   - **3B** replaces every held 5xx, framework pages included.
+
+   The full per-option map, covering requirements, labs, stories, the dx page and S5's paths, is in `dev-errors.md` §1.5. The capture path, the event, provenance, scheduler ownership, the backoff and the log layer are the same under every option.
 6. **Dev-only parts are absent from production by construction.**
    - `DevPage::new` requires a `Loopback` proof, which only `Loopback::from_bind` returns, for a loopback address.
    - Only the `BootMode::Dev` root builds `SchedulerWiring { dev: Some(..) }`. That struct also keeps `run` at 6 arguments.
@@ -76,11 +95,11 @@
 - The production log carries the full Node error message. `view.mjs` printed only the class name; this reverses it, consistently with `cli-ux.md` §5.10.
 - In dev, a crash loop becomes a visible pause. Production is unchanged, apart from one `warn` per minute.
 - A dev 5xx reaches the client at `DONE` rather than at its head.
-- Five slices:
+- Five slices, plus two spike tasks that block the rest of their slice:
   - S1 wire and scheduler;
   - S2 log, backoff and `check` (needs #610 S3);
-  - S3 Python and PHP;
-  - S4 Node and Vite;
+  - S3 Python and PHP, after **S3.0**, the PHP 8.3–8.6 `exit()` spike;
+  - S4 Node and Vite, after **S4.0**, the Vite 8.4 API spike (fallback: `ssrFixStacktrace`, at most once per error, if `ssrRewriteStacktrace` does not exist);
   - S5 the terminal view and browser (needs #651).
 - #643–#650 stay separate fixes, and the follow-ups in design §8.2 go to the planner.
 
