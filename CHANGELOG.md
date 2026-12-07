@@ -7,6 +7,9 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** under `blastit dev`, a broken Python app saved while an earlier reload is still draining no longer ends the session: its load check runs before the scheduler is stopped, and a refused save leaves the last working version serving.
+- **Changed:** `blastit dev` prints one `reload.check` line when a save's Python load check starts, so a slow import is visible while it runs.
+- **Changed:** the probe limit sentence names the limit in plain words: `BLASTIT_PROBE_TIMEOUT_MS` sets it, in milliseconds, and the default is 120000.
 - **Fixed:** a boot probe that is refused or times out now kills every process the app started, not only the probe itself: the Node probe leads its own process group and PHP and Node share one kill-and-reap, so a refused Node app can no longer leave a child running or holding its port (#516). A process that deliberately leaves the group is not chased in 0.2.x.
 - **Fixed:** a Python app that never finishes loading is refused at boot after `BLASTIT_PROBE_TIMEOUT_MS` (the same clock limit `entrypoint php` and `entrypoint node` use) instead of hanging.
 - **Fixed:** `SIGTERM` and `SIGINT` now stop a boot that is still loading the Python app (exit `0`); they used to be ignored until `SIGKILL`. Its log shows only the `stopped` shutdown phase, since nothing was draining.
