@@ -129,14 +129,19 @@ struct ComponentFds {
 /// Everything the new image adopts instead of creating (§4.6 step 7).
 ///
 /// Built once, at boot, from the components this image forked: their pids, the
-/// read ends of their log pipes, the scheduler's end of `http.chan` (kept open
-/// for the whole run so `http`'s peer never sees end-of-file), the `--learn`
-/// channels, the dev policy socket end and the Python handoff descriptors.
-/// `None` on every boot that cannot cycle (production, `check`, `--no-reload`).
+/// read ends of their log pipes, the scheduler's end of `http.chan`, the
+/// `--learn` channels, the dev policy socket end and the Python handoff
+/// descriptors. `None` on every boot that cannot cycle (production, `check`,
+/// `--no-reload`).
+///
+/// The scheduler's end of `http.chan` is kept open while a cycle can still adopt
+/// `http`, so `http`'s peer survives the scheduler a cycle stops. A shutdown
+/// releases it once the scheduler is gone (`shutdown.rs`): until init lets go,
+/// `http` never reads end-of-file and never finishes its last responses.
 struct Adoption {
     http: ComponentFds,
     dbproxy: Option<ComponentFds>,
-    chan: OwnedFd,
+    chan: Option<OwnedFd>,
     learn: Option<(RawFd, Option<RawFd>)>,
     policy: Option<OwnedFd>,
     /// The `(libpython, shim)` descriptors this image inherited from stage 0,
@@ -350,7 +355,7 @@ impl<'a> Supervisor<'a> {
                 http.map(|http| Adoption {
                     http,
                     dbproxy,
-                    chan,
+                    chan: Some(chan),
                     learn: parts.learn_fds,
                     policy: match parts.policy.take() {
                         Some(policy) => {

@@ -107,6 +107,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 - **Fixed:** a Vite project with no server file answered `500 handler failed` on `/` (#520). Vite's transformed `index.html` now answers, SPA deep links included, and a path nothing answers is a plain `404` naming what is missing; in `blastit dev` a `500` now says what failed.
 - **Changed:** Vite is detected when `node_modules/vite` is present with a `vite.config.*` or an `index.html`, so the official vanilla scaffolds, which have no config, are recognised (#520).
 - **Docs:** the README, home, getting-started, frameworks, reference and deploy pages now cover Node and Vite; the Node page is split into seven pages under `docs/frameworks/node/`.
+- **Fixed:** `blastit` finishes the response it was already sending when it is told to stop: `SIGTERM` during an in-flight request no longer ends the connection with no bytes (the http front end flushes for up to 1.5 s once the scheduler has drained, and `blastit dev` no longer waits for a SIGKILL).
 >
 ## 0.2.1 (2026-11-22)
 

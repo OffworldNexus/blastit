@@ -5,9 +5,11 @@
 //! (§2.1 — init runs no runtime, so a child's runtime is always its own), then
 //! serves until the channel closes or the process is killed.
 //!
-//! Returning from a role means the child failed. init treats the exit of http,
-//! scheduler or dbproxy as fatal (§8), so the exit code matters only to whoever
-//! reads the log: it is `0` when the role returned cleanly.
+//! Returning from a role means the child ended. init treats the exit of http,
+//! scheduler or dbproxy as fatal outside a shutdown (§8). During a shutdown,
+//! http returns once its channel has closed and its last responses are written,
+//! and that return is an error, so its exit code reads `1` there; only whoever
+//! reads the log looks at it.
 
 use std::cell::RefCell;
 use std::io;
@@ -100,9 +102,10 @@ pub fn runtime() -> io::Result<Runtime> {
 
 /// The http role: serve the inherited listener until `http.chan` fails (§2.3).
 ///
-/// Returns the process exit code: `0` when `serve` returned cleanly (which only
-/// happens when the scheduler's end closed, so init is going away), `1`
-/// otherwise.
+/// Returns the process exit code: `0` when `serve` returns `Ok`, `1` when it
+/// returns an error. A closed `http.chan` is an error (`ChannelClosed`), reached
+/// once the responses already handed over are written, so init is going away by
+/// then.
 pub fn http(fds: HttpFds, cfg: HttpConfig) -> i32 {
     let emit = events_sink(fds.events);
     let Ok(runtime) = runtime() else {
