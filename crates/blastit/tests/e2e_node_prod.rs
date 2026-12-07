@@ -3,8 +3,9 @@
 #![cfg(feature = "node")]
 //! `ADR-0018` through the real `blastit` binary, on Node 22, 24 and 26.
 //!
-//! Each leg boots `blastit dev` on one of the three fixture apps in
-//! `e2e/apps/node/` and talks to it over a real loopback socket. Production
+//! Each leg boots `blastit dev` (the single-uid simulation of production, below) on
+//! one of the three apps in `e2e/apps/node/` (SvelteKit is the official scaffold plus its
+//! overlay) and talks to it over a real loopback socket. Production
 //! `blastit` needs root (`e2e_node_refusals.rs` and `common/deployment.rs` say
 //! why), so the single-uid simulation is the leg that runs unprivileged here; it
 //! takes the same Node path as production (the pinned `node`, the bootstrap, the
@@ -159,8 +160,9 @@ fn hono_denies_traversal_and_hides_a_throwing_handlers_detail() {
 
 #[test]
 fn sveltekit_adapter_node_form_post_passes_the_csrf_origin_check() {
-    // The production-shaped SvelteKit project: the built adapter handler with no
-    // `vite.config.*` beside it, so `bind` picks `NodeMode::Serve` and the view answers
+    // The production-shaped SvelteKit project: the official scaffold (`adapter-node`) with
+    // its routes overlaid, built, and the built adapter handler with no `vite.config.*`
+    // beside it, so `bind` picks `NodeMode::Serve` and the view answers
     // from the built file, as `blastit` does (the leg's `serve` line). The assertions
     // are about SvelteKit's production form-origin check, which SvelteKit's own dev
     // server does not enforce (`dev` mirrors `npm run dev` there).

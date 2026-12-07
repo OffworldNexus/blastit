@@ -70,6 +70,11 @@ mod project;
 #[path = "common/proc.rs"]
 mod proc;
 
+/// The banner row a no-method view prints, asserted by the Python and PHP legs.
+#[cfg(any(feature = "python", feature = "php"))]
+#[path = "common/banner.rs"]
+mod banner;
+
 /// Writing the fixture interpreters this suite's refusals read.
 #[path = "common/exec.rs"]
 #[allow(dead_code)]
@@ -4038,6 +4043,44 @@ fn the_banner_names_every_view_and_mount() {
     );
     assert_eq!(row("view"), ["view", "hello", "GET,", "HEAD", "/hello/.*"]);
     assert_eq!(row("static"), ["static", "/site", "GET,", "HEAD", "site"]);
+}
+
+/// Boots `blastfile` with the entry file `entry` (its name and contents) under
+/// `runtime`, and asserts the no-method banner row (`common/banner.rs`). The view
+/// is `hello` at `/hello/*` with no method list, so it answers every method.
+#[cfg(any(feature = "python", feature = "php"))]
+fn boot_any_method_banner(runtime: &str, blastfile: &str, entry: (&str, &str)) {
+    let project = Project::new(&format!("banner-any-method-{runtime}"));
+    project.write("Blastfile", blastfile);
+    project.write(entry.0, entry.1);
+    // `start_with` is ungated: `start` exists only under python or static.
+    let mut dev = Dev::start_with(&project, &[], NO_RELOAD);
+    let dev = StopOnDrop(&mut dev);
+    dev.0.wait_ready("/hello/x");
+    banner::assert_any_method_row(&dev.0.text(), runtime);
+}
+
+/// §4: a view with no method list answers every method, and the banner says so in
+/// words on Python.
+#[cfg(feature = "python")]
+#[test]
+fn the_banner_says_any_method_for_a_view_with_no_method_on_python() {
+    boot_any_method_banner(
+        "python",
+        "app \"app\"\nentrypoint python \"app:app\"\n\nview hello \"/hello/*\" {}\n",
+        ("app.py", PARALLEL_APP),
+    );
+}
+
+/// §4: the same banner row for the same no-method view on PHP.
+#[cfg(feature = "php")]
+#[test]
+fn the_banner_says_any_method_for_a_view_with_no_method_on_php() {
+    boot_any_method_banner(
+        "php",
+        "app \"app\"\nentrypoint php \"public/index.php\"\n\nview hello \"/hello/*\" {}\n",
+        ("public/index.php", "<?php\necho \"hello\\n\";\n"),
+    );
 }
 
 /// §4: `--no-reload` watches nothing, so a save and a worker-cache write change
