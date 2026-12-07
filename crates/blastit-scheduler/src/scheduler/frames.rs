@@ -131,13 +131,8 @@ impl Scheduler {
                 });
                 Ok(())
             }
-            Ctl::Drain => {
-                self.draining = true;
-                self.drain_deadline = Some(Instant::now() + self.cfg.request_timeout);
-                // Every open websocket ends `1001` now, and the drain waits for each
-                // one's disconnect (ADR-0018 point 8).
-                self.ws_drain()
-            }
+            Ctl::Drain => self.begin_drain(false),
+            Ctl::ReloadDrain => self.begin_drain(true),
             // One save, one transaction over every pool (§4.6).
             Ctl::Reload => self.reload(),
             // The scheduler is the only sender of these.
@@ -146,6 +141,18 @@ impl Scheduler {
                 other.type_code().name()
             ))),
         }
+    }
+
+    /// Starts a drain: no admission and no spawn from now on. `reload` marks a
+    /// reload's drain, whose unserved requests are handed back (`Frame::Retry`)
+    /// rather than refused.
+    fn begin_drain(&mut self, reload: bool) -> Result<(), SchedulerError> {
+        self.draining = true;
+        self.reload_drain = reload;
+        self.drain_deadline = Some(Instant::now() + self.cfg.request_timeout);
+        // Every open websocket ends `1001` now, and the drain waits for each
+        // one's disconnect (ADR-0018 point 8).
+        self.ws_drain()
     }
 
     /// Queues a frame towards http.

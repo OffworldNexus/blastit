@@ -99,6 +99,14 @@ pub enum Frame {
         /// A close code RFC 6455 §7.4 allows on the wire.
         code: u16,
     },
+    /// The scheduler never dispatched this request, and a reload is replacing it
+    /// (`RETRY`, scheduler → http). http re-sends the request to the replacement,
+    /// or answers `503` itself when it cannot. `wait_ms` is how much longer the
+    /// request may wait, from the scheduler's own queue timeout.
+    Retry {
+        /// Milliseconds left of the request's queue wait.
+        wait_ms: u32,
+    },
     /// A `ctl.chan` message; always sent with `id == 0`.
     Ctl(Ctl),
 }
@@ -123,6 +131,7 @@ impl Frame {
             Self::Cost { .. } => TypeCode::Cost.code(),
             Self::Ready => TypeCode::Ready.code(),
             Self::Window { .. } => TypeCode::Window.code(),
+            Self::Retry { .. } => TypeCode::Retry.code(),
             Self::WsConnect { .. } => TypeCode::WsConnect.code(),
             Self::WsAccept { .. } => TypeCode::WsAccept.code(),
             Self::WsRecv(_) | Self::WsPong(_) => TypeCode::WsRecv.code(),
@@ -187,6 +196,10 @@ impl Frame {
                     });
                 }
                 sink.put_u32(*bytes);
+                Ok(())
+            }
+            Self::Retry { wait_ms } => {
+                sink.put_u32(*wait_ms);
                 Ok(())
             }
             Self::WsConnect { head, subprotocols } => {
@@ -304,12 +317,16 @@ impl Frame {
                 }
                 Self::Window { bytes }
             }
+            TypeCode::Retry => Self::Retry {
+                wait_ms: reader.u32("wait_ms")?,
+            },
             TypeCode::Spawn
             | TypeCode::Spawned
             | TypeCode::Retire
             | TypeCode::Exited
             | TypeCode::Drain
-            | TypeCode::Reload => Self::Ctl(Ctl::decode(code, &mut reader)?),
+            | TypeCode::Reload
+            | TypeCode::ReloadDrain => Self::Ctl(Ctl::decode(code, &mut reader)?),
         };
         reader.finish()?;
         Ok(frame)

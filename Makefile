@@ -279,6 +279,9 @@ rs-no-default: ## Build feature-less binary and prove static mount refusal when 
 		echo "no-default build: 0 $$crate dependencies"; \
 	done
 	$(CARGO) test -p blastit-scheduler --locked --no-default-features --test static_feature_off
+	@# The Vite refusal of a build without Node (`#520`) is compiled only when `node` is off,
+	@# so this is the one gate that runs it.
+	$(STANDALONE_ENV) $(CARGO) test -p blastit --locked --no-default-features --test e2e_prod_refusals a_vite_project_is_refused_by_a_build_without_node_not_by_python -- --exact
 
 # The feature sets an archive can ship. A `cfg` that orphans an item shows up only
 # in the leaner sets, so each one must build and lint clean on its own. Clippy
@@ -1174,9 +1177,13 @@ umask-test: ## Build the shims under umask 0002 and 0022 and require identical m
 
 # The cargo lock and the target/debug tripwire of `scripts/cargo-job.sh` (#489): real
 # subprocesses against the real script in a scratch worktree root, no cargo inside.
+# `e2e/rust_cache_sweep.py` runs the reference host sweeper (`scripts/rust-cache-sweep`)
+# against the same kind of scratch tree: it keeps a running job's target, deletes an
+# idle one and never leaves its roots (#489).
 .PHONY: cargo-job-test
 
 fast-check: cargo-job-test
 
-cargo-job-test: ## Prove scripts/cargo-job.sh serialises jobs and reports a vanished target/debug (#489)
+cargo-job-test: ## Prove cargo-job.sh serialises jobs, names the sweeper in its tripwire, and rust-cache-sweep keeps a running job's target (#489)
 	$(UV) run --no-project e2e/cargo_job_lock.py
+	$(UV) run --no-project e2e/rust_cache_sweep.py

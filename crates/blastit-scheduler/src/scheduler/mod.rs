@@ -53,7 +53,10 @@
 //! * A `DRAIN` rejects new requests with `503`/`queue_full` (the closest of the
 //!   seven outcomes, which §8.1 closes), and answers every request it can no
 //!   longer serve the same way: a queued one with no worker left to take it,
-//!   and one still collecting its body ([`Scheduler::reject_unserved`]).
+//!   and one still collecting its body ([`Scheduler::reject_unserved`]). A
+//!   reload's drain (`RELOAD_DRAIN`) instead admits and queues, and hands each
+//!   request it never dispatched back to http (`RETRY`) for the replacement
+//!   scheduler: see [`Scheduler::hand_back`].
 //! * A scheduler-written body is sent even for a `HEAD` request: deciding not
 //!   to is http's business, not the scheduler's (§2.3).
 //! * §8 Sizing's derived `BLASTIT_MAX_VIEW_PROCESSES` default is taken twice:
@@ -411,6 +414,14 @@ struct Scheduler {
     draining: bool,
     /// When draining gives up on the requests that are left.
     drain_deadline: Option<Instant>,
+    /// The drain is a reload's (`Ctl::ReloadDrain`): a request that was never
+    /// dispatched is handed back to http (`Frame::Retry`) instead of answered `503`.
+    /// A graceful shutdown's drain is never a reload's.
+    reload_drain: bool,
+    /// A reload asked for the views to be replaced and none has been spawned since.
+    /// While it is set, a route's wait for its first view keeps the queue timeout
+    /// even in `blastit dev`, since that view is a held spawn, not a compile.
+    reload_pending: bool,
     /// The websocket streams a drain ended, or found closing, whose http side has
     /// not yet reported its `WS_DISCONNECT`. The scheduler does not return while
     /// one is left, so a client still gets its close before the process exits
