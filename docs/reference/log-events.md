@@ -34,6 +34,7 @@ a file and leaving `(unmatched)` for a path nothing claimed:
 | Event | When | Key fields |
 |---|---|---|
 | `request` | once per request, at the end — the routing decision | `request_id`, `method`, `path`, `route` (the view's name; `static` when a static mount answered; null when neither did), `rule`, `status`, `outcome`, `queued_ms`, `duration_ms`, `bytes_in`, `bytes_out`, `cost_ns`, `cpu_ns`, `remote_addr` |
+| `websocket` | a websocket's client has its `101`: the socket is open, and it stays open until its close | `request_id`, `method`, `path`, `route` |
 | `sql.denied` | a statement was rejected | `route`, `pid`, `proxy`, `kind`, `sql` (normalised), `sqlstate`, `in_transaction`, `reason` |
 | `pg.refused` | a connection to a proxy was refused | `route`, `proxy`, `reason` (`credentials_mismatch`, `upstream_unreachable`, …) |
 | `http.rejected` | a request was refused before the scheduler | `remote_addr`, `status` (`400`, `413`, `431`, `501`…), `reason` |
@@ -85,7 +86,7 @@ Websocket close codes are not a field of any event. A socket the scheduler close
 `1013` ends with outcome `debt_cap` or `websocket_backlog`; the codes a Node websocket
 receives are on the [Node websockets page](../frameworks/node/websockets.md).
 
-A websocket is one `request`, logged when it closes: `status` is the `101` its upgrade was accepted with, and `duration_ms` runs from the upgrade's arrival to the close, so it is how long the socket was open, not the handshake.
+A websocket is logged twice. A `websocket` event says the socket is open, once the client has its `101`. One `request` follows when it closes: `status` is the `101` it was answered with, and `duration_ms` runs from the upgrade's arrival to the close. An upgrade whose `101` never reached the client has no `websocket` event, and its one `request` has status `0`, which means no response status was sent. Its outcome is `client_gone` when the client went away first, or the reason the scheduler ended it (such as `view_died`).
 
 ## The three `boot` lines
 

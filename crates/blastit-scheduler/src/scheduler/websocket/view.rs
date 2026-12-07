@@ -6,10 +6,6 @@ use blastit_frame::{RespHead, WsOutput};
 use super::super::*;
 use super::{WS_FAULT, WsPhase, spent_by};
 
-/// The status an accepted upgrade is answered with, and so the one its `request`
-/// event reports: `http` writes it when the view accepts (RFC 6455 §4.2.2).
-const SWITCHING_PROTOCOLS: u16 = 101;
-
 impl Scheduler {
     /// A `RESP_HEAD` before the accept. A `3xx`–`5xx` head is the refusal, an
     /// ordinary answer that ends the upgrade. A `1xx` or `2xx` head would be the
@@ -31,9 +27,10 @@ impl Scheduler {
         self.forward_head(stream_id, head)
     }
 
-    /// `WS_ACCEPT` from a view: the handshake's answer reaches http, the request is
-    /// answered `101` (its `request` event reports that status), the stream gives
-    /// back its worker slot, and `BLASTIT_REQUEST_TIMEOUT` stops.
+    /// `WS_ACCEPT` from a view: the handshake's answer reaches http, the stream
+    /// gives back its worker slot, and `BLASTIT_REQUEST_TIMEOUT` stops. The stream
+    /// is `Accepting` until http's `WS_OPENED` says the client has the `101`; until
+    /// then the request reports no status, so a failed write is never logged `101`.
     ///
     /// The subprotocol must be empty or one the client offered, byte for byte,
     /// and every header must be one `http` can write on the `101`. A violation,
@@ -69,9 +66,8 @@ impl Scheduler {
                 headers,
             },
         )?;
-        self.set_ws_phase(stream_id, WsPhase::Open);
+        self.set_ws_phase(stream_id, WsPhase::Accepting);
         if let Some(request) = self.requests.get_mut(&stream_id) {
-            request.status = SWITCHING_PROTOCOLS;
             request.deadline = None;
             if request.slots {
                 request.slots = false;
@@ -110,7 +106,9 @@ impl Scheduler {
                 self.dropped += 1;
                 Ok(())
             }
-            (WsPhase::Open, output) => {
+            // Accepted but not yet open: the view may send at once, and http holds
+            // the frames until it has written the `101` and reads them.
+            (WsPhase::Accepting | WsPhase::Open, output) => {
                 // A message is paid for from http's download credit, as a body is
                 // (§3.1). A view that sends beyond it gets its socket cut `1013`:
                 // the flood is the view's, and the scheduler keeps serving.

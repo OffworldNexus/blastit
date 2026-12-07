@@ -1,5 +1,5 @@
 //! The memory reading `BLASTIT_MEM_HIGH_WATERMARK` is compared against
-//! (`ARCHITECTURE.md` §8 Sizing, §9.2 #8).
+//! (`ARCHITECTURE.md` §8 Sizing, §9.2 #10).
 //!
 //! §8 asks one question of a reading: *may another view process start?* The
 //! figure it must not use is the cgroup's raw `memory.current`, because that
@@ -150,7 +150,7 @@ pub fn parse_reclaimable(text: &str) -> Option<u64> {
 /// Reads one usage reading from `root` (`/` in production).
 ///
 /// `None` when the machine's memory cannot be read at all, which every caller
-/// treats as "no reading", never as pressure (§9.2 #8). See [`sample`] when the
+/// treats as "no reading", never as pressure (§9.2 #10). See [`sample`] when the
 /// reason matters — a boot that reports the failure names the file.
 pub fn read(root: &Path) -> Option<Usage> {
     sample(root).ok()

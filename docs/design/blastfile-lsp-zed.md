@@ -1787,7 +1787,7 @@ brackets only. `autoclose_before` keeps `}` from auto-closing inside `,;]}`.
 
 | To **use** the extension | To **build** it (maintainers only) |
 |---|---|
-| Zed ≥ 0.205, and `blastit` on the shell `PATH` or `uv` in a project that has `blastit` | `cargo` and `clang` (Zed's builder installs the `wasm32-wasip2` target and wasi-sdk itself), and the pinned `tree-sitter-cli` to regenerate the grammar (§9.4) |
+| Zed ≥ 0.205, and `blastit` on the shell `PATH` or `uv` in a project that has `blastit` | `cargo` and `clang` (Zed's builder installs the `wasm32-wasip2` target and wasi-sdk itself), and `node` with `npm`, which install the locked `tree-sitter-cli` that regenerates the grammar (§9.4) |
 
 The user's machine needs no `npm`, no Tree-sitter CLI, no `cargo` and no `wasi-sdk` —
 the accepted page's sentence — because `src/parser.c` is committed (§9.4).
@@ -1811,7 +1811,8 @@ from the `PATH`/`SYSTEMROOT` allowlist, and `binary.env` is ignored". R35, R36, 
 ```
 editors/tree-sitter-blastfile/
   grammar.js                 # §9.2 — the only source of truth
-  package.json               # records the pinned generator version; no package tree, no lockfile
+  package.json               # pins the generator to one exact version (§9.4)
+  package-lock.json          # the lock `npm ci` installs from (§9.4)
   src/parser.c               # COMMITTED, generated
   src/tree_sitter/parser.h   # COMMITTED, generated (parser.c includes it)
   src/grammar.json           # COMMITTED, generated
@@ -2175,33 +2176,34 @@ case).
 
 ### 9.4 The pinned generator and the regeneration gate
 
-`package.json` records the generator's **exact** version (the `0.25.x` the `MB.22.4`
-author resolves, written into `RESULT.md`, `package.json` and the extension README). The
-gate runs the CLI pinned by `editors/tree-sitter-blastfile/package-lock.json`:
-`npm ci --ignore-scripts`, then `node install.js` inside `node_modules/tree-sitter-cli`
-fetches the native binary that the skipped postinstall would have, and
-`npx --no-install tree-sitter` runs it:
+`package.json` pins the generator to one exact version, `"tree-sitter-cli": "0.25.10"`, with
+no range. `package-lock.json` pins that version's tarball by `integrity` (sha512), and both
+files are committed. The gate installs from the lock and runs the CLI it resolves.
+`editors/zed/README.md` gives the same install steps to a reader of the extension, and runs the
+CLI through `npx --no-install tree-sitter` where the gate below puts `node_modules/.bin` on `PATH`:
 
 ```
 $ cd editors/tree-sitter-blastfile
-$ TS=$(sed -n 's/.*"tree-sitter-cli": "\([^"]*\)".*/\1/p' package.json)   # e.g. 0.25.3
-$ test -n "$TS"                                                          # the pin is recorded
-$ curl -fsSL -o /tmp/opencode/tree-sitter.gz \
-      "https://github.com/tree-sitter/tree-sitter/releases/download/v$TS/tree-sitter-linux-x64.gz"
-$ gunzip -f /tmp/opencode/tree-sitter.gz && chmod +x /tmp/opencode/tree-sitter
-$ /tmp/opencode/tree-sitter --version   # must print $TS, then put it on PATH
-$ export PATH=/tmp/opencode:$PATH      # so §9.5 and §10.4 can call `tree-sitter` bare
+$ npm ci --ignore-scripts                              # exactly package-lock.json; no lifecycle scripts
+$ (cd node_modules/tree-sitter-cli && node install.js)   # fetches the native binary the skipped postinstall would have
+$ export PATH="$PWD/node_modules/.bin:$PATH"            # so §9.5 and §10.4 can call `tree-sitter` bare
+$ tree-sitter --version                                 # must print 0.25.10, the version package.json pins
 $ tree-sitter generate
 $ git diff --exit-code -- src
 $ tree-sitter test
 ```
 
-Why the binary and not a package manager: `@0.25` is a **range** and `npx --yes` executes
-whatever the registry serves with the runner's credentials, in a repository whose Rust
-side is `CARGO_NET_OFFLINE`; and a machine that builds this grammar has `cargo`, `clang`
-and `curl` but is not guaranteed to have `npm` at all (this host has none). The release
-binary is one file, verified by its version string, so the gate needs no lockfile and no
-package tree. `git diff --exit-code -- src` is the grammar's `blastit fmt --check`: if
+Why a lock and not `npx`: `@0.25` was a **range**, and `npx --yes` executed whatever the
+registry served that day, with the runner's credentials, in a repository whose Rust side
+builds offline (`CARGO_NET_OFFLINE`). `npm ci` installs exactly the tree the lock records and
+refuses to run when `package.json` and the lock disagree. `--ignore-scripts` stops npm from
+running lifecycle scripts; the one thing the package's postinstall does, fetching the native
+binary, is run by `install.js` explicitly, so that fetch is a line of this section and not a
+side effect of `npm ci`. The native binary is pinned by version tag only: `install.js`
+verifies no sha256, so its content is trusted through the release tag. Pinning a checksum is
+open, and it is a follow-up, not decided here. Regenerating needs `node` and `npm`; the
+committed `src/` means no user machine does (§8.5).
+`git diff --exit-code -- src` is the grammar's `blastit fmt --check`: if
 `parser.c`, `grammar.json`, `node-types.json` or `src/tree_sitter/parser.h` is stale, the
 diff is non-empty and the gate fails. Zed's own `LANGUAGE_VERSION` ceiling was not
 measured (research, open questions); the defence is a dev install, which the guard cannot
@@ -2245,8 +2247,9 @@ R-ids: **R40** (the tree and the four committed generated files, `parser.h` incl
 **R42** (newlines are not extras; `_terminator` is explicit), **R43** (two string nodes
 plus `regex_raw_string` with the `regex_body` alias), **R44** (contextual keywords
 allowed as names), **R45** (the five traps + `$IDENT` + `regex '…'` + one-line block in
-the corpus), **R46** (the exact pinned release binary of §9.4, verified by `--version`, and the
-`git diff --exit-code` gate), **R47** (no false red: every fixture under
+the corpus), **R46** (the locked `tree-sitter-cli` of §9.4: `npm ci --ignore-scripts` from
+`package-lock.json`, the native binary fetched by `install.js` and checked by `--version`, and
+the `git diff --exit-code` gate), **R47** (no false red: every fixture under
 `test/fixtures/` parses with zero `ERROR`/`MISSING`, and the loop above is the command).
 
 ## 10. Queries: four files, fifteen captures, capture by parent node where it matters
@@ -2399,7 +2402,7 @@ about; `query '…'` strings stay `@string.special`. Revisit only if Blastit shi
 
 Each file is parsed against the grammar **and** run against the fixture, so a node name
 that does not exist (a typo, a renamed rule, a field the grammar lacks) fails in CI
-instead of silently painting nothing:
+instead of silently painting nothing. `tree-sitter` below is the locked binary of §9.4, on `PATH` after its `export`:
 
 ```
 $ cd editors/tree-sitter-blastfile
@@ -2694,13 +2697,13 @@ them; `RESULT.md` and the dispatch `FOLLOWUPS` list them.
 | `MB.22.3` | `! grep -q '_ => Position::NONE' crates/blastit-manifest/src/error.rs` | the wildcard removal has no observable test |
 | `MB.22.3` | a test asserts a positioned *syntax* error's exact site, a `Location`-carrying validation error at `(0,0)`, and a whole-file refusal at `(0,0)` | "a validation error's site" is unimplementable for a `Location`-only refusal while `Location` has no span (§4.2) — **amended 2026-11-18:** the `query` family is no longer such an error; `MB.34.4` gives `RedactedQueryPlaceholder`, `LiteralQuery` and `QueryTemplate` an `at`, so the `(0,0)` half of this test is about the `Location`-only variants and must not be written as a `query` fixture |
 | `MB.22.3` | `didChange` takes the **single** `contentChanges[0].text`; zero or more than one change object is **dropped silently** (§2.2 item 4, §2.5), not "takes the first" | §2.5 and §12.8 must state one behaviour; "takes the first" is a third |
-| `MB.22.4` | `uv run --frozen --no-sync --quiet blastit lsp`, and the pinned `tree-sitter` release binary of §9.4 instead of `npx --yes tree-sitter-cli@0.25`, in its brief and acceptance | §8.3 and §9.4: the first executes the worktree's build backend, the second runs an unpinned package from the network |
+| `MB.22.4` | `uv run --frozen --no-sync --quiet blastit lsp`, and the locked `tree-sitter-cli` of §9.4 (`npm ci --ignore-scripts`, `install.js`, `tree-sitter` on `PATH`) instead of `npx --yes tree-sitter-cli@0.25`, in its brief and acceptance | §8.3 and §9.4: the first executes the worktree's build backend, the second runs an unpinned package from the network |
 | `MB.22.4` | the three `grep` assertions of §10.4 (b)–(d) and the fixture loop of §9.5 | `query`'s exit status alone proves only that the files parse |
 | `MB.22.5` | `grep -Eq '^check:.*zed-check' Makefile` | a target that is not a prerequisite never runs |
 | `MB.22.5` | drop the `\|\| git fetch origin release/0.2.0` fallback from the shallow-fetch line | the fallback checks out the branch tip, which is exactly what §12.3 forbids |
 | `MB.22.4` and `MB.22.5` | delete the `tools/guard.py` claim from both acceptance blocks (`MB.22.4` item 7, `MB.22.5` item 6) and say `scripts/check_zed_extension.py` is the checker for `editors/**` | §8.1: `guard.py` bans wheels and oversized files and has no `editors/**` rule |
 | `MB.22.4` and `MB.22.5` | say fifteen named captures, not "the 45-theme allowlist": §10.1's allowlist is the fifteen names this design uses, and the guard enforces exactly those | §10.1, §12.4 |
-| `MB.22.4` | three edits to `editors/`: widen `method` to `[A-Z][A-Z0-9_-]*` (corpus line for `M-SEARCH`), add `(dotted_name) @property` to `highlights.scm` (§10.2), then regenerate `src/` with the §9.4 binary so `git diff --exit-code -- src` is empty | §9.3 names this as the grammar's one false red; `parser.rs`'s `is_method_word` accepts such methods |
+| `MB.22.4` | three edits to `editors/`: widen `method` to `[A-Z][A-Z0-9_-]*` (corpus line for `M-SEARCH`), add `(dotted_name) @property` to `highlights.scm` (§10.2), then regenerate `src/` with the §9.4 locked CLI so `git diff --exit-code -- src` is empty | §9.3 names this as the grammar's one false red; `parser.rs`'s `is_method_word` accepts such methods |
 | `MB.22.3` | drop "feed a non-ASCII diagnostic message" from bullet 1 and say the writer oracle is the non-ASCII **`uri`** (`Blåstfile`, §12.1) | every diagnostic message is ASCII by construction (§5.2, §11.3), so that instruction cannot be followed |
 | `MB.22.3` and `MB.22.6` | say the `# ✓ ok` fixture (now wrapped in a `view`) proves the 0-based **line** and `col-1`; the UTF-16 unit oracle is P2's `😀` fixture | §4.5: `✓` is on a line the error is not on |
 | `MB.22.5` | add `git cat-file -e "$REV:editors/zed/extension.toml"` beside the parser.c check | the pin must prove both halves of the commit (§12.3) |
@@ -2754,7 +2757,7 @@ Requirement index and nowhere stated.
 | Leaf | Work | Paths (the plan's, unchanged) | Acceptance additions |
 |---|---|---|---|
 | `MB.34.5` | the capability key, `Lines::offset`, the `codeAction` handler and its re-encoding, `§7.6`'s hover, `critical_lsp.rs`'s P7/H7/H8/C1–C8 | `crates/blastit/src/lsp/{mod,hover}.rs`, `crates/blastit/tests/critical_lsp.rs` | nothing new: the plan's four commands plus the recorded live session. **No `Cargo.toml` change** — `crates/blastit` already depends on `blastit-sqlpolicy` (`crates/blastit/Cargo.toml:47`), so `parameterize` is called directly |
-| `MB.34.6` | §9.2a's grammar delta, the three corpus files, §10.2's five rules, the regeneration and the two-commit rev pin, the guard's new properties | the plan's, unchanged | `/tmp/opencode/bin/tree-sitter test` with the new files; the fixture loop over 23 files; `make zed-check` |
+| `MB.34.6` | §9.2a's grammar delta, the three corpus files, §10.2's five rules, the regeneration and the two-commit rev pin, the guard's new properties | the plan's, unchanged | `tree-sitter test` (§9.4's locked binary on `PATH`) with the new files; the fixture loop over 23 files; `make zed-check` |
 | `MB.34.7` | the live proof: CLI, LSP and grammar agree on `9:16`, the Quick Fix round trip is clean, the documented commands run verbatim | the plan's, unchanged | the epic's transcript; the four user pages' commands |
 
 `MB.34.5` depends on `MB.34.4` only, and it reads the **model**, not `check`: a document
@@ -2776,7 +2779,7 @@ or a `codeAction` reuses it and the per-publish parse is the only one a keystrok
 | R25–R29 | §6 | `critical_lsp.rs`; `scripts/check_zed_extension.py` for R29 |
 | R30–R34 | §7 | `critical_lsp.rs` (contract) + `lsp.rs` unit tests (wording, H6) |
 | R35–R39 | §8 | `scripts/check_zed_extension.py` + its negative self-tests |
-| R40–R47, R43a | §9 | the pinned `tree-sitter` binary's `generate`/`test`/`parse`, `git diff --exit-code`, the fixture loop; `R43a` is the dotted `function` node of §9.2 |
+| R40–R47, R43a | §9 | the locked `tree-sitter-cli`'s `generate`/`test`/`parse`, `git diff --exit-code`, the fixture loop; `R43a` is the dotted `function` node of §9.2 |
 | R48–R52 | §10 | the four `tree-sitter query` runs and (b)–(d)'s three `grep`s |
 | R53–R59 | §12 | the commands of §12.1–§12.5; §12.6–§12.7 are human-only and recorded in `MB.22.5`'s `RESULT.md`; all seven are stated in §12.9 |
 | R60–R68 | §4.6, §7.6, §7A, §9.2a, §10, §13 | §13.2's table: `critical_lsp.rs` (P7, H7–H8, C1–C8), the two manifest/sqlpolicy suites, the grammar corpus, `make zed-check` |
@@ -2802,7 +2805,7 @@ deferred silently.
 | M4 | MAJOR | **accepted** → §3.3, §11 S5/S8: `panic::set_hook` writes one fixed line and `catch_unwind` guards every per-document call; stderr is an alphabet of four literals, asserted line by line. |
 | M5 | MAJOR | **accepted** → §2.5, §3.1: `MAX_DOCUMENT_BYTES = MAX_SOURCE_BYTES` bounds each entry; an oversized document is not stored (and its `TooLarge` is published), so 32 × 33 MiB is unreachable. |
 | M6 | MAJOR | **accepted** → §4.2, §4.5 P6: `Lines` builds the line-offset table once per publish and `point()` binary-searches; the bound is stated (`O(log lines + col)`) and timed. |
-| M7 | MAJOR | **accepted** → §9.1, §9.4, §10.4: the generator is the pinned **release binary** (no `npm`, no `npx`, no lockfile — this host has none), verified by `--version`; `package.json` records the exact version |
+| M7 | MAJOR | **accepted** → §9.1, §9.4, §10.4: the generator is `tree-sitter-cli` pinned to one exact version in `package.json` and locked by `package-lock.json` (#577); the gate runs `npm ci --ignore-scripts`, `install.js` for the native binary, and `tree-sitter --version` before `generate` |
 | M8 | MAJOR | **accepted** → §2.2, §2.5, §11.2: a `didChange` carrying `range` is refused **visibly** (notice plus removal from the map), so a client that ignores `change: 1` cannot leave stale diagnostics. |
 | m1 | MINOR | **accepted** → §11.2 now reads `89 more problems`, matching §5.7's arithmetic. |
 | m2 | MINOR | **accepted** → §2.5 and §5.1: the three session notices carry no `version`, and §5.1 says so. |
@@ -2890,7 +2893,7 @@ their files are the state of record. Every one of those items is fixed in this d
 | `R53–R59` cited but never stated | §12.9 states all seven against named commands |
 | the no-`id` rule contradicted the `-32600` row | §2.2 states one rule: no `id` **and** a `method` is a notification; an id-less invalid request is `-32600` with `id: null` |
 | zero/>1 `contentChanges`: silent vs visible | §2.2 item 4, §2.5 and the §12.8 row all say **dropped silently** |
-| the regeneration gate needed a lockfile the tree omits, on a host with no `npm` | §9.1/§9.4 use the pinned **release binary**, verified by `--version`; no `npm`, `npx`, `node_modules` or lockfile; R46 and §12.8 follow |
+| the regeneration gate needed a lockfile the tree omits, on a host with no `npm` | §9.1/§9.4 commit `package-lock.json` (#577) and run `npm ci --ignore-scripts` and `install.js` from it, then `tree-sitter --version`; R46 and §12.8 follow |
 | §12.5's "three documents … three outcomes" | one document, three texts, with a `formatting` → `null` request on the broken buffer (§12.5) |
 | the page's `uv run blastit lsp` vs §8.3's `--no-sync` | §8.3 distinguishes the human form from the editor form and says why; §12.8 hands the page row to a follow-up docs node |
 | exit `1` for two causes the page does not list | §2.4 keeps one rule; §12.8's page row lists both causes and the `uv` form |

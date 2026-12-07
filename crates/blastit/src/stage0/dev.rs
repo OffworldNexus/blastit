@@ -60,7 +60,7 @@ pub(super) struct DevBoot<'a> {
 /// watermark; with no view yet there is nothing to evict, so a boot here would
 /// serve nothing and say nothing — every request would wait out
 /// `BLASTIT_QUEUE_TIMEOUT` and answer `503`. A reading that cannot be taken is
-/// not pressure, exactly as in the scheduler (§9.2 #8).
+/// not pressure, exactly as in the scheduler (§9.2 #10).
 pub(super) fn memory_reading() -> Option<mem_usage::Usage> {
     mem_usage::read(Path::new("/"))
 }

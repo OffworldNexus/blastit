@@ -97,7 +97,7 @@ struct PreloadRequest<'a> {
     immortalize: &'a str,
 }
 
-/// What `preload` answers: §9.2 #7's pass.
+/// What `preload` answers: §9.2 #9's pass.
 #[derive(Debug, Deserialize)]
 struct PreloadAnswer {
     decision: String,
@@ -210,7 +210,7 @@ fn init_paths(
 struct Preloaded {
     /// The opaque preloaded image (§1.2.1: never freed).
     zygote: PyZygote,
-    /// §9.2 #7's pass, as the shim reported it.
+    /// §9.2 #9's pass, as the shim reported it.
     outcome: Immortalised,
 }
 
@@ -262,7 +262,7 @@ fn announce(inputs: &Inputs<'_>, outcome: &Immortalised) {
     );
 }
 
-/// The one `warn` line an §9.2 #7 pass that was decided and skipped owes.
+/// The one `warn` line an §9.2 #9 pass that was decided and skipped owes.
 fn warn_if_skipped(emitter: &Emitter, outcome: &Immortalised) {
     if outcome.on {
         return;

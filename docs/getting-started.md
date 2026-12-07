@@ -18,12 +18,14 @@ The installer adds the signed Blastit APT (Debian/Ubuntu) or RPM (Fedora/RHEL/Ro
 
 ```console
 $ uv init --app --python 3.14
-$ uv add --dev blastit pytest
+$ uv add --dev blastit
 ```
 
 ## 2. Write two files
 
 === "Python (WSGI)"
+    `blastit check` runs `pytest -q`, so the project needs it: `uv add --dev pytest`.
+
     ```python title="hello.py"
     def application(environ, start_response):
         start_response("200 OK", [("Content-Type", "text/plain")])
@@ -74,7 +76,7 @@ $ uv add --dev blastit pytest
 
 === "Node (Vite)"
     Node views need a `blastit` that has `entrypoint node` and the shim beside it: the installer's 0.2.1 stops on a Node file with `expected python or php, found node`.
-    `make node-shim` writes only `target/node-shim/libblastit_node-<arch>-<libc>.node`, which `blastit dev` and `blastit check` find when run from that `target/`. Vite 6+ must be in `node_modules`, beside the `Blastfile` or at its workspace root ([monorepo](frameworks/node/monorepo.md)), with a `vite.config.*` or an `index.html` beside the `Blastfile`; `blastit check` on a Node file runs the project's pytest suite.
+    `make node-shim` writes only `target/node-shim/libblastit_node-<arch>-<libc>.node`, which `blastit dev` and `blastit check` find when run from that `target/`. Vite 6+ must be in `node_modules`, beside the `Blastfile` or at its workspace root ([monorepo](frameworks/node/monorepo.md)), with a `vite.config.*` or an `index.html` beside the `Blastfile`; `blastit check` on a Node file runs the Node gate, then exits `2` with one sentence and runs no suite ([CLI](reference/cli.md#blastit-check)).
 
     ```js title="handler.mjs"
     export default {

@@ -138,7 +138,7 @@ pub const MIN_MEM_RESERVE: u64 = 64 * 1024 * 1024;
 
 /// Reads the machine's current memory usage, in bytes (§8 Sizing).
 ///
-/// §9.2 #8: only aggregates are reliable — `VmRSS` does not move under gVisor
+/// §9.2 #10: only aggregates are reliable — `VmRSS` does not move under gVisor
 /// — so init wires this to the cgroup's own accounting (or, without cgroups,
 /// `/proc/meminfo`). [`MemoryProbe::read`] returning `None` means "could not be
 /// read", and every caller then does nothing rather than acting on a number it

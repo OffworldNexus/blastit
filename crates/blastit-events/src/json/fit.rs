@@ -21,6 +21,10 @@ fn string_slots(event: &mut Event) -> Vec<(&'static str, &mut String)> {
             slots.push(("path", &mut info.path));
             slots.push(("remote_addr", &mut info.remote_addr));
         }
+        EventKind::WebSocket(info) => {
+            slots.push(("method", &mut info.method));
+            slots.push(("path", &mut info.path));
+        }
         EventKind::SqlDenied(info) => {
             slots.push(("proxy", &mut info.proxy));
             slots.push(("reason", &mut info.reason));

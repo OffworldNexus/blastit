@@ -10,7 +10,7 @@
 //! bind 0.0.0.0:$PORT
 //! fork http (base+1) and scheduler (base+2) — both before CPython exists
 //! initialise CPython, import BLASTIT_APP, preload, warm up, close DB handles
-//! gc.collect() · immortalize the preloaded heap (§9.2 #7) · gc.freeze()
+//! gc.collect() · immortalize the preloaded heap (§9.2 #9) · gc.freeze()
 //! boot: what the preload cost and the view cap memory buys (§8)
 //! ready
 //! supervise, holding the GIL

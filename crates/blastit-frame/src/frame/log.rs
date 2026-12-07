@@ -80,6 +80,7 @@ impl core::fmt::Debug for Frame {
             Self::WsDisconnect { code } => {
                 f.debug_struct("WsDisconnect").field("code", code).finish()
             }
+            Self::WsOpened => f.write_str("WsOpened"),
             Self::Ctl(msg) => f.debug_tuple("Ctl").field(msg).finish(),
         }
     }

@@ -41,7 +41,7 @@ names and which files it may read.
 | PostgreSQL | `postgres $DATABASE_URL`, grants per view | the same store, or a split `DB_*` block | `postgres $DATABASE_URL`, grants per view | none — a mount reads no store |
 | A request body | `body json`, `form`, `none` or `raw unvalidated` on the view | the same directive on the view | raw bytes; a view with no `body` (default `body none`) answers `413` | a `GET` carrying a body is `413` |
 | Filling the grants | `blastit check --learn` | `blastit dev --learn`, then `blastit fmt` | `blastit dev --learn` | nothing to learn |
-| The CI gate | `blastit check` runs `pytest` and the audit | `blastit fmt --check` plus an HTTP smoke run | `blastit check` refuses a missing or stale build or Node older than 22, then runs `pytest` as for any file | `blastit check` audits every `root` |
+| The CI gate | `blastit check` runs `pytest` and the audit | `blastit fmt --check` plus an HTTP smoke run | `blastit fmt --check` plus an HTTP smoke run | `blastit check` audits every `root` |
 | Production | `blastit --preset …` under real uids | `blastit --preset …` | `blastit --preset …` with a prebuilt handler; production never builds | `blastit --preset …` |
 
 !!! note "`--learn` covers what the audit cannot"

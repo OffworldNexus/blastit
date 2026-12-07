@@ -71,13 +71,14 @@ flowchart LR
           - run: npm ci && npm run build
           - run: curl -fsSL https://offworldnexus.github.io/blastit/install.sh | sh
           - run: make -C blastit-src node-shim && sudo cp blastit-src/target/node-shim/libblastit_node-*.node "$(dirname "$(readlink -f "$(command -v blastit)")")/"
-          - run: blastit check
+          - run: blastit fmt --check
+          - run: |
+              blastit dev &
+              for i in $(seq 30); do curl -fsS localhost:8080/ && exit 0; sleep 0.5; done; exit 1
     ```
 
-    `check` refuses a `node` below 22 and exits `2` on a missing or stale build. A Node-only project also
-    needs `uv add --dev pytest`, or `check` exits `2` with `pytest is not installed`. The installer, the
-    packages and the archives do not ship the shim, so the job builds it from a blastit checkout (`make node-shim`,
-    which needs a Rust toolchain) and copies it beside the real `blastit` file.
+    The job runs `fmt --check`, then starts the app with `blastit dev` and requests it. `check` refuses a `node` below 22 and a stale build with exit `2`, and past the gate it exits `2` with one sentence and runs no suite.
+    The installer, packages and archives do not ship the shim: the job builds it (`make node-shim`, which needs a Rust toolchain) from a blastit checkout and copies it beside the real `blastit` file.
 
 === "Static & SPA"
     ```yaml title=".github/workflows/check.yml"

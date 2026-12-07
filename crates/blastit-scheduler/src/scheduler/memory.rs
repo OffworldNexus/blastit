@@ -17,7 +17,7 @@ pub(super) struct MemSample {
 }
 impl Scheduler {
     /// Retires one idle view when aggregate memory is above
-    /// `BLASTIT_MEM_HIGH_WATERMARK` (§8 Sizing, §9.2 #8).
+    /// `BLASTIT_MEM_HIGH_WATERMARK` (§8 Sizing, §9.2 #10).
     ///
     /// One process per check and never one with a request in flight: the point
     /// is to give memory back, not to fail a request. With nothing idle the
@@ -63,7 +63,7 @@ impl Scheduler {
             .map(|view| view.key)
     }
 
-    /// Reads the machine's aggregate memory usage, if it can be read (§9.2 #8).
+    /// Reads the machine's aggregate memory usage, if it can be read (§9.2 #10).
     pub(super) fn read_memory(&self) -> Option<u64> {
         self.cfg
             .memory_usage
@@ -103,7 +103,7 @@ impl Scheduler {
         self.memory().is_some_and(|usage| usage > watermark)
     }
 
-    /// Takes §8 Sizing's derived view cap (§8 Sizing, §9.2 #8).
+    /// Takes §8 Sizing's derived view cap (§8 Sizing, §9.2 #10).
     ///
     /// §8 asks for the cap to come from the usage *after preload*, and that
     /// moment is not when the scheduler starts: init forks every view from its

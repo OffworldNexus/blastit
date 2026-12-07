@@ -28,7 +28,7 @@ flowchart LR
 | `dist/server/handler.mjs is older than pnpm-lock.yaml; pnpm-lock.yaml and package-lock.json disagree on the build command: keep one lockfile beside the Blastfile` | Several lockfiles name different build commands. | Keep one lockfile. |
 | `dist/server/handler.mjs is not a file; the entry is the built module` | The entry path is a folder, or a link to one. | Point the entry at the built file. |
 | `dist/server/handler.mjs is missing; package.json is not valid JSON: fix it, then run the build` | `package.json` does not parse. | Fix the JSON. |
-| `<python path>: pytest is not installed in the interpreter blastit runs on; install pytest: uv add --dev pytest` | `blastit check` runs the project's pytest suite, and its interpreter has no pytest, even on a Node-only project. | Run `uv add --dev pytest`, or skip `check` for a Node-only project. |
+| `blastit check: the check suite runs Python tests (pytest), but this app's entrypoint is Node, and Node has no test runner yet, so nothing ran: run blastit dev to serve it` (exit `2`) | The Node gate passed, and `check` stops on purpose: a Node entry has no test runner, so no suite runs. Do not add pytest for a Node-only project. | Run `blastit dev` and request the app, as [Vite & Node](index.md) shows. |
 
 ## Entry and views
 

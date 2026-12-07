@@ -176,7 +176,7 @@ use std::time::Duration;
 
 use blastit_events::{
     Component, Event, EventKind, ManifestWarning, Outcome, ProcessCap, ProcessRetired,
-    ProcessUnowned, RequestInfo, RetireReason, UnownedAction,
+    ProcessUnowned, RequestInfo, RetireReason, UnownedAction, WebSocketOpen,
 };
 use blastit_frame::{
     Ctl, DoneOutcome, Frame, FrameError, INITIAL_WINDOW, Limits, RawFrame, ReqHead, ReqHeadView,

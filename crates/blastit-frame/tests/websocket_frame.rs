@@ -138,6 +138,7 @@ fn every_ws_frame() -> Vec<(TypeCode, Frame)> {
         (TypeCode::WsSend, Frame::WsSend(WsOutput::Ping(Vec::new()))),
         (TypeCode::WsRecv, Frame::WsPong(vec![0, 255, 7])),
         (TypeCode::WsDisconnect, Frame::WsDisconnect { code: 1013 }),
+        (TypeCode::WsOpened, Frame::WsOpened),
     ]
 }
 
