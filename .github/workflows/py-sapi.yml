@@ -38,6 +38,9 @@
 #
 # Kept out of `make check` (Docker-free but needs several interpreters), exactly
 # like `php-sapi.yml`, so the shim cannot rot unnoticed between gates.
+#
+# A pull request that changes only the pages `ci.yml` ignores skips this file too
+# (`paths-ignore`): none of its legs reads a page. A push to `develop` runs it.
 name: Python SAPI
 
 # Runners are pinned, never `*-latest`. A runner-image bump is a deliberate PR
@@ -49,6 +52,21 @@ on:
     branches: [develop]
   pull_request:
     branches: [develop]
+    # The same ignore list as `ci.yml`: none of these legs reads a page.
+    # keep identical in ci.yml, php-sapi.yml, py-sapi.yml
+    paths-ignore:
+      - "docs/design/**"
+      - "docs/decisions/**"
+      - "docs/research/**"
+      - "docs/knowledge/**"
+      - "docs/testing/**"
+      - "docs/VISION.md"
+      - "AGENTS.md"
+      - "ARCHITECTURE.md"
+      - "CHANGELOG.md"
+      - "RELEASING.md"
+      - "TESTING_PLAN.md"
+      - "zensical.toml"
   workflow_dispatch:
 
 concurrency:
