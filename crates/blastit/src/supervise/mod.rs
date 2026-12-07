@@ -309,12 +309,15 @@ pub struct Supervisor<'a> {
     /// Whether this image is stopping its scheduler on purpose as part of a
     /// cycle (§4.6 step 5).
     ///
-    /// The one gate: while it is set, the scheduler's exit is the expected stop
-    /// (`component_exit`) and a closed `ctl.chan` is not a death (`ctl_closed`).
-    /// It is set by [`Supervisor::begin_cycle`] and cleared when the scheduler's
-    /// expected exit is reaped — which is the same wakeup that execs the
-    /// replacement, so a *later* genuine `scheduler-died` is fatal again.
+    /// Whether a draining cycle is in progress: from `Ctl::Reload` until the cycle
+    /// execs the replacement or is abandoned. While it is set a `SPAWN` is held, not
+    /// answered (`spawn.rs`). The scheduler's exit is expected only in the cycle's
+    /// `Stopping` stage ([`Supervisor::scheduler_stopping`]).
     reloading: bool,
+    /// The `SPAWN`s a draining cycle asked for and init holds (`spawn.rs`). They are
+    /// forked once no cycle is in progress (an abandoned or refused cycle put the old
+    /// topology back), and dropped with this image when the replacement takes over.
+    held_spawns: Vec<u32>,
 }
 
 impl<'a> Supervisor<'a> {
@@ -445,6 +448,7 @@ impl<'a> Supervisor<'a> {
             policy_out_of_step: AtomicBool::new(false),
             boot_pairs: parts.boot_pairs,
             reloading: false,
+            held_spawns: Vec::new(),
         }
     }
 

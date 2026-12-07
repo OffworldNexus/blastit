@@ -134,12 +134,17 @@ impl<'a> Supervisor<'a> {
     /// kept is init's own fork bound — see [`may_fork`] — because the scheduler
     /// must not be the only thing deciding how many processes init holds.
     pub(super) fn spawn(&mut self, route: u32) {
-        // A cycle has asked every view to retire and is about to replace this
-        // image: forking a view now would fork the **old** pre-fork heap after
-        // the reload, which is exactly the mixed-version bug the cycle exists
-        // to prevent. The scheduler is owed an answer, so the slot is refused.
+        // A cycle has asked every view to retire and may replace this image:
+        // forking a view now would fork the **old** pre-fork heap after the reload,
+        // which is exactly the mixed-version bug the cycle exists to prevent. The
+        // `SPAWN` is held rather than refused: a refusal reaches the scheduler as a
+        // failed fork (a warning and a backoff) for a route that failed nothing.
+        // [`Supervisor::resume_held_spawns_when_idle`] forks it once the old topology
+        // serves again, and the replacement image drops it when the cycle execs.
         if self.reloading {
-            self.send_spawn_refused(route);
+            if !self.held_spawns.contains(&route) {
+                self.held_spawns.push(route);
+            }
             return;
         }
         let index = route as usize;
@@ -275,6 +280,26 @@ impl<'a> Supervisor<'a> {
             }),
             Some(end),
         ))
+    }
+
+    /// Forks the `SPAWN`s a cycle held, once the old topology serves again: no
+    /// reload is draining, no cycle is in progress and no probe is checking a save.
+    /// An abandoned drain whose one retry is also refused or abandoned ends here,
+    /// and so does a refused check. A retry that is still checking or draining keeps
+    /// them held, since its `Ctl::Reload` would retire a view forked now. Nothing is
+    /// forked during shutdown.
+    pub(super) fn resume_held_spawns_when_idle(&mut self) {
+        if self.reloading
+            || self.cycle.is_some()
+            || self.probe.is_some()
+            || self.shutting_down
+            || self.held_spawns.is_empty()
+        {
+            return;
+        }
+        for route in std::mem::take(&mut self.held_spawns) {
+            self.spawn(route);
+        }
     }
 
     /// `SPAWNED` with pid 0 is the one answer that names no process: this
