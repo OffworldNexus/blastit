@@ -142,7 +142,7 @@ end is `dist/`, served as one static mount at `/`, and SvelteKit with `adapter-n
 command, which stays the one the lockfile selects. A `.mjs`, `.js` or `.cjs` target is a server
 module, and any other target is a folder of built static files. A folder target serves no views:
 its mount answers in their place, and a `static "/"` mount beside it is refused. `blastit dev`
-ignores the target and serves the source. [Vite projects](../frameworks/node/blastfile.md#vite-projects)
+ignores the target and serves the source. [Vite projects](../frameworks/vite/blastfile.md)
 has the table of forms and the refusals.
 
 ## Stores

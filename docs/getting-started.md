@@ -76,7 +76,7 @@ $ uv add --dev blastit
 
 === "Node (Vite)"
     Node views need a `blastit` that has `entrypoint node` and the shim beside it: the installer's 0.2.1 stops on a Node file with `expected python or php, found node`.
-    `make node-shim` writes only `target/node-shim/libblastit_node-<arch>-<libc>.node`, which `blastit dev` and `blastit check` find when run from that `target/`. Vite 6+ must be in `node_modules`, beside the `Blastfile` or at its workspace root ([monorepo](frameworks/node/monorepo.md)), with a `vite.config.*` or an `index.html` beside the `Blastfile`; `blastit check` on a Node file runs the Node gate, then exits `2` with one sentence and runs no suite ([CLI](reference/cli.md#blastit-check)).
+    `make node-shim` writes only `target/node-shim/libblastit_node-<arch>-<libc>.node`, which `blastit dev` and `blastit check` find when run from that `target/`. Vite 6+ must be in `node_modules`, beside the `Blastfile` or at its workspace root ([monorepo](frameworks/vite/monorepo.md)), with a `vite.config.*` or an `index.html` beside the `Blastfile`; `blastit check` on a Node file runs the Node gate, then exits `2` with one sentence and runs no suite ([CLI](reference/cli.md#blastit-check)).
 
     ```js title="handler.mjs"
     export default {
@@ -126,4 +126,4 @@ flowchart LR
     curl(["curl :8080"]) --> ingress["ingress"] -- "scheduler" --> view["view hello<br/>own process"] --> app["hello:application"]
 ```
 
-Next: [The Blastfile](blastfile.md) · [Vite & Node](frameworks/node/index.md) · [Install](install.md) · [Local](local.md) · [CI/CD](ci.md) · [Deployments](deploy/index.md)
+Next: [The Blastfile](blastfile.md) · [Vite & SvelteKit](frameworks/vite/index.md) · [Node (your own server)](frameworks/node/index.md) · [Install](install.md) · [Local](local.md) · [CI/CD](ci.md) · [Deployments](deploy/index.md)

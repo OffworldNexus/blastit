@@ -124,4 +124,4 @@ the app: each view's uid and `Seccomp:` mode, the capability sets of every child
 * [How it works](how-it-works.md) — the same machine, role by role.
 * [Deployments](deploy/index.md) — real uids, capabilities and the trust boundary in production.
 * [Troubleshooting](troubleshooting.md) — the symptom each refusal prints.
-* [Vite & Node security](frameworks/node/security.md) — the ownership rules for a Node view.
+* [Node views and ownership rules](frameworks/node/security.md) — the ownership rules for a Node view.

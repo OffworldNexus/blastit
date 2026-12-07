@@ -103,4 +103,4 @@ What it cannot do is the part that needs privilege: with no uid boundary between
 
 * [The security model](security.md) — the same machine, from the attacker's side.
 * [Deployments](deploy/index.md) — the real uid and capability path.
-* [Vite & Node](frameworks/node/index.md) — the Node view's request path and its build.
+* [Node (your own server)](frameworks/node/index.md) — the Node view's request path and its build.

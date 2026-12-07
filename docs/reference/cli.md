@@ -2,7 +2,7 @@
 
 | Command | For |
 |---|---|
-| `blastit dev` | your machine, no root; a Node view runs Vite inside it ([dev](../frameworks/node/dev.md)) |
+| `blastit dev` | your machine, no root; a Node view runs Vite inside it ([dev](../frameworks/vite/dev.md)) |
 | `blastit check` | CI (`blastit test` is an alias) |
 | `blastit fmt` | canonical `Blastfile` formatting (`--check` in CI) |
 | `blastit lsp` | your editor, Linux |
@@ -97,7 +97,7 @@ blastit check: the check suite runs Python tests (pytest), but this app's entryp
 An `entrypoint vite` file that serves a built folder, such as `dist`, is static-only: it
 needs no Node, runs nothing, and exits `0` after one warning line for each view it does
 not serve, such as `blastit check: warning: view "site" is not served: entrypoint vite serves the built folder "dist" at /`.
-Node app details: [Vite and Node](../frameworks/node/index.md).
+Vite app details: [Vite & SvelteKit](../frameworks/vite/index.md). Node server details: [Node (your own server)](../frameworks/node/index.md).
 
 ## `blastit fmt`
 

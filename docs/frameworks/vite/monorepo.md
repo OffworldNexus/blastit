@@ -37,12 +37,7 @@ view site "/*" {
 }
 ```
 
-Without an `entrypoint`, the Blastfile holds the view alone, and Vite answers every request, as [blastit dev](dev.md) describes:
-
-```text title="Blastfile"
-view site "/*" {
-}
-```
+Without an `entrypoint` line, Vite answers every request, as [blastit dev](dev.md) describes; the bare view is in [The Blastfile for Vite](blastfile.md#without-an-entrypoint).
 
 The config is `vite.config.ts` beside the Blastfile in both forms; the Vite install is searched above it.
 
@@ -76,5 +71,6 @@ The boot refuses and names the folder it searched and the root it stopped at. Th
 ## Where next
 
 - [blastit dev and hot reload](dev.md): Vite inside the view, and what a save reloads.
-- [The Blastfile for Node](blastfile.md#vite-projects): the three `entrypoint vite` forms.
+- [The Blastfile for Vite](blastfile.md): the three `entrypoint vite` forms.
 - [Troubleshooting](troubleshooting.md): each refusal and its fix.
+- [Vite & SvelteKit](index.md): the requirements and the three steps.

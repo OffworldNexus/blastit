@@ -102,8 +102,8 @@ view site "/*" {
 }
 ```
 
-The React app runs from source on that one URL, with HMR through Vite's socket and no second port. SvelteKit and React Router run the same way: [the scaffolds guide](https://offworldnexus.github.io/blastit/frameworks/node/scaffolds/).
-`npm run build` writes `dist/`, and `blastit` serves that folder in production with no Node: the production build and the entry rules are in [Vite & Node](https://offworldnexus.github.io/blastit/frameworks/node/).
+The React app runs from source on that one URL, with HMR through Vite's socket and no second port. SvelteKit and React Router run the same way: [the scaffolds guide](https://offworldnexus.github.io/blastit/frameworks/vite/scaffolds/).
+`npm run build` writes `dist/`, and `blastit` serves that folder in production with no Node: the production build is in [Vite & SvelteKit](https://offworldnexus.github.io/blastit/frameworks/vite/production/), and the entry rules are in [Node (your own server)](https://offworldnexus.github.io/blastit/frameworks/node/entry/).
 
 ## What `blastit check` prints
 

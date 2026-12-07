@@ -123,4 +123,4 @@ flowchart LR
     client(["client"]) --> view["view · own uid"] -- "socket" --> dbproxy["dbproxy · the only credentials"] --> db[("PostgreSQL")]
 ```
 
-No view holds a database password or opens a TCP socket unless its own block says so ([Security model](security.md)). Next: [Getting started](getting-started.md) · [The Blastfile](blastfile.md) · [Vite & Node](frameworks/node/index.md) · [Install](install.md) · [CI/CD](ci.md) · [Deployments](deploy/index.md)
+No view holds a database password or opens a TCP socket unless its own block says so ([Security model](security.md)). Next: [Getting started](getting-started.md) · [The Blastfile](blastfile.md) · [Vite & SvelteKit](frameworks/vite/index.md) · [Node (your own server)](frameworks/node/index.md) · [Install](install.md) · [CI/CD](ci.md) · [Deployments](deploy/index.md)

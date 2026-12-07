@@ -38,12 +38,12 @@ $ blastit dev
 
 The same Blastfile serves the React Router welcome page: `GET /` returns `200`, the title is `New React Router App`, and the body shows "What's next?" beside the React Router links. Edit `app/routes/home.tsx` and save: the open page updates in place.
 
-For a production boot, React Router needs a server handler that imports your build. [The Blastfile for Node](blastfile.md#react-router) gives the three lines, and [Production](production.md) gives the rules.
+For a production boot, React Router needs a server handler that imports your build. [The Blastfile for Node](../node/blastfile.md#react-router) gives the three lines, and [Production](production.md) gives the rules.
 
 | Framework | Scaffold | Page at `/` | Production |
 |---|---|---|---|
 | SvelteKit (Kit 3, Vite 8) | `sv create`, minimal, TypeScript | `<h1>Welcome to SvelteKit</h1>` | `adapter-node` writes `build/handler.js` |
-| React Router (v8, Vite 8) | `create-react-router --yes` | the welcome page, title `New React Router App` | server handler, see [Blastfile](blastfile.md#react-router) |
+| React Router (v8, Vite 8) | `create-react-router --yes` | the welcome page, title `New React Router App` | server handler, see [Blastfile](../node/blastfile.md#react-router) |
 
 !!! note "The first request is slow"
 
@@ -64,7 +64,8 @@ flowchart LR
 
 ## Where next
 
-- [The Blastfile for Node](blastfile.md): the Vite forms, the handler contract and React Router's server handler.
+- [The Blastfile for Vite](blastfile.md): the three `entrypoint vite` forms.
 - [blastit dev and hot reload](dev.md): what a save reloads, and the form-origin note for SvelteKit.
 - [Production](production.md): the build, the checks and the root boot.
-- [Vite & Node](index.md): what runs, and the rest of the Node guides.
+- [Vite & SvelteKit](index.md): what runs, and the requirements.
+- [Node, your own server](../node/index.md): a server file of your own, and React Router's handler.

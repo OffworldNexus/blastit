@@ -126,4 +126,4 @@ A Node view needs **Node 22 or later** on the host (22, 24 and 26 are supported)
 
 * [Getting started](getting-started.md) — two files, three steps.
 * [Command line](reference/cli.md) — every flag, and which binary answers.
-* [Settings](reference/settings.md) · [CI/CD](ci.md) · [Vite & Node](frameworks/node/index.md) · [Deployments](deploy/index.md).
+* [Settings](reference/settings.md) · [CI/CD](ci.md) · [Vite & SvelteKit](frameworks/vite/index.md) · [Node (your own server)](frameworks/node/index.md) · [Deployments](deploy/index.md).

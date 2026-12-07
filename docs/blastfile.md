@@ -96,7 +96,7 @@ $ blastit dev
 ```
 
 PHP runs on the host's NTS `libphp`; a static site needs no language runtime. A Node view
-needs Node 22 or later and a `blastit` built with the Node view and its shim ([Vite & Node](frameworks/node/index.md)).
+needs Node 22 or later and a `blastit` built with the Node view and its shim ([Vite & SvelteKit](frameworks/vite/index.md) or [Node (your own server)](frameworks/node/index.md)).
 
 It binds `127.0.0.1:8080` (`--port` moves it) and reloads every view on save.
 `blastit dev --learn` allows what the file does not cover and records it: stop with
@@ -124,4 +124,4 @@ it edits ([the reference](reference/blastfile.md#blastit-check)).
 * [Local development](local.md) — PostgreSQL, `--learn`, a denial.
 * [CI/CD](ci.md) — the same gate in a runner.
 * [Deployments](deploy/index.md) — production refuses to start on one uid.
-* [Vite & Node](frameworks/node/index.md) · [Blastfile reference](reference/blastfile.md) · [CLI reference](reference/cli.md).
+* [Vite & SvelteKit](frameworks/vite/index.md) · [Node (your own server)](frameworks/node/index.md) · [Blastfile reference](reference/blastfile.md) · [CLI reference](reference/cli.md).

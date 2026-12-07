@@ -1,6 +1,12 @@
-# Vite & Node
+# Node (your own server)
 
-A Vite-built app runs as one Node view, next to your Python, PHP and static views. `blastit` serves what your build writes: a folder of static files for a Vite front end, or the handler a server framework builds. `blastit dev` serves your source on one URL, with Vite running inside that view.
+A Node view runs a server file you write. `entrypoint node "<file>"` names a module that exports `handler` or `default`, and blastit serves it through a route, in its own process, next to your Python, PHP and static views. A Vite project has its own track: [Vite & SvelteKit](../vite/index.md).
+
+## Requirements
+
+- Node 22, 24 or 26 (`node --version` prints `v22` or later).
+- The entry file: a `.mjs`, `.js` or `.cjs` module that exports `handler` or `default` ([What a Node entry must export](entry.md)).
+- A `blastit` built with the Node view, and its shim beside it ([Production](production.md#the-shim)).
 
 ## Three steps
 
@@ -10,12 +16,6 @@ A Vite-built app runs as one Node view, next to your Python, PHP and static view
 $ blastit --version
 $ node --version
 ```
-
-The Node answer must be `v22` or later. Node 22, 24 and 26 are supported.
-
-!!! note "A Node view needs the shim beside blastit"
-
-    A Node view needs a `blastit` that has `entrypoint node`. `make node-shim` writes only `target/node-shim/libblastit_node-<arch>-<libc>.node`. `blastit dev` and `blastit check` find it there when blastit runs from the same `target/`. Every other boot, production included, needs that file copied beside the `blastit` executable.
 
 **2. Write the two files.**
 
@@ -50,17 +50,17 @@ The banner ends with the route:
 view  site  GET, HEAD  /.*
 ```
 
-`/.*` is the route `"/*"` from the `Blastfile`, shown as a regular expression: it matches every path.
-
-In a second terminal:
+`/.*` is the route `"/*"` from the `Blastfile`, shown as a regular expression: it matches every path. In a second terminal:
 
 ```console
 $ curl -i http://127.0.0.1:8080/
 ```
 
-The body is `hello from your handler`. In a project with Vite, the first request takes a few seconds while Vite starts inside the view.
+The body is `hello from your handler`.
 
-A Vite project needs no handler file: `entrypoint vite` names it, and [Vite projects](blastfile.md#vite-projects) gives the forms. What the handler export must look like is in [What a Node entry must export](entry.md).
+!!! note "The Node view needs the shim beside blastit"
+
+    `blastit dev` runs the Node view, so the `blastit` that runs it needs the shim beside it. [Production](production.md#the-shim) says where the file goes.
 
 ## How a request flows
 
@@ -75,19 +75,27 @@ The view never parses HTTP. `http` does that under its own uid, and the view rec
 
 | You use | Status |
 |---|---|
-| `export default { fetch }` or `export function handler(req, res)` | Yes, through the [handler contract](blastfile.md#the-handler-contract) |
-| Vite 6+ in `node_modules` (beside the Blastfile or at the workspace root), with a `vite.config.*` or an `index.html` beside the Blastfile, with or without a handler entry | Yes, inside `blastit dev`, from source with hot reload ([dev.md](dev.md)). `entrypoint vite` names the project, and production serves its build ([production.md](production.md)). A minimal Blastfile (`view site "/*" {` and `}`) serves a Vite client app with no entry. [SvelteKit and React Router](scaffolds.md) run from source under `blastit dev`. |
-| `export function upgrade(req, socket, head)` | Yes, for `ws` and `@hono/node-ws` ([websockets.md](websockets.md)) |
+| `export default { fetch }` or `export function handler(req, res)` | Yes, through the [entry contract](entry.md#the-contract) |
+| `export function upgrade(req, socket, head)` | Yes, for `ws` and `@hono/node-ws` ([websockets](websockets.md)) |
 | An app that calls `listen()` | Blastit serves the entry's `handler` or `default` through the route; a port the app opens itself is not a Blastit route. Without `egress any` the view cannot create an IPv4 or IPv6 socket, so `listen()` fails |
+| A Vite project with no server file of your own | Yes, in [Vite & SvelteKit](../vite/index.md). `entrypoint vite` names it, and production serves its build |
 | `blastit check` | Runs the Node gate (binary, version, fresh build), then exits `2` with one sentence and runs no suite: Node has no test runner ([CLI](../../reference/cli.md#blastit-check)) |
+
+## blastit dev
+
+`blastit dev` loads the entry once at boot, in the probe that [What blastit checks](entry.md#what-blastit-checks-before-it-serves) describes, and serves it on the Blastfile's URL.
+
+- The watched set is the entry, `package.json`, the lockfile and the `Blastfile`. A save to one of them restarts the view on the same URL, and the next request reaches the new process.
+- A save to a module the entry imports does not reload.
+- In a `blastit dev` boot that has a Node view, a dispatched request may take up to `BLASTIT_PROBE_TIMEOUT_MS` (120 s by default) instead of `BLASTIT_REQUEST_TIMEOUT`. Every route of that boot gets the longer wait, and production keeps `BLASTIT_REQUEST_TIMEOUT`.
+- `--host` binds beyond loopback, and a writable shim is printed as a `node:` line. Both are in [Network and uid](../vite/dev.md#network-and-uid).
 
 ## Where next
 
-- [What a Node entry must export](entry.md): the handler, the `upgrade` export and the boot probe, in one place.
-- [The Blastfile for Node](blastfile.md): a fuller Blastfile, the Vite forms and the boot probe.
-- [blastit dev and hot reload](dev.md): Vite inside the view, and what a save does.
+- [What a Node entry must export](entry.md): the handler contract, the boot checks and the framework table.
+- [The Blastfile for Node](blastfile.md): a fuller Blastfile, the entry path, React Router and the boot probe.
 - [Websockets](websockets.md): the `upgrade` export, heartbeats and close codes.
-- [Production](production.md): the prebuilt handler and the checks before it binds.
-- [Security rules](security.md): what a Node view can reach, and what it cannot.
+- [Production](production.md): the Node 22 gate, the shim and the checks before a server module binds.
+- [Ownership rules](security.md): what a Node view can reach, and what it cannot.
 - [Troubleshooting](troubleshooting.md): each refusal and its fix.
-- [CI/CD](../../ci.md) runs the same file on a runner, and [Deployments](../../deploy/index.md) covers real uids.
+- [Vite & SvelteKit](../vite/index.md) for a Vite project, and [CI/CD](../../ci.md) and [Deployments](../../deploy/index.md) for the rest of the path.

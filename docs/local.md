@@ -56,7 +56,7 @@ flowchart LR
 ```
 
 `blastit dev` runs Vite inside a Node view when Vite 6 or later sits in `node_modules` (beside the Blastfile or at the workspace root) and an `index.html` or a `vite.config.*` sits beside the Blastfile:
-one process and one URL, with HMR for saved modules. A server handler is optional; the [Node dev rules](frameworks/node/dev.md) say which saves reload.
+one process and one URL, with HMR for saved modules. A server handler is optional; the [Vite dev rules](frameworks/vite/dev.md#saving-changes) and the [Node dev rules](frameworks/node/index.md#blastit-dev) say which saves reload.
 
 ## PostgreSQL and `DATABASE_URL`
 
