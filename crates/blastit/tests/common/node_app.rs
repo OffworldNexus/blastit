@@ -39,7 +39,7 @@ pub enum Served {
 
 /// The `PATH` a Node leg's npm runs under: the Node's own `bin` first.
 #[cfg(feature = "node")]
-fn node_path(node: &NodeUnderTest) -> String {
+pub fn node_path(node: &NodeUnderTest) -> String {
     let bin = node.path.parent().expect("node has a bin directory");
     format!(
         "{}:{}",
@@ -89,6 +89,53 @@ pub fn prepared_monorepo(app: &str, member: &str, test: &str, node: &NodeUnderTe
     let dest = target_tmp("node-dev-apps").join(format!("{app}-{test}"));
     install_fresh(&dest, &Path::new(APPS).join(app), &node_path(node));
     dest.join(member)
+}
+
+/// Puts the Vite major matrix's sources back into `project` (`#613`): the Vite 8 scaffold
+/// `vite-<tpl>` copied over it, then the `major`'s own manifest and lock. Every boot of a leg starts
+/// here, so an edit an earlier boot saved is overwritten, and the optimizer's cache under
+/// `node_modules/.vite` is removed, so a boot's dependencies are optimized by that boot.
+#[cfg(feature = "node")]
+pub fn restore_vite_major(major: u8, tpl: &str, project: &Path) {
+    copy_tree(&Path::new(APPS).join(format!("vite-{tpl}")), project);
+    if major != 8 {
+        let overlay = Path::new(APPS)
+            .join("vite-matrix")
+            .join(format!("v{major}"))
+            .join(tpl);
+        copy_tree(&overlay, project);
+    }
+    remove_tree(&project.join("node_modules/.vite"));
+}
+
+/// A fresh project for the Vite major matrix (`#613`): the Vite 8 scaffold `vite-<tpl>`'s sources,
+/// with the `major`'s own `package.json` and lock overlaid from `vite-matrix/v<major>/<tpl>`, then
+/// installed with `npm ci`. Version 8 keeps the scaffold's own lock. When `BLASTIT_VITE_CANARY` is
+/// set, that Vite version is then installed over the lock without saving it (the canary run). The
+/// project is not built: a leg boots it from source, or builds it itself.
+#[cfg(feature = "node")]
+pub fn prepared_vite_major(major: u8, tpl: &str, test: &str, node: &NodeUnderTest) -> PathBuf {
+    let dest = target_tmp("node-vite-matrix").join(format!("v{major}-{tpl}-{test}"));
+    remove_tree(&dest);
+    restore_vite_major(major, tpl, &dest);
+    let path = node_path(node);
+    npm(&dest, &path, &["ci", "--no-audit", "--no-fund"]);
+    if let Ok(version) = std::env::var("BLASTIT_VITE_CANARY") {
+        let spec = format!("vite@{version}");
+        npm(
+            &dest,
+            &path,
+            &[
+                "install",
+                "--no-save",
+                "--legacy-peer-deps",
+                "--no-audit",
+                "--no-fund",
+                spec.as_str(),
+            ],
+        );
+    }
+    dest
 }
 
 /// Replaces `dest` with a fresh copy of the sources at `src`, then installs its lock

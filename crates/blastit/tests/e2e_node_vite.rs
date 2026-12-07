@@ -45,9 +45,7 @@
 
 use std::fs;
 use std::net::TcpStream;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::thread::sleep;
 use std::time::Duration;
 
 /// The Node boots and project copies (shared with `e2e_node_dev.rs`).
@@ -64,6 +62,10 @@ mod views;
 #[path = "common/vite_hmr.rs"]
 #[allow(dead_code)]
 mod vite_hmr;
+/// The Vite legs every scaffold runs (shared with `e2e_node_vite_matrix.rs`).
+#[path = "common/vite_legs.rs"]
+#[allow(dead_code)]
+mod vite_legs;
 /// The RFC 6455 client the HMR socket is read through.
 #[path = "common/ws_wire.rs"]
 #[allow(dead_code)]
@@ -74,14 +76,13 @@ use node_boot::{
     nodes_under_test, prepared_in_folder, prepared_monorepo, prepared_served, remove_tree,
     write_project,
 };
-use views::Response;
-use vite_hmr::{await_served, connected_hmr_socket, edit_until_reported_in};
+use vite_legs::{
+    BLASTFILE, REACT, REACT_TS, SECRET, SVELTE, Scaffold, VANILLA, VANILLA_TS, VUE, assert_type,
+    hmr_reports_an_edit, hmr_reports_an_edit_in, keeps_what_is_outside_what_is_served,
+    serves_a_client_route_as_the_page, serves_from_source_checks, serves_the_page,
+    serves_the_public_file_and_404, write_leg_files,
+};
 
-/// The Blastfile the legs write: one view and no entry. Its entry, `server.js`, is never
-/// part of a scaffold. README.md and docs/frameworks/node/index.md show this exact file.
-const BLASTFILE: &str = "view site \"/*\" {\n}\n";
-/// The credential the legs write into the project's `.env`. No response body may carry it.
-const SECRET: &str = "vite-leg-credential-do-not-serve";
 /// The links a dotfile leg makes in its project, as `(name, target)`: two pages that link
 /// the `.env` file, and one that links a file of the project.
 const LINKS: [(&str, &str); 3] = [
@@ -92,71 +93,6 @@ const LINKS: [(&str, &str); 3] = [
 /// The bound on a production refusal's run: a refusal exits at once, so this only stops a
 /// boot that serves from running on.
 const REFUSAL_BOUND: Duration = Duration::from_secs(60);
-
-/// One scaffold's leg: its fixture, and the module chain a browser requests.
-struct Scaffold {
-    /// The fixture's directory name under `e2e/apps/node`.
-    app: &'static str,
-    /// The modules a browser requests, in load order, before the HMR socket opens: the
-    /// first is the entry the page loads, the last is the file the leg edits (so it is
-    /// in Vite's module graph when the save lands).
-    chain: &'static [&'static str],
-    /// The text the edit replaces, once, in the last module of `chain`.
-    anchor: &'static str,
-    /// What the edit puts in its place; `{n}` is the save's number, so each save is a
-    /// different text and a fresh `GET` can show which one is served.
-    replacement: &'static str,
-    /// Whether the app imports a dependency Vite optimizes (its graph reaches `deps`).
-    deps: bool,
-}
-
-const VANILLA: Scaffold = Scaffold {
-    app: "vite-vanilla",
-    chain: &["/src/main.js", "/src/counter.js"],
-    anchor: "Count is ",
-    replacement: "E2E-EDIT-{n} Count is ",
-    deps: false,
-};
-
-const VANILLA_TS: Scaffold = Scaffold {
-    app: "vite-vanilla-ts",
-    chain: &["/src/main.ts", "/src/counter.ts"],
-    anchor: "Count is ",
-    replacement: "E2E-EDIT-{n} Count is ",
-    deps: false,
-};
-
-const REACT: Scaffold = Scaffold {
-    app: "vite-react",
-    chain: &["/src/main.jsx", "/src/App.jsx"],
-    anchor: "Count is {count}",
-    replacement: "E2E-EDIT-{n} Count is {count}",
-    deps: true,
-};
-
-const REACT_TS: Scaffold = Scaffold {
-    app: "vite-react-ts",
-    chain: &["/src/main.tsx", "/src/App.tsx"],
-    anchor: "Count is {count}",
-    replacement: "E2E-EDIT-{n} Count is {count}",
-    deps: true,
-};
-
-const VUE: Scaffold = Scaffold {
-    app: "vite-vue",
-    chain: &["/src/main.js", "/src/App.vue"],
-    anchor: "<HelloWorld />",
-    replacement: "<HelloWorld />\n  <p>E2E-EDIT-{n}</p>",
-    deps: true,
-};
-
-const SVELTE: Scaffold = Scaffold {
-    app: "vite-svelte",
-    chain: &["/src/main.js", "/src/App.svelte", "/src/lib/Counter.svelte"],
-    anchor: "Count is {count}",
-    replacement: "E2E-EDIT-{n} Count is {count}",
-    deps: true,
-};
 
 #[test]
 fn vite_vanilla_scaffold_runs_from_source_on_every_node_line() {
@@ -202,13 +138,7 @@ fn serves_from_source(scaffold: &Scaffold) {
         &leg,
         |project| restore(scaffold.app, project),
         |boot, line| {
-            serves_the_page(boot, scaffold, line);
-            let entry = scaffold.chain[0].to_owned();
-            vite_hmr::walk_module_graph(boot, &[entry], scaffold.deps, line);
-            serves_the_public_file_and_404(boot, line);
-            serves_a_client_route_as_the_page(boot, scaffold, line);
-            keeps_what_is_outside_what_is_served(boot, line);
-            hmr_reports_an_edit(boot, scaffold, line);
+            serves_from_source_checks(&boot.project, boot, scaffold, line);
         },
     );
 }
@@ -234,106 +164,7 @@ fn restore(app: &str, project: &Path) {
 /// [`restore`] with `text` as the Blastfile.
 fn restore_with(app: &str, project: &Path, text: &str) {
     copy_tree(&Path::new(APPS).join(app), project);
-    let blastfile = project.join("Blastfile");
-    fs::write(&blastfile, text).expect("the Blastfile");
-    fs::set_permissions(&blastfile, fs::Permissions::from_mode(0o644)).expect("the Blastfile mode");
-    let env = project.join(".env");
-    fs::write(&env, format!("LEG_CREDENTIAL={SECRET}\n")).expect("the .env file");
-    fs::set_permissions(&env, fs::Permissions::from_mode(0o644)).expect("the .env mode");
-}
-
-/// `GET /` is the scaffold's `index.html` through Vite, which loads its entry.
-fn serves_the_page(boot: &Boot, scaffold: &Scaffold, line: &str) {
-    let entry = scaffold.chain[0];
-    let page = boot.get("/");
-    assert_eq!(page.status, 200, "{line}: GET /: {}", boot.log());
-    assert_type(&page, &["text/html"], "/", line);
-    assert!(
-        page.body.contains("/@vite/client"),
-        "{line}: index.html is transformed by Vite:\n{}",
-        page.body
-    );
-    assert!(
-        page.body.contains(&format!("src=\"{entry}\"")),
-        "{line}: the page loads {entry}:\n{}",
-        page.body
-    );
-
-    let module = boot.get(entry);
-    assert_eq!(module.status, 200, "{line}: GET {entry}: {}", boot.log());
-    assert_type(
-        &module,
-        &["text/javascript", "application/javascript"],
-        entry,
-        line,
-    );
-}
-
-/// A file from `public/` is served as itself, and a path nothing serves is refused with
-/// a sentence that says what is missing: the request, and what Vite lacks for it.
-fn serves_the_public_file_and_404(boot: &Boot, line: &str) {
-    let icon = boot.get("/favicon.svg");
-    assert_eq!(icon.status, 200, "{line}: GET /favicon.svg: {}", boot.log());
-    assert_type(&icon, &["image/svg+xml"], "/favicon.svg", line);
-
-    let missing = boot.get("/no/such/path.xyz");
-    assert_eq!(missing.status, 404, "{line}: GET /no/such/path.xyz");
-    assert_type(&missing, &["text/plain"], "/no/such/path.xyz", line);
-    for want in [
-        "GET /no/such/path.xyz",
-        "no file in this project matches it",
-    ] {
-        assert!(
-            missing.body.contains(want),
-            "{line}: the 404 names {want:?}:\n{}",
-            missing.body
-        );
-    }
-    assert!(
-        !missing.body.contains("entrypoint"),
-        "{line}: the 404 names an entrypoint:\n{}",
-        missing.body
-    );
-    assert!(
-        !missing.body.contains("/home")
-            && !missing.body.contains(&boot.project.display().to_string()),
-        "{line}: the 404 names an absolute path:\n{}",
-        missing.body
-    );
-}
-
-/// A client-side route is the page: `GET` with `Accept: text/html` answers the scaffold's
-/// `index.html` through Vite, the same as `GET /`.
-fn serves_a_client_route_as_the_page(boot: &Boot, scaffold: &Scaffold, line: &str) {
-    let route = "/some/client/route";
-    let reply = boot.request("GET", route, &[("Accept", "text/html")], None);
-    assert_eq!(reply.status, 200, "{line}: GET {route}: {}", boot.log());
-    assert_type(&reply, &["text/html"], route, line);
-    assert!(
-        reply.body.contains("/@vite/client"),
-        "{line}: the route's page is transformed by Vite:\n{}",
-        reply.body
-    );
-    let entry = scaffold.chain[0];
-    assert!(
-        reply.body.contains(&format!("src=\"{entry}\"")),
-        "{line}: the route's page loads {entry}:\n{}",
-        reply.body
-    );
-}
-
-/// What the project holds outside what is served is never answered with its bytes: the
-/// `.env` file, asked for by name and by a traversal spelling of it.
-fn keeps_what_is_outside_what_is_served(boot: &Boot, line: &str) {
-    for target in ["/.env", "/%2e%2e/.env"] {
-        let reply = boot.request("GET", target, &[("Accept", "text/html")], None);
-        assert!(
-            !reply.body.contains(SECRET),
-            "{line}: GET {target} leaked the .env file:\n{}",
-            reply.body
-        );
-        assert_ne!(reply.status, 200, "{line}: GET {target} answered 200");
-    }
+    write_leg_files(project, text);
 }
 
 /// Removes the [`LINKS`] names from `project`, when they are there.
@@ -407,39 +238,6 @@ fn a_link_into_a_dotfile_is_not_a_page() {
             );
         },
     );
-}
-
-/// The HMR leg. The browser's modules are requested, then the socket opens and reads
-/// Vite's greeting. Then the module the page uses is saved with a real change, until
-/// Vite reports it, and a fresh `GET` of that module shows the saved text.
-fn hmr_reports_an_edit(boot: &Boot, scaffold: &Scaffold, line: &str) {
-    hmr_reports_an_edit_in(&boot.project, boot, scaffold, line);
-}
-
-/// [`hmr_reports_an_edit`] for a Vite root `root`, the folder the scaffold's modules sit under
-/// (`#543`).
-fn hmr_reports_an_edit_in(root: &Path, boot: &Boot, scaffold: &Scaffold, line: &str) {
-    for url in scaffold.chain {
-        let reply = boot.get(url);
-        assert_eq!(reply.status, 200, "{line}: GET {url}: {}", boot.log());
-    }
-    let mut socket = connected_hmr_socket(boot, line);
-    // The supervisor marks a directory a moment after the request that loaded it, and a
-    // save before that is not watched yet (as `e2e_node_ws/hmr.rs` waits).
-    sleep(Duration::from_secs(1));
-
-    // The module the page uses last in the chain, so it is in Vite's graph when the save lands.
-    let url = *scaffold.chain.last().expect("a module to edit");
-    let marker = edit_until_reported_in(
-        root,
-        boot,
-        &mut socket,
-        url,
-        scaffold.anchor,
-        |n| scaffold.replacement.replace("{n}", &n.to_string()),
-        line,
-    );
-    await_served(boot, url, &marker, line);
 }
 
 /// A Blastfile with no entry is served by Vite only where Vite is installed. A project
@@ -660,13 +458,7 @@ fn declared_serves_from_source(scaffold: &Scaffold) {
         &format!("{}-declared", scaffold.app),
         |dir| restore_with(scaffold.app, dir, DECLARED_BLASTFILE),
         |boot, line| {
-            serves_the_page(boot, scaffold, line);
-            let entry = scaffold.chain[0].to_owned();
-            vite_hmr::walk_module_graph(boot, &[entry], scaffold.deps, line);
-            serves_the_public_file_and_404(boot, line);
-            serves_a_client_route_as_the_page(boot, scaffold, line);
-            keeps_what_is_outside_what_is_served(boot, line);
-            hmr_reports_an_edit(boot, scaffold, line);
+            serves_from_source_checks(&boot.project, boot, scaffold, line);
         },
     );
 }
@@ -1146,14 +938,4 @@ fn production_fails_closed_on_the_monorepo_member_with_a_hoisted_vite() {
             "{tag}: a refused boot left something listening on port {port}"
         );
     }
-}
-
-/// Asserts the `Content-Type` of `reply` starts with one of `want`.
-fn assert_type(reply: &Response, want: &[&str], what: &str, line: &str) {
-    let got = reply.header("content-type").unwrap_or("");
-    assert!(
-        want.iter().any(|prefix| got.starts_with(prefix)),
-        "{line}: {what} is served as {want:?}, got {got:?} (status {})",
-        reply.status
-    );
 }
