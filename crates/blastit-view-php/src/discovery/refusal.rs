@@ -243,9 +243,9 @@ pub fn php_refusal_message(route: &str, entry: &str, refusal: &PhpRefusal) -> St
         PhpRefusal::UnresolvedGlobals { path, version } => present_refusal(
             &prefix,
             &format!(
-                "{} names `executor_globals` but does not define it where the loader resolves \
-                 it (it is an import, or its address is not mapped), so it is not an NTS embed \
-                 library",
+                "{} names `executor_globals` but its dynamic symbol table does not define it \
+                 (it is only imported, or its definition sits at an address the process never \
+                 maps), so it is not a PHP engine build",
                 path.display()
             ),
             *version,
@@ -258,10 +258,9 @@ pub fn php_refusal_message(route: &str, entry: &str, refusal: &PhpRefusal) -> St
                 )
             });
             format!(
-                "{prefix}{} is an NTS libphp whose `.dynsym` exports no `php_version` — the \
-                 symbol the embedded worker resolves before `php_module_startup` — so the worker \
-                 cannot determine its minor at load time and no shim can be chosen for it{name}; \
-                 {packages}, or {PHP_OVERRIDE}",
+                "{prefix}{} is an NTS libphp in which the loader resolves no `php_version` (the \
+                 symbol the embedded worker reads before `php_module_startup` to learn its minor), \
+                 so no shim can be chosen for it{name}; {packages}, or {PHP_OVERRIDE}",
                 path.display()
             )
         }

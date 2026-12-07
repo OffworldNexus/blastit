@@ -108,7 +108,8 @@ pub enum LoadError {
     MissingSymbols {
         /// The path stage 0 opened.
         path: PathBuf,
-        /// The names that were not defined by the object.
+        /// The names the loader does not resolve to a definition in the object. A name
+        /// that is listed but unreachable or unusable counts as missing.
         missing: Vec<String>,
         /// The CPython minor the boot discovered.
         py_minor: u32,
@@ -197,9 +198,10 @@ impl fmt::Display for LoadError {
                     .join(", ");
                 write!(
                     f,
-                    "{} does not export {quoted}; it is not a shared CPython this build can \
-                     embed (install the shared libpython for CPython {minor}: apt install \
-                     libpython{minor})",
+                    "{} does not resolve {quoted} to a definition, so the loader cannot find \
+                     them in it (a name listed but unreachable or unusable counts as missing); \
+                     it is not a shared CPython this build can embed (install the shared \
+                     libpython for CPython {minor}: apt install libpython{minor})",
                     path.display()
                 )
             }
@@ -272,6 +274,11 @@ impl PinnedRef<'_> {
 /// `serve`) and `interpreter` the interpreter it resolved, so a refusal reads as
 /// one sentence an operator can act on and never repeats the library path as if
 /// it were the cause.
+///
+/// A chain walk that cannot be read for **any** required name fails the whole gate as
+/// [`LoadError::NotAnElf`], not as a missing name: the gate cannot say whether the loader
+/// would resolve that name, so it refuses the object rather than count the name missing
+/// (fail closed).
 ///
 /// # Errors
 ///
@@ -764,6 +771,9 @@ mod tests {
     /// `DT_GNU_HASH`, the tag the loader searches a GNU table under.
     const DT_GNU_HASH: u64 = 0x6fff_fef5;
 
+    /// `DT_VERSYM`: the table of one version index per dynamic symbol.
+    const DT_VERSYM: u64 = 0x6fff_fff0;
+
     /// One dynamic symbol a test lays out: its name, `st_shndx`, `st_value` and `st_info`.
     type Spec = (&'static str, u16, u64, u8);
 
@@ -798,16 +808,27 @@ mod tests {
     /// An ELF64 image whose `PT_DYNAMIC` names `specs` through `hash` (stored at 0x280,
     /// its tag `tag`), with no section table: the symbols and hash the test states.
     fn hashed(specs: &[Spec], tag: u64, hash: &[u8]) -> Vec<u8> {
+        hashed_with(specs, tag, hash, None)
+    }
+
+    /// [`hashed`] with an optional `DT_VERSYM`: one entry per spec, after the null
+    /// symbol's zero entry, placed after the string table.
+    fn hashed_with(specs: &[Spec], tag: u64, hash: &[u8], versym: Option<&[u16]>) -> Vec<u8> {
         let (table, strtab) = symbol_tables(specs);
         let strtab_at = 0x300 + table.len();
-        let mut array = Vec::new();
-        for (entry, value) in [
+        let versym_at = (strtab_at + strtab.len()).next_multiple_of(8);
+        let mut entries = vec![
             (6_u64, 0x300_u64),
             (5, strtab_at as u64),
             (10, strtab.len() as u64),
             (tag, 0x280),
-            (0, 0),
-        ] {
+        ];
+        if versym.is_some() {
+            entries.push((DT_VERSYM, versym_at as u64));
+        }
+        entries.push((0, 0));
+        let mut array = Vec::new();
+        for (entry, value) in entries {
             array.extend(entry.to_le_bytes());
             array.extend(value.to_le_bytes());
         }
@@ -816,6 +837,12 @@ mod tests {
         file[0x280..0x280 + hash.len()].copy_from_slice(hash);
         file[0x300..0x300 + table.len()].copy_from_slice(&table);
         file[strtab_at..strtab_at + strtab.len()].copy_from_slice(&strtab);
+        if let Some(versym) = versym {
+            for (index, entry) in [0_u16].iter().chain(versym).enumerate() {
+                let at = versym_at + 2 * index;
+                file[at..at + 2].copy_from_slice(&entry.to_le_bytes());
+            }
+        }
         let mut head = vec![0_u8; 64];
         head[..4].copy_from_slice(b"\x7fELF");
         head[4] = 2;
@@ -926,10 +953,11 @@ mod tests {
         // A real distro `libpython`, when this host ships one: the gate reads its
         // `PT_DYNAMIC` table, the same table the loader resolves the three names from.
         let path = Path::new("/usr/lib/x86_64-linux-gnu/libpython3.13.so.1.0");
-        if !path.is_file() {
-            eprintln!("skip: {} is not installed on this host", path.display());
-            return;
-        }
+        assert!(
+            path.is_file(),
+            "{} is missing: this test reads a real libpython; install it with `apt install libpython3.13`",
+            path.display()
+        );
         let file = File::open(path).expect("an installed libpython can be opened");
         let object = PinnedRef {
             fd: file.as_raw_fd(),
@@ -946,11 +974,19 @@ mod tests {
         assert!(matches!(err, LoadError::NotAnElf { .. }), "{err}");
     }
 
-    /// The gate's refusal of a crafted `libpython` that lists `specs` in its table but
-    /// that the loader cannot resolve every required name in.
-    fn refused_as_missing(tag: &str, bytes: &[u8]) {
+    /// The gate's refusal of a crafted `libpython` that the loader cannot resolve every
+    /// required name in: the refusal must list each of `expected` among the missing names.
+    fn refused_as_missing(tag: &str, bytes: &[u8], expected: &[&str]) {
         let err = gate(tag, bytes).expect_err("the loader does not resolve every name");
-        assert!(matches!(err, LoadError::MissingSymbols { .. }), "{err}");
+        let LoadError::MissingSymbols { missing, .. } = &err else {
+            panic!("{tag}: expected MissingSymbols, got {err}");
+        };
+        for name in expected {
+            assert!(
+                missing.iter().any(|found| found.as_str() == *name),
+                "{tag}: `{name}` is not among the missing names {missing:?}"
+            );
+        }
     }
 
     #[test]
@@ -961,7 +997,7 @@ mod tests {
             4,
             &sysv_table(&[0], &[0, 0, 0, 0]),
         );
-        refused_as_missing("sysv-unreached", &bytes);
+        refused_as_missing("sysv-unreached", &bytes, &REQUIRED);
     }
 
     #[test]
@@ -969,7 +1005,7 @@ mod tests {
         // The bucket reaches symbol 1, but no chain word carries a required name's hash.
         let specs = defined_specs(&REQUIRED);
         let bytes = hashed(&specs, DT_GNU_HASH, &gnu_table(u64::MAX, 1, &[0, 0, 1]));
-        refused_as_missing("gnu-unreached", &bytes);
+        refused_as_missing("gnu-unreached", &bytes, &REQUIRED);
     }
 
     #[test]
@@ -979,7 +1015,7 @@ mod tests {
         let specs = defined_specs(&REQUIRED);
         let chains = honest_chains(&REQUIRED);
         let bytes = hashed(&specs, DT_GNU_HASH, &gnu_table(0, 1, &chains));
-        refused_as_missing("gnu-bloom", &bytes);
+        refused_as_missing("gnu-bloom", &bytes, &REQUIRED);
     }
 
     #[test]
@@ -990,7 +1026,11 @@ mod tests {
             ("PyGILState_Ensure", 1, 0x1010, 0x12),
             ("PyOS_BeforeFork", 1, 0x1020, 0x12),
         ];
-        refused_as_missing("value-zero", &hashed(&specs, 4, &sysv(4)));
+        refused_as_missing(
+            "value-zero",
+            &hashed(&specs, 4, &sysv(4)),
+            &["Py_InitializeEx"],
+        );
 
         // The same name as an absolute symbol with value 0 is one the loader resolves.
         let absolute = [
@@ -1010,7 +1050,61 @@ mod tests {
                 ("PyGILState_Ensure", 1, 0x1010, 0x12),
                 ("PyOS_BeforeFork", 1, 0x1020, info),
             ];
-            refused_as_missing(tag, &hashed(&specs, 4, &sysv(4)));
+            refused_as_missing(tag, &hashed(&specs, 4, &sysv(4)), &["PyOS_BeforeFork"]);
         }
+    }
+
+    /// `specs` in the layout [`hashed`] writes, with the `st_other` of symbol `symbol`
+    /// (zero is the null symbol) set to `other`.
+    fn with_visibility(bytes: &mut [u8], symbol: usize, other: u8) {
+        // The symbol table is at 0x300 and each `Elf64_Sym` is 24 bytes; `st_other` is byte 5.
+        bytes[0x300 + 24 * symbol + 5] = other;
+    }
+
+    #[test]
+    fn a_required_local_symbol_is_refused_because_the_loader_never_binds_it() {
+        let specs = [
+            ("Py_InitializeEx", 1, 0x1000, 0x02),
+            ("PyGILState_Ensure", 1, 0x1010, 0x12),
+            ("PyOS_BeforeFork", 1, 0x1020, 0x12),
+        ];
+        refused_as_missing(
+            "local-binding",
+            &hashed(&specs, 4, &sysv(4)),
+            &["Py_InitializeEx"],
+        );
+    }
+
+    #[test]
+    fn a_required_global_or_weak_symbol_is_accepted() {
+        for (tag, info) in [("global-binding", 0x12_u8), ("weak-binding", 0x22_u8)] {
+            let specs = [
+                ("Py_InitializeEx", 1, 0x1000, info),
+                ("PyGILState_Ensure", 1, 0x1010, 0x12),
+                ("PyOS_BeforeFork", 1, 0x1020, 0x12),
+            ];
+            gate(tag, &hashed(&specs, 4, &sysv(4)))
+                .expect("the loader binds a global or a weak name");
+        }
+    }
+
+    #[test]
+    fn a_required_hidden_or_internal_symbol_is_refused() {
+        let specs = defined_specs(&REQUIRED);
+        for (tag, other) in [("hidden-symbol", 2_u8), ("internal-symbol", 1_u8)] {
+            let mut bytes = hashed(&specs, 4, &sysv(4));
+            // Spec 0 is `Py_InitializeEx`: symbol 1 of the table.
+            with_visibility(&mut bytes, 1, other);
+            refused_as_missing(tag, &bytes, &["Py_InitializeEx"]);
+        }
+    }
+
+    #[test]
+    fn a_required_symbol_whose_version_is_hidden_is_refused_and_a_visible_one_is_accepted() {
+        let specs = defined_specs(&REQUIRED);
+        let hidden = hashed_with(&specs, 4, &sysv(4), Some(&[0x8002, 0x0002, 0x0002]));
+        refused_as_missing("versym-hidden", &hidden, &["Py_InitializeEx"]);
+        let visible = hashed_with(&specs, 4, &sysv(4), Some(&[0x0002, 0x0002, 0x0002]));
+        gate("versym-visible", &visible).expect("a visible version is one the loader binds");
     }
 }

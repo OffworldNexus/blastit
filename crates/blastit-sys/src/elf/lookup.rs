@@ -5,39 +5,58 @@
 //! reads (the `dynamic` module's [`LoaderView`]), searches the hash table the loader
 //! searches (`DT_GNU_HASH` when present, else `DT_HASH`, the choice `symbol_count` makes),
 //! and walks **only the chain of the name's own bucket**, as `ld.so` does. A chain member
-//! whose name matches goes through glibc's `check_match` ([`loader_accepts`]); the first
-//! one the loader admits is the answer. Nothing else in the table decides it.
+//! whose name matches must pass the binding, visibility and version rules below and
+//! glibc's `check_match` ([`loader_accepts`]); the first one that passes is the answer.
+//! Nothing else in the table decides it.
 //!
 //! Two rules here are stricter than the loader's, and both refuse rather than admit:
 //!
 //! * A winner whose `st_shndx` is `SHN_UNDEF` is **not a definition**, so
 //!   [`Elf::resolve`] returns `None` for it. The loader may accept a nonzero-valued
 //!   import at that point; refusing it is the safe direction.
-//! * The name-only list ([`Elf::dynsym_names`]) is not a resolution. The PHP gate reads
-//!   `tsrm_startup` by name alone on purpose: an imported `tsrm_startup` still refuses the
-//!   object as a thread-safe build, which is the safe direction, so that gate does not
-//!   need the loader's chain for it.
+//! * A winner whose `st_other` visibility is `STV_HIDDEN` or `STV_INTERNAL` is passed
+//!   over. glibc does not clearly skip these in every path, so this build refuses them
+//!   rather than admit a name the loader may not export; that is the safe direction.
+//!   Only the global, weak and unique bindings are admitted: a `STB_LOCAL` symbol the
+//!   chain reaches first is passed over, as glibc's lookup never binds to one.
 //!
-//! Every read is bounded. The hash table is read under the caller's limit, a GNU chain
-//! that never reaches its end inside that window is [`ElfError::HashTableTruncated`], and
-//! a SysV chain that loops is [`ElfError::CyclicHashChain`]: neither is walked on.
+//! The `DT_VERSYM` rule follows glibc: an entry with the `0x8000` hidden bit is passed
+//! over for the unversioned lookup `dlsym` makes. A version table too short for an entry
+//! the walk reaches is [`ElfError::VersionTableTruncated`], never an admission.
+//!
+//! The name-only list ([`Elf::dynsym_names`]) is not a resolution. The PHP gate reads
+//! `tsrm_startup` by name alone on purpose: an imported `tsrm_startup` still refuses the
+//! object as a thread-safe build, which is the safe direction, so that gate does not
+//! need the loader's chain for it.
+//!
+//! Every read is bounded and one word, one symbol or one name at a time: a GNU chain
+//! that never reaches its end inside the file-backed part of its segment is
+//! [`ElfError::HashTableTruncated`], and a SysV chain that loops is
+//! [`ElfError::CyclicHashChain`]: neither is walked on.
 
 use std::io::{Read, Seek};
 
-use super::dynamic::{DT_GNU_HASH, DT_HASH, DT_STRSZ, DT_STRTAB, DT_SYMTAB, LoaderView};
-use super::dynsym::{name_at, shndx_of, symbol_of, to_usize};
+use super::dynamic::{DT_GNU_HASH, DT_HASH, DT_STRSZ, DT_STRTAB, DT_SYMTAB, DT_VERSYM, LoaderView};
+use super::dynsym::{bind_of, name_at, shndx_of, symbol_of, to_usize, visibility_of};
 use super::{
-    Class, Elf, ElfError, ElfSymbol, SHN_ABS, STT_COMMON, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE,
-    STT_OBJECT, STT_TLS, le_u32, le_u64,
+    Class, Elf, ElfError, ElfSymbol, MAX_DYNAMIC_STRING_BYTES, SHN_ABS, STB_GLOBAL, STB_GNU_UNIQUE,
+    STB_WEAK, STT_COMMON, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, STV_HIDDEN,
+    STV_INTERNAL, le_u16, le_u32, le_u64,
 };
 
-/// What one lookup searches: the loader's view, the symbol and string tables it names,
-/// the name, and the budget the names it compares may still spend.
+/// The bit of a `DT_VERSYM` entry that marks a hidden version.
+const VERSYM_HIDDEN: u16 = 0x8000;
+
+/// What one lookup searches: the loader's view, the string and symbol tables it names,
+/// the name, the `DT_VERSYM` table if the object has one, and the budget the names it
+/// compares may still spend.
 struct Scan<'a> {
     class: Class,
     view: &'a LoaderView,
     symtab: u64,
-    strings: &'a [u8],
+    strtab: u64,
+    strsz: u64,
+    versym: Option<u64>,
     name: &'a [u8],
     budget: u64,
 }
@@ -48,14 +67,15 @@ impl<F: Read + Seek> Elf<F> {
     /// `None` when the loader resolves `name` to nothing, **or** to an import
     /// (`SHN_UNDEF`): a gate reads `None` as "not resolved", and an import is never a
     /// definition here. The returned symbol is the first chain member that matched the
-    /// name and passed the loader's check.
+    /// name and passed the loader's checks.
     ///
     /// # Errors
     ///
     /// The failures [`Elf::dynsym_symbols`] reports for the dynamic table and its
     /// string table; [`ElfError::NoSymbolHash`], [`ElfError::DuplicateSymbolHash`],
     /// [`ElfError::BloomFilterNotPowerOfTwo`], [`ElfError::HashTableTruncated`] and
-    /// [`ElfError::CyclicHashChain`] for the hash table; and
+    /// [`ElfError::CyclicHashChain`] for the hash table; [`ElfError::DuplicateVersionTable`]
+    /// and [`ElfError::VersionTableTruncated`] for the version table; and
     /// [`ElfError::SymbolNameOutOfRange`] and [`ElfError::SymbolNamesTooLarge`] for a
     /// chain member whose name the walk cannot read.
     pub fn resolve(&mut self, name: &str, limit: u64) -> Result<Option<ElfSymbol>, ElfError> {
@@ -78,20 +98,24 @@ impl<F: Read + Seek> Elf<F> {
         if strsz > limit {
             return Err(ElfError::SectionTooLarge { size: strsz });
         }
-        let strings_at = view.file_offset(strtab, strsz)?;
-        let strings = self.read(strings_at, to_usize(strsz)?)?;
+        // The names are read one at a time, from inside this table; checking the whole
+        // table is in the file-backed part of its segment here keeps the refusal the same.
+        view.file_offset(strtab, strsz)?;
+        let versym = view.optional(DT_VERSYM, ElfError::DuplicateVersionTable)?;
         let gnu = view.optional(DT_GNU_HASH, ElfError::DuplicateSymbolHash)?;
         let sysv = view.optional(DT_HASH, ElfError::DuplicateSymbolHash)?;
         let mut scan = Scan {
             class: self.class,
             view: &view,
             symtab,
-            strings: &strings,
+            strtab,
+            strsz,
+            versym,
             name: name.as_bytes(),
             budget: limit,
         };
         let winner = match (gnu, sysv) {
-            (Some(table), _) => self.gnu_winner(&mut scan, table, limit)?,
+            (Some(table), _) => self.gnu_winner(&mut scan, table)?,
             (None, Some(table)) => self.sysv_winner(&mut scan, table, limit)?,
             (None, None) => return Err(ElfError::NoSymbolHash),
         };
@@ -99,19 +123,19 @@ impl<F: Read + Seek> Elf<F> {
     }
 
     /// The first chain member of the `DT_GNU_HASH` bucket for `scan.name` that the loader
-    /// admits, after the bloom filter has said the name may be present at all.
+    /// admits, after the bloom filter has said the name may be present at all. Each
+    /// header, bloom, bucket and chain word is read on its own, inside the file-backed
+    /// part of the table's segment.
     fn gnu_winner(
         &mut self,
         scan: &mut Scan<'_>,
         table: u64,
-        limit: u64,
     ) -> Result<Option<ElfSymbol>, ElfError> {
-        let (at, available) = scan.view.file_span(table)?;
-        let bytes = self.read(at, to_usize(available.min(limit))?)?;
-        let buckets = u32_at(&bytes, 0).ok_or(ElfError::HashTableTruncated)?;
-        let symoffset = u32_at(&bytes, 4).ok_or(ElfError::HashTableTruncated)?;
-        let bloom_words = u32_at(&bytes, 8).ok_or(ElfError::HashTableTruncated)?;
-        let shift = u32_at(&bytes, 12).ok_or(ElfError::HashTableTruncated)?;
+        let head = self.mapped(scan.view, table, 16)?;
+        let buckets = u32_at(&head, 0).ok_or(ElfError::HashTableTruncated)?;
+        let symoffset = u32_at(&head, 4).ok_or(ElfError::HashTableTruncated)?;
+        let bloom_words = u32_at(&head, 8).ok_or(ElfError::HashTableTruncated)?;
+        let shift = u32_at(&head, 12).ok_or(ElfError::HashTableTruncated)?;
         if buckets == 0 {
             return Err(ElfError::NoSymbolHash);
         }
@@ -119,23 +143,16 @@ impl<F: Read + Seek> Elf<F> {
             return Err(ElfError::BloomFilterNotPowerOfTwo);
         }
         let hash = gnu_hash(scan.name);
-        let (word_len, bits) = if scan.class.is_64() {
-            (8_u64, 64_u32)
-        } else {
-            (4_u64, 32_u32)
-        };
+        let word_len = if scan.class.is_64() { 8_u64 } else { 4_u64 };
+        let bits = if scan.class.is_64() { 64_u32 } else { 32_u32 };
         // The bloom filter: one word, then two bits of it must both be set for the name.
         let word_index = u64::from((hash / bits) & (bloom_words - 1));
         let bloom_at = word_index
             .checked_mul(word_len)
             .and_then(|relative| relative.checked_add(16))
+            .and_then(|relative| table.checked_add(relative))
             .ok_or(ElfError::HashTableTruncated)?;
-        let word = if scan.class.is_64() {
-            u64_at(&bytes, bloom_at)
-        } else {
-            u32_at(&bytes, bloom_at).map(u64::from)
-        }
-        .ok_or(ElfError::HashTableTruncated)?;
+        let word = self.bloom_word(scan.view, bloom_at, scan.class)?;
         let first = hash & (bits - 1);
         let second = hash.checked_shr(shift).unwrap_or(0) & (bits - 1);
         if ((word >> first) & (word >> second) & 1) == 0 {
@@ -144,10 +161,13 @@ impl<F: Read + Seek> Elf<F> {
         let buckets_at = u64::from(bloom_words)
             .checked_mul(word_len)
             .and_then(|bloom| bloom.checked_add(16))
+            .and_then(|relative| table.checked_add(relative))
             .ok_or(ElfError::HashTableTruncated)?;
         let chains_at = word_offset(buckets_at, u64::from(buckets))?;
-        let bucket = u32_at(&bytes, word_offset(buckets_at, u64::from(hash % buckets))?)
-            .ok_or(ElfError::HashTableTruncated)?;
+        let bucket = self.word32(
+            scan.view,
+            word_offset(buckets_at, u64::from(hash % buckets))?,
+        )?;
         if bucket == 0 {
             return Ok(None);
         }
@@ -159,8 +179,7 @@ impl<F: Read + Seek> Elf<F> {
             let chain_index = index
                 .checked_sub(u64::from(symoffset))
                 .ok_or(ElfError::HashTableTruncated)?;
-            let chain = u32_at(&bytes, word_offset(chains_at, chain_index)?)
-                .ok_or(ElfError::HashTableTruncated)?;
+            let chain = self.word32(scan.view, word_offset(chains_at, chain_index)?)?;
             if (chain ^ hash) >> 1 == 0
                 && let Some(symbol) = self.candidate(scan, index)?
             {
@@ -208,9 +227,10 @@ impl<F: Read + Seek> Elf<F> {
         Ok(None)
     }
 
-    /// The symbol at `index` of the dynamic symbol table, when its name is `scan.name` and
-    /// [`loader_accepts`] admits it. `None` for another name and for a symbol the loader's
-    /// check skips.
+    /// The symbol at `index` of the dynamic symbol table, when its name is `scan.name`,
+    /// its binding and visibility are ones the loader binds, its version is not hidden
+    /// and [`loader_accepts`] admits it. `None` for another name and for a symbol the
+    /// loader's checks skip.
     fn candidate(
         &mut self,
         scan: &mut Scan<'_>,
@@ -225,13 +245,94 @@ impl<F: Read + Seek> Elf<F> {
         let file_at = scan.view.file_offset(at, width_u64)?;
         let bytes = self.read(file_at, width)?;
         let offset = le_u32(&bytes, 0).ok_or(ElfError::SymbolNameOutOfRange)?;
-        let name = name_at(scan.strings, offset, &mut scan.budget)?;
+        let window = self.name_window(scan, offset)?;
+        let name = name_at(&window, 0, &mut scan.budget)?;
         if name != scan.name {
+            return Ok(None);
+        }
+        if !matches!(
+            bind_of(scan.class, &bytes),
+            STB_GLOBAL | STB_WEAK | STB_GNU_UNIQUE
+        ) {
+            return Ok(None);
+        }
+        if matches!(visibility_of(scan.class, &bytes), STV_INTERNAL | STV_HIDDEN) {
+            return Ok(None);
+        }
+        if let Some(table) = scan.versym
+            && self.version_hidden(scan, table, index)?
+        {
             return Ok(None);
         }
         let shndx = shndx_of(scan.class, &bytes);
         let symbol = symbol_of(scan.class, &bytes, name);
         Ok(loader_accepts(shndx, symbol.value, symbol.kind).then_some(symbol))
+    }
+
+    /// The bytes the name at `offset` may occupy: at most [`MAX_DYNAMIC_STRING_BYTES`] of
+    /// the string table from `offset`, never past `DT_STRSZ`. [`name_at`] finds the NUL
+    /// inside them, so a name that is not inside the table is still a refusal.
+    fn name_window(&mut self, scan: &Scan<'_>, offset: u32) -> Result<Vec<u8>, ElfError> {
+        let start = u64::from(offset);
+        let left = scan
+            .strsz
+            .checked_sub(start)
+            .ok_or(ElfError::SymbolNameOutOfRange)?;
+        let len = left.min(MAX_DYNAMIC_STRING_BYTES);
+        let vaddr = scan
+            .strtab
+            .checked_add(start)
+            .ok_or(ElfError::SymbolNameOutOfRange)?;
+        let at = scan.view.file_offset(vaddr, len)?;
+        self.read(at, to_usize(len)?)
+    }
+
+    /// Whether the `DT_VERSYM` entry of symbol `index` carries the hidden bit. An entry
+    /// the table does not hold is [`ElfError::VersionTableTruncated`], never a reason to
+    /// admit the symbol.
+    fn version_hidden(
+        &mut self,
+        scan: &Scan<'_>,
+        table: u64,
+        index: u64,
+    ) -> Result<bool, ElfError> {
+        let at = index
+            .checked_mul(2)
+            .and_then(|relative| table.checked_add(relative))
+            .ok_or(ElfError::VersionTableTruncated)?;
+        let file_at = scan
+            .view
+            .file_offset(at, 2)
+            .map_err(|_| ElfError::VersionTableTruncated)?;
+        let bytes = self.read(file_at, 2)?;
+        let entry = le_u16(&bytes, 0).ok_or(ElfError::VersionTableTruncated)?;
+        Ok(entry & VERSYM_HIDDEN != 0)
+    }
+
+    /// `len` bytes at the loader's address `vaddr`, inside the file-backed part of the
+    /// `PT_LOAD` that holds them. An address the segment does not hold is
+    /// [`ElfError::HashTableTruncated`]: the table it belongs to is cut short.
+    fn mapped(&mut self, view: &LoaderView, vaddr: u64, len: u64) -> Result<Vec<u8>, ElfError> {
+        let at = view
+            .file_offset(vaddr, len)
+            .map_err(|_| ElfError::HashTableTruncated)?;
+        self.read(at, to_usize(len)?)
+    }
+
+    /// The 32-bit hash word at the loader's address `vaddr`.
+    fn word32(&mut self, view: &LoaderView, vaddr: u64) -> Result<u32, ElfError> {
+        let bytes = self.mapped(view, vaddr, 4)?;
+        le_u32(&bytes, 0).ok_or(ElfError::HashTableTruncated)
+    }
+
+    /// The bloom word at the loader's address `vaddr`, read at the class's own width.
+    fn bloom_word(&mut self, view: &LoaderView, vaddr: u64, class: Class) -> Result<u64, ElfError> {
+        if class.is_64() {
+            let bytes = self.mapped(view, vaddr, 8)?;
+            le_u64(&bytes, 0).ok_or(ElfError::HashTableTruncated)
+        } else {
+            self.word32(view, vaddr).map(u64::from)
+        }
     }
 }
 
@@ -283,9 +384,4 @@ fn word_offset(base: u64, index: u64) -> Result<u64, ElfError> {
 /// The little-endian `u32` at a `u64` offset, `None` past the end.
 fn u32_at(bytes: &[u8], offset: u64) -> Option<u32> {
     le_u32(bytes, usize::try_from(offset).ok()?)
-}
-
-/// The little-endian `u64` at a `u64` offset, `None` past the end.
-fn u64_at(bytes: &[u8], offset: u64) -> Option<u64> {
-    le_u64(bytes, usize::try_from(offset).ok()?)
 }

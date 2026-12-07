@@ -42,6 +42,10 @@ pub(super) const DT_STRSZ: u64 = 10;
 /// `DT_GNU_HASH`: the GNU hash table, which the loader prefers to `DT_HASH`.
 pub(super) const DT_GNU_HASH: u64 = 0x6fff_fef5;
 
+/// `DT_VERSYM`: the table of one 16-bit version index per dynamic symbol, whose
+/// `0x8000` bit marks a hidden version the unversioned lookup passes over.
+pub(super) const DT_VERSYM: u64 = 0x6fff_fff0;
+
 /// The `(d_tag, d_val)` pairs of a dynamic array up to its `DT_NULL`.
 ///
 /// The array is strided by the loader's own `Elf*_Dyn` width (16 bytes for ELF64, 8

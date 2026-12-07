@@ -325,13 +325,22 @@ pub fn dynamic_array(class: Class, entries: &[(u64, u64)]) -> Vec<u8> {
     bytes
 }
 
-/// One `Elf*_Sym` with the given name offset, section index, value and size.
+/// One `Elf*_Sym` with the given name offset, section index, value, size, `st_info` and
+/// `st_other` (the visibility in its low two bits).
 #[must_use]
-pub fn symbol(class: Class, name: u32, shndx: u16, value: u64, size: u64, info: u8) -> Vec<u8> {
+pub fn symbol_with_other(
+    class: Class,
+    name: u32,
+    shndx: u16,
+    value: u64,
+    size: u64,
+    (info, other): (u8, u8),
+) -> Vec<u8> {
     let mut bytes = vec![0_u8; if class.is_64() { 24 } else { 16 }];
     bytes[0..4].copy_from_slice(&name.to_le_bytes());
     if class.is_64() {
         bytes[4] = info;
+        bytes[5] = other;
         bytes[6..8].copy_from_slice(&shndx.to_le_bytes());
         bytes[8..16].copy_from_slice(&value.to_le_bytes());
         bytes[16..24].copy_from_slice(&size.to_le_bytes());
@@ -339,9 +348,17 @@ pub fn symbol(class: Class, name: u32, shndx: u16, value: u64, size: u64, info: 
         bytes[4..8].copy_from_slice(&as_u32(value).to_le_bytes());
         bytes[8..12].copy_from_slice(&as_u32(size).to_le_bytes());
         bytes[12] = info;
+        bytes[13] = other;
         bytes[14..16].copy_from_slice(&shndx.to_le_bytes());
     }
     bytes
+}
+
+/// One `Elf*_Sym` with the given name offset, section index, value and size, and the
+/// default visibility.
+#[must_use]
+pub fn symbol(class: Class, name: u32, shndx: u16, value: u64, size: u64, info: u8) -> Vec<u8> {
+    symbol_with_other(class, name, shndx, value, size, (info, 0))
 }
 
 /// `SHT_STRTAB`, `SHT_DYNAMIC` and `SHT_DYNSYM`: the section types a spoofed table names.
@@ -354,6 +371,9 @@ pub const DT_HASH: u64 = 4;
 pub const DT_SYMTAB: u64 = 6;
 pub const DT_STRSZ: u64 = 10;
 pub const DT_GNU_HASH: u64 = 0x6fff_fef5;
+
+/// `DT_VERSYM`: the table of one 16-bit version index per dynamic symbol.
+pub const DT_VERSYM: u64 = 0x6fff_fff0;
 
 /// `STB_GLOBAL << 4 | STT_FUNC`.
 pub const GLOBAL_FUNC: u8 = 0x12;
@@ -491,6 +511,8 @@ pub struct Sym {
     pub value: u64,
     /// `st_info`: binding in the high nibble, type in the low.
     pub info: u8,
+    /// `st_other`: the visibility in the low two bits (`0` is default).
+    pub other: u8,
 }
 
 /// `SHN_UNDEF`: the symbol is an import.
@@ -510,6 +532,41 @@ pub fn gnu_hash_table(class: Class, names: &[&str]) -> Vec<u8> {
     gnu_table(class, 1, u64::MAX, &[u32::from(count > 1)], &chains)
 }
 
+/// A `.gnu.hash` the way a linker writes one for `names`, which are the symbols from
+/// `symoffset` on (the symbols before it are an unhashed prefix, such as the undefined
+/// imports a linker puts first): one bucket, a `bloom_words`-word bloom with each name's
+/// two bits set in its own word, and chain words carrying each name's hash with the end
+/// bit on the last one. `bloom_words` is a power of two.
+#[must_use]
+pub fn gnu_hash_honest(class: Class, symoffset: u32, bloom_words: u32, names: &[&str]) -> Vec<u8> {
+    let bits: u32 = if class.is_64() { 64 } else { 32 };
+    let mut bloom = vec![0_u64; bloom_words as usize];
+    let mut chains = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        let hash = gnu_name_hash(name);
+        let word = ((hash / bits) as usize) % bloom.len();
+        bloom[word] |= (1_u64 << (hash % bits)) | (1_u64 << ((hash >> 6) % bits));
+        chains.push((hash & !1) | u32::from(index + 1 == names.len()));
+    }
+    let bucket = if names.is_empty() { 0 } else { symoffset };
+    let mut bytes = Vec::new();
+    for word in [1, symoffset, bloom_words, 6] {
+        bytes.extend(word.to_le_bytes());
+    }
+    for word in &bloom {
+        if class.is_64() {
+            bytes.extend(word.to_le_bytes());
+        } else {
+            bytes.extend(as_u32(*word).to_le_bytes());
+        }
+    }
+    bytes.extend(bucket.to_le_bytes());
+    for word in &chains {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes
+}
+
 /// A `.gnu.hash` with `bloom_size` words of `bloom`, the given `buckets` and `chains`, and
 /// `symoffset` 1: a test writes the exact table it wants the loader to refuse.
 #[must_use]
@@ -520,8 +577,22 @@ pub fn gnu_table(
     buckets: &[u32],
     chains: &[u32],
 ) -> Vec<u8> {
+    gnu_table_at(class, 1, bloom_size, bloom, buckets, chains)
+}
+
+/// [`gnu_table`] with the given `symoffset`: the first hashed symbol's index, so the
+/// symbols before it are an unhashed prefix.
+#[must_use]
+pub fn gnu_table_at(
+    class: Class,
+    symoffset: u32,
+    bloom_size: u32,
+    bloom: u64,
+    buckets: &[u32],
+    chains: &[u32],
+) -> Vec<u8> {
     let mut bytes = Vec::new();
-    for word in [as_u32(buckets.len() as u64), 1, bloom_size, 6] {
+    for word in [as_u32(buckets.len() as u64), symoffset, bloom_size, 6] {
         bytes.extend(word.to_le_bytes());
     }
     for _ in 0..bloom_size {
@@ -579,30 +650,60 @@ pub fn sysv_name_hash(name: &str) -> u32 {
 /// the hash table the test lays out.
 #[must_use]
 pub fn table_image(class: Class, syms: &[Sym], hash_tag: u64, hash: &[u8]) -> Object {
+    table_image_full(class, syms, hash_tag, hash, None)
+}
+
+/// [`table_image`] with an optional `DT_VERSYM`: one `versym` entry per symbol of `syms`
+/// (the null symbol's entry is written as zero), placed after the string table. A table
+/// shorter than the symbols leaves the last symbol without an entry.
+#[must_use]
+pub fn table_image_full(
+    class: Class,
+    syms: &[Sym],
+    hash_tag: u64,
+    hash: &[u8],
+    versym: Option<&[u16]>,
+) -> Object {
     let mut strtab = vec![0_u8];
     let mut table = symbol(class, 0, 0, 0, 0, 0);
     for sym in syms {
         let at = as_u32(strtab.len() as u64);
         strtab.extend_from_slice(sym.name.as_bytes());
         strtab.push(0);
-        table.extend(symbol(class, at, sym.shndx, sym.value, 0x10, sym.info));
+        table.extend(symbol_with_other(
+            class,
+            at,
+            sym.shndx,
+            sym.value,
+            0x10,
+            (sym.info, sym.other),
+        ));
     }
     let strtab_at = SYMTAB_AT + table.len();
-    let array = dynamic_array(
-        class,
-        &[
-            (DT_SYMTAB, SYMTAB_AT as u64),
-            (DT_STRTAB, strtab_at as u64),
-            (DT_STRSZ, strtab.len() as u64),
-            (hash_tag, HASH_AT as u64),
-        ],
-    );
+    let versym_at = (strtab_at + strtab.len()).next_multiple_of(8);
+    let mut entries = vec![
+        (DT_SYMTAB, SYMTAB_AT as u64),
+        (DT_STRTAB, strtab_at as u64),
+        (DT_STRSZ, strtab.len() as u64),
+        (hash_tag, HASH_AT as u64),
+    ];
+    if versym.is_some() {
+        entries.push((DT_VERSYM, versym_at as u64));
+    }
+    let array = dynamic_array(class, &entries);
     let mut object = Object::new(class);
     object
         .put(BODY, &array)
         .put(HASH_AT, hash)
         .put(SYMTAB_AT, &table)
         .put(strtab_at, &strtab);
+    if let Some(versym) = versym {
+        let mut bytes = vec![0_u8; 2];
+        for entry in versym {
+            bytes.extend(entry.to_le_bytes());
+        }
+        object.put(versym_at, &bytes);
+    }
     let len = object.body_len();
     object
         .segment(Segment::load(0, 0, len, len))

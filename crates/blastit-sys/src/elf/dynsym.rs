@@ -16,8 +16,8 @@ use std::io::{Read, Seek};
 
 use super::dynamic::{DT_GNU_HASH, DT_HASH, DT_STRSZ, DT_STRTAB, DT_SYMTAB, LoaderView};
 use super::{
-    Class, DynSymbol, Elf, ElfError, ElfSymbol, MAX_DYNAMIC_STRING_BYTES, SHN_UNDEF, le_u16,
-    le_u32, le_u64,
+    Class, DynSymbol, Elf, ElfError, ElfSymbol, MAX_DYNAMIC_STRING_BYTES, SHN_UNDEF, STB_LOCAL,
+    STV_HIDDEN, le_u16, le_u32, le_u64,
 };
 
 /// The mark a SysV chain index carries during the walks: not reached yet.
@@ -364,6 +364,30 @@ fn shndx_offset(class: Class) -> usize {
         Class::Elf64 => 6,
         Class::Elf32 => 14,
     }
+}
+
+/// The offset of `st_other` in one `Elf*_Sym`: byte 5 in ELF64, byte 13 in ELF32.
+fn other_offset(class: Class) -> usize {
+    match class {
+        Class::Elf64 => 5,
+        Class::Elf32 => 13,
+    }
+}
+
+/// The binding (`st_info >> 4`) of one `Elf*_Sym`. A symbol whose bytes do not hold it
+/// reads as [`STB_LOCAL`], which the lookup never returns.
+pub(super) fn bind_of(class: Class, symbol: &[u8]) -> u8 {
+    symbol
+        .get(info_offset(class))
+        .map_or(STB_LOCAL, |info| info >> 4)
+}
+
+/// The visibility (`st_other & 3`) of one `Elf*_Sym`. A symbol whose bytes do not hold
+/// it reads as [`STV_HIDDEN`], which the lookup refuses.
+pub(super) fn visibility_of(class: Class, symbol: &[u8]) -> u8 {
+    symbol
+        .get(other_offset(class))
+        .map_or(STV_HIDDEN, |other| other & 0x3)
 }
 
 /// `st_shndx` of one `Elf*_Sym`: [`SHN_UNDEF`] when the bytes do not hold it.

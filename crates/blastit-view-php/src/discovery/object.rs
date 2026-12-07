@@ -380,10 +380,11 @@ mod tests {
         // A real distro `libphp`, when this host ships one: its loader-mapped
         // `php_version` body is the only version source for a file with no minor.
         let path = std::path::Path::new("/usr/lib/libphp8.4.so");
-        if !path.is_file() {
-            eprintln!("skip: {} is not installed on this host", path.display());
-            return;
-        }
+        assert!(
+            path.is_file(),
+            "{} is missing: this test reads a real libphp; install it with `apt install libphp8.4-embed`",
+            path.display()
+        );
         let mut file = File::open(path).expect("an installed libphp can be opened");
         let facts = inspect_object(&mut file).expect("a real libphp is readable");
         assert_eq!(facts.abi, ZendAbi::Nts);

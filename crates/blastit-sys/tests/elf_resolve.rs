@@ -9,14 +9,15 @@
 #[allow(dead_code)]
 mod common;
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::path::Path;
 
-use blastit_sys::elf::{Class, Elf, ElfError, ElfSymbol};
+use blastit_sys::elf::{Class, Elf, ElfError, ElfSymbol, STV_HIDDEN, STV_INTERNAL};
 use blastit_testkit::scratch::Scratch;
 use common::{
-    DT_GNU_HASH, DT_HASH, Sym, gnu_hash_table, gnu_name_hash, gnu_table, sysv_hash, sysv_table,
-    table_image,
+    DT_GNU_HASH, DT_HASH, Sym, gnu_hash_honest, gnu_hash_table, gnu_name_hash, gnu_table,
+    gnu_table_at, sysv_hash, sysv_table, table_image, table_image_full,
 };
 
 /// The bound the gates pass for a dynamic symbol table.
@@ -37,14 +38,31 @@ const GLOBAL_FILE: u8 = 0x14;
 const GLOBAL_TLS: u8 = 0x16;
 const GLOBAL_IFUNC: u8 = 0x1a;
 
-/// A defined global symbol in section 1.
+/// `STB_LOCAL << 4 | STT_FUNC` and `STB_WEAK << 4 | STT_FUNC`.
+const LOCAL_FUNC: u8 = 0x02;
+const WEAK_FUNC: u8 = 0x22;
+
+/// `STB_GNU_UNIQUE << 4 | STT_FUNC`.
+const UNIQUE_FUNC: u8 = 0xa2;
+
+/// `STV_DEFAULT` and `STV_PROTECTED`: visibilities the loader binds to.
+const DEFAULT_VISIBILITY: u8 = 0;
+const PROTECTED: u8 = 3;
+
+/// A defined global symbol in section 1, with the default visibility.
 fn defined(name: &'static str, value: u64, info: u8) -> Sym {
     Sym {
         name,
         shndx: DEFINED,
         value,
         info,
+        other: DEFAULT_VISIBILITY,
     }
+}
+
+/// `sym` with its `st_other` visibility set to `other`.
+fn with_visibility(sym: Sym, other: u8) -> Sym {
+    Sym { other, ..sym }
 }
 
 /// `object` written to a scratch file, and the symbol `name` resolves to in it.
@@ -117,6 +135,66 @@ fn an_elf32_object_resolves_through_its_own_symbol_width() {
 }
 
 #[test]
+fn a_gnu_table_with_an_undefined_prefix_and_a_multi_word_bloom_resolves_each_name() {
+    // The linker puts the undefined imports first, outside the hash table: the hashed
+    // symbols start at `symoffset` 3, and the four names spread over the four bloom words.
+    for class in [Class::Elf64, Class::Elf32] {
+        let names = ["alpha", "beta", "gamma", "delta"];
+        let bits: u32 = if class.is_64() { 64 } else { 32 };
+        let words: BTreeSet<u32> = names
+            .iter()
+            .map(|name| (gnu_name_hash(name) / bits) % 4)
+            .collect();
+        assert!(
+            words.len() > 1,
+            "the fixture spreads its names over more than one bloom word"
+        );
+        let syms = [
+            Sym {
+                name: "printf",
+                shndx: 0,
+                value: 0,
+                info: GLOBAL_FUNC,
+                other: DEFAULT_VISIBILITY,
+            },
+            Sym {
+                name: "malloc",
+                shndx: 0,
+                value: 0,
+                info: GLOBAL_FUNC,
+                other: DEFAULT_VISIBILITY,
+            },
+            defined("alpha", 0x1000, GLOBAL_FUNC),
+            defined("beta", 0x1010, GLOBAL_OBJECT),
+            defined("gamma", 0x1020, GLOBAL_FUNC),
+            defined("delta", 0x1030, GLOBAL_FUNC),
+        ];
+        let hash = gnu_hash_honest(class, 3, 4, &names);
+        let object = table_image(class, &syms, DT_GNU_HASH, &hash).build();
+        let tag = format!("gnu-prefix-{class:?}");
+        for (name, value) in [
+            ("alpha", 0x1000),
+            ("beta", 0x1010),
+            ("gamma", 0x1020),
+            ("delta", 0x1030),
+        ] {
+            assert_eq!(
+                resolved(&format!("{tag}-{name}"), &object, name).value,
+                value,
+                "{class:?}: `{name}` is the symbol the chain names"
+            );
+        }
+        for name in ["printf", "malloc", "omega"] {
+            assert_eq!(
+                resolve_in(&format!("{tag}-{name}"), &object, name).expect("readable"),
+                None,
+                "{class:?}: `{name}` is not a definition the table holds"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_gnu_bloom_filter_that_excludes_a_name_refuses_it_though_the_table_lists_it() {
     // The chains name `main` and `data` with their real hashes; the bloom word is zero,
     // so the loader's filter rejects both before it reads a chain.
@@ -178,6 +256,7 @@ fn a_defined_symbol_at_value_zero_resolves_only_when_it_is_abs_or_tls() {
             shndx: ABS,
             value: 0,
             info: GLOBAL_FUNC,
+            other: DEFAULT_VISIBILITY,
         },
         defined("thread", 0, GLOBAL_TLS),
     ];
@@ -216,6 +295,7 @@ fn an_import_is_never_a_definition_even_with_a_nonzero_value() {
         shndx: 0,
         value: 0x1000,
         info: GLOBAL_FUNC,
+        other: DEFAULT_VISIBILITY,
     }];
     let object = table_image(Class::Elf64, &syms, DT_HASH, &sysv_hash(2)).build();
     assert_eq!(
@@ -234,6 +314,7 @@ fn an_undefined_zero_valued_entry_is_skipped_and_the_definition_behind_it_wins()
             shndx: 0,
             value: 0,
             info: GLOBAL_FUNC,
+            other: DEFAULT_VISIBILITY,
         },
         defined("main", 0x1000, GLOBAL_FUNC),
     ];
@@ -255,6 +336,113 @@ fn the_first_definition_on_the_chain_wins_not_the_first_in_the_table() {
 }
 
 #[test]
+fn a_local_symbol_is_passed_over_for_a_global_one_later_on_the_chain() {
+    // Bucket 0 reaches symbol 1, a local `main`, whose chain word leads to the global
+    // `main` at 0x2000: the loader never binds to the local one.
+    let syms = [
+        defined("main", 0x1000, LOCAL_FUNC),
+        defined("main", 0x2000, GLOBAL_FUNC),
+    ];
+    let object = table_image(Class::Elf64, &syms, DT_HASH, &sysv_table(&[1], &[0, 2, 0])).build();
+    assert_eq!(resolved("local-then-global", &object, "main").value, 0x2000);
+
+    let alone = [defined("main", 0x1000, LOCAL_FUNC)];
+    let object = table_image(Class::Elf64, &alone, DT_HASH, &sysv_hash(2)).build();
+    assert_eq!(
+        resolve_in("local-alone", &object, "main").expect("readable"),
+        None,
+        "a local symbol alone is not something the loader resolves"
+    );
+}
+
+#[test]
+fn weak_and_unique_bindings_resolve_like_a_global_one() {
+    for (tag, info) in [("weak", WEAK_FUNC), ("unique", UNIQUE_FUNC)] {
+        let syms = [defined("main", 0x1000, info)];
+        let object = table_image(Class::Elf64, &syms, DT_HASH, &sysv_hash(2)).build();
+        assert_eq!(resolved(tag, &object, "main").value, 0x1000, "{tag}");
+    }
+}
+
+#[test]
+fn a_hidden_or_internal_symbol_is_passed_over_and_a_default_one_behind_it_wins() {
+    for (tag, other) in [("hidden", STV_HIDDEN), ("internal", STV_INTERNAL)] {
+        let syms = [with_visibility(defined("main", 0x1000, GLOBAL_FUNC), other)];
+        let object = table_image(Class::Elf64, &syms, DT_HASH, &sysv_hash(2)).build();
+        assert_eq!(
+            resolve_in(tag, &object, "main").expect("readable"),
+            None,
+            "a {tag} symbol is refused"
+        );
+    }
+
+    // The chain reaches the hidden `main` first; the default one behind it is the answer.
+    let syms = [
+        with_visibility(defined("main", 0x1000, GLOBAL_FUNC), STV_HIDDEN),
+        defined("main", 0x2000, GLOBAL_FUNC),
+    ];
+    let object = table_image(Class::Elf64, &syms, DT_HASH, &sysv_table(&[1], &[0, 2, 0])).build();
+    assert_eq!(
+        resolved("hidden-then-default", &object, "main").value,
+        0x2000
+    );
+
+    // A protected symbol is exported, so the loader binds to it.
+    let syms = [with_visibility(
+        defined("main", 0x1000, GLOBAL_FUNC),
+        PROTECTED,
+    )];
+    let object = table_image(Class::Elf64, &syms, DT_HASH, &sysv_hash(2)).build();
+    assert_eq!(resolved("protected", &object, "main").value, 0x1000);
+}
+
+#[test]
+fn a_hidden_version_entry_is_passed_over_and_a_visible_definition_behind_it_wins() {
+    // The chain reaches `main` at 0x1000 first, whose `DT_VERSYM` entry carries the hidden
+    // bit; glibc's unversioned lookup skips it, so the visible `main` at 0x2000 wins.
+    let syms = [
+        defined("main", 0x1000, GLOBAL_FUNC),
+        defined("main", 0x2000, GLOBAL_FUNC),
+    ];
+    let object = table_image_full(
+        Class::Elf64,
+        &syms,
+        DT_HASH,
+        &sysv_table(&[1], &[0, 2, 0]),
+        Some(&[0x8002, 0x0002]),
+    )
+    .build();
+    assert_eq!(
+        resolved("versym-hidden-then-visible", &object, "main").value,
+        0x2000
+    );
+}
+
+#[test]
+fn a_version_entry_decides_for_a_name_with_no_other_definition() {
+    let syms = [defined("main", 0x1000, GLOBAL_FUNC)];
+    let hidden =
+        table_image_full(Class::Elf64, &syms, DT_HASH, &sysv_hash(2), Some(&[0x8002])).build();
+    assert_eq!(
+        resolve_in("versym-hidden-alone", &hidden, "main").expect("readable"),
+        None,
+        "a hidden version is not something an unversioned lookup returns"
+    );
+    let visible =
+        table_image_full(Class::Elf64, &syms, DT_HASH, &sysv_hash(2), Some(&[0x0002])).build();
+    assert_eq!(resolved("versym-visible", &visible, "main").value, 0x1000);
+}
+
+#[test]
+fn a_version_table_too_short_for_a_reached_symbol_is_an_error_not_an_admission() {
+    // The table holds the null symbol's entry only: symbol 1 has no entry to read.
+    let syms = [defined("main", 0x1000, GLOBAL_FUNC)];
+    let object = table_image_full(Class::Elf64, &syms, DT_HASH, &sysv_hash(2), Some(&[])).build();
+    let err = resolve_in("versym-short", &object, "main").expect_err("no entry for symbol 1");
+    assert!(matches!(err, ElfError::VersionTableTruncated), "{err}");
+}
+
+#[test]
 fn a_sysv_chain_that_loops_is_refused_rather_than_walked_forever() {
     let syms = [
         defined("main", 0x1000, GLOBAL_FUNC),
@@ -272,6 +460,23 @@ fn a_gnu_bloom_size_that_is_not_a_power_of_two_is_refused() {
     let object = table_image(Class::Elf64, &syms, DT_GNU_HASH, &hash).build();
     let err = resolve_in("bloom-size", &object, "main").expect_err("3 bloom words");
     assert!(matches!(err, ElfError::BloomFilterNotPowerOfTwo), "{err}");
+    assert_eq!(
+        err.to_string(),
+        "its symbol hash table has a malformed Bloom filter size: its word count is zero or not a power of two"
+    );
+}
+
+#[test]
+fn a_gnu_table_whose_symbol_offset_is_past_its_bucket_is_truncated_not_walked() {
+    // A bucket that names a symbol below `symoffset` is outside the hashed symbols.
+    let syms = [
+        defined("main", 0x1000, GLOBAL_FUNC),
+        defined("data", 0x1010, GLOBAL_OBJECT),
+    ];
+    let hash = gnu_table_at(Class::Elf64, 2, 1, u64::MAX, &[1], &[0, 0]);
+    let object = table_image(Class::Elf64, &syms, DT_GNU_HASH, &hash).build();
+    let err = resolve_in("symoffset-past", &object, "main").expect_err("bucket below symoffset");
+    assert!(matches!(err, ElfError::HashTableTruncated), "{err}");
 }
 
 #[test]

@@ -105,7 +105,8 @@ fn readelf_dynsym_names(path: &Path) -> Option<Vec<String>> {
     Some(names)
 }
 
-/// Checks the walk's result against `readelf -d`; a note when readelf is absent.
+/// Checks the walk's result against `readelf -d`. A host without `readelf` fails here:
+/// the comparison is the test, so it is never skipped.
 fn agrees_with_readelf(path: &Path, found: &[String]) {
     match readelf_search_paths(path) {
         Some(expected) => assert_eq!(
@@ -114,14 +115,15 @@ fn agrees_with_readelf(path: &Path, found: &[String]) {
             "the walk and readelf -d disagree on {}",
             path.display()
         ),
-        None => eprintln!(
-            "note: readelf is not installed; {} is checked for Ok only",
+        None => panic!(
+            "readelf could not read {}: install it with `apt install binutils`",
             path.display()
         ),
     }
 }
 
-/// Checks the loader's symbol names against `readelf --dyn-syms`; a note when absent.
+/// Checks the loader's symbol names against `readelf --dyn-syms`. A host without
+/// `readelf` fails here: the comparison is the test, so it is never skipped.
 fn symbols_agree_with_readelf(path: &Path, found: &[String]) {
     match readelf_dynsym_names(path) {
         Some(expected) => assert_eq!(
@@ -130,8 +132,8 @@ fn symbols_agree_with_readelf(path: &Path, found: &[String]) {
             "the loader's symbols and readelf --dyn-syms disagree on {}",
             path.display()
         ),
-        None => eprintln!(
-            "note: readelf is not installed; {} symbols are checked for Ok only",
+        None => panic!(
+            "readelf could not read {}: install it with `apt install binutils`",
             path.display()
         ),
     }
@@ -140,10 +142,11 @@ fn symbols_agree_with_readelf(path: &Path, found: &[String]) {
 #[test]
 fn the_system_ls_parses_and_its_search_paths_match_readelf() {
     let ls = Path::new("/bin/ls");
-    if !ls.is_file() {
-        eprintln!("skip: {} is not a file on this host", ls.display());
-        return;
-    }
+    assert!(
+        ls.is_file(),
+        "{} is missing: install coreutils (`apt install coreutils`)",
+        ls.display()
+    );
     let found = search_paths(ls).expect("a stock binary's dynamic array is readable");
     eprintln!("/bin/ls search paths: {found:?}");
     agrees_with_readelf(ls, &found);
@@ -152,10 +155,11 @@ fn the_system_ls_parses_and_its_search_paths_match_readelf() {
 #[test]
 fn the_system_ls_yields_its_dynamic_symbols_and_exports_no_required_name() {
     let ls = Path::new("/bin/ls");
-    if !ls.is_file() {
-        eprintln!("skip: {} is not a file on this host", ls.display());
-        return;
-    }
+    assert!(
+        ls.is_file(),
+        "{} is missing: install coreutils (`apt install coreutils`)",
+        ls.display()
+    );
     let (names, _defined) = loader_symbols(ls).expect("a stock binary's dynamic table is readable");
     eprintln!("/bin/ls has {} dynamic symbols", names.len());
     for name in REQUIRED {
