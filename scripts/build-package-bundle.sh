@@ -57,6 +57,7 @@ arch=""
 out=""
 shim_dir=""
 py_shim_dir=""
+node_shim_dir=""
 binary_floor="2_28"
 bundle_floor=""
 
@@ -64,6 +65,7 @@ usage() {
     cat >&2 <<'USAGE'
 usage: scripts/build-package-bundle.sh --out <dir> [--arch x86_64|aarch64]
                                        [--shim-dir <dir>] [--py-shim-dir <dir>]
+                                       [--node-shim-dir <dir>]
                                        [--binary-floor 2_28] [--bundle-floor 2_34]
                                        [--channel stable|nightly]
 
@@ -73,6 +75,8 @@ usage: scripts/build-package-bundle.sh --out <dir> [--arch x86_64|aarch64]
                   (default target/php-sapi)
   --py-shim-dir   the CPython shims `make py-sapi` built and probed
                   (default target/py-sapi)
+  --node-shim-dir the Node addon `make node-shim-release` built for this arch,
+                  libblastit_node-<arch>-gnu.node (default target/node-shim)
   --binary-floor  ceiling for blastit/blastit-lsp in the manylinux image (2_28)
   --bundle-floor  ceiling for the whole bundle, every shim included (the matrix's
                   `--shim-floor`: the oldest advertised distribution)
@@ -105,6 +109,7 @@ while [ "$#" -gt 0 ]; do
         --arch) [ "$#" -ge 2 ] || usage; arch=$2; shift 2 ;;
         --shim-dir) [ "$#" -ge 2 ] || usage; shim_dir=$2; shift 2 ;;
         --py-shim-dir) [ "$#" -ge 2 ] || usage; py_shim_dir=$2; shift 2 ;;
+        --node-shim-dir) [ "$#" -ge 2 ] || usage; node_shim_dir=$2; shift 2 ;;
         --binary-floor) [ "$#" -ge 2 ] || usage; binary_floor=$2; shift 2 ;;
         --bundle-floor) [ "$#" -ge 2 ] || usage; bundle_floor=$2; shift 2 ;;
         --channel)
@@ -137,6 +142,7 @@ case "$arch" in
 esac
 shim_dir=${shim_dir:-$root/target/php-sapi}
 py_shim_dir=${py_shim_dir:-$root/target/py-sapi}
+node_shim_dir=${node_shim_dir:-$root/target/node-shim}
 
 container_arch=$(docker version --format '{{.Server.Arch}}' 2>/dev/null || true)
 case "$container_arch" in
@@ -177,8 +183,13 @@ for shim in "$py_shim_dir"/libblastit_py3*-"$arch"-gnu.so; do
 done
 [ "$py_shims_present" -ge "$require_py" ] ||
     die "$py_shim_dir has $py_shims_present Python shim(s), a package needs $require_py (one per CPython row in packaging/languages.tsv): run \`make py-sapi\`"
+# The Node addon (#517) is one file per architecture (N-API serves every Node
+# version), built by `make node-shim-release` in the floor image, and required.
+node_shim="$node_shim_dir/libblastit_node-$arch-gnu.node"
+[ -f "$node_shim" ] ||
+    die "$node_shim is missing: a bundle ships the Node view addon, so run \`make node-shim-release\` in the floor image and pass --node-shim-dir"
 
-echo "build-package-bundle: $arch in $image (binaries <= $binary_floor; Python shims from $py_shim_dir; PHP shims from $shim_dir)"
+echo "build-package-bundle: $arch in $image (binaries <= $binary_floor; Python shims from $py_shim_dir; PHP shims from $shim_dir; Node addon from $node_shim_dir)"
 
 docker run --rm \
     -e HOST_UID="$(id -u)" \
@@ -265,6 +276,7 @@ for shim in "$shim_dir"/libblastit_php*-"$arch"-gnu.so; do
 done
 [ "$copied_php" -eq "$require_php" ] ||
     die "$shim_dir now has $copied_php PHP shim(s), expected $require_php"
+install -m 0644 "$node_shim" "$out/share/blastit/lib/"
 install -m 0644 LICENSE "$out/share/blastit/LICENSE"
 install -m 0644 python/blastit/*.py "$out/share/blastit/python/blastit/"
 ln -s ../share/blastit/lib/blastit "$out/bin/blastit"
@@ -283,7 +295,8 @@ printf '%s\n' "$layout" | sed 's/^/build-package-bundle: layout: /'
 ceiling=auto
 [ -z "$bundle_floor" ] || ceiling=$bundle_floor
 report=$(scripts/check-portable-elf.sh --max-glibc "$ceiling" "$out"/share/blastit/lib/blastit \
-    "$out"/share/blastit/lib/blastit-lsp "$out"/share/blastit/lib/libblastit_*.so) || {
+    "$out"/share/blastit/lib/blastit-lsp "$out"/share/blastit/lib/libblastit_*.so \
+    "$out"/share/blastit/lib/libblastit_node-*.node) || {
     if [ -n "$bundle_floor" ]; then
         echo "build-package-bundle: a shipped shim is above the $bundle_floor this package promises:" >&2
         echo "  rebuild that shim on an older base (PHP: debian:bookworm-slim + Ondřej Surý's repository;" >&2

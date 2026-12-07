@@ -192,6 +192,7 @@ fn decode_runtime(object: &Map<String, Value>) -> Option<Runtime> {
             optional_text(object, "php_ini")?.map(str::to_owned),
         ),
         "python" => Runtime::python(text(object, "version")?, text(object, "environment")?),
+        "node" => Runtime::node(text(object, "version")?, text(object, "binary")?),
         "static" => Runtime::Static,
         _ => return None,
     })

@@ -1,16 +1,18 @@
 //! What an entrypoint resolved to (§8.1 `runtime`): the `php` library, the
-//! `python` interpreter, or nothing at all for static mounts.
+//! `python` interpreter, the `node` binary, or nothing at all for static mounts.
 
 /// Which entrypoint a boot resolved, and therefore which fields its `runtime`
 /// line carries (§8.1 `runtime`).
 ///
-/// A closed set: the three words `docs/reference/log-events.md` freezes.
+/// A closed set: the four words `docs/reference/log-events.md` freezes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RuntimeEntrypoint {
     /// `entrypoint php`: one embedded `libphp` front controller.
     Php,
     /// `entrypoint python`: the WSGI callable a view forwards to.
     Python,
+    /// `entrypoint node`: the `node` binary that runs the view's handler.
+    Node,
     /// Static mounts and nothing else: no language runtime is loaded.
     Static,
 }
@@ -21,6 +23,7 @@ impl RuntimeEntrypoint {
         match self {
             Self::Php => "php",
             Self::Python => "python",
+            Self::Node => "node",
             Self::Static => "static",
         }
     }
@@ -77,6 +80,28 @@ impl PythonRuntime {
     }
 }
 
+/// What an `entrypoint node` resolved to (§8.1 `runtime`, `ADR-0018` §4).
+///
+/// `binary` is the `node` executable the gate probed, with every link followed,
+/// and `version` is what `node --version` printed without its `v`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeRuntime {
+    pub(crate) version: String,
+    pub(crate) binary: String,
+}
+
+impl NodeRuntime {
+    /// The Node version, e.g. `"22.11.0"`.
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    /// The `node` executable the view runs.
+    pub fn binary(&self) -> &str {
+        &self.binary
+    }
+}
+
 /// What the entrypoint resolved to, at boot and after a change that alters it
 /// (§8.1 `runtime`).
 ///
@@ -89,6 +114,8 @@ pub enum Runtime {
     Php(PhpRuntime),
     /// `entrypoint python` resolved an interpreter.
     Python(PythonRuntime),
+    /// `entrypoint node` resolved a `node` binary.
+    Node(NodeRuntime),
     /// Static mounts only: no language runtime is loaded.
     Static,
 }
@@ -115,11 +142,20 @@ impl Runtime {
         })
     }
 
+    /// A resolved `entrypoint node`.
+    pub fn node(version: impl Into<String>, binary: impl Into<String>) -> Self {
+        Self::Node(NodeRuntime {
+            version: version.into(),
+            binary: binary.into(),
+        })
+    }
+
     /// Which entrypoint this line reports.
     pub fn entrypoint(&self) -> RuntimeEntrypoint {
         match self {
             Self::Php(_) => RuntimeEntrypoint::Php,
             Self::Python(_) => RuntimeEntrypoint::Python,
+            Self::Node(_) => RuntimeEntrypoint::Node,
             Self::Static => RuntimeEntrypoint::Static,
         }
     }

@@ -7,13 +7,14 @@ use serde::Deserialize;
 
 use super::super::types::NodeHandoff;
 
-/// The member as stage 0 writes it: two paths, and the path `node` was named by
-/// when that differs from the file (a link on the way to it).
+/// The member as stage 0 writes it: two paths, the path `node` was named by when
+/// that differs from the file (a link on the way to it), and the version it printed.
 #[derive(Deserialize)]
 pub(super) struct NodeWire {
     binary: String,
     shim: String,
     link: Option<String>,
+    version: String,
 }
 
 impl NodeWire {
@@ -22,6 +23,7 @@ impl NodeWire {
             binary: PathBuf::from(self.binary),
             shim: PathBuf::from(self.shim),
             link: self.link.map(PathBuf::from),
+            version: self.version,
         }
     }
 }

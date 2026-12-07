@@ -15,8 +15,8 @@ Symptom → fix. Read the [`boot` and `sql.denied` events](reference/log-events.
 | `libphp` is a ZTS build | the embedded SAPI must be **NTS**: install the distro's `…-embed` package rather than a thread-safe build, which exports no `php_version` for the shim to check |
 | `no shared libpython for CPython 3.X` | the interpreter is installed but its shared library is not: `apt install libpython3.X` (Debian/Ubuntu), `apk add python3` (Alpine), `dnf install python3-libs` (Fedora/RHEL), or `uv python install 3.X` |
 | `BLASTIT_PYTHON (…) is not an executable file` | the value names nothing runnable: unset it, or point it at an absolute `…/.venv/bin/python3` ([settings](reference/settings.md#backends)) |
-| the boot says `CPython … is not supported for WSGI views` | a WSGI view needs a minor the boot lists as supported (the same list as the [install table](install.md#one-package-per-language-version)), even though `blastit check`, `fmt` and `fold` run on 3.12+: `uv python install <minor> && uv venv --python <minor>` |
-| `is free-threaded and cannot serve WSGI views` | reinstall the interpreter without `--free-threaded` (`uv python install cpython-3.14`) |
+| the boot says `CPython … is not supported for WSGI views` | a WSGI view needs a minor the boot lists as supported (the same list as the [install table](install.md#one-package-per-language-version)), even though `blastit check`, `fmt` and `fold` run on 3.12+. If `.python-version` or `requires-python` names the old minor (`uv init --app` writes `.python-version`), run `uv python install 3.15 && uv python pin 3.15 && uv venv --python 3.15 --clear && uv sync`, and set `requires-python` to `">=3.13"` when it names the old minor. Otherwise run `uv python install 3.15 && uv venv --python 3.15 --clear && uv sync`. `--clear` replaces the old `.venv`, and 3.15 is the newest stable release |
+| `is free-threaded and cannot serve WSGI views` | reinstall the interpreter without `--free-threaded` (`uv python install cpython-3.15`) |
 | `No module named '_blastit'` / a `cp3NN` tag | this package is incomplete: it ships no `blastit` binary | reinstall the wheel: `pip install --force-reinstall blastit` |
 | `BLASTIT_FOO: …` | a variable that does not parse; the message names it |
 | the log stops after `stage0` | the configuration did not parse, so stage 1 never ran |
@@ -32,7 +32,7 @@ Symptom → fix. Read the [`boot` and `sql.denied` events](reference/log-events.
 | `is a symbolic link owned by uid N; only root or init's uid (X) may own it` | a link or folder on a deployed path belongs to another uid: as root, `chown -h root <link>` (a folder: `chown root <folder>`), then start again; [release layout](deploy/release-layout.md) |
 | `is the uid the layout hands out` | the service uid collides with `BLASTIT_UID_BASE + 1…3` or a route's uid |
 | `memory: … is above BLASTIT_MEM_HIGH_WATERMARK` | `blastit dev` stops rather than serve `503`s: the memory the kernel cannot reclaim is over the knob. Free memory, or raise `BLASTIT_MEM_HIGH_WATERMARK` |
-| `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable: run make node-shim, or install the release archive that ships it` | build it with `make node-shim` and copy it beside the real `blastit` file; no archive ships it. Every other Node refusal is on [Node troubleshooting](frameworks/node/troubleshooting.md) |
+| `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable: install the blastit-node package (apt-get or dnf install blastit-node; it needs Node 22 or later) or the release archive, which both ship it; from a source checkout run make install` | install the `blastit-node` package or the release archive (releases after 0.2.1), or run `make install` from a source checkout. Every other Node refusal is on [Node troubleshooting](frameworks/node/troubleshooting.md) |
 
 ## The wrong `blastit` answers
 

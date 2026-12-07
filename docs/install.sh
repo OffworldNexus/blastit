@@ -424,11 +424,44 @@ python_lib_hint() { # <digits>
     return 1
 }
 
-shims=; missing_python=; missing_php=; hinted_python=
+shims=; missing_python=; missing_php=; hinted_python=; missing_node=
+
+# `blastit-node` (#517) depends on `nodejs (>= 22)`, so the package manager must be
+# able to satisfy that by itself: the installer offers the Node addon only when the
+# package manager's own `nodejs` is 22 or later. A Node from nvm or a tarball is
+# outside apt and dnf, so no package dependency can name it. Prints the major, or
+# nothing (and fails) when the package is absent.
+node_package_major() { # <deb|rpm>
+    local version=
+    case "$1" in
+        deb)
+            command -v dpkg-query >/dev/null 2>&1 || return 1
+            version=$(dpkg-query -W -f='${Status} ${Version}' nodejs 2>/dev/null </dev/null) || return 1
+            case "$version" in
+                "install ok installed "*) version=${version#install ok installed } ;;
+                *) return 1 ;;
+            esac
+            ;;
+        rpm)
+            command -v rpm >/dev/null 2>&1 || return 1
+            version=$(rpm -q --qf '%{VERSION}' nodejs 2>/dev/null </dev/null) || return 1
+            ;;
+        *) return 1 ;;
+    esac
+    version=${version#*:} # a deb epoch (`1:22.x`) is not part of the major
+    printf '%s\n' "${version%%.*}"
+}
+
+node_ready() { # <deb|rpm>
+    local major
+    major=$(node_package_major "$1") || return 1
+    case "$major" in '' | *[!0-9]*) return 1 ;; esac
+    [ "$major" -ge 22 ]
+}
 
 detect_shims() { # <deb|rpm>
     fmt=$1
-    shims=; missing_python=; missing_php=; hinted_python=
+    shims=; missing_python=; missing_php=; hinted_python=; missing_node=
     # The shim versions ship with Blastit; this list is generated — do not edit.
     # BEGIN generated:languages
     for minor in 3.13 3.14 3.15; do
@@ -448,6 +481,13 @@ detect_shims() { # <deb|rpm>
         fi
     done
     # END generated:languages
+    # The Node view addon (#517): one package for every Node version, offered only
+    # where the package manager can satisfy its `nodejs (>= 22)` dependency.
+    if node_ready "$fmt"; then
+        shims="$shims blastit-node"
+    else
+        missing_node=1
+    fi
     shims=${shims# }
 }
 
@@ -464,6 +504,9 @@ note_skipped_shims() {
     fi
     if [ -n "$missing_php" ]; then
         note "this host has no libphp $missing_php (PHP views need one), so those shims are not installed: static views are unaffected"
+    fi
+    if [ -n "$missing_node" ]; then
+        note "this host's package manager has no nodejs 22 or later, so blastit-node (entrypoint node views) is not installed: static views are unaffected. To add it, install Node 22+ as a package and re-run this installer. Debian or Ubuntu: curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs. Fedora or RHEL: curl -fsSL https://rpm.nodesource.com/setup_22.x | sudo bash - && sudo dnf install -y nodejs. nvm's node is outside apt and dnf: use the archive install (--user), and because production only searches /usr/local/bin and /usr/bin, also set BLASTIT_NODE=\$(command -v node) for the server"
     fi
 }
 
@@ -637,10 +680,10 @@ install_tree() { # <tree>
         cp -RP "$tree/share" "$prefix/"
     else
         install -d -m 0755 "$prefix/bin" "$prefix/share/blastit" "$libdir"
-        for entry in "$tree"/blastit "$tree"/blastit-lsp "$tree"/libblastit_*.so; do
+        for entry in "$tree"/blastit "$tree"/blastit-lsp "$tree"/libblastit_*.so "$tree"/libblastit_node-*.node; do
             [ -f "$entry" ] || continue
             [ -h "$entry" ] && continue
-            case "$entry" in *.so) install -m 0644 "$entry" "$libdir/" ;; *) install -m 0755 "$entry" "$libdir/" ;; esac
+            case "$entry" in *.so | *.node) install -m 0644 "$entry" "$libdir/" ;; *) install -m 0755 "$entry" "$libdir/" ;; esac
         done
         for entry in "$tree"/LICENSE "$tree"/README.md; do
             [ -f "$entry" ] || continue

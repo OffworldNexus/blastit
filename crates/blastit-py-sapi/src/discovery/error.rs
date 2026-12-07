@@ -4,7 +4,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::{DEFAULT_MINOR, supported_minors_sentence};
+use super::{Pins, install};
+use crate::supported_minors_sentence;
 
 /// Why a boot refuses to serve a Python view. Every case is one sentence.
 #[derive(Debug)]
@@ -45,6 +46,8 @@ pub enum DiscoveryError {
         found: String,
         /// The interpreter file.
         interpreter: PathBuf,
+        /// Which of the project's files pin this minor, which the fix names.
+        pins: Pins,
     },
     /// No interpreter file was found.
     NoInterpreter {
@@ -130,31 +133,34 @@ impl fmt::Display for DiscoveryError {
                 f,
                 "blastit {command}: CPython {found} at {} is free-threaded and cannot serve \
                  WSGI views; reinstall it without --free-threaded (uv python install \
-                 cpython-{DEFAULT_MINOR})",
-                interpreter.display()
+                 cpython-{})",
+                interpreter.display(),
+                install::install_minor()
             ),
             Self::UnsupportedMinor {
                 command,
                 found,
                 interpreter,
+                pins,
             } => write!(
                 f,
                 "blastit {command}: CPython {found} at {} is not supported for WSGI views \
-                 ({} are supported; Python 3.12+ runs blastit check, fmt, and fold): run uv \
-                 python install {DEFAULT_MINOR} && uv venv --python {DEFAULT_MINOR}",
+                 ({} are supported; Python 3.12+ runs blastit check, fmt, and fold): {}",
                 interpreter.display(),
-                supported_minors_sentence()
+                supported_minors_sentence(),
+                install::fix(found, *pins)
             ),
             Self::NoInterpreter { command, searched } => write!(
                 f,
                 "blastit {command}: no {} interpreter was found (searched {}); run uv python \
-                 install {DEFAULT_MINOR}",
+                 install {}",
                 supported_minors_sentence(),
                 searched
                     .iter()
                     .map(|path| path.display().to_string())
                     .collect::<Vec<_>>()
-                    .join(", ")
+                    .join(", "),
+                install::install_minor()
             ),
             Self::Unresolvable {
                 command,
@@ -174,8 +180,9 @@ impl fmt::Display for DiscoveryError {
             } => write!(
                 f,
                 "blastit {command}: CPython at {} does not say which minor it is ({detail}); \
-                 reinstall it with uv python install {DEFAULT_MINOR}",
-                path.display()
+                 reinstall it with uv python install {}",
+                path.display(),
+                install::install_minor()
             ),
             Self::NoLibpython {
                 command,
