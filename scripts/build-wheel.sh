@@ -729,6 +729,15 @@ for required in blastit/_bin/blastit blastit/_bin/blastit-lsp \
         exit 1
     fi
 done
+# The Node view addon of this wheel's own target (`ADR-0018` §4) is required too:
+# `blastit dev` refuses an `entrypoint node` view without it. The two branches name
+# their `(arch, libc)` in different variables (`arch` on the manylinux path,
+# `host_arch`/`host_libc` on the host path), so the needle is the stored name's
+# shape rather than a value; the staging above already asserted the exact file.
+if ! grep -qaE 'blastit/_bin/libblastit_node-[a-z0-9_]+-(gnu|musl)\.node' "$wheel"; then
+    echo "error: $wheel carries no blastit/_bin/libblastit_node-<arch>-<libc>.node" >&2
+    exit 1
+fi
 # One ELF per install (`MB.56.1.2.2`): the credentials-holding role is
 # `_bin/blastit --role=dbproxy`, so `_bin/` is an exact allow-list — `blastit`,
 # `blastit-lsp`, the per-ABI shims and the Node view addon — and any other member
