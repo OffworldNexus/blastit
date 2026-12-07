@@ -36,7 +36,7 @@
 //!   `HOME`/`TMPDIR`, and the hand-off of the inherited GIL to [`serve`]. The
 //!   fork syscall itself is injected (`blastit_view::spawn::Forker`), so the
 //!   one CPython fork protocol stays in the composition root.
-//! * [`immortal`] — §9.2 #7's heap immortalisation pass, its version policy and
+//! * [`immortal`] — §9.2 #9's heap immortalisation pass, its version policy and
 //!   its decision. It is the crate's only `unsafe` code (see below).
 //!
 //! # Code

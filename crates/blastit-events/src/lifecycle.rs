@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 /// The memory fields (`immortalize`, `immortalize_reason`, `immortalized`,
 /// `immortalize_ms`, `mem_total`, `mem_used`, `max_view_processes`) are the
 /// preload phase of §4 and §8 Sizing: whether the heap was immortalised and why
-/// not when it was not, how much of it was (§9.2 #7), and how the view process
+/// not when it was not, how much of it was (§9.2 #9), and how the view process
 /// cap was derived from the machine's memory (§8). They are counts, byte
 /// figures and interpreter names, never content.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -135,7 +135,7 @@ impl Lifecycle {
         self
     }
 
-    /// Sets whether §9.2 #7's pass ran at all, which the preload `boot` event
+    /// Sets whether §9.2 #9's pass ran at all, which the preload `boot` event
     /// reports as `on` or `off`.
     ///
     /// The pass is skipped on an interpreter where its marker is unsafe or
@@ -147,7 +147,7 @@ impl Lifecycle {
         self
     }
 
-    /// Sets why §9.2 #7's pass was skipped (§9.2 #7).
+    /// Sets why §9.2 #9's pass was skipped (§9.2 #9).
     ///
     /// The reason names the interpreter or the setting that turned it off; it
     /// is a sentence built by blastit, never a value from the environment.
@@ -157,14 +157,14 @@ impl Lifecycle {
         self
     }
 
-    /// Sets how many heap objects were made immortal (§9.2 #7).
+    /// Sets how many heap objects were made immortal (§9.2 #9).
     #[must_use]
     pub fn with_immortalized(mut self, objects: u64) -> Self {
         self.immortalized = Some(objects);
         self
     }
 
-    /// Sets how long the immortalisation pass took, in milliseconds (§9.2 #7).
+    /// Sets how long the immortalisation pass took, in milliseconds (§9.2 #9).
     #[must_use]
     pub fn with_immortalize_ms(mut self, immortalize_ms: f64) -> Self {
         self.immortalize_ms = Some(immortalize_ms);
@@ -292,12 +292,12 @@ impl Lifecycle {
         self.bounding_set
     }
 
-    /// Whether §9.2 #7's pass ran, when the event says.
+    /// Whether §9.2 #9's pass ran, when the event says.
     pub fn immortalize(&self) -> Option<bool> {
         self.immortalize
     }
 
-    /// Why §9.2 #7's pass was skipped, when it was.
+    /// Why §9.2 #9's pass was skipped, when it was.
     pub fn immortalize_reason(&self) -> Option<&str> {
         self.immortalize_reason.as_deref()
     }
