@@ -36,7 +36,7 @@ $ blastit dev --learn
 
 === "Node (Vite)"
     ```console
-    $ blastit dev              # Vite runs in the view when Vite 6+ is installed
+    $ blastit dev              # Vite runs in the view when Vite 6+ sits beside an index.html or a vite.config.*
     ```
 
 === "Static & SPA"

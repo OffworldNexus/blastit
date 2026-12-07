@@ -6,7 +6,6 @@ use std::path::Path;
 
 use blastit_manifest::Manifest;
 
-use super::runs_own_executors;
 use crate::config::Config;
 
 /// Whether `blastit dev` serves this file's views through Vite with no entry: `ADR-0018`
@@ -14,13 +13,19 @@ use crate::config::Config;
 /// app (the Blastfile's `app` or `BLASTIT_APP`), and the project has Vite. A build without the
 /// `node` feature never does: it has no Node view to serve them.
 pub(crate) fn entryless_vite(config: &Config, manifest: &Manifest) -> bool {
-    cfg!(feature = "node")
+    cfg!(feature = "node") && served_by_vite(config, manifest) && vite_project(&config.manifest_dir)
+}
+
+/// The shape both [`entryless_vite`] and [`vite_refusal`] answer from: Vite is installed beside
+/// the `Blastfile`, and the file declares views with no entry of its own and no app. Whether the
+/// project has anything for Vite to serve is each caller's question, not this one's.
+fn served_by_vite(config: &Config, manifest: &Manifest) -> bool {
+    vite_installed(&config.manifest_dir)
         && manifest.node().is_none()
         && manifest.php().is_none()
         && !manifest.routes().is_empty()
         && config.app.is_none()
         && manifest.app().is_none()
-        && vite_project(&config.manifest_dir)
 }
 
 /// Whether the project has Vite installed beside its `Blastfile`, and something for Vite to
@@ -58,17 +63,10 @@ pub(crate) fn vite_refusal(
     manifest: &Manifest,
     node_built: bool,
 ) -> Option<String> {
-    let project = config.manifest_dir.as_path();
-    let vite_serves = vite_installed(project)
-        && manifest.node().is_none()
-        && manifest.php().is_none()
-        && !manifest.routes().is_empty()
-        && config.app.is_none()
-        && manifest.app().is_none()
-        && !runs_own_executors(manifest);
-    if !vite_serves {
+    if !served_by_vite(config, manifest) {
         return None;
     }
+    let project = config.manifest_dir.as_path();
     if !node_built {
         return Some(
             "found Vite in node_modules beside the Blastfile, but this build has no Node support \
