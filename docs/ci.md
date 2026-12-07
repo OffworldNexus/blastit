@@ -30,12 +30,10 @@ flowchart LR
           - uses: actions/checkout@v5
           - uses: astral-sh/setup-uv@v10.3.2
           - run: uv sync --frozen
-          - run: blastit check --json
-            env: {DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/shop}
+          - {run: blastit check --json, env: {DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/shop}}
     ```
 
-    The runner installs Blastit once (`curl -fsSL …/install.sh | sh`); the global `blastit` hands `check`
-    to the `.venv/bin/blastit` this project pins, which runs `pytest -q` (`uv add --dev pytest` if none).
+    The runner installs Blastit once (`curl -fsSL …/install.sh | sh`); `check` hands off to the project's `.venv/bin/blastit`, which runs `pytest -q` (`uv add --dev pytest` if none).
 
 === "PHP"
     ```yaml title=".github/workflows/check.yml"
@@ -46,19 +44,14 @@ flowchart LR
         steps:
           - uses: actions/checkout@v5
           - run: sudo apt-get update && sudo apt-get install -y libphp-embed php-pgsql
-          - run: curl -fsSLO https://github.com/OffworldNexus/blastit/releases/latest/download/blastit-x86_64-unknown-linux-gnu.tar.gz
-          - run: tar -xzf blastit-*.tar.gz && echo "$PWD/blastit-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
+          - run: curl -fsSLO https://github.com/OffworldNexus/blastit/releases/latest/download/blastit-x86_64-unknown-linux-gnu.tar.gz && tar -xzf blastit-*.tar.gz && echo "$PWD/blastit-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
           - run: blastit fmt --check
-          - run: |
-              blastit dev &
-              for i in $(seq 30); do curl -fsS localhost:8080/ && exit 0; sleep 0.5; done; exit 1
+          - run: blastit dev & for i in $(seq 30); do curl -fsS localhost:8080/ && exit 0; sleep 0.5; done; exit 1
     ```
 
-    `fmt --check` is the gate: the file parses and is canonical. `check` audits every `root` and
-    exits `2` without a pytest suite, so the HTTP smoke run proves a PHP app answers. Install the
-    host's NTS `libphp` first.
+    `fmt --check` is the gate: the file parses and is canonical. `check` audits every `root` and exits `2` without a pytest suite, so the HTTP smoke run proves a PHP app answers. Install the host's NTS `libphp` first.
 
-=== "Node (Vite)"
+=== "Vite / SvelteKit"
     ```yaml title=".github/workflows/check.yml"
     on: [push, pull_request]
     jobs:
@@ -66,18 +59,25 @@ flowchart LR
         runs-on: ubuntu-24.04
         steps:
           - uses: actions/checkout@v5
-          - {uses: actions/checkout@v5, with: {repository: OffworldNexus/blastit, path: blastit-src}}
-          - {uses: actions/setup-node@v4, with: {node-version: 22}}
-          - run: npm ci && npm run build
+          - run: curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs && npm ci && npm run build
           - run: curl -fsSL https://offworldnexus.github.io/blastit/install.sh | sh
-          - run: make -C blastit-src node-shim && sudo cp blastit-src/target/node-shim/libblastit_node-*.node "$(dirname "$(readlink -f "$(command -v blastit)")")/"
-          - run: blastit check
+          - run: blastit fmt --check
+          - run: blastit dev & for i in $(seq 30); do curl -fsS localhost:8080/ && exit 0; sleep 0.5; done; exit 1
     ```
 
-    `check` refuses a `node` below 22 and exits `2` on a missing or stale build. A Node-only project also
-    needs `uv add --dev pytest`, or `check` exits `2` with `pytest is not installed`. The installer, the
-    packages and the archives do not ship the shim, so the job builds it from a blastit checkout (`make node-shim`,
-    which needs a Rust toolchain) and copies it beside the real `blastit` file.
+=== "Node (your own server)"
+    ```yaml title=".github/workflows/check.yml"
+    on: [push, pull_request]
+    jobs:
+      blastit:
+        runs-on: ubuntu-24.04
+        steps:
+          - uses: actions/checkout@v5
+          - run: curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs && npm ci
+          - run: curl -fsSL https://offworldnexus.github.io/blastit/install.sh | sh
+          - run: blastit fmt --check
+          - run: blastit dev & for i in $(seq 30); do curl -fsS localhost:8080/ && exit 0; sleep 0.5; done; exit 1
+    ```
 
 === "Static & SPA"
     ```yaml title=".github/workflows/check.yml"
@@ -88,10 +88,11 @@ flowchart LR
         steps:
           - uses: actions/checkout@v5
           - run: npx vite build --outDir public
-          - run: curl -fsSLO https://github.com/OffworldNexus/blastit/releases/latest/download/blastit-x86_64-unknown-linux-gnu.tar.gz
-          - run: tar -xzf blastit-*.tar.gz && echo "$PWD/blastit-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
+          - run: curl -fsSLO https://github.com/OffworldNexus/blastit/releases/latest/download/blastit-x86_64-unknown-linux-gnu.tar.gz && tar -xzf blastit-*.tar.gz && echo "$PWD/blastit-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
           - run: blastit check
     ```
+
+Both Node jobs run `npm ci` (a handler with no build needs none; the Vite job builds), then `fmt --check`, then start the app with `blastit dev` and request it. The NodeSource step comes first, because the installer adds the shim only when the package manager offers Node 22 or later ([install](install.md#node-views)). What `check` does on a Node file is in the [command reference](reference/cli.md#blastit-check).
 
 ## What it fails on
 
@@ -111,8 +112,7 @@ A `query` that does not parse is not a finding: the file does not load, so `chec
 
 !!! note "Production enforces what the audit reads"
 
-    An all-static file audits every `root` and exits `0`, or `2` naming the root it cannot read.
-    A body to a view with no `body` is a `413` in production, and an unacknowledged `raw` view refuses the boot before it binds a listener. Session setup (`SET`, `SHOW`, `set_config(…)`) belongs in a `connection` trait every view `use`s.
+    An all-static file audits every `root` and exits `0`, or `2` naming the root it cannot read. A body to a view with no `body` is a `413` in production, and an unacknowledged `raw` view refuses the boot before it binds a listener. Session setup (`SET`, `SHOW`, `set_config(…)`) belongs in a `connection` trait every view `use`s.
 
 ## Bootstrap an existing project
 

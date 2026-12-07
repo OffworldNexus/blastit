@@ -154,8 +154,7 @@ A Node view needs Node 22 or later in the image, so that `node` is in `/usr/bin`
 owned by root. `BLASTIT_NODE` names a `node` outside those directories. The shim
 `libblastit_node-<arch>-<libc>.node` goes beside the real file that `readlink -f "$(command -v blastit)"`
 names. Under the installer's layout that is `/usr/share/blastit/lib/`, and a link in `/usr/local/bin`
-does not move the lookup. `make install` does not copy the shim: build it with `make node-shim` and
-copy it in yourself.
+does not move the lookup. The packages and the release archive put the shim there ([Node views](../install.md#node-views)).
 
 ```dockerfile title="Dockerfile: Node views, after COPY . ."
 RUN node --version

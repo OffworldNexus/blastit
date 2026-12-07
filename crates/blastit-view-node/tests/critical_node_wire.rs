@@ -22,7 +22,7 @@ use blastit_sys::child::{Filter, Privileges};
 use blastit_sys::{Pid, Rlimits, SeccompRole, current_signal_mask, fork};
 use blastit_view::LoadedReport;
 use blastit_view::spawn::{ForkProtocol, SpawnContext};
-use blastit_view_node::{NodeMode, NodeViewSpawn, fork_node_view};
+use blastit_view_node::{NodeViewSpawn, fork_node_view};
 use common::{Case, Host};
 
 const CASES: &[(&str, Case)] = &[
@@ -505,8 +505,9 @@ fn boot_vite(host: &Host, name: &str) -> Result<Reporting, String> {
     let root = common::scratch(name)?;
     let entry = root.join("app/entry.mjs");
     common::write_file(&entry, VITE_ENTRY)?;
-    let runtime = common::prepare_in(host, &entry, NodeMode::Vite)?;
     let work = root.join("work");
+    // The stand-in Vite is installed in the working directory, not beside the entry (`#578`).
+    let runtime = common::prepare_vite_in(host, &entry, &work)?;
     common::write_file(
         &work.join("node_modules/vite/package.json"),
         FAKE_VITE_MANIFEST,

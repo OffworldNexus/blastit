@@ -138,7 +138,7 @@ pub const MIN_MEM_RESERVE: u64 = 64 * 1024 * 1024;
 
 /// Reads the machine's current memory usage, in bytes (§8 Sizing).
 ///
-/// §9.2 #8: only aggregates are reliable — `VmRSS` does not move under gVisor
+/// §9.2 #10: only aggregates are reliable — `VmRSS` does not move under gVisor
 /// — so init wires this to the cgroup's own accounting (or, without cgroups,
 /// `/proc/meminfo`). [`MemoryProbe::read`] returning `None` means "could not be
 /// read", and every caller then does nothing rather than acting on a number it
@@ -244,6 +244,15 @@ pub struct SchedulerConfig {
     /// (see [`FirstViewBound`]). `Bounded` unless a `blastit dev` boot asks for
     /// `Unbounded`.
     pub first_view_bound: FirstViewBound,
+    /// How long a queued request for a busy route may wait, in place of
+    /// [`SchedulerConfig::queue_timeout`]. A route is busy when it has a ready view and
+    /// no ready view admits a request now (each is at its worker cap, or refusing work);
+    /// a request that waits only for the global budget behind an idle view keeps
+    /// `queue_timeout`. Only [`FirstViewBound::Unbounded`] (`blastit dev`) honours this:
+    /// a `blastit dev` boot with a Node view sets it to the load limit
+    /// (`node_view::dev_patience`), so a queued request waits for a busy view as its
+    /// dispatched request does. `None` keeps `queue_timeout`, as production always has.
+    pub busy_queue_limit: Option<Duration>,
     /// `blastit dev --learn`: serve an unrouted request with the app instead of
     /// answering `404`, one at a time, so its SQL can be attributed to
     /// `ObsTarget::Unrouted` (`R26`, design §4.2 D.2).
@@ -346,6 +355,7 @@ impl Default for SchedulerConfig {
             queue_size: 256,
             queue_timeout: Duration::from_secs(10),
             first_view_bound: FirstViewBound::Bounded,
+            busy_queue_limit: None,
             learn_mode: false,
             max_body_bytes: 100 * 1024 * 1024,
             fair_queuing: false,

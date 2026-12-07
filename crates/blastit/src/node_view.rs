@@ -16,13 +16,15 @@ use blastit_manifest::Manifest;
 use blastit_scheduler::{RouteInfo, SchedulerConfig};
 use blastit_sys::SignalMask;
 use blastit_view::spawn::{ForkProtocol, Forker, SpawnContext};
-use blastit_view_node::{BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn};
+use blastit_view_node::{
+    BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn, ViteBoot,
+};
 
 use crate::child::Privileges;
 use crate::config::Config;
 use crate::dev_learn::Dev;
 use crate::py::PyForkHooks;
-use crate::stage0::{vite_project, vite_root};
+use crate::stage0::{not_installed, vite_install, vite_project, vite_root};
 use crate::stage1::ViewChildPlans;
 use crate::supervise::{Forked, view_home, view_nproc};
 
@@ -30,16 +32,23 @@ use crate::supervise::{Forked, view_home, view_nproc};
 /// (`py_view::VIEW_NOFILE`), so the two runtimes are bounded alike.
 pub(crate) const VIEW_NOFILE: u64 = 1024;
 
-/// The dispatch deadline of a `blastit dev` boot that has a Node view.
+/// The load limit of a `blastit dev` boot that has a Node view: the dispatch deadline and
+/// the wait for a busy view.
 ///
 /// A Node view's first answer can be slow: Vite's dependency optimizer runs in the first
 /// request that needs it, on a cold `node_modules/.vite` or a loaded host. So a dispatched
 /// request may take up to the one load limit (`BLASTIT_PROBE_TIMEOUT_MS`, 120 s by
 /// default), instead of `BLASTIT_REQUEST_TIMEOUT`, and never less: a shorter setting is
-/// raised, not refused. The wait is bounded by that limit, not unbounded. The raise applies
-/// to every route of the boot, not only the Node one. Production never calls this.
+/// raised, not refused. A request queued behind a busy route (a ready view, none of them
+/// admitting a request: `route_busy`) waits for the same limit, never less than
+/// `BLASTIT_QUEUE_TIMEOUT`, rather than being refused at the queue timeout while the view
+/// still works (`busy_queue_limit`). A request that waits only for the global budget keeps
+/// the queue timeout. The
+/// wait is bounded by that limit, not unbounded. The raise applies to every route of the
+/// boot, not only the Node one. Production never calls this.
 pub(crate) fn dev_patience(mut cfg: SchedulerConfig, load_limit: Duration) -> SchedulerConfig {
     cfg.dispatch_timeout = Some(cfg.request_timeout.max(load_limit));
+    cfg.busy_queue_limit = Some(cfg.queue_timeout.max(load_limit));
     cfg
 }
 
@@ -339,6 +348,12 @@ pub fn bind(
     } else {
         NodeMode::Serve
     };
+    // `#578`: a Vite boot imports Vite from the folder the search finds from the project (its own
+    // `node_modules`, or a workspace root's above it), the same search stage 0 judged. A served
+    // boot never looks, and production never reaches this line with `Vite`.
+    let install = (mode == NodeMode::Vite)
+        .then(|| vite_install(&project).ok_or_else(|| refuse(&not_installed(&project))))
+        .transpose()?;
     // Only Vite can answer a view with no entry: a served view has nothing to import.
     if config.node_entryless && (dev.is_none() || mode != NodeMode::Vite) {
         return Err(refuse(
@@ -367,11 +382,22 @@ pub fn bind(
         init_uid: crate::stage0::current_uid(),
     };
     // No entry means Vite answers every request (`node_entryless`), which is a Vite boot by
-    // the refusal above; its config is the `entrypoint vite` file, when one is named.
-    let vite_config = declared.as_ref().and_then(|root| root.config.clone());
-    let runtime = match &entry {
-        Some(entry) => NodeRuntime::prepare_in_mode(&binary, &shim, entry, identity, mode),
-        None => NodeRuntime::prepare_vite(&binary, &shim, identity, vite_config.as_deref()),
+    // the refusal above. Its form is the `entrypoint vite` the file declares, or the shortcut.
+    let vite = install.as_deref().map(|install| match &declared {
+        Some(root) => ViteBoot::Declared {
+            config: root.config.as_deref(),
+            install,
+        },
+        None => ViteBoot::Shortcut { install },
+    });
+    let runtime = match (&entry, vite) {
+        (Some(entry), vite) => NodeRuntime::prepare_in_mode(&binary, &shim, entry, identity, vite),
+        (None, Some(form)) => NodeRuntime::prepare_vite(&binary, &shim, identity, form),
+        (None, None) => {
+            return Err(refuse(
+                &"the Blastfile names no entrypoint, and no Vite project is set up to serve it; run blastit dev on a project with Vite installed",
+            ));
+        }
     }
     .map_err(|err| refuse(&err))?;
     Ok(Some(NodeBoot {

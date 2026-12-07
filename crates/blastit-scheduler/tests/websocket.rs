@@ -203,6 +203,7 @@ async fn a_flood_of_empty_messages_is_admitted_and_the_scheduler_stays_up() {
     let mut world = World::start(node(script));
     connect(&mut world, 1, &[]).await;
     assert_eq!(world.http.next_frame(1).await, accept(""));
+    world.http.send(1, &Frame::WsOpened).await;
     for sent in 1..=300usize {
         world
             .http
@@ -243,6 +244,7 @@ async fn a_ws_recv_after_the_accept_reaches_the_view() {
     let mut world = World::start(node(connecting(vec![accept("")])));
     connect(&mut world, 1, &[]).await;
     assert_eq!(world.http.next_frame(1).await, accept(""));
+    world.http.send(1, &Frame::WsOpened).await;
     let message = Frame::WsRecv(WsMessage::Text("hi".to_string()));
     world.http.send(1, &message).await;
     world

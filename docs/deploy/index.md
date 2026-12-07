@@ -18,10 +18,11 @@ code.
 holds the real role, the password and the allowlist of what the route may run. Your app's
 `DATABASE_URL` points at a local socket, not at the database.
 
-**Four interfaces, one file.** `entrypoint python` runs a WSGI callable, `entrypoint php` a front
+**Five interfaces, one file.** `entrypoint python` runs a WSGI callable, and `entrypoint php` runs a front
 controller on the host's embedded NTS `libphp` (one shim per minor the [install
-table](../install.md#one-package-per-language-version) lists), `entrypoint node` a built Node handler, and a `static` mount serves a built
-front end with no interpreter at all ([frameworks](../frameworks/index.md)).
+table](../install.md#one-package-per-language-version) lists). `entrypoint vite` serves a Vite project and
+`entrypoint node` a server module you name. A `static` mount serves a built front end with no interpreter
+at all ([frameworks](../frameworks/index.md)).
 
 ## Node apps
 

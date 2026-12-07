@@ -184,11 +184,17 @@ impl Scheduler {
     }
 
     /// Hands a request the scheduler never dispatched back to http (`RETRY`), with
-    /// the wait its queue timeout still leaves it. http re-sends it to the
+    /// the wait its queue limit still leaves it. http re-sends it to the
     /// replacement scheduler on the same connection, or answers `503` itself
     /// (`Frame::Retry`). The request is forgotten here without an event: the
     /// replacement reports it when it answers.
     fn hand_back(&mut self, stream_id: u32) -> Result<(), SchedulerError> {
+        // Read before the record goes. A request queued behind a busy route keeps the
+        // busy limit it was queued under (`busy_queued`, see `queue_limit`): by this
+        // hand-back its view is usually gone, so the route alone would read as idle.
+        let limit = self
+            .queue_limit(stream_id)
+            .unwrap_or(self.cfg.queue_timeout);
         let Some(request) = self.requests.remove(&stream_id) else {
             return Ok(());
         };
@@ -196,7 +202,7 @@ impl Scheduler {
         let waited = request
             .queued_since
             .map_or(Duration::ZERO, |since| now.duration_since(since));
-        let left = self.cfg.queue_timeout.saturating_sub(waited);
+        let left = limit.saturating_sub(waited);
         let wait_ms = u32::try_from(left.as_millis()).unwrap_or(u32::MAX);
         if let Some(flow) = request.flow {
             self.queue.release_flow(flow, now);

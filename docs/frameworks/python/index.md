@@ -69,8 +69,8 @@ The limit is in milliseconds, `120000` by default, the same one `entrypoint php`
 
     For an ordinary save the check runs while the last working version keeps serving, and nothing
     queues. Only a save made while an earlier reload is still draining is checked with the views
-    stopped, so requests for the app wait in the queue: a pass answers each queued request `503`
-    (`draining`, with `Retry-After`) and the new app serves; a refusal serves the last working
+    stopped. Requests for the app wait in the queue. A pass answers each queued request `503`
+    (`draining`, with `Retry-After`) and the new app serves. A refusal serves the last working
     version again. A request still waiting after `BLASTIT_QUEUE_TIMEOUT` gets `503`.
 
     A check runs again when a file the app loads changes while it runs, at most three times;

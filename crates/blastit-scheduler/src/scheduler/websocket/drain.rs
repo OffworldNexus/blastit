@@ -13,22 +13,23 @@ use super::super::*;
 use super::{GOING_AWAY, GOING_AWAY_REASON, WsPhase};
 
 impl Scheduler {
-    /// Ends every open socket for a drain. An open socket gets `1001` to http and
-    /// `WS_DISCONNECT 1001` to its view ([`Scheduler::drain_socket`]). A socket
-    /// that http already closed, and is waiting for the client's reply, only
-    /// waits: its close went out already. Called when `DRAIN` arrives.
+    /// Ends every open socket for a drain. An open socket, or one still waiting for
+    /// its `WS_OPENED`, gets `1001` to http and `WS_DISCONNECT 1001` to its view
+    /// ([`Scheduler::drain_socket`]). A socket that http already closed, and is
+    /// waiting for the client's reply, only waits: its close went out already.
+    /// Called when `DRAIN` arrives.
     pub(in crate::scheduler) fn ws_drain(&mut self) -> Result<(), SchedulerError> {
         let streams: Vec<(u32, WsPhase)> = self
             .requests
             .values()
             .filter_map(|request| {
                 let phase = request.ws.as_ref()?.phase;
-                matches!(phase, WsPhase::Open | WsPhase::Closed)
+                matches!(phase, WsPhase::Accepting | WsPhase::Open | WsPhase::Closed)
                     .then_some((request.stream_id, phase))
             })
             .collect();
         for (stream_id, phase) in streams {
-            if phase == WsPhase::Open {
+            if matches!(phase, WsPhase::Accepting | WsPhase::Open) {
                 self.drain_socket(stream_id)?;
             } else {
                 self.ws_closing.insert(stream_id);

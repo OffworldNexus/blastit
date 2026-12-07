@@ -36,13 +36,14 @@ $ curl -i http://127.0.0.1:8080/      # in a second terminal
 | `handler` | Served when exported, and `default` is then not read. The boot line names the one chosen: `blastit view: serving the handler export` or `blastit view: serving the default export`. |
 | The answer | A `(req, res)` function, or an object with `fetch(Request) => Response`. |
 | `upgrade` | Optional and named: `upgrade(req, socket, head)` takes websockets. Without it, each upgrade is answered `403` ([Websockets](websockets.md)). |
-| `listen()` | Never call it. The view has no network listener, and without `egress any` it cannot open a socket, so the call fails. |
+| `listen()` | Never call it. The view has no network listener, and without `egress any` it cannot open a socket, so the call fails ([the Blastfile](blastfile.md#an-app-that-calls-listen)). |
+| Request body | A view with no `body` clause answers a request with a body `413`. `body raw unvalidated` hands the raw bytes to your handler, which is what a handler that parses its own input needs. `body json` and `body form` answer `400` to anything that is not valid JSON or a form, before the handler runs. Production refuses `body raw` until you add `unvalidated`. |
 
 A `handler` of the wrong shape refuses the boot even when `default` is right, because the check stops at the first name it finds.
 
 ## What blastit checks before it serves
 
-Without Vite, the entry is imported once in a contained probe view before the listener binds, so its top-level code runs one extra time. `blastit dev` with Vite skips that probe and loads the entry on the first request ([blastit dev](dev.md)).
+Without Vite, the entry is imported once in a contained probe view before the listener binds, so its top-level code runs one extra time. The probe's timing is in [The Blastfile for Node](blastfile.md#the-boot-probe). `blastit dev` with Vite skips that probe and loads the entry on the first request ([blastit dev](index.md#blastit-dev)).
 
 ```mermaid
 flowchart TB
@@ -69,23 +70,19 @@ An entry with no usable export never reports ready, so the boot exits `1` before
 
 ## What each framework gives
 
-| Framework | What the build or your project holds | The export blastit serves | Production with `entrypoint vite` |
-|---|---|---|---|
-| SvelteKit with `adapter-node` | `build/handler.js`, written by `npm run build` | `handler` | The convention: `build/handler.js` through the Node gate |
-| React Router | A three-line `server/handler.mjs` you own, which imports your build | `handler` | Refused by the convention: name your file with the override |
-| Nitro | Your build's server, which you name | your build's server export | Refused by the convention: name your file with the override |
-| Hono | `export default app`, an object with `fetch` | `default` | Refused by the convention: name your file with the override |
-| Vite, no server framework | No entry: the build is static files in `dist/` | none | `dist/` served as one static mount at `/`, with `index.html` as the fallback |
+| Framework | What the build or your project holds | The export blastit serves |
+|---|---|---|
+| React Router | A three-line `server/handler.mjs` you own, which imports your build | `handler` |
+| Nitro | Your build's server, which you name | your build's server export |
+| Hono | `export default app`, an object with `fetch` | `default` |
 
-The convention also refuses Nitro, Nuxt, Next, Astro, Express, Fastify, Koa, Solid Start, TanStack Start and Remix, and each takes the override. The override line is in [Vite projects](blastfile.md#vite-projects).
-
-A view that takes a POST body needs a `body` clause (`body raw unvalidated` for a framework's own parsing; without one, a request with a body gets `413`).
+A SvelteKit `adapter-node` build is a Vite project: [Vite & SvelteKit](../vite/index.md) names it, and its three `entrypoint vite` forms are in [The Blastfile for Vite](../vite/blastfile.md).
 
 ## Where next
 
-- [Vite & Node](index.md): the quick start, and what runs.
-- [The Blastfile for Node](blastfile.md): the fuller file and the Vite projects.
-- [blastit dev and hot reload](dev.md): Vite inside the view, and what a save does.
-- [Production](production.md): which output is served, and its checks.
+- [Node, your own server](index.md): the quick start, and what runs.
+- [The Blastfile for Node](blastfile.md): the fuller file, the entry path, React Router and the boot probe.
+- [blastit dev](index.md#blastit-dev): the watched set and what a save reloads.
+- [Production](production.md): the Node checks before a server module binds.
 - [Websockets](websockets.md): the `upgrade` export and its close codes.
 - [Troubleshooting](troubleshooting.md): each refusal and its fix.

@@ -120,9 +120,9 @@ How the body limit applies, by framing and by view:
 Size the limit so the largest body × concurrent uploads fits container memory.
 
 No TLS or HTTP/2: a load balancer terminates TLS. An `Upgrade` that is not a websocket
-handshake gets `501`. A websocket handshake goes to its view: a Node view with an
-`upgrade` export takes it, a Node view without one answers `403`, a WSGI or PHP view
-answers `501`, and a path no view matches answers `404`, static files included
+handshake gets `501`. A websocket handshake goes to its view. A Node view with an `upgrade`
+export takes it, and a Node view without one answers `403`. A WSGI or PHP view answers `501`,
+and a path no view matches answers `404`, static files included
 ([Node websockets](../frameworks/node/websockets.md)).
 
 ## View process lifecycle and memory

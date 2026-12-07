@@ -470,6 +470,8 @@ async fn accepted(
         .await;
     let head = client.head().await;
     assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+    // The `101` is on the wire, so http says the socket is open.
+    assert_eq!(sched.next().await, (id, Frame::WsOpened));
     (client, id, head)
 }
 
@@ -990,7 +992,7 @@ async fn a_duplicate_upgrade_header_is_400_not_501() {
 }
 
 #[tokio::test]
-async fn an_accept_http_cannot_write_fails_the_socket_1011_not_a_cancel() {
+async fn an_invalid_subprotocol_accept_fails_the_socket_1011_not_a_cancel() {
     let (mut sched, addr) = start(HttpConfig::default()).await;
     let mut client = Client::connect(addr).await;
     client.write(request(&upgrade_headers()).as_bytes()).await;
@@ -1083,6 +1085,8 @@ async fn a_view_close_to_a_client_that_stopped_reading_ends_within_the_close_wai
         assert_ne!(read, 0, "closed before the 101");
         head.extend_from_slice(&buf[..read]);
     }
+    // The `101` was written, so http says the socket is open before anything else.
+    assert_eq!(sched.next().await, (id, Frame::WsOpened));
     // A 125-byte frame fills the pipe; the close frame then has three bytes free.
     let payload = vec![7u8; 123];
     sched
@@ -1103,4 +1107,46 @@ async fn a_view_close_to_a_client_that_stopped_reading_ends_within_the_close_wai
     // The close could not be written within the close wait, so the client is
     // taken for gone: `1001`. `sched.next` waits 5 s, far short of the 30 s keepalive.
     assert_eq!(sched.next().await, (id, Frame::WsDisconnect { code: 1001 }));
+}
+
+/// A `101` the client never reads cannot be written: the pipe holds less than the
+/// head, so the first write blocks until the keepalive bound gives up. The socket is
+/// then failed `1011`, because the `101` never reached the client (ADR-0018 point 8).
+/// The going-away `1001` a failed write used to send is the regression this pins.
+#[tokio::test]
+async fn a_101_the_client_never_reads_fails_the_socket_1011_not_1001() {
+    let (http_chan, scheduler_chan) = UnixStream::pair().expect("socketpair");
+    let mut sched = Scheduler::new(scheduler_chan);
+    // Smaller than the `101` head, and never read. The client stays alive, so the
+    // write blocks rather than failing with a broken pipe.
+    let (server_side, mut client) = tokio::io::duplex(64);
+    let emit: Emit = Arc::new(|_event: ObsEvent| {});
+    let cfg = HttpConfig {
+        keepalive_timeout: Duration::from_millis(300),
+        ..HttpConfig::default()
+    };
+    let server = Arc::new(Server::new(http_chan, cfg, emit));
+    tokio::spawn(async move {
+        let _ = server.serve_connection(server_side, "127.0.0.1:1").await;
+    });
+    client
+        .write_all(request(&upgrade_headers()).as_bytes())
+        .await
+        .expect("write the upgrade");
+    let (id, _, _) = sched.connect().await;
+    sched
+        .send(
+            id,
+            &Frame::WsAccept {
+                subprotocol: String::new(),
+                headers: Vec::new(),
+            },
+        )
+        .await;
+    assert_eq!(
+        sched.next().await,
+        (id, Frame::WsDisconnect { code: 1011 }),
+        "a 101 the client never reads fails the socket 1011; 1001 is the regression \
+         (the going-away close a failed write used to send)"
+    );
 }

@@ -53,6 +53,10 @@ pub(super) fn encode_into_with(out: &mut Vec<u8>, event: &Event, truncated: &[&'
             }
             push_str_member(out, "remote_addr", &info.remote_addr);
         }
+        EventKind::WebSocket(info) => {
+            push_str_member(out, "method", &info.method);
+            push_str_member(out, "path", &info.path);
+        }
         EventKind::SqlDenied(info) => {
             push_u64_member(out, "pid", u64::from(info.pid));
             push_str_member(out, "proxy", &info.proxy);

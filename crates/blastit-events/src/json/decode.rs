@@ -7,7 +7,7 @@ use crate::{
     AppOutput, DevReload, DevReloadUnavailable, Event, EventKind, ExitKind, HttpRejected, Level,
     Lifecycle, ManifestWarning, PermissionCause, PgRefused, ProcessCap, ProcessExited,
     ProcessRetired, ProcessSpawned, ProcessUnowned, ReloadBoot, ReloadCheck, RequestInfo, Runtime,
-    SqlDenied,
+    SqlDenied, WebSocketOpen,
 };
 
 use super::read::{
@@ -80,6 +80,10 @@ fn decode_kind(name: &str, object: &Map<String, Value>) -> Option<EventKind> {
                 .with_remote_addr(text(object, "remote_addr")?);
             EventKind::Request(info)
         }
+        "websocket" => EventKind::WebSocket(WebSocketOpen::from_target(
+            text(object, "method")?,
+            text(object, "path")?,
+        )),
         "sql.denied" => {
             let denial = SqlDenied::new(
                 number_u32(object, "pid")?,

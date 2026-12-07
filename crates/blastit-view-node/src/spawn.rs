@@ -230,12 +230,24 @@ impl<'a> NodeExec<'a> {
                 .entry_path()
                 .map(|entry| format!("--entry={}", entry.display())),
         );
+        // The folder Vite is imported from (`#578`): absolute, judged by stage 0 and stage 1's
+        // search, and sent only by a Vite boot. A flag, never the environment.
+        words.extend(
+            runtime
+                .vite_install()
+                .map(|install| format!("--vite-install={}", install.display())),
+        );
         // The Vite config a `dev` boot names (`#543`): a flag, never the environment.
         words.extend(
             runtime
                 .vite_config()
                 .map(|config| format!("--vite-config={}", config.display())),
         );
+        // The Blastfile declares the Vite form (`entrypoint vite`, `#543`): the bootstrap words
+        // its boot line by it. A valued flag, because the bootstrap reads only `--name=value`.
+        if runtime.vite_declared() {
+            words.push("--vite-declared=1".to_owned());
+        }
         if let Some((fd, source)) = report {
             words.push(format!("--report={fd}:{source}"));
         }

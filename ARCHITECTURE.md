@@ -290,7 +290,7 @@ and its channel to the scheduler.
   status line, headers and body chunks; they never write raw bytes to the
   client.
 * Turns a client disconnect into `CANCEL` towards the scheduler.
-* Terminates WebSockets for Node views. It validates the RFC 6455 §4.2.1 handshake and computes `Sec-WebSocket-Accept`, and its framing runs through `blastit-ws`, a sans-IO RFC 6455 codec. The view sees whole messages only, as `WS_CONNECT`, `WS_ACCEPT`, `WS_RECV`, `WS_SEND` and `WS_DISCONNECT` (`0x0E`–`0x12`) on `view.chan`, with credit per message through `WINDOW`, and a socket keeps at most four admitted messages unacknowledged inside its view (ADR-0018 points 7(3) and 8). Masks, opcodes, RSV bits, fragments, pings and UTF-8 checks never reach the view, `permessage-deflate` is never negotiated, and a socket over its flow's debt cap (§2.4) is closed `1013`, as a plain request over it is cut (`503` before its head, `RESP_ABORT` after).
+* Terminates WebSockets for Node views. It validates the RFC 6455 §4.2.1 handshake and computes `Sec-WebSocket-Accept`, and its framing runs through `blastit-ws`, a sans-IO RFC 6455 codec. The view sees whole messages only, as `WS_CONNECT`, `WS_ACCEPT`, `WS_RECV`, `WS_SEND` and `WS_DISCONNECT` (`0x0E`–`0x12`) on `view.chan`; `http` reports on `http.chan` that the client has its `101` with `WS_OPENED` (`0x14`), with credit per message through `WINDOW`, and a socket keeps at most four admitted messages unacknowledged inside its view (ADR-0018 points 7(3) and 8). Masks, opcodes, RSV bits, fragments, pings and UTF-8 checks never reach the view, `permessage-deflate` is never negotiated, and a socket over its flow's debt cap (§2.4) is closed `1013`, as a plain request over it is cut (`503` before its head, `RESP_ABORT` after).
 
 ### 2.4 scheduler
 
@@ -775,6 +775,7 @@ the loaded-file datagram and the one request-target decoder are
 | websocket, towards the client | `WS_ACCEPT {subprotocol, headers}` (`0x0F`), `WS_SEND {kind u8, data bytes32}` (`0x11`: text `0`, bytes `1`, close `2` with `code u16` and a reason of at most 123 bytes, or ping `3` with at most 125 bytes, which `http` writes as RFC 6455 opcode `0x9`). Each `kind` is valid in its own direction only; any other value, or a ping or pong over 125 bytes, is a decode error (ADR-0018 point 8) |
 | both ways | `WINDOW {bytes}`: flow-control credit for this stream's body or websocket `data` (see below) |
 | scheduler → http | `RETRY {wait_ms u32}` (`0x13`): a request the scheduler never dispatched during a reload's drain, handed back with the wait its queue timeout has left. `http` sends the kept request again to the replacement on the same stream, or answers `503` with `Retry-After` (§4.6); a websocket upgrade is never handed back |
+| http → scheduler | `WS_OPENED` (`0x14`, no payload): the client has its `101`, written in full, so the socket is open (ADR-0018 point 8). A `WS_DISCONNECT` before it is a failed upgrade |
 | `ctl.chan`, init → scheduler | `RELOAD` (`0x45`), empty payload, id 0: every view reloads together (§3) |
 | `ctl.chan`, init → scheduler | `RELOAD_DRAIN` (`0x46`), empty payload, id 0: the drain of a reload cycle. Unserved requests are handed back as `RETRY`, not refused; `DRAIN` (`0x44`) stays the shutdown drain, which answers `503` (§3) |
 

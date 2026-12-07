@@ -23,8 +23,7 @@ flowchart LR
 
 ## The two signed repositories
 
-The default path writes one source definition and lets the package manager verify every
-byte; `apt-get upgrade` / `dnf upgrade` keep both current. As root:
+The default path writes one source definition and lets the package manager verify every byte; `apt-get upgrade` / `dnf upgrade` keep both current. As root:
 
 <!-- BEGIN generated:languages:apt -->
 ```bash
@@ -89,8 +88,7 @@ supported-but-unavailable, and core `blastit` still serves static mounts, `check
 | `blastit-php-8.6` | the PHP shim for NTS `libphp` 8.6 | `blastit (= <version>)`, measured `libc6` | `libphp8.6-embed` / `php-embedded` |
 <!-- END generated:languages:table -->
 
-Published for **amd64 and arm64** only, with the same names on each: core `blastit` needs no shim, and each shim depends on `blastit (= <version>)` — the release it was built against, resolved by apt/dnf and never typed by hand.
-Each shim only *recommends* its distro runtime, so `apt-get install blastit-php-8.4` still pulls `libphp8.4-embed`; a pyenv build needs the shim by name.
+Published for **amd64 and arm64** only, with the same names on each: core `blastit` needs no shim, and each shim depends on `blastit (= <version>)` — the release it was built against, resolved by apt/dnf and never typed by hand. Each shim only *recommends* its distro runtime, so `apt-get install blastit-php-8.4` still pulls `libphp8.4-embed`; a pyenv build needs the shim by name.
 
 !!! note "a newer minor than the distro ships"
 
@@ -112,7 +110,9 @@ The installer's own steps are readable: `sh -s -- --help` on the same URL prints
 
 ## Node views
 
-A Node view needs **Node 22 or later** on the host (22, 24 and 26 are supported) and the shim `libblastit_node-<arch>-<libc>.node` beside the `blastit` executable. The installer, the packages and the release archives install neither Node nor the shim: run `make node-shim` in a blastit checkout and copy the file beside `blastit`.
+!!! note "Node views need blastit 0.2.2 or later"
+
+    A Node view needs blastit 0.2.2 or later and **Node 22 or later** on the host (22, 24 and 26 are supported). From that release the `blastit-node` package (apt and dnf), the release archive and the PyPI wheels carry the shim `libblastit_node-<arch>-<libc>.node` beside `blastit`. The installer adds `blastit-node` when the package manager offers Node 22 or later.
 
 !!! warning "Debian and Ubuntu: check the Node version"
 
@@ -126,4 +126,4 @@ A Node view needs **Node 22 or later** on the host (22, 24 and 26 are supported)
 
 * [Getting started](getting-started.md) — two files, three steps.
 * [Command line](reference/cli.md) — every flag, and which binary answers.
-* [Settings](reference/settings.md) · [CI/CD](ci.md) · [Vite & Node](frameworks/node/index.md) · [Deployments](deploy/index.md).
+* [Settings](reference/settings.md) · [CI/CD](ci.md) · [Vite & SvelteKit](frameworks/vite/index.md) · [Node (your own server)](frameworks/node/index.md) · [Deployments](deploy/index.md).

@@ -22,6 +22,7 @@
 // is imported in that mode only; `serve` never reaches `startVite`. The working
 // directory is Vite's root, and `--vite-config=<file>` (`entrypoint vite "<config>"`,
 // #543) names the config Vite loads from it; without the flag Vite finds its own.
+// `--vite-declared=1` says the Blastfile declares that Vite form, which words the boot line.
 
 import net from 'node:net';
 import { EventEmitter, once } from 'node:events';
@@ -123,15 +124,28 @@ const hmrServer = new EventEmitter();
 process.env.PROTOCOL_HEADER = SCHEME_HEADER;
 // `serve` imports the entry before READY, so its startup code runs first. `vite`
 // imports Vite instead and leaves the entry to Vite (see loadViteApp).
+// The folder Vite is installed in (`node_modules/vite` under it), absolute, from the spawn (#578).
+// Vite is imported from there, so a hoisted install in a monorepo's workspace root serves a member.
+// `root` stays the project's folder, which is Vite's own root.
+const viteInstall = flags['vite-install'];
 // The Vite config file a `blastit dev` boot names (`entrypoint vite "<config>"`, #543), absolute,
 // or `undefined` for Vite's own lookup in `root`.
 const viteConfig = flags['vite-config'];
+// Whether the Blastfile declares the Vite form (`entrypoint vite`, #543), which words the boot line:
+// the spawn sends `--vite-declared=1` only then, and the entry-less shortcut (#520) sends nothing.
+const viteDeclared = flags['vite-declared'] === '1';
 // A Vite boot that does not start is the view's one line and an exit, like every other refusal
 // here: a malformed package.json or a failed createServer is not an unhandled rejection.
+// The project files Vite's load hook named, waiting for their report: a file is reported
+// when Vite loads it, before it reads it (`loadReportPlugin`, `#580`), so a save after that
+// read is watched. `reporting` is set once `startReport` has run; a load before that (a
+// warm-up during `listen`) is covered by the first request that finishes, as before.
+const loadedPending = new Set();
+let reporting = false;
 let vite = null;
 if (flags.mode === 'vite') {
   try {
-    vite = await startVite(root, viteConfig);
+    vite = await startVite(root, viteInstall, viteConfig);
   } catch (err) {
     fatal(`vite did not start: ${String(err?.message ?? err).split('\n')[0]}`);
   }
@@ -237,11 +251,15 @@ sock.write(encodeReady());
 if (vite === null) {
   process.stderr.write(`blastit view: serving the ${chosen.name} export\n`);
 } else if (entryFile === undefined) {
-  process.stderr.write('blastit view: vite dev server in the view; no entry: Vite answers every request\n');
+  const form = viteDeclared
+    ? 'vite dev server in the view (entrypoint vite): Vite answers every request'
+    : 'vite dev server in the view; no entry: Vite answers every request';
+  process.stderr.write(`blastit view: ${form}\n`);
 } else {
   process.stderr.write('blastit view: vite dev server in the view; the entry loads on the first request Vite passes on\n');
 }
 startReport();
+reporting = true;
 sock.on('data', onData);
 sock.on('error', finish);
 sock.on('end', finish);
@@ -335,12 +353,11 @@ function endStream(id, outcome) {
 
 // ---- HTTP -----------------------------------------------------------------
 
-// Vite is the project's own: its `vite` (6 or later) from the project's
-// `node_modules`, where the project's dependencies resolve. This is the one module
-// this view opens by name besides the entry: `node_modules/vite` is read and imported
-// from the project's tree, under `Shared` in `blastit dev` only, and only with Vite
-// installed (`node_view.rs`). A production or `check` boot never calls this (ADR-0018
-// point 6).
+// Vite is the project's own: its `vite` (6 or later) from the install folder `--vite-install`
+// names (#578): the project's `node_modules`, or the workspace root's when a monorepo hoists it.
+// This is the one module this view opens by name besides the entry: `node_modules/vite` under
+// that folder is read and imported, under `Shared` in `blastit dev` only, and only with Vite
+// installed (`node_view.rs`). A production or `check` boot never calls this (ADR-0018 point 6).
 // No socket is opened: Vite's `server.listen()` is never called, but the start Vite runs
 // when it listens (`initServer(true)`: the client's `buildStart`, then the `listen(server)`
 // of Vite's own environments, which starts the dependency optimizer and the warm-up) is run here,
@@ -351,15 +368,20 @@ function endStream(id, outcome) {
 // `vite.middlewares` is still the one stack every request enters.
 // `watch: null` runs no watcher; the `fs` allow-list is strict, and `.env*` is
 // denied beside Vite's own deny list.
-async function startVite(root, configFile) {
-  const manifest = JSON.parse(readFileSync(join(root, 'node_modules/vite/package.json'), 'utf8'));
+async function startVite(root, install, configFile) {
+  // Without the flag the install is the project's own folder, the same-folder search a bootstrap
+  // run by hand has always made. A flag that is given is absolute, as the spawn judged it: a
+  // relative folder would resolve against the project and name the wrong `node_modules` (#578).
+  const folder = install ?? root;
+  if (!isAbsolute(folder)) fatal('--vite-install must be the absolute folder Vite is installed in');
+  const manifest = JSON.parse(readFileSync(join(folder, 'node_modules/vite/package.json'), 'utf8'));
   if (!(Number(String(manifest.version).split('.')[0]) >= 6)) {
     fatal(`vite ${manifest.version} is installed; blastit dev needs vite 6 or later`);
   }
   const target = importTarget(manifest.exports?.['.']) ?? manifest.module ?? manifest.main;
   if (typeof target !== 'string') fatal('vite has no ESM entry');
   const { createServer, DevEnvironment } = await import(
-    pathToFileURL(join(root, 'node_modules/vite', target)).href
+    pathToFileURL(join(folder, 'node_modules/vite', target)).href
   );
   // The phase line, in the format `blastit`'s own phase lines use (`logs::refuse`).
   process.stderr.write(`  ${'vite'.padEnd(10)} starting in the view\n`);
@@ -368,6 +390,7 @@ async function startVite(root, configFile) {
     // The config the Blastfile names, when it names one; otherwise Vite's own lookup in `root`.
     ...(configFile === undefined ? {} : { configFile }),
     appType: 'custom',
+    plugins: [loadReportPlugin()],
     clearScreen: false,
     logLevel: 'warn',
     server: {
@@ -564,6 +587,50 @@ function graphFiles() {
     }
   }
   return [...files];
+}
+
+// The plugin that reports a module the moment Vite loads it (`#580`). Its `load` hook runs
+// before Vite reads the file, so the report reaches the supervisor before the text is
+// read, and a save after that read is watched. A request that is still in flight, or
+// one that finished just before the save, can no longer hide a module from the report.
+// The hooks return nothing, so Vite's own load and transform are unchanged.
+function loadReportPlugin() {
+  return {
+    name: 'blastit:report-loaded',
+    enforce: 'pre',
+    load(id) {
+      noteLoaded(id);
+    },
+    transform(_code, id) {
+      noteLoaded(id);
+    },
+  };
+}
+
+// Queues `id`'s file for the report when it is a project file: absolute, not a virtual
+// module, not under `node_modules`. The queue is flushed once per tick, so a burst of
+// loads in one tick is one batch and never one write per module.
+function noteLoaded(id) {
+  if (!reporting || report === null) return;
+  const file = id.split('?', 1)[0];
+  if (!isAbsolute(file) || file.includes('\0') || file.includes(`${sep}node_modules${sep}`)) return;
+  if (report.reported.has(file) || loadedPending.has(file)) return;
+  loadedPending.add(file);
+  if (loadedPending.size === 1) queueMicrotask(flushLoaded);
+}
+
+// The queued files of one tick, as one report stream (`sendReport`, hot). A file already
+// reported is not sent again, so a reload of a module the supervisor knows costs nothing.
+function flushLoaded() {
+  const files = [...loadedPending];
+  loadedPending.clear();
+  const fresh = files.filter((file) => !report.reported.has(file));
+  if (fresh.length === 0) return;
+  try {
+    sendReport(fresh, false, true);
+  } catch (err) {
+    process.stderr.write(`blastit view: report: ${err?.name ?? 'error'}\n`);
+  }
 }
 
 // Runs after each request: the modules that request loaded are reported, so a save
