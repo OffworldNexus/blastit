@@ -125,10 +125,12 @@ and after any compaction.
    write today's date to `.opencode/state/curator-last`. Flakes it reports are `kind:bug`
    top priority.
 8. Read `docs/VISION.md` once per session, and the current milestone's description.
+9. **DX gate (checked in every Boot, before any work is picked; hardening and security follow-ups wait for it):** for each runtime in the README (Python, PHP, static, Node/Vite), the first example must have a comment `dx-gate: <runtime> PASS <sha> <date>` dated within the last 7 days on the standing issue titled `DX gate`. Find it with `gh issue list --search 'in:title "DX gate"' --state open --json number,title`; if none exists, create it (`kind:task`, `area:docs`, `status:active`). A run is a clean project, an ordinary user, no `sudo`, against current `develop`, and the comment carries its commands and output tail. A `FAIL`, a missing comment or a stale one makes the gate red.
 
 ## Main loop (never ends while autopilot is on)
 
 1. **Pick work**, in this order. Skip anything blocked by an open issue or labelled `owner:human`:
+   0. **DX gate** (Boot step 9): a red or stale runtime. Spawn a `lead` with `EPIC=` the `DX gate` issue; it runs the clean-room transcripts (`implementer` for any fix) and files a `kind:bug` per failing step. It outranks every item below, hardening and security included.
    1. open `kind:bug` with `status:ready`, flaky tests and flaky CI legs first (owner: "extremely high priority", they may show a structural issue);
    2. open PRs that are red or conflicting (their lead fixes them: a red PR is unfinished work);
    3. epics with `status:active` whose lead is not running (resume them);
@@ -180,6 +182,8 @@ and after any compaction.
   waiting issue, label those `status:blocked`, then keep working on everything else.
 - **Implementation details inside an accepted design** (file layout, helper names, test shape, a
   reversible default): decide, and record the choice in one line on the issue. Do not ask.
+- **Edge cases wait for the plain path.** For a question about an edge case (a limit, a timeout, an owner rule, a wire detail), first state in the issue what a normal user does and whether that path is validated (a current `dx-gate` PASS or a clean-room run). If it is not, validate it first and do not ask the edge-case question yet. Questions the owner answers are about what the user sees and types.
+- **Owner examples are the dev flow, and run first.** When the owner talks about dev, an example `Blastfile` or command you show them has no build step and no production paths (`blastit dev`), and you run it once on a clean project before showing it.
 - A batch of related questions goes in one issue with numbered questions, so the owner answers in
   one sitting.
 - The `TESTING_PLAN.md` gate below is the one standing owner review; it blocks only that feature's
