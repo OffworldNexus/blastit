@@ -268,7 +268,7 @@ impl<'a> Supervisor<'a> {
     /// `SIGKILL` to every live child, and the load probe's group with them: a probe still
     /// running is ended first, so no path that kills everything leaves its group alive
     /// (#516). Every caller is leaving init or has dropped the probe already.
-    pub(super) fn kill_all(&self) {
+    pub(super) fn kill_all(&mut self) {
         self.end_live_probe();
         self.signal_children(Signal::KILL);
     }

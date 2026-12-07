@@ -16,7 +16,8 @@ impl<'a> Supervisor<'a> {
     /// and a half-started reload must never keep serving.
     pub(super) fn exec_cycle(&mut self, cycle: Cycle) -> ! {
         let Cycle { handoff, since, .. } = cycle;
-        let Some(source) = self.reload_source.as_ref() else {
+        // A copy, so no borrow of `self` lives across the `fail` calls below.
+        let Some(source) = self.reload_source.clone() else {
             self.fail("reload: there is no stage-1 program to re-exec");
         };
         let Some(adoption) = self.adoption.take() else {

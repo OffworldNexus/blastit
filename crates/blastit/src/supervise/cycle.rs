@@ -339,6 +339,12 @@ impl<'a> Supervisor<'a> {
     /// are stamped only once a probe can run, and before the child is forked, so a write
     /// the child makes during its import is always after the stamp.
     fn run_check(&mut self, then: Then, announce: bool, moves: u8) {
+        // Shutdown owns the exit (`shutdown.rs`): no check starts and nothing is decided, so
+        // a save deferred by a drain cannot spawn a probe, or finish a drain, mid-shutdown.
+        // Every probe is spawned here, so this gate is the whole of that guarantee.
+        if self.shutting_down {
+            return;
+        }
         self.drop_probe();
         if !self.probe_possible() {
             return self.decide_unprobed(then);

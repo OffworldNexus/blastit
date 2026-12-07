@@ -518,6 +518,76 @@ fn a_save_that_breaks_the_app_while_the_probe_loads_it_is_refused() {
     running.terminate();
 }
 
+/// A save deferred by a drain is not checked once `blastit dev` is told to stop (#537
+/// review): SIGTERM arrives while the drain holds a request, the request is released after
+/// it, and the process exits `0` within a bound. No check starts after the stop, and the
+/// deferred save's import never runs in a probe.
+#[test]
+fn a_save_deferred_by_a_drain_is_not_checked_once_blastit_dev_is_told_to_stop() {
+    let project = Project::new("reload-stop-deferred");
+    let (mut running, release, holder) = boot_with_a_held_request(&project);
+    let entered = project.path("entered");
+    let pids = project.path("pids.txt");
+
+    project.write("app.py", holding_app("one", &entered, &release));
+    running
+        .wait_event("dev.reload", wait::PATIENCE)
+        .unwrap_or_else(|err| panic!("the first save started no cycle: {err}"));
+    let checks_before_stop = check_lines(&running);
+
+    // The second save is deferred; its import is what a drain-end check would run.
+    project.write(
+        "app.py",
+        format!(
+            "{}import os\nwith open('{}', 'w') as handle:\n    handle.write(str(os.getpid()))\n",
+            holding_app("two", &entered, &release),
+            pids.display()
+        ),
+    );
+    std::thread::sleep(SETTLE);
+
+    running.sigterm();
+    std::fs::write(&release, b"released\n").expect("the release");
+    let held = holder
+        .join()
+        .expect("the held request's thread")
+        .expect("the held request is answered");
+    assert_eq!(
+        held.body, "old",
+        "the held request is answered by the old app"
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = running.child.try_wait().expect("the boot's state") {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "blastit dev did not exit within 30 s of SIGTERM:\n{}",
+            text(&running)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    running.drain_readers();
+    assert!(
+        status.success(),
+        "blastit dev exited {status} on SIGTERM, not 0:\n{}",
+        text(&running)
+    );
+    assert_eq!(
+        check_lines(&running),
+        checks_before_stop,
+        "a check started after the stop:\n{}",
+        text(&running)
+    );
+    assert!(
+        !pids.exists(),
+        "a probe ran the deferred save's import during the shutdown:\n{}",
+        text(&running)
+    );
+}
+
 /// A drain-end check whose import starts a `sleep` the app keeps, then never finishes: the
 /// check is refused at the limit, and the probe's group, the `sleep` included, ends with it.
 /// The old app keeps answering, as for an ordinary save (#516, #537).

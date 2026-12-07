@@ -45,12 +45,6 @@ impl<'a> Supervisor<'a> {
 
     /// Moves the shutdown along as the deadline passes or children leave.
     pub(super) fn progress_shutdown(&mut self) {
-        // No save's check is wanted once the shutdown runs, and a probe still running is
-        // not a child that `kill_all` would see. Ending it here, through `end_probe`, takes
-        // its group with it on every branch below (#516). A probe that has ended is a no-op.
-        if self.shutting_down {
-            self.drop_probe();
-        }
         match self.shutdown {
             Shutdown::Serving => {}
             Shutdown::Drain(deadline) => {

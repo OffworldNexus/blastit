@@ -98,6 +98,7 @@ pub struct ComponentPipes {
 /// first `--stage=1` token, or the handover stage 0 recorded), so a wheel
 /// re-execs `python -I -m blastit` and a standalone binary re-execs itself —
 /// never `/proc/self/exe`, which for a wheel is the interpreter.
+#[derive(Clone)]
 pub struct ReloadSource {
     /// The configuration document bytes this image received.
     pub config: Vec<u8>,
@@ -467,7 +468,7 @@ impl<'a> Supervisor<'a> {
 
     /// Kills live children, removes an adopted `dev` runtime root (`R20`), and
     /// terminates init with a fatal event.
-    fn fail(&self, message: &str) -> ! {
+    fn fail(&mut self, message: &str) -> ! {
         self.kill_all();
         if let Some(dev) = &self.dev {
             dev.cleanup();

@@ -189,18 +189,18 @@ impl Supervisor<'_> {
     /// probe leads its own process group (`prepare_child`), so the app's helpers go with
     /// it, and `end_probe` reaps it (#516).
     pub(super) fn drop_probe(&mut self) {
+        self.end_live_probe();
+    }
+
+    /// Ends the running probe's process group and reaps the probe, then forgets the entry,
+    /// so its pid is never signalled again (#516). A probe that already exited is only
+    /// forgotten: its group is left alone, since its pid was reaped by then.
+    pub(super) fn end_live_probe(&mut self) {
         if let Some(probe) = self.probe.take()
             && probe.exited.is_none()
         {
-            let _ = blastit_sys::end_probe(probe.pid, Duration::ZERO);
-        }
-    }
-
-    /// Ends the running probe's process group, reaping the probe, and leaves the entry
-    /// in place: only for a caller that is leaving init, or has dropped the probe
-    /// already. The entry's pid is no longer signalled after this (#516).
-    pub(super) fn end_live_probe(&self) {
-        if let Some(probe) = self.probe.as_ref().filter(|probe| probe.exited.is_none()) {
+            // The status `end_probe` returns is discarded on purpose: nobody is waiting for
+            // this probe's answer any more, so there is no refusal to word from it.
             let _ = blastit_sys::end_probe(probe.pid, Duration::ZERO);
         }
     }
@@ -258,6 +258,9 @@ impl Supervisor<'_> {
         // A probe still running at its limit ends with its whole process group, as every
         // probe ends (`end_probe`, #516): a grandchild the import started goes with it.
         if exited.is_none() {
+            // The status `end_probe` returns is discarded on purpose: the refusal below quotes
+            // the limit that ran out, not an exit, and the probe has no status of its own to
+            // quote.
             let _ = blastit_sys::end_probe(pid, Duration::ZERO);
         }
         // The watcher reports a save only after its debounce, so the answer is checked
