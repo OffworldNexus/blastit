@@ -2177,8 +2177,10 @@ case).
 
 `package.json` records the generator's **exact** version (the `0.25.x` the `MB.22.4`
 author resolves, written into `RESULT.md`, `package.json` and the extension README). The
-gate uses the **pinned release binary** of that version — no `npm`, no `npx`, no
-`node_modules`, no lockfile:
+gate runs the CLI pinned by `editors/tree-sitter-blastfile/package-lock.json`:
+`npm ci --ignore-scripts`, then `node install.js` inside `node_modules/tree-sitter-cli`
+fetches the native binary that the skipped postinstall would have, and
+`npx --no-install tree-sitter` runs it:
 
 ```
 $ cd editors/tree-sitter-blastfile
