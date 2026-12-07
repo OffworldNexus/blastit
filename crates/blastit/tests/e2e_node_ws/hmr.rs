@@ -56,11 +56,21 @@ fn save(boot: &Boot, text: &str) {
 /// Runs `body` on each Node under test, each against a fresh boot whose `lib/hot.js`
 /// is `hot-v1` before the boot starts.
 fn for_each_fresh_boot(test: &str, body: impl Fn(&Boot, &NodeUnderTest)) {
+    for_each_fresh_boot_with(test, &[], body);
+}
+
+/// [`for_each_fresh_boot`] with `env` added to each boot's environment, such as the
+/// log format a leg reads.
+fn for_each_fresh_boot_with(
+    test: &str,
+    env: &[(&str, &str)],
+    body: impl Fn(&Boot, &NodeUnderTest),
+) {
     let nodes = nodes_under_test();
     let project = prepared_app("node-vite", test, &nodes[0], VITE_BLASTFILE, &[]);
     let spec = BootSpec {
         tag: test,
-        env: &[],
+        env,
         args: &[],
         ready: "/",
     };
@@ -238,5 +248,159 @@ fn vite_hmr_survives_a_plugin_that_refuses_a_change() {
 
         let after = edit_until_reported(boot, &mut socket, refused + 1, line);
         assert!(after > refused, "{line}: the next edit reaches the client");
+    });
+}
+
+/// The log format the pretty legs boot with: the form a developer reads.
+const PRETTY: &[(&str, &str)] = &[("BLASTIT_LOG_FORMAT", "pretty")];
+/// How long a leg waits for one line of the boot's log to appear.
+const AWAIT: Duration = Duration::from_secs(30);
+
+/// The event a pretty log line names: `HH:MM:SS.mmm LEVEL event  summary`, so the third
+/// word.
+fn pretty_event(line: &str) -> Option<&str> {
+    line.split_whitespace().nth(2)
+}
+
+/// The pretty lines of the boot's log whose event is `name`, in order.
+fn pretty_lines(boot: &Boot, name: &str) -> Vec<String> {
+    boot.log()
+        .lines()
+        .filter(|line| pretty_event(line) == Some(name))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Every JSON event of `name` the boot has written so far, in order.
+fn json_events(boot: &Boot, name: &str) -> Vec<serde_json::Value> {
+    boot.log()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|event| event["event"] == name)
+        .collect()
+}
+
+/// The first JSON event of `name` that `accept` takes, once the boot has written one.
+fn await_json_event(
+    boot: &Boot,
+    name: &str,
+    accept: impl Fn(&serde_json::Value) -> bool,
+    line: &str,
+) -> serde_json::Value {
+    blastit_testkit::wait::until(AWAIT, &format!("{line}: a `{name}` event"), || {
+        json_events(boot, name)
+            .into_iter()
+            .find(|event| accept(event))
+            .ok_or_else(|| boot.log())
+    })
+}
+
+/// No request line of the pretty log reads status `0`: a reader takes `0` for a failure,
+/// and an accepted socket is not one.
+fn assert_no_request_reads_zero(boot: &Boot, line: &str) {
+    let zero: Vec<String> = pretty_lines(boot, "request")
+        .into_iter()
+        .filter(|request| request.contains("  0  "))
+        .collect();
+    assert!(
+        zero.is_empty(),
+        "{line}: a request line reads status 0:\n{}",
+        zero.join("\n")
+    );
+}
+
+/// The client's own close (`1000`); the socket is dropped with it.
+fn close_socket(mut socket: Socket, line: &str) {
+    socket
+        .send(0x8, &1000u16.to_be_bytes())
+        .unwrap_or_else(|err| panic!("{line}: the close frame: {err}"));
+}
+
+/// The upgrade of Vite's socket is logged with the `101` it was answered with, not the
+/// `0` an accepted socket used to show (ADR-0018 point 8).
+#[test]
+fn vite_hmr_socket_is_logged_as_101_in_the_pretty_log() {
+    for_each_fresh_boot_with("vite-hmr-101", PRETTY, |boot, node| {
+        let line = node.version.as_str();
+        request_as_a_browser_would(boot, line);
+        let socket = connected_hmr_socket(boot, line);
+        close_socket(socket, line);
+        boot.await_log("→ site  101", AWAIT, line);
+        assert_no_request_reads_zero(boot, line);
+    });
+}
+
+/// A save of a module in Vite's graph is a `hot` reload of its one file, the view is
+/// refreshed in place and no view process starts (ADR-0018 point 6). A reader who sees
+/// `loaded` here takes it for a restart.
+#[test]
+fn vite_hot_save_is_logged_as_hot_and_starts_no_process_in_the_pretty_log() {
+    for_each_fresh_boot_with("vite-hot-pretty", PRETTY, |boot, node| {
+        let line = node.version.as_str();
+        request_as_a_browser_would(boot, line);
+        let mut socket = connected_hmr_socket(boot, line);
+        let spawned = pretty_lines(boot, "process.spawned").len();
+        edit_until_reported(boot, &mut socket, 2, line);
+        boot.await_log("routes=1  reason=hot  files=1", AWAIT, line);
+        assert!(
+            !pretty_lines(boot, "dev.reload")
+                .iter()
+                .any(|reload| reload.contains("reason=loaded")),
+            "{line}: a hot save is not a loaded reload:\n{}",
+            boot.log()
+        );
+        assert_eq!(
+            pretty_lines(boot, "process.spawned").len(),
+            spawned,
+            "{line}: a hot save starts no view process:\n{}",
+            boot.log()
+        );
+    });
+}
+
+/// The same save and socket in the `--json` stream: `dev.reload` says `hot` for its one
+/// file, no view process starts, and the upgrade's own `request` event carries `101`.
+#[test]
+fn vite_hot_save_and_hmr_socket_are_hot_and_101_in_the_json_stream() {
+    for_each_fresh_boot("vite-hot-json", |boot, node| {
+        let line = node.version.as_str();
+        request_as_a_browser_would(boot, line);
+        let mut socket = connected_hmr_socket(boot, line);
+        let spawned = json_events(boot, "process.spawned").len();
+        edit_until_reported(boot, &mut socket, 2, line);
+        let reload = await_json_event(boot, "dev.reload", |event| event["reason"] == "hot", line);
+        assert_eq!(
+            reload["routes"],
+            serde_json::json!(["site"]),
+            "{line}: {reload}"
+        );
+        assert_eq!(
+            reload["files"].as_array().map(Vec::len),
+            Some(1),
+            "{line}: {reload}"
+        );
+        assert!(
+            json_events(boot, "dev.reload")
+                .iter()
+                .all(|event| event["reason"] != "loaded"),
+            "{line}: a hot save is not a loaded reload:\n{}",
+            boot.log()
+        );
+        assert_eq!(
+            json_events(boot, "process.spawned").len(),
+            spawned,
+            "{line}: a hot save starts no view process"
+        );
+
+        close_socket(socket, line);
+        let upgrade = await_json_event(boot, "request", |event| event["status"] == 101, line);
+        assert_eq!(upgrade["path"], "/", "{line}: {upgrade}");
+        assert!(
+            json_events(boot, "request")
+                .iter()
+                .all(|event| event["status"] != 0),
+            "{line}: a request event reads status 0:\n{}",
+            boot.log()
+        );
     });
 }

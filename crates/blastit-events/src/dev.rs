@@ -4,12 +4,12 @@
 /// What changed in `blastit dev`, and therefore why every view was reloaded
 /// (§4.9 `dev.reload`).
 ///
-/// A closed set: the four words `docs/reference/log-events.md` freezes. There
+/// A closed set: the five words `docs/reference/log-events.md` freezes. There
 /// is deliberately no free-form arm — a reason this crate cannot name is not a
 /// value it may invent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ReloadReason {
-    /// A file the app loaded changed.
+    /// A file the app loaded changed, and the app restarted to serve it.
     Loaded,
     /// A module the manifest's `preload` list names changed.
     Preload,
@@ -17,6 +17,9 @@ pub enum ReloadReason {
     Blastfile,
     /// The kernel's event queue overflowed, so the changed set is unknown.
     Overflow,
+    /// A Vite module of a view's graph changed: the view refreshed in place and
+    /// nothing restarted.
+    Hot,
 }
 
 impl ReloadReason {
@@ -27,13 +30,15 @@ impl ReloadReason {
             Self::Preload => "preload",
             Self::Blastfile => "blastfile",
             Self::Overflow => "overflow",
+            Self::Hot => "hot",
         }
     }
 }
 
 /// Every view was reloaded together in `blastit dev` (§4.9 `dev.reload`).
 ///
-/// `routes` is every route serving after the reload, in manifest order, and
+/// `routes` is every route serving after the reload (or, for `hot`, the views the
+/// change reached), in manifest order, and
 /// `files` the absolute paths that triggered it, sorted. Both arrays are cut
 /// from the tail, whole entries only, when the encoded event would pass
 /// [`crate::MAX_EVENT_BYTES`]; the *transaction* is never bounded by the log, so

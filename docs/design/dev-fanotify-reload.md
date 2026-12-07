@@ -55,11 +55,11 @@ at boot, and serving continues" is the failure ladder of §4.7.
 
 | Event | Level | Fields |
 |---|---|---|
-| `dev.reload` | `info` | `routes` (every route serving after the reload), `files` (absolute paths), `reason` (`loaded`, `preload`, `blastfile`, `overflow`) |
+| `dev.reload` | `info` | `routes` (every route serving after the reload; for `hot`, the views the change reached), `files` (absolute paths), `reason` (`loaded`, `preload`, `blastfile`, `overflow`, `hot`) |
 | `dev.reload.unavailable` | `warn` | `errno` (symbolic, `"EPERM"`), `filesystem` (type, `"xfs"`), `cause` (`"seccomp"` or `"capability"`, `EPERM` only) |
 
 plus `reload` in `process.retired`'s `reason` list. §4.9 freezes the payload and both
-encodings; the names, levels, field domains and the four `reason` words are exactly the
+encodings; the names, levels, field domains and the five `reason` words are exactly the
 page's.
 
 **Local — `docs/troubleshooting.md`.**
@@ -783,14 +783,17 @@ from the tail, whole entries only, and adds the array's name to `truncated`, exa
 `encoded_len <= 2048` by construction, `routes` is the set serving **after** the reload in
 manifest order ("every route" up to the log's own bound), `files` is absolute paths in
 sorted order, and `reason` is a closed enum, `as_str()` ∈
-`loaded|preload|blastfile|overflow`. The *transaction* is never bounded by the log: every
+`loaded|preload|blastfile|overflow|hot`. The *transaction* is never bounded by the log: every
 route and every file still takes part.
 
 `reason` names **what changed**, exactly as `docs/reference/log-events.md` freezes it:
 `loaded` = a file the app loaded (including a module imported before the fork that is not on
 the `preload` list — the action is still the cycle, §4.5); `preload` = a file of a module
 the manifest's `preload` list names; `blastfile` = `./Blastfile`; `overflow` = events were
-dropped. That keeps the committed page true and the wider pre-fork case explicit.
+dropped; `hot` = a Vite module of a view's graph changed, the view refreshed in place and
+nothing restarted, so `routes` names only the views the change reached and no
+`process.spawned` follows. A refused hot notice falls back to the all-views transaction,
+which reads `loaded`. That keeps the committed page true and the wider pre-fork case explicit.
 
 `dev.reload.unavailable` — `Component::Init`, level `warn`:
 
@@ -805,7 +808,7 @@ encoding is unchanged and only the value set grows.
 The event types are plain field holders, like the existing ones:
 
 ```rust
-pub enum ReloadReason { Loaded, Preload, Blastfile, Overflow } // as_str(): "loaded" | …
+pub enum ReloadReason { Loaded, Preload, Blastfile, Overflow, Hot } // as_str(): "loaded" | …
 pub struct DevReload { routes: Vec<String>, files: Vec<String>, reason: ReloadReason }
 pub struct DevReloadUnavailable { errno: String, filesystem: String }
 EventKind::DevReload(DevReload)                        // name() = "dev.reload",       info

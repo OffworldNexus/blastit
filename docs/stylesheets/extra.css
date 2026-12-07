@@ -2,10 +2,10 @@
  * The two things the theme cannot express on its own.
  *
  * 1. Layout. The reference pages carry tables with four or five columns of
- *    prose — the settings reference most of all — and on a phone one of those
- *    is wider than the viewport, which stretches the whole page and makes the
- *    text tiny. Below the tablet breakpoint the table scrolls inside its own
- *    box instead.
+ *    prose — the settings reference most of all — and on a phone a table
+ *    wider than the viewport stretches the whole page and makes the text
+ *    tiny. Below the tablet breakpoint prose cells wrap onto more lines; the
+ *    table keeps its own scroll box only for a token that cannot wrap.
  *
  * 2. The Blastfile token palette (MB.32.1). The brand colours in
  *    `docs/brand/brand.css` own the surfaces and the ink; these rules only
@@ -37,10 +37,13 @@
     padding-bottom: 0.2rem;
   }
 
-  .md-typeset__table table:not([class]) {
-    /* Let the columns keep their natural width so the table scrolls rather
-       than squeezing five columns into 360px. */
-    min-width: max-content;
+  /* Prose cells wrap instead of widening the table. The theme already sets the
+     table to 100% of its box; `min-width: max-content` (what this rule set
+     before) forced every column to its natural width and ran off the edge.
+     A long unbroken token, such as a path or an environment name, breaks
+     anywhere rather than widening its column. */
+  .md-typeset__table table:not([class]) :is(td, th) {
+    overflow-wrap: anywhere;
   }
 }
 

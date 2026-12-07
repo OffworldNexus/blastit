@@ -69,7 +69,7 @@ impl<'a> Supervisor<'a> {
             .filter_map(|source| self.routes.get(usize::from(*source)))
             .map(|route| route.name.clone())
             .collect();
-        self.emit_reload(&routes, files, ReloadReason::Loaded);
+        self.emit_reload(&routes, files, ReloadReason::Hot);
     }
 
     /// Re-records every PHP slot's `entrypoint php` after a save (§4.6).
