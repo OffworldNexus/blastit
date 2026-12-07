@@ -31,7 +31,17 @@ impl<'a> Supervisor<'a> {
         {
             return;
         }
-        for route in std::mem::take(&mut self.held_spawns) {
+        let held = std::mem::take(&mut self.held_spawns);
+        // While the last checked save did not load, a held route would fork the broken app.
+        // Each held `SPAWN` is answered as one that could not be honoured, which frees the
+        // scheduler's slot; the next `DEV_OK` and reload serve the app from fresh views (#643).
+        if self.dev_broken {
+            for route in held {
+                self.send_spawn_refused(route);
+            }
+            return;
+        }
+        for route in held {
             self.spawn(route);
         }
     }

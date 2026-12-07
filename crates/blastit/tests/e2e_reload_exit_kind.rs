@@ -95,9 +95,10 @@ const SETTLE: Duration = Duration::from_secs(2);
 #[cfg(feature = "python")]
 const ATTEMPTS: usize = 5;
 
-/// The refusal's last clause: the one sentence a refused save prints (`load_probe.rs`).
+/// The refusal's last clause: the one sentence a refused save prints (`load_probe.rs`,
+/// `REFUSAL_ENDING`, #643).
 #[cfg(feature = "python")]
-const LAST_WORKING: &str = "the next save that loads is applied";
+const REFUSAL_ENDING: &str = "requests answer an error page until a save that loads";
 
 /// Serialises the boots of this file: each case reads its own boot's events, and a
 /// second boot running beside it only slows them. A poisoned lock is still a lock.
@@ -374,6 +375,20 @@ fn answers(running: &mut Running, body: &str) {
     assert_eq!(reply.body, body);
 }
 
+/// Waits until the boot answers `/` with the refusal page (`500`), which names `named`
+/// (#643).
+#[cfg(feature = "python")]
+fn answers_refusal_page(running: &mut Running, named: &str) {
+    let reply = running
+        .wait_answer("/", WAIT, |reply| reply.status == 500)
+        .unwrap_or_else(|err| panic!("the boot never answered the refusal page: {err}"));
+    assert!(
+        reply.body.contains(named),
+        "the refusal page does not name `{named}`:\n{}",
+        reply.body
+    );
+}
+
 /// Waits until the boot's output contains `needle`, and fails if the boot exits first.
 #[cfg(feature = "python")]
 fn output_names(running: &mut Running, needle: &str) {
@@ -429,8 +444,8 @@ fn a_python_reload_after_a_broken_save_never_retires_a_view_that_already_exited(
         answers(&mut running, "old");
 
         project.write("app.py", "raise RuntimeError(\"boom\")\n");
-        output_names(&mut running, LAST_WORKING);
-        answers(&mut running, "old");
+        output_names(&mut running, REFUSAL_ENDING);
+        answers_refusal_page(&mut running, "boom");
 
         project.write("app.py", answering("new"));
         answers(&mut running, "new");

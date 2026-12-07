@@ -30,6 +30,7 @@ mod app_check;
 mod children;
 mod ctl;
 mod cycle;
+mod dev_error;
 mod dispatch;
 mod forked;
 mod handoff;
@@ -297,6 +298,10 @@ pub struct Supervisor<'a> {
     /// forked once no cycle is in progress (an abandoned or refused cycle put the old
     /// topology back), and dropped with this image when the replacement takes over.
     held_spawns: Vec<u32>,
+    /// Whether the last save that was checked did not load (#643): no view is forked for a
+    /// held `SPAWN` while it is set, since that fork would be the broken app. Set and cleared
+    /// with the scheduler's error state (`dev_error.rs`).
+    dev_broken: bool,
 }
 
 impl<'a> Supervisor<'a> {
@@ -429,11 +434,12 @@ impl<'a> Supervisor<'a> {
             boot_pairs: parts.boot_pairs,
             reloading: false,
             held_spawns: Vec::new(),
+            dev_broken: false,
         }
     }
 
     /// One `manifest.warning`, the shape every refusal of the cycle uses: one
-    /// event, one sentence, and the previous topology keeps serving (§4.6).
+    /// event and one sentence; a refused save sets the error state too (#643, §4.6).
     fn warn(&self, message: String) {
         self.emitter.emit(&Event::now(
             Component::Init,

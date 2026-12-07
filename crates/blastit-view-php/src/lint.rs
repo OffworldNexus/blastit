@@ -162,8 +162,8 @@ fn judge(status: ExitStatus, captured: &[u8], declared: &str) -> LintVerdict {
     }
 }
 
-/// The refusal sentence: the file, PHP's message and the line it names, and what a
-/// request meanwhile answers. One line, and no file contents.
+/// The refusal sentence: the file, PHP's message and the line it names. One line, and no file
+/// contents. What a request answers meanwhile is the supervisor's to say (`REFUSAL_ENDING`).
 fn sentence(declared: &str, line: i64, message: &str) -> String {
     let at = if line > 0 {
         format!(" on line {line}")
@@ -171,8 +171,7 @@ fn sentence(declared: &str, line: i64, message: &str) -> String {
         String::new()
     };
     format!(
-        "PHP entry \"{declared}\" does not compile: {}{at}; requests answer this error until a \
-         save that compiles",
+        "PHP entry \"{declared}\" does not compile: {}{at}",
         clip(message)
     )
 }

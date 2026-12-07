@@ -3,17 +3,21 @@
 // has no runtime to break, so the file is an empty suite there.
 #![cfg(any(feature = "node", feature = "php"))]
 //! `TESTING_PLAN.md` §4 (`blastit dev`: live reload): a save that does not load must not
-//! take down the view that was serving (#643). Python already keeps the last working app
-//! on a broken save (#513, #537; `e2e_python_reload.rs`); a Node save is checked by a probe
-//! view before any view restarts (`supervise/node_check.rs`).
+//! stop `blastit dev`. Every request answers a small error page that names the failure until
+//! a save that loads (#643). Python keeps its refusal and its page in `e2e_python_reload.rs`;
+//! a Node save is checked by a probe view before any view restarts (`supervise/node_check.rs`).
 //!
 //! Node: each case is one tiny app whose `GET /ok` answers a fixed body, booted with reload
 //! on (the default). The entry file is then saved broken, three ways: a syntax error, an
 //! import of a missing module, and a top-level throw. Then:
 //!
-//! 1. `GET /ok` is `200` with the old body, and keeps answering `200`;
-//! 2. exactly one `manifest.warning` says the save was refused;
-//! 3. the broken file's secret marker never appears in any response body;
+//! 1. exactly one `manifest.warning` says the save was refused, and from then on every request
+//!    for the view answers `500` at once with the refusal page (#643) until a save that loads:
+//!    the page names the entry file and the error, `GET /ok` answers plain text unless it asks
+//!    for HTML, and the server stays up. The page names the entry's `file:line` and the
+//!    entry's own error line (`SyntaxError`, `Error: …`), never a source line or a stack frame;
+//! 2. the broken file's secret marker never appears in any response body;
+//! 3. the old view is not retired for a save that did not load;
 //! 4. a fix save is applied: the new body answers, and the first view was retired for the
 //!    reload (`process.retired`, `reason` `reload`). Its exit is a planned one, never a crash:
 //!    `info`, no `signal`, and a `reason` of `reload` when init saw the retire first (not
@@ -21,9 +25,10 @@
 //!
 //! PHP (`supervise/app_check.rs`, `blastit-view-php`'s `lint`): a save is compiled, never run,
 //! before the views reload. A file that does not compile is one `manifest.warning` naming the
-//! file and PHP's message; the reload goes on, and requests answer `500` until a save that
-//! compiles. The check runs no application code, and a save that compiles but fails when it
-//! runs is not warned (the documented limit): no view dies for it either.
+//! file, PHP's message and the line; the reload goes on, and the same sentence is the error
+//! page every request answers until a save that compiles (#643, #652). The check runs no
+//! application code, and a save that compiles but fails when it runs is not warned (the
+//! documented limit): no view dies for it either, and PHP answers that per request.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -261,6 +266,36 @@ fn await_body(boot: &impl LiveBoot, body: &str) {
     }
 }
 
+/// `GET path` with `headers`, which must be answered at all.
+fn get_with(boot: &impl LiveBoot, path: &str, headers: &[(&str, &str)]) -> Response {
+    views::request_with(boot.port(), "GET", path, headers, None).unwrap_or_else(|| {
+        panic!(
+            "no answer to GET {path} on 127.0.0.1:{}:\n{}",
+            boot.port(),
+            boot.transcript()
+        )
+    })
+}
+
+/// Polls `GET /ok` until a request is answered `500`, for at most [`BODY_WAIT`]. The state a
+/// save that does not load sets reaches the scheduler a moment after its warning is printed.
+fn await_error_page(boot: &impl LiveBoot) -> Response {
+    let deadline = Instant::now() + BODY_WAIT;
+    loop {
+        if let Some(reply) = views::request(boot.port(), "GET", "/ok")
+            && reply.status == 500
+        {
+            return reply;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "GET /ok is never answered 500 within {BODY_WAIT:?}:\n{}",
+            boot.transcript()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// The pid of the view, which the working app reports on `GET /pid`.
 fn pid_of(boot: &impl LiveBoot) -> u32 {
     let reply = get(boot, "/pid");
@@ -304,6 +339,9 @@ const NODE_BLASTFILE: &str =
 #[cfg(feature = "node")]
 const NODE_ENTRY_FILE: &str = "server.mjs";
 
+/// The last line of the refusal page: what the developer does next (#643).
+const SAVE_A_FIX: &str = "save a fix to serve the app again";
+
 /// The working Node entry: `/pid` names the view, every other path answers `BODY`.
 #[cfg(feature = "node")]
 const NODE_ENTRY: &str = r#"export default {
@@ -335,7 +373,7 @@ export default { fetch: async () => new Response('x') };
 /// A throw while the entry loads.
 #[cfg(feature = "node")]
 const NODE_THROW: &str = r#"// MARKER
-throw new Error('MARKER');
+throw new Error('boom');
 export default { fetch: async () => new Response('x') };
 "#;
 
@@ -375,51 +413,96 @@ fn entry_processes(entry_suffix: &str) -> Vec<u32> {
 }
 
 /// The whole story for one broken Node save, on a boot that started with the working app at
-/// `entry`. The assertions follow the story: the last working version keeps serving, the
-/// refusal is single and secret-free, and a fix save is applied and retires the old view.
+/// `entry`. The save is refused once, and from then on every request for the view answers `500`
+/// at once with the refusal page until a save that loads: the page names the entry and the
+/// error and carries no secret, and the old view is never retired for a save that did not load.
+/// A fix save is then applied.
 #[cfg(feature = "node")]
-fn a_broken_save_keeps_the_last_working_view_serving(
+fn a_broken_save_answers_the_refusal_page_until_a_save_that_loads(
     boot: &Boot,
     entry: &Path,
     broken: &str,
     fixed: &str,
     marker: &str,
+    error_words: &str,
 ) {
     await_body(boot, OLD);
     let old_pid = pid_of(boot);
 
-    // The broken save is noticed by a reload or a warning; the cycle it started then
-    // finishes before the view is read.
+    // The broken save is noticed by its warning. The state it sets reaches the scheduler a
+    // moment later, so the first answer is polled for; nothing else waits.
     let before = notices(&boot.parsed_events());
     fs::write(entry, broken).expect("the broken save");
-    await_events(boot, "the broken save is noticed", |events| {
+    await_events(boot, "the broken save is refused", |events| {
         notices(events) > before
     });
-    std::thread::sleep(SETTLE);
-
-    // The last working version still answers, and keeps answering.
-    let first = get(boot, "/ok");
-    assert_eq!(
-        (first.status, first.body.as_str()),
-        (200, OLD),
-        "GET /ok is 200 with the old body after the broken save:\n{}",
+    let page = await_error_page(boot);
+    // The page names the entry, the error the entry itself raised, and the refusal's own line.
+    assert!(
+        page.body.starts_with("Node entry \"") && page.body.contains(NODE_ENTRY_FILE),
+        "the page names the entry file and the refusal:\n{}\n{}",
+        page.body,
         boot.transcript()
     );
-    assert_no_secret(&first, marker);
+    assert!(
+        page.body.contains(error_words),
+        "the page carries the entry's own error (`{error_words}`):\n{}",
+        page.body
+    );
+    assert!(
+        page.body.contains(SAVE_A_FIX),
+        "the page says what to do:\n{}",
+        page.body
+    );
+    assert_no_secret(&page, marker);
+
+    // Every request answers the page at once, plain text unless it asks for HTML, and the view
+    // is never reached: `/pid` is refused the same way.
     for _ in 0..3 {
-        let reply = get(boot, "/ok");
+        let reply = get_with(boot, "/ok", &[("Accept", "*/*")]);
         assert_eq!(
-            (reply.status, reply.body.as_str()),
-            (200, OLD),
-            "GET /ok stays 200 with the old body across requests:\n{}",
+            reply.status,
+            500,
+            "GET /ok answers the refusal page:\n{}",
             boot.transcript()
+        );
+        assert_eq!(
+            reply.header("content-type"),
+            Some("text/plain; charset=utf-8")
         );
         assert_no_secret(&reply, marker);
     }
-
-    // One warning says the save was refused.
+    let html = get_with(boot, "/ok", &[("Accept", "text/html")]);
+    assert_eq!(html.status, 500);
+    assert!(
+        html.header("content-type")
+            .is_some_and(|value| value.starts_with("text/html")),
+        "an HTML request gets the HTML page: {:?}",
+        html.head
+    );
+    assert!(
+        html.body.contains("<pre>") && html.body.contains(NODE_ENTRY_FILE),
+        "{}",
+        html.body
+    );
+    assert_no_secret(&html, marker);
     assert_eq!(
-        named(&boot.parsed_events(), "manifest.warning"),
+        get(boot, "/pid").status,
+        500,
+        "the view is not reached while the save is broken:\n{}",
+        boot.transcript()
+    );
+
+    // The last working view was not retired for the save that did not load, and exactly one
+    // warning says the save was refused.
+    let events = boot.parsed_events();
+    assert!(
+        !retired_for_reload(&events, old_pid),
+        "the old view was retired for a save that did not load:\n{}",
+        boot.transcript()
+    );
+    assert_eq!(
+        named(&events, "manifest.warning"),
         1,
         "the broken save is refused by exactly one manifest.warning:\n{}",
         boot.transcript()
@@ -444,7 +527,7 @@ fn a_broken_save_keeps_the_last_working_view_serving(
 /// Runs one broken Node save (`broken`, whose `MARKER` is this case's secret) on every
 /// Node under test, one boot at a time. Each boot is a fresh project of the working app.
 #[cfg(feature = "node")]
-fn node_case(tag: &str, broken: &str) {
+fn node_case(tag: &str, broken: &str, error_words: &str) {
     let _serial = serial();
     let marker = format!("SECRET-MARKER-{tag}");
     let broken = broken.replace("MARKER", &marker);
@@ -457,39 +540,43 @@ fn node_case(tag: &str, broken: &str) {
         write_project(&dir, NODE_BLASTFILE, &[(NODE_ENTRY_FILE, old.as_str())]);
         let env = node_env(&node.path, &[]);
         let boot = Boot::start_with(&dir, &format!("{tag}-{}", node.version), &env, &[], "/ok");
-        a_broken_save_keeps_the_last_working_view_serving(
+        a_broken_save_answers_the_refusal_page_until_a_save_that_loads(
             &boot,
             &dir.join(NODE_ENTRY_FILE),
             &broken,
             &node_entry(NEW),
             &marker,
+            error_words,
         );
     }
 }
 
-/// A Node save with a syntax error keeps the last working view serving.
+/// A Node save with a syntax error answers the refusal page, which carries the `SyntaxError`,
+/// until a save that loads.
 #[cfg(feature = "node")]
 #[test]
-fn node_syntax_error_keeps_the_last_working_view_serving() {
-    node_case("node-syntax", NODE_SYNTAX);
+fn node_syntax_error_answers_the_refusal_page_until_a_save_that_loads() {
+    node_case("node-syntax", NODE_SYNTAX, "SyntaxError");
 }
 
-/// A Node save importing a missing module keeps the last working view serving.
+/// A Node save importing a missing module answers the refusal page, which carries Node's
+/// `Cannot find module`, until a save that loads.
 #[cfg(feature = "node")]
 #[test]
-fn node_missing_module_keeps_the_last_working_view_serving() {
-    node_case("node-missing", NODE_MISSING);
+fn node_missing_module_answers_the_refusal_page_until_a_save_that_loads() {
+    node_case("node-missing", NODE_MISSING, "Cannot find");
 }
 
-/// A Node save that throws at top level keeps the last working view serving.
+/// A Node save that throws at top level answers the refusal page, which carries the error
+/// class and message the entry threw, until a save that loads.
 #[cfg(feature = "node")]
 #[test]
-fn node_top_level_throw_keeps_the_last_working_view_serving() {
-    node_case("node-throw", NODE_THROW);
+fn node_top_level_throw_answers_the_refusal_page_until_a_save_that_loads() {
+    node_case("node-throw", NODE_THROW, "Error: boom");
 }
 
 /// A Node save whose entry never finishes loading is refused at the probe's limit: the
-/// last working view keeps serving, one warning names the limit, and the probe is gone
+/// the refusal page answers every request, one warning names the limit, and the probe is gone
 /// (only the served view still runs the entry).
 #[cfg(feature = "node")]
 #[test]
@@ -541,13 +628,8 @@ fn a_node_save_that_never_finishes_loading_is_refused_and_its_probe_is_gone() {
             "the old view was retired for a save that did not load:\n{}",
             boot.transcript()
         );
-        let reply = get(&boot, "/ok");
-        assert_eq!(
-            (reply.status, reply.body.as_str()),
-            (200, OLD),
-            "GET /ok is 200 with the old body after the refused save:\n{}",
-            boot.transcript()
-        );
+        let reply = await_error_page(&boot);
+        assert_no_secret(&reply, &marker);
         assert_eq!(
             entry_processes(&entry_suffix),
             vec![old_pid],
@@ -557,7 +639,7 @@ fn a_node_save_that_never_finishes_loading_is_refused_and_its_probe_is_gone() {
     }
 }
 
-/// Two broken Node saves made back to back: the old view keeps serving, the view is never
+/// Two broken Node saves made back to back: the refusal page answers, the view is never
 /// retired, and each check the saves start ends in exactly one refusal.
 #[cfg(feature = "node")]
 #[test]
@@ -603,13 +685,7 @@ fn two_quick_broken_node_saves_keep_the_last_working_view_with_one_outcome_per_c
             "the old view was retired for a save that did not load:\n{}",
             boot.transcript()
         );
-        let reply = get(&boot, "/ok");
-        assert_eq!(
-            (reply.status, reply.body.as_str()),
-            (200, OLD),
-            "GET /ok is 200 with the old body after the refused saves:\n{}",
-            boot.transcript()
-        );
+        let reply = await_error_page(&boot);
         assert_no_secret(&reply, &marker);
         assert!(
             !warnings(&events).contains(&marker),
@@ -627,7 +703,7 @@ fn two_quick_broken_node_saves_keep_the_last_working_view_with_one_outcome_per_c
 
 /// A Node entry save and a Blastfile save in the same window: the Blastfile save asks for a
 /// cycle while the entry's check runs. The cycle waits for that verdict and then replays
-/// through its own check of the disk, so the last working view keeps serving while the
+/// through its own check of the disk, so the refusal page answers while the
 /// entry is broken, no probe is left over, and a fix save is applied.
 #[cfg(feature = "node")]
 #[test]
@@ -688,13 +764,7 @@ fn a_blastfile_save_during_a_node_check_is_replayed_and_the_last_working_view_se
             "the old view was retired for a save that did not load:\n{}",
             boot.transcript()
         );
-        let reply = get(&boot, "/ok");
-        assert_eq!(
-            (reply.status, reply.body.as_str()),
-            (200, OLD),
-            "GET /ok is 200 with the old body while the entry is broken:\n{}",
-            boot.transcript()
-        );
+        let reply = await_error_page(&boot);
         assert_no_secret(&reply, &marker);
         assert_eq!(
             entry_processes(&entry_suffix),
@@ -705,6 +775,55 @@ fn a_blastfile_save_during_a_node_check_is_replayed_and_the_last_working_view_se
 
         fs::write(dir.join(NODE_ENTRY_FILE), node_entry(NEW)).expect("the fix save");
         await_body(&boot, NEW);
+    }
+}
+
+/// A dev server bound beyond loopback answers a broken save's `500` as plain text with no
+/// detail: the sentence names the entry's path and the error, and it does not leave the
+/// machine (#643). The boot is `--host 0.0.0.0` on a free port, which the exposure guard
+/// lets through only with its acknowledgement.
+#[cfg(feature = "node")]
+#[test]
+fn a_broken_save_on_a_dev_server_bound_beyond_loopback_answers_a_plain_500_with_no_detail() {
+    let _serial = serial();
+    for node in nodes_under_test() {
+        let tag = format!("node-exposed-{}", node.version);
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("broken-save")
+            .join(&tag);
+        remove_tree(&dir);
+        write_project(
+            &dir,
+            NODE_BLASTFILE,
+            &[(NODE_ENTRY_FILE, node_entry(OLD).as_str())],
+        );
+        let env = node_env(&node.path, &[("BLASTIT_DEV_EXPOSE", "1")]);
+        let boot = Boot::start_with(&dir, &tag, &env, &["--host", "0.0.0.0"], "/ok");
+        await_body(&boot, OLD);
+
+        let marker = format!("SECRET-MARKER-{tag}");
+        let before = named(&boot.parsed_events(), "manifest.warning");
+        fs::write(
+            dir.join(NODE_ENTRY_FILE),
+            NODE_SYNTAX.replace("MARKER", &marker),
+        )
+        .expect("the broken save");
+        await_events(&boot, "the broken save is refused", |events| {
+            named(events, "manifest.warning") > before
+        });
+
+        let reply = await_error_page(&boot);
+        assert_eq!(
+            reply.header("content-type"),
+            Some("text/plain; charset=utf-8"),
+            "the plain answer is text:\n{}",
+            boot.transcript()
+        );
+        assert_eq!(
+            reply.body, "internal server error\n",
+            "a dev server bound beyond loopback shows no detail"
+        );
+        assert_no_secret(&reply, &marker);
     }
 }
 
@@ -868,7 +987,7 @@ fn a_php_save_that_does_not_compile_is_warned_once_and_answers_500_until_the_fix
         "the warning carries PHP's own message and its line: {warning}"
     );
     assert!(
-        warning.contains("until a save that compiles"),
+        warning.contains("requests answer an error page until a save that loads"),
         "the warning says what requests answer until the fix: {warning}"
     );
     let exit = exit_of(&events, old_pid).expect("the old view's exit");
@@ -877,17 +996,38 @@ fn a_php_save_that_does_not_compile_is_warned_once_and_answers_500_until_the_fix
         "the old view ended as a reload retires it, never as a crash: {exit}"
     );
 
-    // Requests answer the compile error until a save that compiles.
-    for _ in 0..3 {
-        let reply = get(boot, "/ok");
-        assert_eq!(
-            reply.status,
-            500,
-            "GET /ok answers the compile error (500) until a save that compiles:\n{}",
-            boot.transcript()
-        );
-        assert_no_secret(&reply, marker);
-    }
+    // Requests answer the error page, which carries the same sentence: the file, PHP's message
+    // and the line, as plain text, and as HTML when the client asks for it (#643, #652).
+    let page = await_error_page(boot);
+    assert!(
+        page.body.contains("\"index.php\"")
+            && page.body.contains("syntax error")
+            && page.body.contains("on line 3")
+            && page.body.contains(SAVE_A_FIX),
+        "the page names the file, PHP's message and its line:\n{}",
+        page.body
+    );
+    assert_eq!(
+        page.header("content-type"),
+        Some("text/plain; charset=utf-8")
+    );
+    assert_no_secret(&page, marker);
+    let html = get_with(boot, "/ok", &[("Accept", "text/html")]);
+    assert_eq!(html.status, 500);
+    assert!(
+        html.header("content-type")
+            .is_some_and(|value| value.starts_with("text/html")),
+        "an HTML request gets the HTML page: {:?}",
+        html.head
+    );
+    assert!(
+        html.body.contains("<pre>")
+            && html.body.contains("&quot;index.php&quot;")
+            && html.body.contains("on line 3"),
+        "the HTML page carries the same sentence, escaped:\n{}",
+        html.body
+    );
+    assert_no_secret(&html, marker);
 
     // The fix compiles: the new body answers, and it adds no warning.
     fs::write(entry, fixed).expect("the fix save");
@@ -901,7 +1041,7 @@ fn a_php_save_that_does_not_compile_is_warned_once_and_answers_500_until_the_fix
 }
 
 /// A PHP save that does not compile is warned once, the views still reload, and requests
-/// answer `500` until a save that compiles.
+/// answer the error page until a save that compiles.
 #[cfg(feature = "php")]
 #[test]
 fn php_parse_error_is_warned_once_and_answers_500_until_a_save_that_compiles() {

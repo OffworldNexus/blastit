@@ -136,6 +136,12 @@ impl Scheduler {
             Ctl::ReloadDrain => self.begin_drain(true),
             // One save, one transaction over every pool (§4.6).
             Ctl::Reload => self.reload(),
+            // A save that does not load, and the save that loads again (#643).
+            Ctl::DevError { detail } => self.dev_error_set(&detail),
+            Ctl::DevOk => {
+                self.dev_error = None;
+                Ok(())
+            }
             // The scheduler is the only sender of these.
             other => Err(SchedulerError::protocol(format!(
                 "unexpected {} on ctl.chan",

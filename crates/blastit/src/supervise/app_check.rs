@@ -2,9 +2,9 @@
 //! reload, one check at a time. A Node check is a probe view that loads the entry
 //! (`node_check.rs`); a PHP check compiles it in a contained child
 //! (`blastit-view-php`'s `lint`). The two share the save holding here, and differ in
-//! what a verdict does: a Node refusal keeps the last working version, while a PHP
-//! compile failure is one warning and the reload goes on (PHP answers the error per
-//! request until a save that compiles).
+//! what a verdict does: a Node refusal answers the refusal page until a save that loads
+//! (#643), while a PHP compile failure is one warning and the reload goes on (PHP answers
+//! the error per request until a save that compiles).
 //!
 //! A save that arrives while a check runs is held, and checked after the verdict
 //! (`start_pending_app_check`). A cycle a Blastfile save asks for while a check runs

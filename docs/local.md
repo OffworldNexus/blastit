@@ -67,6 +67,8 @@ flowchart LR
 `--host 0.0.0.0` exposes `blastit dev` beyond loopback. The simulation has no authentication: anyone who reaches it drives every route as uid <your uid>. Set BLASTIT_DEV_EXPOSE=1 if that is what you want
 ```
 
+On a broken save, a dev server bound beyond loopback answers a plain `500` with no detail, so the sentence, which names paths, never leaves the machine.
+
 ## PostgreSQL and `DATABASE_URL`
 
 `DATABASE_URL` is the app's normal libpq URL; a throwaway store is `docker run --rm -d -p 127.0.0.1:5432:5432

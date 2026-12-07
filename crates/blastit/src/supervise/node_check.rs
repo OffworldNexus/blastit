@@ -6,7 +6,8 @@
 //! ([`blastit_view_node::ProbeWatch`]), never waited on. Its verdict is `READY` or the
 //! refusal sentence. The views restart only on `READY`, and only then is the entry the
 //! check recorded committed as the one they are pinned to. A refusal leaves the views and
-//! their pin as they were, so the last working version keeps serving.
+//! their pin as they were, and the scheduler is told the app is broken: requests answer the
+//! refusal page until a save that loads (#643).
 //!
 //! The holding of saves and cycles is shared with the PHP compile check (`app_check.rs`);
 //! this file is what a Node save adds to it.
@@ -20,7 +21,7 @@ use super::then::{Then, Watch};
 use super::{view_home, view_nproc};
 use crate::child::Deadline;
 use crate::node_view::NodeSlot;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// A Node save a check decides: the save, and the entry identity the check recorded for
@@ -122,6 +123,12 @@ impl Supervisor<'_> {
         let index = boot.first_slot();
         let info = self.routes.get(index)?;
         let (dir, drop_privileges) = view_home(self.dev.as_ref(), index, info.uid);
+        // The project root: the directory of the Blastfile, as the kernel names it, so a
+        // refusal quotes only an entry file under it (#643).
+        let root = std::fs::canonicalize(&self.cfg.manifest)
+            .ok()
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("."));
         let slot = NodeSlot {
             index,
             info,
@@ -134,7 +141,7 @@ impl Supervisor<'_> {
             hooks: self.hooks,
             report: None,
         };
-        boot.start_probe(slot).ok()
+        boot.start_probe(slot, root).ok()
     }
 
     /// The reload a Node save gets when its check cannot run: the entry is recorded again
@@ -150,6 +157,8 @@ impl Supervisor<'_> {
         if let (Some(boot), Some(record)) = (self.node.as_mut(), save.record) {
             boot.commit_entry(record);
         }
+        // The probe loaded the entry: the app is served again, before the views restart (#643).
+        self.dev_ok();
         self.publish_reload(&save.save.files, save.save.reason);
     }
 

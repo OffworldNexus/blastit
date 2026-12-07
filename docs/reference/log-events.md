@@ -47,7 +47,7 @@ a file and leaving `(unmatched)` for a path nothing claimed:
 | `manifest.warning` | the manifest is usable but has a problem | `message` |
 | `dev.reload` | `blastit dev` reloaded views after a save: every view, or the ones a Vite module reached (`hot`) | `routes` (every route serving after the reload, or the views a `hot` change reached), `files` (what changed), `reason` (`loaded`, `preload`, `blastfile`, `overflow`, `hot`) |
 | `dev.reload.unavailable` | `blastit dev` could not watch anything at boot; the server serves | `errno`, `filesystem`, `cause` (`EPERM` only) |
-| `reload.check` | `blastit dev` started checking that a saved Python or Node app loads, or a saved PHP entry compiles; for a Python or Node save the last working version serves meanwhile, and only a drain-end check holds requests; a PHP save is applied either way | `message` (the sentence a reader sees: which check, and what requests do meanwhile) |
+| `reload.check` | `blastit dev` started checking that a saved Python or Node app loads, or a saved PHP entry compiles; for a Python or Node save the views keep serving the last version that loaded meanwhile, and only a drain-end check holds requests; a refused save then answers the error page until a save that loads; a PHP save is applied either way | `message` (the sentence a reader sees: which check, and what requests do meanwhile) |
 
 `dev.reload` is `info`: one reload of every view, never a subset, except a `hot`
 change (below). On any tracked change, `routes` lists every route serving after the reload and `files` the
@@ -87,6 +87,11 @@ and a queue timeout. A `5xx` an app answered itself is charged like any other
 answer. A `5xx` a handler **bailed out of** (`bailed`) pays only the CPU its
 `COST` frames streamed before the bailout, because its end report is not
 believed.
+
+While a save does not load, `blastit dev` answers a request for a view itself, with
+status `500` and the error page. That `request` event has `outcome` `ok` and `status`
+`500`: the answer is complete, and `status` carries the failure. No view is asked for
+it, so its `cpu_ns` is `null` and nothing is charged.
 
 Websocket close codes are not a field of any event. A socket the scheduler closes
 `1013` ends with outcome `debt_cap` or `websocket_backlog`; the codes a Node websocket

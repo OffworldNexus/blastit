@@ -238,7 +238,7 @@ impl<'a> Supervisor<'a> {
 
     /// `SPAWNED` with pid 0 is the one answer that names no process: this
     /// `SPAWN` could not be honoured (`ADR-0015` decision 8).
-    fn send_spawn_refused(&mut self, route: u32) {
+    pub(super) fn send_spawn_refused(&mut self, route: u32) {
         self.send_ctl(&Ctl::Exited {
             route,
             pid: 0,

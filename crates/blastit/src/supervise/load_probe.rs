@@ -6,7 +6,8 @@
 //! decides: a clean exit that printed [`LOADED`] lets the cycle go on as it always did;
 //! a refusal ([`REFUSED`] with its sentence on stderr), a clean exit without [`LOADED`]
 //! (the app ended the process while it loaded) and a signal (the app crashed while it
-//! loaded) refuse the save with one warning. Any other end is inconclusive and goes on
+//! loaded) refuse the save: one warning, and requests answer the error page until a save
+//! that loads (#643). Any other end is inconclusive and goes on
 //! as it always did, so a probe bug never refuses a good save. The probe's clock is the
 //! supervisor's: `load_limit`, the limit the boot's own watchdog uses, after which the
 //! probe is killed and the save refused.
@@ -33,9 +34,10 @@
 //! clock is the same limit.
 //!
 //! A PHP save (#643) is checked by a compile-only child ([`Watch::Php`], `app_check.rs`,
-//! `blastit-view-php`'s `lint`). Its verdict is advisory: a file that does not compile
-//! is one warning, and the reload goes on. Only a child that answers decides anything;
-//! a crash, a failed load and the limit say nothing, so they never warn.
+//! `blastit-view-php`'s `lint`). The reload goes on either way. A file that does not
+//! compile is one warning and the error page until a save that compiles (#652). Only a
+//! child that answers decides anything; a crash, a failed load and the limit say nothing,
+//! so they never warn.
 
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
@@ -74,6 +76,10 @@ const STDERR_CAP: usize = 8 * 1024;
 
 /// The sentence for a probe that refused but left no line behind.
 const SILENT_REFUSAL: &str = "the Python app did not load, so the save was not applied";
+
+/// What every refused save's warning ends with: the state the refusal leaves the app in
+/// (#643). The scheduler answers requests with an error page until a save that loads.
+const REFUSAL_ENDING: &str = "; requests answer an error page until a save that loads";
 
 /// How many times one save's check runs again because its answer moved: a file changed
 /// while the probe ran (the app's own import, or a save). The next moved answer after
@@ -302,23 +308,35 @@ impl Supervisor<'_> {
     /// Acts on a probe's verdict: a drain goes on or is refused, a stop goes ahead or the
     /// cycle is abandoned, a Node save restarts its views or is refused.
     fn decide(&mut self, then: Then, verdict: Verdict) {
+        // `DEV_OK` is sent only here, where a check has passed: a save that was never checked
+        // leaves the error state as it is (#643).
         match then {
             Then::Drain(pending) => match verdict {
-                Verdict::Proceed => self.drain_cycle(*pending),
+                Verdict::Proceed => {
+                    self.dev_ok();
+                    self.drain_cycle(*pending);
+                }
                 Verdict::Refused(sentence) => self.refuse_save(&sentence),
             },
             Then::Stop => match verdict {
-                Verdict::Proceed => self.finish_drain(),
+                Verdict::Proceed => {
+                    self.dev_ok();
+                    self.finish_drain();
+                }
                 Verdict::Refused(sentence) => self.abandon_refused_cycle(&sentence),
             },
-            // A compile check is advisory: a file that does not compile is one warning, and the
-            // reload goes on either way (#643).
-            Then::Lint(save) => {
-                if let Verdict::Refused(sentence) = verdict {
-                    self.warn(sentence);
+            // A compile check is advisory: the reload goes on either way (#643). A file that does
+            // not compile also sets the error state, after the publish (#652).
+            Then::Lint(save) => match verdict {
+                Verdict::Proceed => {
+                    self.dev_ok();
+                    self.publish_reload(&save.files, save.reason);
                 }
-                self.publish_reload(&save.files, save.reason);
-            }
+                Verdict::Refused(sentence) => {
+                    self.publish_reload(&save.files, save.reason);
+                    self.refuse_save(&sentence);
+                }
+            },
             #[cfg(feature = "node")]
             Then::Reload(save) => match verdict {
                 Verdict::Proceed => self.publish_checked(*save),
@@ -328,12 +346,11 @@ impl Supervisor<'_> {
     }
 
     /// Refuses the save a probe checked, and says why. Every warning a probe produces is
-    /// built here, so they all end alike: the last working version still serves, and the
-    /// next save that loads is the one applied.
-    pub(super) fn refuse_save(&self, sentence: &str) {
-        self.warn(format!(
-            "{sentence}; the last working version still serves, and the next save that loads is applied"
-        ));
+    /// built here, so they all end alike, and the scheduler is told the app is broken: its
+    /// requests answer an error page until a save that loads (#643).
+    pub(super) fn refuse_save(&mut self, sentence: &str) {
+        self.dev_error(sentence);
+        self.warn(format!("{sentence}{REFUSAL_ENDING}"));
     }
 }
 

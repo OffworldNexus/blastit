@@ -83,7 +83,7 @@ worker and carries an `ETag`; a `.env` never ships inside `public/`. Vite's hash
 
 ## Dev reloads and grants
 
-`blastit dev` compiles the entry (`public/index.php`) on each save and never runs it. A compile error there is one warning naming the file and PHP's error, and requests answer `500` until a save that compiles. A file the entry includes, or a failure at runtime, is not checked: that request fails.
+`blastit dev` compiles the entry (`public/index.php`) on each save and never runs it. A compile error there is one warning naming the file, PHP's error and the line, and every request for a view answers a small `500` page that repeats it until a save that compiles. The reload goes on either way. A file the entry includes, or a failure at runtime, is not checked: that request answers PHP's own `500`.
 
 `blastit dev` refuses at boot, naming the root, the `libphp` or the shim. Start `blastit dev --learn`,
 send every route, stop it with ++ctrl+c++, read `git diff`, and run `blastit fmt`.

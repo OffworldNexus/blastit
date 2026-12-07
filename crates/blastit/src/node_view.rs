@@ -299,10 +299,16 @@ impl NodeBoot {
     /// # Errors
     ///
     /// Whatever the fork refuses with.
-    pub(crate) fn start_probe(&self, slot: NodeSlot<'_>) -> io::Result<ProbeWatch> {
+    ///
+    /// `root` is the project root the refusal's `file:line` header must sit under (#643).
+    pub(crate) fn start_probe(
+        &self,
+        slot: NodeSlot<'_>,
+        root: std::path::PathBuf,
+    ) -> io::Result<ProbeWatch> {
         let route = slot.info.name.clone();
         self.fork_view(slot, ForkFor::Probe)
-            .map(|view| ProbeWatch::start(view, &route))
+            .map(|view| ProbeWatch::start_save(view, &route, root))
     }
 
     fn fork(

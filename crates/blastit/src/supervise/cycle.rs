@@ -56,10 +56,10 @@ enum CycleStage {
     /// holds every `SPAWN` (`held.rs`), so a request for the route waits in the queue.
     /// If the check passes, `DRAIN` follows at once and every request still queued is
     /// answered `503` with `Retry-After` (the scheduler's `draining` reason); the
-    /// replacement serves what comes after. If the check refuses, the cycle is abandoned:
-    /// the last working version serves again, and the held spawn forks a fresh view for
-    /// the request that waited. A request still queued after `BLASTIT_QUEUE_TIMEOUT` is
-    /// answered `503` either way.
+    /// replacement serves what comes after. If the check refuses, the cycle is abandoned
+    /// and the save's error is set (#643): requests for the app answer the error page
+    /// until a save that loads, and the views the cycle held are forked as before. A
+    /// request still queued after `BLASTIT_QUEUE_TIMEOUT` is answered `503` either way.
     Checking,
     /// The scheduler was asked to stop; wait for it to be reaped.
     Stopping,
@@ -143,14 +143,14 @@ impl<'a> Supervisor<'a> {
         let text = match crate::config::read_manifest(&self.cfg.manifest) {
             Ok(text) => text,
             Err(error) => {
-                self.warn(error.sentence(&self.cfg.manifest));
+                self.refuse_save(&error.sentence(&self.cfg.manifest));
                 return;
             }
         };
         let manifest = match Manifest::parse_blastfile(&text, self.cfg.uid_base) {
             Ok((manifest, _warnings)) => manifest,
             Err(errors) => {
-                self.warn(manifest_sentence(
+                self.refuse_save(&manifest_sentence(
                     &self.cfg.manifest,
                     errors.errors().first(),
                 ));
@@ -190,7 +190,7 @@ impl<'a> Supervisor<'a> {
         let handoff = match super::handoff::send(&manifest_text) {
             Ok(handoff) => handoff,
             Err(message) => {
-                self.warn(message);
+                self.refuse_save(&message);
                 return;
             }
         };
@@ -229,9 +229,10 @@ impl<'a> Supervisor<'a> {
     /// never a source. A save this boot cannot preflight (no interpreter) warns
     /// and is let through, so the reload is never abandoned silently.
     #[cfg(feature = "python")]
-    fn changed_sources_compile(&self, files: &[PathBuf]) -> bool {
+    fn changed_sources_compile(&mut self, files: &[PathBuf]) -> bool {
         // A `preload` module mid-write is the same story one import later: the
-        // old preload keeps serving until every changed module compiles.
+        // the save is refused, and requests answer the error page, until every changed module
+        // compiles.
         for path in files {
             if path == &self.cfg.manifest {
                 continue;
@@ -260,7 +261,7 @@ impl<'a> Supervisor<'a> {
                 continue;
             };
             if let Err(err) = runtime.check_syntax(&bytes, path.as_os_str().as_bytes()) {
-                self.warn(crate::py::refusal_message(&err));
+                self.refuse_save(&crate::py::refusal_message(&err));
                 return false;
             }
         }
@@ -452,8 +453,8 @@ impl<'a> Supervisor<'a> {
 
 /// One `Blastfile` refusal as the editor sentence: `<path>:<line>:<col>: …`.
 ///
-/// The cycle reports the **first** problem only: one event, one sentence, and
-/// the previous topology keeps serving (§4.6 step 1). A refusal with no
+/// The cycle reports the **first** problem only: one sentence, and the save is refused
+/// (§4.6 step 1, #643). A refusal with no
 /// position (a structural read error) still carries the path.
 fn manifest_sentence(
     path: &std::path::Path,
