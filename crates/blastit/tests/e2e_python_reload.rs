@@ -396,6 +396,28 @@ fn reload_events(running: &Running) -> usize {
         .count()
 }
 
+/// Whether one pretty log line is a component that ended by `SIGKILL`.
+///
+/// The boot's log is the pretty format, `<time> <LEVEL> process.exited <route> pid=N
+/// uid=N <ending>`. A view's exit names its route; a component's (`http`, the scheduler,
+/// dbproxy) prints `-` in the route column, and its ending is `signal=9`.
+fn is_killed_component(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let Some(at) = words.iter().position(|word| *word == "process.exited") else {
+        return false;
+    };
+    words.get(at + 1) == Some(&"-") && words.contains(&"signal=9")
+}
+
+/// The pretty log lines of components the boot reported as killed by `SIGKILL`.
+fn killed_components(running: &Running) -> Vec<String> {
+    text(running)
+        .lines()
+        .filter(|line| is_killed_component(line))
+        .map(str::to_string)
+        .collect()
+}
+
 /// How many `reload.check` lines the boot has printed: one per save's load check (#538).
 fn check_lines(running: &Running) -> usize {
     text(running)
@@ -571,6 +593,14 @@ fn a_save_deferred_by_a_drain_is_not_checked_once_blastit_dev_is_told_to_stop() 
     assert!(
         status.success(),
         "blastit dev exited {status} on SIGTERM, not 0:\n{}",
+        text(&running)
+    );
+    // Nothing was SIGKILLed: `http` (like the scheduler and dbproxy) left by itself,
+    // rather than waiting out init's 2 s kill after the drain.
+    let killed = killed_components(&running);
+    assert!(
+        killed.is_empty(),
+        "a component was SIGKILLed on the way out: {killed:?}\n{}",
         text(&running)
     );
     assert_eq!(

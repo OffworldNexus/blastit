@@ -1611,7 +1611,7 @@ manifest buys.
 | a reload's drain (a `blastit dev` save) finds no worker left for a queued request | handed back to `http` (`RETRY`), which sends it again to the replacement within the wait the queue timeout left; `503` with `Retry-After` only when that wait ends or the request streamed its body |
 | a proxy at `BLASTIT_PROXY_<NAME>_MAX_CONNECTIONS` | the new connection is refused (`53300`, too many connections), which surfaces as a DB error in the view |
 | http, scheduler or dbproxy dies | fail fast: init kills everything and exits non-zero, and the platform restarts the container |
-| `SIGTERM` to PID 1 | http stops accepting and finishes in-flight requests until `BLASTIT_GRACEFUL_TIMEOUT`, then `SIGTERM` → `SIGKILL` to everyone, then exit |
+| `SIGTERM` to PID 1 | http stops accepting when the scheduler leaves `http.chan` and finishes the responses already handed over for at most 1.5 s (`FLUSH_GRACE`); the 2 s `TERMINATE_GRACE` starts when init stops counting the scheduler as a component (its `ctl.chan` closes or it is reaped), or when the graceful timeout (`BLASTIT_GRACEFUL_TIMEOUT`) expires with the scheduler still alive, which `SIGTERM`s everything first; whatever is left then gets `SIGKILL` |
 
 **Sizing.** Choose `BLASTIT_MAX_WORKERS` ≤ the DB plan's connection limit,
 because each live request slot (thread or PHP worker process) can hold one

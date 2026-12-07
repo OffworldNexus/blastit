@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use blastit_events::{Component, Event, EventKind, Lifecycle};
 use blastit_frame::Ctl;
+use blastit_http::FLUSH_GRACE;
 use blastit_sys::Signal;
 
 use crate::child::Deadline;
@@ -14,6 +15,16 @@ use super::Supervisor;
 /// How long the surviving children get after `SIGTERM` before `SIGKILL`, once
 /// the drain is over.
 pub const TERMINATE_GRACE: Duration = Duration::from_secs(2);
+
+/// `d` in nanoseconds, in a `const` context: `Duration` comparisons are not
+/// `const` on the MSRV (1.88).
+const fn nanos(d: Duration) -> u128 {
+    d.as_secs() as u128 * 1_000_000_000 + d.subsec_nanos() as u128
+}
+
+// `http` finishes its last responses within `FLUSH_GRACE` of `http.chan` closing,
+// and init only kills it after `TERMINATE_GRACE`: the grace must fit inside that.
+const _: () = assert!(nanos(FLUSH_GRACE) < nanos(TERMINATE_GRACE));
 
 /// Where the shutdown is.
 #[derive(Clone, Copy, Debug)]
@@ -34,6 +45,12 @@ impl<'a> Supervisor<'a> {
         }
         // A save still being probed is no longer wanted: the drain never starts.
         self.drop_probe();
+        // A reload cycle in flight is abandoned, never finished: a shutdown must not
+        // re-exec, and `exec_cycle` would hand over the scheduler's channel. `reloading`
+        // is left as it is on purpose: when a cycle was in flight, a `SPAWN` arriving
+        // now is held, not forked (`spawn` holds while it is set, and
+        // `resume_held_spawns_when_idle` checks `shutting_down`).
+        self.cycle = None;
         self.shutting_down = true;
         self.shutdown = Shutdown::Drain(Deadline::after(self.cfg.graceful_timeout));
         self.emitter.emit(&Event::now(
@@ -52,9 +69,12 @@ impl<'a> Supervisor<'a> {
                 if scheduler_gone || deadline.expired() {
                     self.shutdown = Shutdown::Terminate(Deadline::after(TERMINATE_GRACE));
                     if scheduler_gone {
-                        // http already holds the scheduler's last responses and
-                        // exits once they are written (`FLUSH_GRACE`); a SIGTERM
-                        // here would drop them.
+                        // Init lets go of the scheduler's end of `http.chan` first:
+                        // while it is held, `http` never reads end-of-file, so it
+                        // never finishes its last responses. Then `http` is left to
+                        // exit by itself (`FLUSH_GRACE`), since a SIGTERM would drop
+                        // those responses.
+                        self.release_scheduler_chan();
                         self.signal_all_but_http(Signal::TERM);
                     } else {
                         // Graceful timeout with the scheduler still answering: http
@@ -76,6 +96,15 @@ impl<'a> Supervisor<'a> {
                     self.finish();
                 }
             }
+        }
+    }
+
+    /// Drops init's copy of the scheduler's end of `http.chan`, kept on a dev boot
+    /// with reload for a cycle to adopt. Only the shutdown calls it, once the
+    /// scheduler is gone, so nothing will ever adopt the channel again.
+    fn release_scheduler_chan(&mut self) {
+        if let Some(adoption) = self.adoption.as_mut() {
+            adoption.chan = None;
         }
     }
 
