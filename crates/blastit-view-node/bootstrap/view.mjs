@@ -29,7 +29,7 @@ import { EventEmitter, once } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import { existsSync, readdirSync, readFileSync, readSync, writeSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Upgrades } from './upgrade.mjs';
 import { Accounting } from './accounting.mjs';
 import { Entryless } from './entryless.mjs';
@@ -134,6 +134,9 @@ const viteConfig = flags['vite-config'];
 // Whether the Blastfile declares the Vite form (`entrypoint vite`, #543), which words the boot line:
 // the spawn sends `--vite-declared=1` only then, and the entry-less shortcut (#520) sends nothing.
 const viteDeclared = flags['vite-declared'] === '1';
+// Whether this boot is `blastit dev` (`--surface=dev`, decided by the composition root). Any other
+// value, or none, is production: a refusal then names nothing the entry's own code wrote.
+const devSurface = flags.surface === 'dev';
 // A Vite boot that does not start is the view's one line and an exit, like every other refusal
 // here: a malformed package.json or a failed createServer is not an unhandled rejection.
 // The project files Vite's load hook named, waiting for their report: a file is reported
@@ -187,7 +190,71 @@ let noticesDead = false;
 // request: an HMR client sends no request, so a save it waits on is read here.
 if (report !== null && vite !== null) watchNotices();
 const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
-const entry = vite === null ? await import(pathToFileURL(flags.entry).href) : null;
+// The entry's import (ADR-0018 point 5). Under `blastit dev` a failed import is the developer's own
+// code, so the refusal says what failed (entryFailure). In production the import is left as it was:
+// its failure stays Node's own uncaught error, which no refusal copies (#398).
+async function importEntry() {
+  const url = pathToFileURL(flags.entry).href;
+  if (!devSurface) return import(url);
+  try {
+    return await import(url);
+  } catch (err) {
+    fatal(`the entry did not load: ${entryFailure(err)}`);
+  }
+}
+
+// What a dev refusal says of a failed entry import: `<class>: <first line of its message> (<file>:<line>)`.
+// The class is Node's own spelling (`Error [ERR_MODULE_NOT_FOUND]`). The location is project-relative and
+// comes from the first stack frame inside the project, when the error has one. A missing package has no
+// frame in the project and its message already names the importing file, so no location is added. A
+// syntax error has none on Node 22 to 26: the boot adds its line itself (`node --check`, in Rust), so no
+// location is written here and one can never be doubled. A missing package also gets the fix as static
+// text. One line, control characters as spaces, bounded.
+function entryFailure(err) {
+  const name = typeof err?.name === 'string' ? err.name : 'Error';
+  const cls = typeof err?.code === 'string' && err.code.startsWith('ERR_') ? `${name} [${err.code}]` : name;
+  const full = typeof err === 'string' ? err : String(err?.message ?? '');
+  const first = full.split('\n')[0].split(`${root}${sep}`).join('');
+  const where = sourceOf(err);
+  const text = `${cls}${first === '' ? '' : `: ${first}`}${where === null ? '' : ` (${where})`}`;
+  const fix = err?.code === 'ERR_MODULE_NOT_FOUND' ? '; install it in the project' : '';
+  return clip(text.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' '), 300) + fix;
+}
+
+// The project-relative `file:line` of the first stack frame inside the project, or null. A syntax error
+// names none (its stack holds only Node's own frames), so it is never located here.
+function sourceOf(err) {
+  if (err?.name === 'SyntaxError') return null;
+  const stack = typeof err?.stack === 'string' ? err.stack : '';
+  // `at … (file:///…/handler.mjs:3:7)`.
+  for (const frame of stack.matchAll(/(file:\/\/[^\s()]+):(\d+):\d+/g)) {
+    const file = projectFile(frame[1]);
+    if (file !== null) return `${file}:${frame[2]}`;
+  }
+  return null;
+}
+
+// `location` (a file URL or a path) as a project-relative `/` path, when it is a file inside the
+// project and not one of its dependencies; null otherwise.
+function projectFile(location) {
+  let path;
+  try {
+    path = location.startsWith('file:') ? fileURLToPath(location) : location;
+  } catch {
+    return null;
+  }
+  if (!isAbsolute(path) || !path.startsWith(`${root}${sep}`) || path.includes(`${sep}node_modules${sep}`)) {
+    return null;
+  }
+  return relative(root, path).split(sep).join('/');
+}
+
+// `text`, cut to `max` characters with an ellipsis when it is longer.
+function clip(text, max) {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+const entry = vite === null ? await importEntry() : null;
 
 const streams = new Map(); // stream id -> { req, res }
 const codec = new Codec(frameMax);

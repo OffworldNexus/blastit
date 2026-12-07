@@ -17,7 +17,7 @@ use blastit_scheduler::{RouteInfo, SchedulerConfig};
 use blastit_sys::SignalMask;
 use blastit_view::spawn::{ForkProtocol, Forker, SpawnContext};
 use blastit_view_node::{
-    BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn, ViteBoot,
+    BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn, Surface, ViteBoot,
 };
 
 use crate::child::Privileges;
@@ -252,8 +252,18 @@ impl NodeBoot {
         let forked = self
             .fork_view(slot, ForkFor::Probe)
             .map_err(|err| refuse(&err))?;
-        blastit_view_node::await_ready(forked, &slot_route, within)
-            .map_err(|reason| refuse(&reason))
+        // A dev syntax error gets its line from `node --check`, a fresh child forked through the same
+        // forker and protocol the probe uses, bounded by this same clock limit (#645).
+        blastit_view_node::await_ready(forked, &slot_route, within).map_err(|reason| {
+            let forker = |protocol: ForkProtocol| crate::forking::fork_for(protocol, None);
+            refuse(&self.runtime.locate_syntax_error(
+                reason,
+                &self.project,
+                within,
+                &forker,
+                ForkProtocol::NoInterpreter,
+            ))
+        })
     }
 
     /// Re-records the entry for a dev reload that restarts the views (see
@@ -390,6 +400,13 @@ pub fn bind(
         },
         None => ViteBoot::Shortcut { install },
     });
+    // `blastit dev` is the one surface whose refusals may name the entry's own error (the developer's
+    // code, `#398`): decided here, from the `Dev` this boot was given. Production stays `Production`.
+    let surface = if dev.is_some() {
+        Surface::Dev
+    } else {
+        Surface::Production
+    };
     let runtime = match (&entry, vite) {
         (Some(entry), vite) => NodeRuntime::prepare_in_mode(&binary, &shim, entry, identity, vite),
         (None, Some(form)) => NodeRuntime::prepare_vite(&binary, &shim, identity, form),
@@ -399,7 +416,8 @@ pub fn bind(
             ));
         }
     }
-    .map_err(|err| refuse(&err))?;
+    .map_err(|err| refuse(&err))?
+    .with_surface(surface);
     Ok(Some(NodeBoot {
         runtime,
         first_slot,
