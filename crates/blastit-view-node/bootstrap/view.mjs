@@ -132,6 +132,12 @@ const viteConfig = flags['vite-config'];
 const viteDeclared = flags['vite-declared'] === '1';
 // A Vite boot that does not start is the view's one line and an exit, like every other refusal
 // here: a malformed package.json or a failed createServer is not an unhandled rejection.
+// The project files Vite's load hook named, waiting for their report: a file is reported
+// when Vite loads it, before it reads it (`loadReportPlugin`, `#580`), so a save after that
+// read is watched. `reporting` is set once `startReport` has run; a load before that (a
+// warm-up during `listen`) is covered by the first request that finishes, as before.
+const loadedPending = new Set();
+let reporting = false;
 let vite = null;
 if (flags.mode === 'vite') {
   try {
@@ -249,6 +255,7 @@ if (vite === null) {
   process.stderr.write('blastit view: vite dev server in the view; the entry loads on the first request Vite passes on\n');
 }
 startReport();
+reporting = true;
 sock.on('data', onData);
 sock.on('error', finish);
 sock.on('end', finish);
@@ -375,6 +382,7 @@ async function startVite(root, configFile) {
     // The config the Blastfile names, when it names one; otherwise Vite's own lookup in `root`.
     ...(configFile === undefined ? {} : { configFile }),
     appType: 'custom',
+    plugins: [loadReportPlugin()],
     clearScreen: false,
     logLevel: 'warn',
     server: {
@@ -571,6 +579,50 @@ function graphFiles() {
     }
   }
   return [...files];
+}
+
+// The plugin that reports a module the moment Vite loads it (`#580`). Its `load` hook runs
+// before Vite reads the file, so the report reaches the supervisor before the text is
+// read, and a save after that read is watched. A request that is still in flight, or
+// one that finished just before the save, can no longer hide a module from the report.
+// The hooks return nothing, so Vite's own load and transform are unchanged.
+function loadReportPlugin() {
+  return {
+    name: 'blastit:report-loaded',
+    enforce: 'pre',
+    load(id) {
+      noteLoaded(id);
+    },
+    transform(_code, id) {
+      noteLoaded(id);
+    },
+  };
+}
+
+// Queues `id`'s file for the report when it is a project file: absolute, not a virtual
+// module, not under `node_modules`. The queue is flushed once per tick, so a burst of
+// loads in one tick is one batch and never one write per module.
+function noteLoaded(id) {
+  if (!reporting || report === null) return;
+  const file = id.split('?', 1)[0];
+  if (!isAbsolute(file) || file.includes('\0') || file.includes(`${sep}node_modules${sep}`)) return;
+  if (report.reported.has(file) || loadedPending.has(file)) return;
+  loadedPending.add(file);
+  if (loadedPending.size === 1) queueMicrotask(flushLoaded);
+}
+
+// The queued files of one tick, as one report stream (`sendReport`, hot). A file already
+// reported is not sent again, so a reload of a module the supervisor knows costs nothing.
+function flushLoaded() {
+  const files = [...loadedPending];
+  loadedPending.clear();
+  const fresh = files.filter((file) => !report.reported.has(file));
+  if (fresh.length === 0) return;
+  try {
+    sendReport(fresh, false, true);
+  } catch (err) {
+    process.stderr.write(`blastit view: report: ${err?.name ?? 'error'}\n`);
+  }
 }
 
 // Runs after each request: the modules that request loaded are reported, so a save

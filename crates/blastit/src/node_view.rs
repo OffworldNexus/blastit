@@ -32,16 +32,23 @@ use crate::supervise::{Forked, view_home, view_nproc};
 /// (`py_view::VIEW_NOFILE`), so the two runtimes are bounded alike.
 pub(crate) const VIEW_NOFILE: u64 = 1024;
 
-/// The dispatch deadline of a `blastit dev` boot that has a Node view.
+/// The load limit of a `blastit dev` boot that has a Node view: the dispatch deadline and
+/// the wait for a busy view.
 ///
 /// A Node view's first answer can be slow: Vite's dependency optimizer runs in the first
 /// request that needs it, on a cold `node_modules/.vite` or a loaded host. So a dispatched
 /// request may take up to the one load limit (`BLASTIT_PROBE_TIMEOUT_MS`, 120 s by
 /// default), instead of `BLASTIT_REQUEST_TIMEOUT`, and never less: a shorter setting is
-/// raised, not refused. The wait is bounded by that limit, not unbounded. The raise applies
-/// to every route of the boot, not only the Node one. Production never calls this.
+/// raised, not refused. A request queued behind a busy route (a ready view, none of them
+/// admitting a request: `route_busy`) waits for the same limit, never less than
+/// `BLASTIT_QUEUE_TIMEOUT`, rather than being refused at the queue timeout while the view
+/// still works (`busy_queue_limit`). A request that waits only for the global budget keeps
+/// the queue timeout. The
+/// wait is bounded by that limit, not unbounded. The raise applies to every route of the
+/// boot, not only the Node one. Production never calls this.
 pub(crate) fn dev_patience(mut cfg: SchedulerConfig, load_limit: Duration) -> SchedulerConfig {
     cfg.dispatch_timeout = Some(cfg.request_timeout.max(load_limit));
+    cfg.busy_queue_limit = Some(cfg.queue_timeout.max(load_limit));
     cfg
 }
 
