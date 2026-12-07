@@ -6,14 +6,13 @@
 ┃ WARN  price missing, using 0  name=shop sku=1042
 ┃ WARN  cart without price  sku=1042
 ┗▶15:42:05.682 ✓ 200 GET /cart → shop  14.4ms
-┃ ERROR checkout failed  name=shop  → below
+▌ ERROR checkout failed  name=shop
+▌ ╰─ Error: price is missing
+▌    at priceOf  ./handler.mjs:9  ← your code
 ┗▶15:42:06.645 ✗ 500 GET /checkout → shop  13.6ms
-               ╰─ Error: price is missing
-                  at priceOf  ./handler.mjs:9  ← your code
-                  … 4 library frames
-┃ ERROR checkout failed  name=shop  → below
+▌ ERROR checkout failed  name=shop
+▌ ╰─ Error: price is missing · same as before (2×)
 ┗▶15:42:07.741 ✗ 500 GET /checkout → shop  10.0ms
-               ╰─ Error: price is missing · same as before (2×)
 │ INFO  served products  name=shop count=3
 │ INFO  products listed  count=3
 ┗▶15:42:08.697 ✓ 200 GET /products → shop  2.0ms

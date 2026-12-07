@@ -47,7 +47,9 @@ eListener') - same as before (2x)
   15:41:29.031 !! view shop stopped (exit status 1) - the next request starts it
  again
 ! blastit view: serving the default export
-# ERROR checkout failed  name=shop  -> below
+# ERROR checkout failed  name=shop
+# `- Error: price is missing
+#    at priceOf  ./server.mjs:10  <- your code
 `>15:41:30.577 !! view shop stopped (exit status 1) - the next request starts it
  again
 ! node:events:505

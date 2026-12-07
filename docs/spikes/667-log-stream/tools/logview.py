@@ -38,7 +38,7 @@ R, B, DIM, RED, ORG, GRN, CYN = (
 U = {
     "out": "│",
     "warn": "┃",
-    "err": "┃",
+    "err": "▌",
     "join": "┗▶",
     "tree": "╰─",
     "ok": "✓",
@@ -428,9 +428,9 @@ class Stream:
             head, causes = chain[0], chain[1:]
             if causes:
                 head["link"] = "cause"
-            self.errors[route] = core_view(list(reversed(causes)) + [head])
             pre = line.split(' {"exception"')[0]
-            self.lane("err", esc(pre) + c(DIM, f"  {G['arrow']} below"))
+            self.lane("err", esc(pre))
+            self.lane_tree(core_view(list(reversed(causes)) + [head]))
             return
         cls, known, text, obj = classify(stream, line)
         if cls == "err" and obj is None and not line.startswith("PHP "):
@@ -441,12 +441,29 @@ class Stream:
             if isinstance((obj or {}).get("err"), dict)
             else (obj or {}).get("stack")
         )
+        self.lane(cls, esc(text) if obj is None else text)
         if stack:
             excs = parse_node(str(stack).splitlines())
             if excs:
-                self.errors[route] = core_view(excs)
-                text += c(DIM, f"  {G['arrow']} below")
-        self.lane(cls, esc(text) if obj is None else text)
+                self.lane_tree(core_view(excs))
+
+    def lane_tree(self, view):
+        """A logged error that came through a pipe has no request: its tree stays in the lane."""
+        bar = c(RED, G["err"])
+        key = ("lane", view["title"], view["yf"])
+        n = self.seen.get(key, 0) + 1
+        self.seen[key] = n
+        if n > 1:
+            self.out(f"{bar} {c(RED, G['tree'])} {c(RED, view['title'])} {c(DIM, G['dot'] + ' same as before (' + str(n) + G['times'] + ')')}")
+            self.pending_lane = True
+            return
+        self.out(f"{bar} {c(RED, G['tree'])} {c(B + RED, view['title'])}")
+        if view["yf"]:
+            f = view["yf"]
+            self.out(f"{bar}    {c(DIM, 'at')} " + (f"{f[2]}  " if f[2] else "") + f"{c(B, short(f[0]))}:{f[1]}  {c(CYN, G['you'])}")
+        for e in view["extra"]:
+            self.out(f"{bar}    {c(DIM, e)}")
+        self.pending_lane = True
 
     def close_php(self):
         if self.php_chain:
