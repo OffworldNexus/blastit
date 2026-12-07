@@ -581,8 +581,8 @@ docs-serve-check: docs-serve-stage ## Bounded smoke test of the docs serve stack
 # The Vite major matrix (`#613`): Vite 6, 7 and 8 on the vanilla, react, vue and svelte templates
 # under `blastit dev`, plus the vanilla app's save-during-load (`#580`) and production-build legs.
 # Slow (an `npm ci` per leg), so it stays out of `fast-check` and `check`. The full matrix runs in
-# `.github/workflows/vite-matrix.yml` on the nightly and release-PR runs; the workflow slice of #613
-# adds that file.
+# `.github/workflows/vite-matrix.yml` (its scheduled run and release PRs); `ci.yml`'s `vite-subset`
+# runs one app per major on every pull request.
 # Local runs name one Node (`BLASTIT_NODE=<node>`) and run one app at a time (`--test-threads=1`);
 # `VITE_MATRIX_FILTER` narrows the run, e.g. `make vite-matrix VITE_MATRIX_FILTER=v6_vanilla`.
 VITE_MATRIX_FILTER ?=
