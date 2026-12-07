@@ -107,6 +107,8 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 - **Fixed:** a Vite project with no server file answered `500 handler failed` on `/` (#520). Vite's transformed `index.html` now answers, SPA deep links included, and a path nothing answers is a plain `404` naming what is missing; in `blastit dev` a `500` now says what failed.
 - **Changed:** Vite is detected when `node_modules/vite` is present with a `vite.config.*` or an `index.html`, so the official vanilla scaffolds, which have no config, are recognised (#520).
 - **Docs:** the README, home, getting-started, frameworks, reference and deploy pages now cover Node and Vite; the Node page is split into seven pages under `docs/frameworks/node/`.
+- **Security:** the `libpython` and `libphp` symbol gates now agree with the dynamic loader on which definition a name resolves to: a name counts only when the hash table's own bucket chain reaches it (`DT_GNU_HASH`, including its Bloom filter, or `DT_HASH`), its value is mapped, its type, binding and version are ones a lookup returns, and a library that only imports `executor_globals` is not an NTS `libphp`; `php_version` is read from the definition the loader would pick. A table that lists a required name the loader cannot reach is refused with a sentence saying so (#445).
+- **Fixed:** the ELF reading tests that use a real object on the host (`/bin/ls`, node, `libphp`, `libpython`, `readelf`) fail naming what to install when the object is missing, instead of passing without running (#446).
 >
 ## 0.2.1 (2026-11-22)
 
