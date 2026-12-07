@@ -16,6 +16,9 @@ error: blastit has no command `chek`
 !!! note "Draft"
     This page describes the behaviour of design `cli-ux.md` (#610). It is
     published as `docs/reference/cli-conventions.md` when that behaviour ships.
+    The error layout, `--color`, `-q`/`-v`, completions, the waiting line and the
+    colours show the recommended options of the owner's open choices (#617); the
+    published page follows the answers.
 
 ## The shape of a command line
 

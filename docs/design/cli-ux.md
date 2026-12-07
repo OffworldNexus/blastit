@@ -1,5 +1,5 @@
 ---
-status: In review
+status: Accepted
 owner: architect
 issue: "#610"
 adr: ADR-0020
@@ -36,13 +36,13 @@ flowchart LR
 | Surface | Decision | Why |
 |---|---|---|
 | Commands | `dev`, `check` (alias `test`), `fmt`, `lsp`, `completions`, `help`. No command means production. | Production keeps the bare `blastit` that every container `CMD` already uses. There is no `serve` or `learn` command: learning is `dev --learn` / `check --learn`, a mode of a run that observes. |
-| Global flags | `--color WHEN`, `-q/--quiet`, `-v/--verbose`, `-h/--help`, `-V/--version` (alone, prints `blastit 0.2.1`), accepted before or after the command | These are the switches every CLI user tries first. |
+| Global flags | `-h/--help` and `-V/--version` (alone, prints `blastit 0.2.1`), plus `--color WHEN` and `-q/--quiet`, `-v/--verbose` if the owner picks them (#617 choices 2 and 3, §1.3), accepted before or after the command | These are the switches every CLI user tries first. |
 | Command flags | `dev`: `--port`, `--host`, `--learn`, `--no-reload`. `check`: `--json`, `--learn`, `--dry-run`, `-- ARGS`. `fmt`: `--check`, `PATH`. Production: `--preset NAME` | Unchanged. `--json` only exists where there is a document. |
 | Environment | Blastit's own: `PORT` (`--port`), `BLASTIT_PRESET` (`--preset`), `BLASTIT_LOG_LEVEL` (`-q`/`-v`), `BLASTIT_LOG_FORMAT`. **Newly honoured standard variables**: `CLICOLOR_FORCE`, `COLUMNS`, `LC_ALL`/`LC_CTYPE`/`LANG` (glyphs), next to the existing `NO_COLOR` and `TERM` | No new `BLASTIT_*` variable. A flag wins over its variable, and a variable wins over the default. |
 | Mistakes | Exit `2` on every public command (`dev` exits `1` today, and that changes), with one refusal naming the nearest valid word and the corrected command | AGENTS.md rule 4 |
 | Cross-command flags | `blastit --port 8080` still answers with the production setting (`fix: PORT=8080 blastit`). `dev --preset` and `fmt --manifest` keep their hints. | The hints of today's parser survive (§4.4). |
 | Internal re-exec grammar | `--stage=1`, `--role=…`, `--config-fd`, … are parsed by a **separate parser type** that help, suggestions and completions never see | clap suggests hidden flags and completes them, so hiding them is not enough (§4.4). |
-| Completions | `blastit completions bash\|zsh\|fish` prints a script on stdout | Generated from the same command model |
+| Completions | `blastit completions bash\|zsh\|fish` prints a script on stdout, if the owner picks it (#617 choice 4) | Generated from the same command model |
 
 ### 1.2 What the developer sees: before and after (captured from the real binary)
 
@@ -243,6 +243,30 @@ capture and its exact content.
 12:01:09.402 ERROR exception              GET / → site  TypeError: Cannot read properties of undefined (reading 'title') · same as 12:01:03.114 (2nd time)
 ```
 
+### 1.3 Pending owner choices (#617)
+
+Six things the developer sees or types are **open questions for the owner in #617**.
+This document writes the recommended option (A) wherever an example or a
+requirement needs a concrete form. That form is a recommendation, not a decision.
+Each row lists what depends on the choice and what changes under the other options.
+The types, the parser model, the crate boundary, the stream contract and the exit
+codes are the same under every option.
+
+| #617 choice | Recommended (A), as written here | Depends on it | Under B | Under C |
+|---|---|---|---|---|
+| 1. Error and warning layout | `error:`/`warning:` head, indented `why:`/`fix:` lines | R2, R3; §1.2 refusal examples; §5.5; `blocks.rs` render + goldens (S1); boot refusals (S3); stories "Typos answered with the fix", "Every problem says what, why and how to fix it" | One line: `blastit dev: <what> — fix: <fix>`. The `Refusal { what, why, fix }` value is unchanged; only its render function, the goldens and the §1.2 examples change. R3's "one line each" becomes "one line in total, wrapped at 80" | A, with the command name in the head (`blastit dev: error: …`): one extra span in the render function |
+| 2. Colour switch | `--color auto\|always\|never`, and R4's precedence rows (1)–(2) | §1.1 global flags; R4 rows 1–2; R11 (`--color` values); `Facts.choice`/`ColorChoice` (§4.3); `Global` (§4.4); slice S2; story "Colour only where it helps" (`--color` wording); conventions page option table | `--colour`, with `--color` accepted as an alias; same precedence | No flag: R4 loses rows 1–2, `Facts` has no `choice`, nothing in S2, and the story and page drop the `--color` wording. `NO_COLOR`, `TERM=dumb`, `CLICOLOR_FORCE` and the TTY rule stay |
+| 3. Quieter and louder | `-q/--quiet`, `-v/--verbose` | R12; §1.1; §4.5 verbosity override; §5.1; slice S2; story "Quiet and verbose"; conventions page table | No flags: R12 and the §4.5 override are dropped, `BLASTIT_LOG_LEVEL` stays the only switch, and the story is withdrawn | — |
+| 4. Shell completions | `blastit completions bash\|zsh\|fish` with `clap_complete` | R11; §1.1 command list; §4.4 "Completions"; the `clap_complete` dependency (ADR-0020 Consequences); slice S2; story "Shell completions"; conventions page section | No `completions` command and no `clap_complete`: R11, the story, the S2 item and the page section are dropped. The `Reexec` split stays, because it also keeps internal flags out of suggestions | — |
+| 5. Waiting indicator | A static `Phase` line, rewritten in place once when the wait ends | §5.6; §5.8; R16 ("animation"); `Phase` (§4.3); slice S3; story "Waiting is visible"; ADR-0020 point 7 | A spinner on a rewrite-capable TTY. Its frames are redrawn by the wait's existing poll loop (one redraw per poll timeout of at most 100 ms), never by a thread, so §6.3 still holds. A non-TTY gets the plain line. R16 and §5.8 allow animation on a rewrite-capable TTY only, and the story says "an indicator moves while it waits" | — |
+| 6. Colours | §5.4 palette: bold red errors, bold yellow warnings, green success, cyan links and commands, bold paths and values, dim secondary text | §5.4; `sgr.rs` role table + goldens (S1); status colours (§5.3); exception frame dimming (§5.10) | Only `Error` and `Warning` roles get SGR. Every other role renders in the default colour, and R5 is unchanged. A one-table change in `sgr.rs` plus the goldens | — |
+
+**Slices.** S1 (the crate, the parser, refusals, exit 2) ships under any answer. It
+depends on choices 1 and 6 only through `blocks.rs`'s render function and
+`sgr.rs`'s role table, which are written to whatever the owner answers. `--color`,
+`-q`/`-v` and `completions` are in S2, and each is built only if its choice is A or B.
+The spinner variant, if chosen, is in S3.
+
 ## 2. Goals and non-goals
 
 **Goals:**
@@ -272,21 +296,21 @@ User-visible. R1 to R15 each map to a proposed story in §9 and to an E2E test
 against the real binary:
 
 - **R1** `blastit --help` lists every public command with one line saying what it does. `blastit <cmd> --help` and `blastit help <cmd>` print the same page: a one-line purpose, a 1–3 line description, usage, options with their meaning, 2 examples, exit codes, and "see also". The wording is runtime-neutral, the page fits 80 columns, and no internal flag appears.
-- **R2** Every usage mistake on a public command exits `2` and prints, on stderr only, one refusal of at most 3 lines that names the offending token. When the token is close to a valid command, flag or preset, the `fix:` line is the typed command with that token replaced. A flag that belongs to another command or to a setting gets that hint (§1.2).
-- **R3** Every refusal and warning has the shape `error:` or `warning:` + what happened, then an optional `  why:` and an optional `  fix:`. Each part is one line; past 80 columns it wraps with a hanging indent. A `fix:` is a command or an edit the developer can copy, and files are named relative to the working directory.
-- **R4** Colour is decided per stream, by the first rule that applies: (1) `--color never` → none; (2) `--color always` → colour, even on a pipe; (3) a non-empty `NO_COLOR` → none; (4) `TERM=dumb` → none; (5) `CLICOLOR_FORCE` set, non-empty and not `0` → colour, even on a pipe; (6) otherwise, colour if and only if the stream is a terminal. JSON never carries colour.
+- **R2** *(layout pending #617 choice 1)* Every usage mistake on a public command exits `2` and prints, on stderr only, one refusal of at most 3 lines that names the offending token. When the token is close to a valid command, flag or preset, the `fix:` line is the typed command with that token replaced. A flag that belongs to another command or to a setting gets that hint (§1.2).
+- **R3** *(pending #617 choice 1; §1.3 gives the B/C forms)* Every refusal and warning has the shape `error:` or `warning:` + what happened, then an optional `  why:` and an optional `  fix:`. Each part is one line; past 80 columns it wraps with a hanging indent. A `fix:` is a command or an edit the developer can copy, and files are named relative to the working directory.
+- **R4** *(rows 1–2 and the flag spelling pending #617 choice 2)* Colour is decided per stream, by the first rule that applies: (1) `--color never` → none; (2) `--color always` → colour, even on a pipe; (3) a non-empty `NO_COLOR` → none; (4) `TERM=dumb` → none; (5) `CLICOLOR_FORCE` set, non-empty and not `0` → colour, even on a pipe; (6) otherwise, colour if and only if the stream is a terminal. JSON never carries colour.
 - **R5** Colour never carries meaning alone: every coloured role also has a word (`error:`, `WARN`, `200`, `clean`).
 - **R6** With `--json`, stdout carries exactly one JSON document, or nothing if the command refused before it had one. Everything else goes to stderr, including the app's test output.
 - **R7** Tables fit the terminal by shortening long cells (paths in the middle, prose at the end, `…`). URLs, commands and statuses are never shortened, and nothing is shortened on a non-terminal stream. Event rows and exception frames are never wrapped or shortened, so they stay grep-able; `MAX_EVENT_BYTES` remains the only cap.
 - **R8** Each of the check report, the learn proposal, the boot summary, a refusal and an exception is one value that produces both the human text and the JSON. No fact appears in only one of the two, except for the human count wording.
 - **R9** Log rows separate the app's output from Blastit's. `app.output` is used only for bytes the app wrote: `info` for both streams, with the stream shown. Blastit's own lines carry their component (`node`, `view`, `pin`, `manifest`, …) and a level that matches what they mean.
 - **R10** Signals. The first Ctrl-C or SIGTERM on `blastit` or `blastit dev` drains, prints one summary line on stderr (`stopped after 4m12s · 37 requests · 2 refused queries`) and exits `0`. A second one stops at once with exit `130`. On `check` and `fmt`, Ctrl-C prints `error: interrupted: nothing was verified` and exits `130` (`143` for SIGTERM).
-- **R11** `blastit completions bash|zsh|fish` prints a script that completes public commands, flags, `--color` values and preset names, and never an internal flag.
-- **R12** `-q` prints only refusals, warnings and the command's product. `-v` adds `debug` events. They override `BLASTIT_LOG_LEVEL` (`warn` and `debug`).
+- **R11** *(pending #617 choice 4; dropped under 4B)* `blastit completions bash|zsh|fish` prints a script that completes public commands, flags, `--color` values and preset names, and never an internal flag.
+- **R12** *(pending #617 choice 3; dropped under 3B)* `-q` prints only refusals, warnings and the command's product. `-v` adds `debug` events. They override `BLASTIT_LOG_LEVEL` (`warn` and `debug`).
 - **R13** Success is one line: `fmt` prints `rewrote ./Blastfile` or `./Blastfile is canonical`; a clean `check` prints its header ending in `, clean`; `dev` prints `ready in 0.4s · 1 mount, 0 views` after the banner.
 - **R14** `--learn --dry-run` prints the proposed `Blastfile` snippet as a `Code` block on stdout and writes nothing. Learning never records `..` or dotfile scanner probes. This behaviour is unchanged; only its producer moves.
 - **R15** An app exception under `blastit dev`, in `check` runs and in production logs is one `exception` event: level `error`, source the view, the request line, class and message, and the frames with file:line (source-mapped where the runtime maps them). It is never one `app.output` line per stack line. An identical trace that repeats prints as one line with its ordinal. Production logs the whole trace and never sends it to the client (§5.10).
-- **R16** No output contains an emoji, an animation, a `\r` rewrite on a non-rewrite stream, a background colour, or a usage dump after an error. The goldens check this.
+- **R16** *(the animation clause pending #617 choice 5)* No output contains an emoji, an animation, a `\r` rewrite on a non-rewrite stream, a background colour, or a usage dump after an error. The goldens check this.
 
 Internal, checked by the compiler, Cargo's graph and the renderer's golden lab:
 
@@ -379,8 +403,8 @@ starts no thread.
   - A **hint table** in the same module keeps today's cross-command sentences: `--port`/`-p` on production (`cli/parse.rs:115-122`), `--manifest` and `--preset` on `dev`/`check`/`fmt` (`cli/parse/dev.rs:37-50`).
   - clap's own error text and exit codes are never used.
 - **Help.** `disable_help_flag(true)`, `disable_help_subcommand(true)` and `disable_version_flag(true)` are set explicitly, because `pregresql` already turns clap's `help`/`usage`/`color` features on by unification, and we do not want clap to answer anything. `-h`/`-V` are plain `bool`s in `Global`. `cli/help.rs` builds a `HelpPage` from `clap::Command` metadata (`get_about`, `get_arguments`, `get_value_names`, `is_hide_set`; ungated in 4.6.7) plus a `CommandDoc { examples, exit_codes, see_also }` constant next to each `*Args` struct. A page fits 40 lines at 80 columns and is never paged.
-- **Completions.** `clap_complete` generates them from `Cli::command()`. `Reexec` is a different type, so it is not in the tree.
-- **Values.** `--preset` and `--color` values are clap `PossibleValue`s from the preset registry and `ColorChoice`. The refusal lists them and the completion offers them.
+- **Completions** (only under #617 choice 4A). `clap_complete` generates them from `Cli::command()`. `Reexec` is a different type, so it is not in the tree.
+- **Values.** `--preset` values, and `--color` values if #617 choice 2 keeps the flag, are clap `PossibleValue`s from the preset registry and `ColorChoice`. The refusal lists them and the completion offers them.
 - **`blastit-lsp`** parses its own argv (`--version`, `--help`, nothing else; `main.rs:14` already uses `args_os`) with a one-struct clap `LspCli`. It renders through `blastit-term`. Its exit codes are in §5.7.
 
 ### 4.5 Composition root and IoC
@@ -390,7 +414,7 @@ of R19 once, parses, builds `Facts` per stream (the `--color` flag included), an
 constructs `Out`. `Out` replaces today's `Colour` value and is passed by `&` to
 every command and stage constructor.
 
-- **Verbosity.** `-q`/`-v` become a `LogLevel` override that the root passes into `Config::from_env(env, overrides)`. They are not written back into the environment.
+- **Verbosity** (only under #617 choice 3A). `-q`/`-v` become a `LogLevel` override that the root passes into `Config::from_env(env, overrides)`. They are not written back into the environment.
 - **Stage 1.** It is `execve`d without `BLASTIT_*`, so it receives its two `Caps` through the configuration document, the way `probe_timeout_ms` crosses (LESSONS).
 - **Forked roles** inherit the fds and the `Caps`.
 - **The `Emitter`** keeps the event policy (format, level filter, single writer). It writes through `Out`, and its pretty path is `Event → Row → Renderer`.
@@ -466,7 +490,7 @@ is no pager.
 - **Paths.** Relative to the working directory when they are inside it (`./handler.mjs`), absolute otherwise. Never `~`, and never shortened inside a `fix:`.
 - **Numbers.** `Count` gives `1 request` and `2 requests`. `Elapsed` gives `12.3ms`, `1.2s` and `3m12s`.
 
-### 5.4 Palette (16-colour SGR only)
+### 5.4 Palette (16-colour SGR only; the role colours are pending #617 choice 6)
 
 | Role | Rendering | Used for |
 |---|---|---|
@@ -487,7 +511,7 @@ default colour instead. No blink and no italic.
 Colour is never used in JSON, in completions, in `--version`, in any file Blastit
 writes, or on a stream that is not colour-capable (R4).
 
-### 5.5 Refusals, warnings and levels
+### 5.5 Refusals, warnings and levels (the layout is pending #617 choice 1)
 
 There are two heads:
 - `error:` means the command stopped.
@@ -505,12 +529,12 @@ Event levels:
 
 `app.output` is always `info` (R9).
 
-### 5.6 Waiting
+### 5.6 Waiting (pending #617 choice 5)
 
 - Before every wait that can last more than about 1 s, a `Phase` line goes to stderr (`  starting  node view`).
 - On a rewrite-capable TTY, the renderer rewrites that line in place when the phase ends (`  started   node view in 1.4s`), but only if nothing else was printed since. The renderer owns every write, so it knows.
 - Otherwise nothing more is printed; the event stream says the rest.
-- There is no animated spinner. It needs a timer thread in stage 0, which forks, and it garbles logs (§6.3; owner question 5).
+- Recommended (#617 choice 5A): no animated spinner, because it garbles logs saved to a file. If the owner picks 5B, a rewrite-capable TTY gets a spinner whose frames the wait's existing poll loop redraws, one per poll timeout of at most 100 ms. No thread is involved, so §6.3 holds. Every other stream keeps the plain line.
 
 ### 5.7 Exit codes
 
@@ -640,8 +664,8 @@ there.
 
 | # | Slice | Paths | Closes |
 |---|---|---|---|
-| **S1** | **Parsing and refusals.** `blastit-term` (`caps`, `text`, `measure`, `blocks`, `sgr`, `out`, `units`) with its goldens and the `vt100` dev-dependency. clap, plus `strsim` as a direct dependency. `main` moves to `args_os`. `Cli` and `Reexec` replace `cli/parse.rs`, `cli/parse/*` and the argv half of `cli/preset.rs`, together with the hint table. `term.rs` becomes the `Facts` builder, with the R19 reads moved to the root. Every CLI refusal becomes a `Refusal`, with exit 2 for `dev` too. `--color`, `-q` and `-v`. The `--random-source` test moves. Measure the release-binary delta and record it in ADR-0020. | `crates/blastit-term/**`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `crates/blastit/Cargo.toml`, `crates/blastit/src/{main.rs,cli.rs,cli/**,term.rs,logs/refuse.rs,config/env.rs}`, `crates/blastit/tests/{e2e_cli.rs,e2e_dev.rs,e2e_prod_refusals.rs,e2e_cli_ux.rs}`, `docs/reference/cli.md`, `docs/decisions/ADR-0020-*.md` | part of #609 |
-| **S2** | **Help pages and completions.** `help.rs` and `table.rs` in the crate. `HelpPage` is built from clap metadata and `CommandDoc`. `USAGE`, `*_USAGE` and the text of `preset_help` are deleted. `blastit completions`. `blastit-lsp`'s `LspCli` and its help page. `docs/design/dx-cli-conventions.md` is published as `docs/reference/cli-conventions.md`, with the Draft admonition removed and the links rebased, and `cli.md` is split under 130 lines (#599). | `crates/blastit-term/src/{help,table}.rs`, `crates/blastit/src/{cli/**,config/preset.rs}`, `crates/blastit-lsp/src/**`, `crates/blastit-lsp/Cargo.toml`, `Cargo.lock`, `crates/blastit/tests/e2e_cli*.rs`, `docs/reference/**`, `docs/design/dx-cli-conventions.md`, `zensical.toml` | #609 |
+| **S1** | **Parsing and refusals.** `blastit-term` (`caps`, `text`, `measure`, `blocks`, `sgr`, `out`, `units`) with its goldens and the `vt100` dev-dependency. clap, plus `strsim` as a direct dependency. `main` moves to `args_os`. `Cli` and `Reexec` replace `cli/parse.rs`, `cli/parse/*` and the argv half of `cli/preset.rs`, together with the hint table. `term.rs` becomes the `Facts` builder, with the R19 reads moved to the root. Every CLI refusal becomes a `Refusal`, with exit 2 for `dev` too. It is rendered in the layout of #617 choice 1, with the role table of choice 6. Both are render-only; the types are the same under every option. The `--random-source` test moves. S1 adds no flag that depends on #617. Measure the release-binary delta and record it in ADR-0020. | `crates/blastit-term/**`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `crates/blastit/Cargo.toml`, `crates/blastit/src/{main.rs,cli.rs,cli/**,term.rs,logs/refuse.rs,config/env.rs}`, `crates/blastit/tests/{e2e_cli.rs,e2e_dev.rs,e2e_prod_refusals.rs,e2e_cli_ux.rs}`, `docs/reference/cli.md`, `docs/decisions/ADR-0020-*.md` | part of #609 |
+| **S2** | **Help pages, and the flags that depend on #617.** `help.rs` and `table.rs` in the crate. `HelpPage` is built from clap metadata and `CommandDoc`. `USAGE`, `*_USAGE` and the text of `preset_help` are deleted. Only as #617 answers: `--color` and its precedence rows (choice 2A, or `--colour` under 2B; none under 2C), `-q`/`-v` with the §4.5 override (choice 3A), and `blastit completions` with `clap_complete` (choice 4A). `blastit-lsp`'s `LspCli` and its help page. `docs/design/dx-cli-conventions.md` is published as `docs/reference/cli-conventions.md`, with the Draft admonition removed and the links rebased, and `cli.md` is split under 130 lines (#599). | `crates/blastit-term/src/{help,table}.rs`, `crates/blastit/src/{cli/**,config/preset.rs}`, `crates/blastit-lsp/src/**`, `crates/blastit-lsp/Cargo.toml`, `Cargo.lock`, `crates/blastit/tests/e2e_cli*.rs`, `docs/reference/**`, `docs/design/dx-cli-conventions.md`, `zensical.toml` | #609 |
 | **S3** | **Logs, boot, signals and exceptions.** `row.rs` and `trace.rs`. `blastit-events/src/pretty.rs` moves to `blastit/src/logs/rows.rs` as `Event → Row`, and `escape_inline` and `logs/pretty.rs`'s fallback layout are deleted (one set of widths, one palette). `BootSummary` produces the banner (stderr), the ready line and the `ready` fields. `Phase` replaces `phase_line`. `logs/refuse.rs`, `stage0/dev/abort.rs`, `stage1/load_probe.rs` and `supervise/reexec.rs` produce `Refusal`s, and the ~140 `fail(emitter, "…")` sentences are split into what, why and fix. The stop summary and the second-signal exit. `app.output` becomes `info`, and Blastit's own lines carry their own source (#608 items 2–3). The `exception` event and its `Trace` rendering (the capture is #614's). | `crates/blastit-term/src/{row,trace}.rs`, `crates/blastit-events/**`, `crates/blastit/src/{logs/**,stage0/**,stage1/**,supervise/**,dev_learn/banner.rs}`, `crates/blastit-view-node/**` (bootstrap lines), the tests that pin these lines, `docs/reference/log-events.md`, `ARCHITECTURE.md` §8.1, `CHANGELOG.md` | #608 (2, 3) |
 | **S4** | **Reports and the workspace ban.** `Report`, `LearnPlan` and the `fmt` diff implement `Render`, and `check/report.rs` uses `Product`/`JsonSlot`. Deleted: `check/human.rs`'s string building, `learn_line`/`summary_line`, `unified.rs`'s hand-made diff, and the `eprintln!`s in `handoff`, `lsp` and `dbproxy`. `check`'s Node sentence (#608 item 1). The workspace-wide lints, the `#[expect]` exceptions (build scripts included), and the `cargo tree` assertion in `rs-lint`. | `crates/blastit/src/{check/**,dev_learn/**,unified.rs,cli/{run,handoff}.rs}`, `crates/blastit-lsp/src/**`, `crates/blastit-dbproxy/src/{role,server}.rs`, every `crates/*/build.rs`, `crates/blastit-view-php/src/worker/chan.rs`, `crates/blastit-sys/src/child.rs`, `crates/blastit-php-sapi/src/probe/main.rs`, `Cargo.toml`, `clippy.toml`, `Makefile`, `crates/blastit/tests/e2e_check_fmt.rs`, `docs/reference/cli.md`, `docs/ci.md` | #608 (1) |
 
@@ -689,16 +713,16 @@ does not change:
 - **Help that teaches:** `blastit --help` lists each command with one line saying what it does. Each command's help starts with its purpose, then gives usage, options with their meaning, two examples and the exit codes. It is readable in an 80-column terminal, shows no internal option, and names no runtime where none applies.
 - **Typos answered with the fix:** A mistyped command, flag or preset stops with exit 2 and a short message naming what was wrong and the corrected command to run, without a wall of usage; a production setting typed as a flag is pointed at the setting.
 - **Every problem says what, why and how to fix it:** Refusals and warnings name files relative to the project and end with a command or an edit the developer can copy.
-- **Colour only where it helps:** Output is coloured on a terminal. It is plain when piped or redirected, with `NO_COLOR`, on a dumb terminal, or with `--color never`. `--color always` or `CLICOLOR_FORCE` forces colour. Nothing is said by colour alone.
+- **Colour only where it helps** *(the `--color` wording depends on #617 choice 2)*: Output is coloured on a terminal. It is plain when piped or redirected, with `NO_COLOR`, on a dumb terminal, or with `--color never`. `--color always` or `CLICOLOR_FORCE` forces colour. Nothing is said by colour alone.
 - **Machine output stays clean:** With `--json`, standard output holds exactly one document, and everything else goes to standard error.
 - **Readable at any width:** Tables fit narrow terminals by shortening long cells, never addresses or commands. Log lines stay whole for searching.
 - **Who said it:** Log lines distinguish what the app printed from Blastit's own messages, each at a level that matches its meaning.
 - **Exceptions in one piece:** When the app raises an exception, the log shows it once, as one block: class, message and the app's own file:line frames first, with library frames folded. A repeat is one line with its count. Production logs the same trace and never sends it to the client.
-- **Quiet and verbose:** `-q` shows only problems and results, and `-v` adds debug detail.
-- **Waiting is visible:** Before any wait over about a second, a line says what is being waited for. On a terminal it updates when the wait ends. Nothing animates.
+- **Quiet and verbose** *(depends on #617 choice 3; withdrawn under 3B)*: `-q` shows only problems and results, and `-v` adds debug detail.
+- **Waiting is visible** *(depends on #617 choice 5; under 5B it reads "an indicator moves while it waits" on a terminal)*: Before any wait over about a second, a line says what is being waited for. On a terminal it updates when the wait ends. Nothing animates.
 - **Stopping cleanly:** Ctrl-C or a stop signal on `blastit dev` or `blastit` finishes in-flight requests and prints one summary line; a second one stops at once. On `blastit check` it stops the run and says nothing was verified.
 - **One exit-code table:** Every command exits 0 on success, 1 when the answer is no or it could not run, 2 on a usage or configuration mistake, and 3 when `blastit check`'s tests failed, as its help says.
-- **Shell completions:** `blastit completions` for bash, zsh and fish completes commands, flags and preset names, never an internal option.
+- **Shell completions** *(depends on #617 choice 4; withdrawn under 4B)*: `blastit completions` for bash, zsh and fish completes commands, flags and preset names, never an internal option.
 
 Two entries are added to §7's focused surfaces:
 - **"Terminal rendering:** tables, help pages, refusals, exceptions and log rows at 40, 80 and 120 columns, with and without colour, in Unicode and plain text, verified through a real terminal emulator; hostile text (escape sequences, direction overrides, wide characters) can neither move the cursor nor break alignment."
