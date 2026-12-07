@@ -651,8 +651,15 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::abi::encode_py_minor;
+    use crate::discovery::{
+        libpython_directories, libpython_file_names, system_libpython_directories,
+    };
 
     const FILE: usize = 0x1000;
+
+    /// The CPython minors the host-object tests try, newest first.
+    const HOST_MINORS: [u32; 4] = [15, 14, 13, 12];
     const REQUIRED: [&str; 3] = ["Py_InitializeEx", "PyGILState_Ensure", "PyOS_BeforeFork"];
 
     /// A scratch object that is removed when the test ends.
@@ -948,22 +955,61 @@ mod tests {
         gate("dynamic", &elf64(Some(&REQUIRED[..]), None)).expect("the loader resolves every name");
     }
 
+    /// The `libpython` a CPython `interpreter` leads to for `minor`, by the boot's own
+    /// search: the prefix it resolves into (`uv python install` puts CPython under its
+    /// own prefix, and a runner links `/usr/local/bin/python3.<m>` to it), then the
+    /// distro directories. The first existing file wins, in `libpython_file_names` order.
+    fn libpython_through(interpreter: &Path, minor: u32) -> Option<PathBuf> {
+        let directories = std::fs::canonicalize(interpreter)
+            .ok()
+            .and_then(|resolved| {
+                resolved
+                    .parent()
+                    .and_then(Path::parent)
+                    .map(libpython_directories)
+            })
+            .unwrap_or_else(system_libpython_directories);
+        for name in libpython_file_names(minor) {
+            for directory in &directories {
+                let candidate = directory.join(&name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
+    }
+
+    /// The host's `libpython` for the newest minor in [`HOST_MINORS`] that the search
+    /// finds, with its packed minor and the interpreter it was found through. A host with
+    /// none fails, naming what was searched and the packages to install; it never skips.
+    fn host_libpython() -> (PathBuf, u32, PathBuf) {
+        for minor in HOST_MINORS {
+            let interpreter = PathBuf::from(format!("/usr/local/bin/python3.{minor}"));
+            if let Some(object) = libpython_through(&interpreter, minor) {
+                return (object, encode_py_minor(3, minor), interpreter);
+            }
+        }
+        panic!(
+            "no libpython3.{{15,14,13,12}} is installed: searched the prefixes of \
+             /usr/local/bin/python3.{{15,14,13,12}} and {:?}; install one with \
+             `apt install libpython3.13`, or `uv python install 3.13` and link \
+             /usr/local/bin/python3.13 to the interpreter `uv python find 3.13` prints",
+            system_libpython_directories()
+        );
+    }
+
     #[test]
     fn the_host_libpython_exports_every_required_symbol_when_one_is_installed() {
-        // A real distro `libpython`, when this host ships one: the gate reads its
+        // A real `libpython` the host ships (distro or `uv`): the gate reads its
         // `PT_DYNAMIC` table, the same table the loader resolves the three names from.
-        let path = Path::new("/usr/lib/x86_64-linux-gnu/libpython3.13.so.1.0");
-        assert!(
-            path.is_file(),
-            "{} is missing: this test reads a real libpython; install it with `apt install libpython3.13`",
-            path.display()
-        );
-        let file = File::open(path).expect("an installed libpython can be opened");
+        let (path, py_minor, interpreter) = host_libpython();
+        let file = File::open(&path).expect("an installed libpython can be opened");
         let object = PinnedRef {
             fd: file.as_raw_fd(),
-            source: path,
+            source: &path,
         };
-        gate_pinned(object, 313, "dev", Path::new("/usr/bin/python3.13"))
+        gate_pinned(object, py_minor, "dev", &interpreter)
             .expect("a real libpython exports every required symbol");
     }
 

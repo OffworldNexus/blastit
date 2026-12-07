@@ -217,8 +217,49 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::discovery::LIBPHP_PROBES;
+    use crate::discovery::search::{PhpSearch, first_existing, library_dirs};
 
     const FILE: usize = 0x1000;
+
+    /// The host's `libphp`, the one the production search embeds here, and the PHP minor
+    /// its path states: the file name (`libphp8.4.so`), or the per-minor directory a
+    /// `libphp.so` sits in (`/usr/lib/php84`). A host with none fails, naming every probe
+    /// and directory searched and the package to install; it never skips.
+    fn host_libphp() -> (PathBuf, PhpVersion) {
+        let search = PhpSearch {
+            lib_dirs: library_dirs(),
+            ..PhpSearch::default()
+        };
+        let path = first_existing(&search).unwrap_or_else(|| {
+            let probes: Vec<String> = LIBPHP_PROBES
+                .iter()
+                .map(|probe| match probe.per_minor_dir() {
+                    Some(dir) => format!("{dir}/{}", probe.name()),
+                    None => probe.name().to_owned(),
+                })
+                .collect();
+            panic!(
+                "no NTS libphp is installed: searched {probes:?} in {:?}; install one with \
+                 `apt install libphp8.4-embed` (or libphp8.3-embed, libphp8.5-embed, libphp8.6-embed)",
+                search.lib_dirs
+            )
+        });
+        let version = PhpVersion::parse(&path.to_string_lossy())
+            .or_else(|| {
+                path.parent()?
+                    .file_name()?
+                    .to_str()
+                    .and_then(PhpVersion::parse_directory)
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "{} states no PHP minor in its name or directory",
+                    path.display()
+                )
+            });
+        (path, version)
+    }
 
     /// A scratch object that is removed when the test ends.
     struct Scratch(PathBuf);
@@ -377,19 +418,19 @@ mod tests {
 
     #[test]
     fn the_host_libphp_is_read_as_nts_with_its_version_when_one_is_installed() {
-        // A real distro `libphp`, when this host ships one: its loader-mapped
-        // `php_version` body is the only version source for a file with no minor.
-        let path = std::path::Path::new("/usr/lib/libphp8.4.so");
-        assert!(
-            path.is_file(),
-            "{} is missing: this test reads a real libphp; install it with `apt install libphp8.4-embed`",
-            path.display()
-        );
-        let mut file = File::open(path).expect("an installed libphp can be opened");
+        // A real distro `libphp`: its loader-mapped `php_version` body must state the
+        // minor its path states (the file name, or the per-minor directory).
+        let (path, version) = host_libphp();
+        let mut file = File::open(&path).expect("an installed libphp can be opened");
         let facts = inspect_object(&mut file).expect("a real libphp is readable");
         assert_eq!(facts.abi, ZendAbi::Nts);
         assert!(facts.exports_php_version);
-        assert_eq!(facts.version, Some(PhpVersion::new(8, 4)));
+        assert_eq!(
+            facts.version,
+            Some(version),
+            "{}: its php_version body disagrees with the minor its path states",
+            path.display()
+        );
     }
 
     #[test]

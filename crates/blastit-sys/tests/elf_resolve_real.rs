@@ -19,6 +19,9 @@ use std::process::Command;
 
 use blastit_sys::elf::{Elf, MAX_TABLE_BYTES};
 
+#[allow(dead_code)]
+mod common;
+
 /// The defined symbols `readelf --dyn-syms` lists for `path`: each name (its version
 /// stripped) and its value, for the symbols the loader's unversioned lookup can return.
 fn readelf_defined(path: &Path) -> Vec<(String, u64)> {
@@ -146,16 +149,13 @@ fn the_system_ls_resolves_every_defined_symbol_to_the_value_readelf_gives() {
 
 #[test]
 fn the_host_libphp_resolves_every_defined_symbol_to_the_value_readelf_gives() {
-    let libphp = required_object("/usr/lib/libphp8.4.so", "libphp8.4-embed");
+    let libphp = common::find_libphp();
     resolve_agrees_with_readelf(&libphp, 100);
 }
 
 #[test]
 fn the_host_libpython_resolves_every_defined_symbol_to_the_value_readelf_gives() {
-    let libpython = required_object(
-        "/usr/lib/x86_64-linux-gnu/libpython3.13.so.1.0",
-        "libpython3.13",
-    );
+    let libpython = common::find_libpython();
     resolve_agrees_with_readelf(&libpython, 100);
 }
 

@@ -11,7 +11,16 @@
 //! Nothing here fakes a reader. Every object is a plain byte vector that the real
 //! [`blastit_sys::elf::Elf::parse`] and its walks read through `Read + Seek`.
 
+use std::path::{Path, PathBuf};
+
 use blastit_sys::elf::Class;
+
+/// The CPython minors [`find_libpython`] tries, newest first.
+const LIBPYTHON_MINORS: [u32; 4] = [15, 14, 13, 12];
+
+/// The PHP minors [`find_libphp`] tries, newest first: `(dotted, packed)`.
+const LIBPHP_MINORS: [(&str, &str); 4] =
+    [("8.6", "86"), ("8.5", "85"), ("8.4", "84"), ("8.3", "83")];
 
 /// `PT_LOAD`: a segment the dynamic loader maps into memory.
 pub const PT_LOAD: u32 = 1;
@@ -728,6 +737,95 @@ pub fn table_image_full(
             array.len() as u64,
         ));
     object
+}
+
+/// `x86_64-linux-gnu` or `aarch64-linux-gnu`: the multi-arch directory a distro uses.
+fn multiarch() -> String {
+    format!("{}-linux-gnu", std::env::consts::ARCH)
+}
+
+/// The `libpython3.<minor>.so.1.0` in the prefix `link` resolves into, when `link`
+/// resolves at all. `uv python install` puts CPython under its own prefix, and a CI
+/// runner links `/usr/local/bin/python3.<minor>` to that interpreter.
+#[must_use]
+pub fn libpython_beside(link: &Path, minor: u32) -> Option<PathBuf> {
+    let resolved = std::fs::canonicalize(link).ok()?;
+    Some(
+        resolved
+            .parent()?
+            .parent()?
+            .join("lib")
+            .join(format!("libpython3.{minor}.so.1.0")),
+    )
+}
+
+/// Every `libpython` [`find_libpython`] tries, in order: per minor, the Debian
+/// multi-arch copy, then the prefix of `/usr/local/bin/python3.<minor>`.
+#[must_use]
+pub fn libpython_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    for minor in LIBPYTHON_MINORS {
+        candidates.push(PathBuf::from(format!(
+            "/usr/lib/{}/libpython3.{minor}.so.1.0",
+            multiarch()
+        )));
+        let link = PathBuf::from(format!("/usr/local/bin/python3.{minor}"));
+        candidates.extend(libpython_beside(&link, minor));
+    }
+    candidates
+}
+
+/// The first existing [`libpython_candidates`] entry: a real `libpython` this host
+/// ships. A host with none fails, naming every candidate and the packages to install,
+/// never a skip.
+#[must_use]
+pub fn find_libpython() -> PathBuf {
+    let candidates = libpython_candidates();
+    candidates
+        .iter()
+        .find(|path| path.is_file())
+        .cloned()
+        .unwrap_or_else(|| {
+            panic!(
+                "no libpython3.{{15,14,13,12}} is installed: searched {candidates:?}; \
+                 install one with `apt install libpython3.13`, or `uv python install 3.13` and \
+                 link /usr/local/bin/python3.13 to the interpreter `uv python find 3.13` prints"
+            )
+        })
+}
+
+/// Every `libphp` [`find_libphp`] tries, in order: per PHP minor (newest first),
+/// `/usr/lib/libphp<M>.so`, the multi-arch copy, then the per-minor embed directory.
+#[must_use]
+pub fn libphp_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    for (dotted, packed) in LIBPHP_MINORS {
+        candidates.push(PathBuf::from(format!("/usr/lib/libphp{dotted}.so")));
+        candidates.push(PathBuf::from(format!(
+            "/usr/lib/{}/libphp{dotted}.so",
+            multiarch()
+        )));
+        candidates.push(PathBuf::from(format!("/usr/lib/php{packed}/libphp.so")));
+    }
+    candidates
+}
+
+/// The first existing [`libphp_candidates`] entry: a real distro `libphp` this host
+/// ships. A host with none fails, naming every candidate and the package to install,
+/// never a skip.
+#[must_use]
+pub fn find_libphp() -> PathBuf {
+    let candidates = libphp_candidates();
+    candidates
+        .iter()
+        .find(|path| path.is_file())
+        .cloned()
+        .unwrap_or_else(|| {
+            panic!(
+                "no libphp is installed: searched {candidates:?}; install one with \
+                 `apt install libphp8.4-embed` (or libphp8.3-embed, libphp8.5-embed, libphp8.6-embed)"
+            )
+        })
 }
 
 fn as_u64(value: usize) -> u64 {
