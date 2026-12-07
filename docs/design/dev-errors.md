@@ -820,7 +820,7 @@ owner judges it from this capture.
 ```mermaid
 flowchart LR
     subgraph view["view process (dev)"]
-        cap["adapter: language-level output and NOTEs<br/>(print, logging, console, error_log)"] --> ring["one FIFO ring, 256 KiB<br/>OUT · NOTE · RESP_END · DONE<br/>threads only append;<br/>full → drop oldest OUT, count"]
+        cap["adapter: language-level output and NOTEs<br/>(print, logging, console, error_log)"] --> ring["one FIFO ring, 256 KiB<br/>OUT · NOTE · end frames<br/>threads only append;<br/>full → drop oldest OUT, count"]
         fd["raw fd 1/2: C code, subprocesses,<br/>pino via sonic-boom, Monolog to php://stderr"]
     end
     ring -- "I/O thread drains in FIFO order,<br/>non-blocking view.chan;<br/>WINDOW at the next frame boundary" --> sched["scheduler"]
@@ -830,7 +830,7 @@ flowchart LR
 
 **The chronology guarantee, stated plainly.**
 - The order on screen is the order in which lines **arrive at init**, the single writer. Nothing is guessed, attributed or reordered.
-- A request's row is written **when its response ends** (`RESP_END`), or at the timeout or the client's disconnect.
+- A request's row is written **when its response ends** (`RespEnd`/`RespEndCost`), or at the timeout or the client's disconnect.
 - Output the adapter captured while that request was running travels on the same `view.chan`, ahead of the response's end, so it **shows above the row**.
 - Output written after the response ends shows after the row: a WSGI `close()`, a PHP shutdown function, a Node `'finish'` handler.
 - Output from another view, or output that bypasses the adapter through a raw pipe, shows in its own arrival order. It can therefore look out of order (§12.1, structlog). It is never moved.
@@ -852,20 +852,28 @@ adds the channel table to `codes.rs`.
 
 **Never blocking the app** (the owner's ruling). These rules are checked against `crates/blastit-view/src/wire.rs`, where today's writer is a blocking `UnixStream` behind one `Mutex`, shared by the request threads and the I/O thread's WINDOW sends.
 
-1. **One FIFO ring per view process** (256 KiB) carries, in order, every `OUT` line, every NOTE, and every request's `RESP_END` and `DONE`. App and request threads **only append** to it, and never wait:
-   - `RESP_END` and `DONE` are tiny and bounded by the requests in flight. They use a **reserved share** of the ring (16 KiB), so they always fit;
+1. **One FIFO ring per view process** (256 KiB) carries, in order, every `OUT` line, every NOTE, and every request's **end frames**: `RespEnd`/`RespEndCost`/`RespAbort`, then `Cost`, then `Done`, appended in the order the request thread produces them, so a `Cost` never overtakes the `RespEndCost` it belongs to (`view_reply.rs` charges at the view's end). App and request threads **only append** to it:
+   - end frames are small and bounded by the requests in flight. They use a **reserved share** of the ring (16 KiB), so they always fit;
    - NOTEs are bounded in the view by ADR-0021's rate bucket. A NOTE that does not fit degrades to its `OUT` line with `noted: false`, and the drop is counted;
-   - when the ring is full, the oldest `OUT` lines are dropped, and one `… N lines of app output dropped` line says so when there is room again. `RESP_END`, `DONE` and NOTE are never dropped.
-2. **`view.chan` becomes `O_NONBLOCK` in the view's `Writer`.**
-   - The writer keeps `try_write_frame`, which returns `WouldBlock` instead of waiting, and one **parked partial frame**, which is finished before any other frame starts (frames never interleave).
-   - The ring caps an `OUT` frame at `MAX_LINE_BYTES` plus its header, so a parked frame is at most about 2 KiB.
-   - `RESP_HEAD` and `RESP_BODY` keep today's path: the request thread writes them and waits on the socket, which is the response's own backpressure, as today. If a log frame is parked, it finishes that frame (at most about 2 KiB) first, and only when the socket is already full, when the body write would wait anyway.
-3. **The view's existing I/O thread drains the ring strictly in FIFO order**, with `try_write_frame`. On `WouldBlock`, the entry stays and the thread moves on.
+   - when the ring is full, the oldest `OUT` lines are dropped, and one `… N lines of app output dropped` line says so when there is room again. End frames and NOTEs are never dropped.
+2. **`view.chan` becomes `O_NONBLOCK`.**
+   - The socket and its **parked partial frame** sit behind one `Mutex`, as the socket does today (`wire.rs`). The ring has its own lock, held only to pop an entry, never across a socket write.
+   - `try_write_frame` returns `WouldBlock` instead of waiting, and parks the rest of a frame it has started. Ring entries are capped at `MAX_LINE_BYTES` plus their header, so a parked frame is at most about 2 KiB.
+   - **A direct frame always finishes the parked frame first, unconditionally and with no timeout.** Direct frames are `RespHead`/`RespBody` from a request thread and WINDOW from the I/O thread. Frames never interleave.
+   - Direct frames wait for writability and **never park**: a `RespBody` write returns only when its whole frame is on the socket. That is the response's own backpressure, as today.
+   - A request thread appends its end frames only after its last `RespBody` has returned. All of this happens on one thread, so the socket order is body, then end, then `Cost`, then `Done`.
+3. **The view's existing I/O thread drains the ring strictly in FIFO order**, with `try_write_frame`. On `WouldBlock`, the frame parks and the thread moves on.
    - WINDOW, the I/O thread's own frame, is the only frame that jumps the FIFO, at the next frame boundary: behind at most one parked frame.
+   - **Wake-up.** The I/O thread `poll`s three sources:
+     - `POLLIN` on `view.chan`, as today;
+     - `POLLOUT` on `view.chan`, armed only while the ring holds entries or a frame is parked, so an idle view never spins;
+     - an `eventfd` that an append signals when the ring goes from empty to non-empty. The `eventfd` write is non-blocking and never waits.
+
+     Before it sleeps, the thread clears the `eventfd` and checks the ring again, so no wake-up is lost. An end frame appended while the scheduler is silent therefore still leaves at once, and the worker slot frees.
    - No new thread is added.
-4. **Ordering at a response's end follows from the FIFO.** A request's `OUT` lines and NOTE were appended before its `RESP_END` and `DONE`, so they go out first. That is how a NOTE precedes its `DONE` (§4.2), and a request's output precedes its row.
-   - The cost: a response's end waits behind the log lines queued before it. The scheduler reads `view.chan` continuously, because nothing downstream of it blocks (item 5), so the wait is at most 256 KiB copied over a local socket.
-   - No thread of the app waits for it, and no timer is involved.
+4. **Ordering at a response's end follows from the FIFO.** A request's `OUT` lines and NOTE were appended before its end frames, so they go out first. That is how a NOTE precedes its `Done` (§4.2), and a request's output precedes its row.
+   - **This is protocol order only, not an added wait.** The request row is emitted when `RespEndCost`, then `Cost`, then `Done` arrive, as today. Those frames simply sit behind the lines queued before them on the same socket.
+   - This design adds no wait, window, hold or timer. `print()`, logger calls and the request handler never wait on the ring.
 5. **The scheduler routes every event through one ordered, non-blocking queue to init:** rows, `error` events, `app.output` from `OUT`, and lifecycle events. That keeps arrival order, and removes today's blocking write in the scheduler loop (`crates/blastit/src/roles.rs`, `Emit`'s contract in `scheduler/mod.rs`).
    - Rows and `error` events are **never dropped**, and do not count toward the cap; they are bounded by the work in flight.
    - `OUT`-derived lines are the only droppable kind. Over 1 MiB of them, the oldest are dropped, and one `app.output.dropped {route, count, where}` event takes their place, in order.
@@ -1043,7 +1051,7 @@ The dx page shows the recommended answers, marked as pending #651.
 
 | Slice | Content | Paths | Blocked by |
 |---|---|---|---|
-| **S2.0** (new) | The `OUT` frame codec, `requires_zero_id`, dev gating, refusal on `http.chan` and in production, the `codes.rs` channel table; the view `Writer` made non-blocking (`try_write_frame`, one parked partial frame, WINDOW at the next frame boundary), and the FIFO ring for `OUT`, NOTE, `RESP_END` and `DONE` with its reserved share; the scheduler's single ordered non-blocking event queue to init, where only `OUT` is droppable, plus `app.output.dropped`. Red first, over `UnixStream::pair()` with a peer that stops reading: an `OUT` flood never blocks the print loop or the request handler (both return); once the peer reads again, it receives that request's `OUT` lines and NOTE before its `RESP_END` and `DONE`, the queued WINDOW within one frame, and one drop notice. Also: a forged `OUT` in production is refused | `crates/blastit-frame/src/frame/{codes,message}.rs`, `crates/blastit-frame/tests/out.rs`, `crates/blastit-view/src/{wire,flow}.rs`, `crates/blastit-view/tests/out_ring.rs`, `crates/blastit-scheduler/src/scheduler/{mod,run,view_reply}.rs`, `crates/blastit-scheduler/tests/out.rs`, `crates/blastit/src/roles.rs`, `crates/blastit/src/stage1/boot.rs` | S1 |
+| **S2.0** (new) | The `OUT` frame codec, `requires_zero_id`, dev gating, refusal on `http.chan` and in production, the `codes.rs` channel table; the view `Writer` made non-blocking (`try_write_frame`, one parked partial frame, WINDOW at the next frame boundary), and the FIFO ring for `OUT`, NOTE and the end frames (`RespEnd`/`RespEndCost`/`RespAbort`, `Cost`, `Done`) with its reserved share; a parked frame always finished before a direct frame; the scheduler's single ordered non-blocking event queue to init, where only `OUT` is droppable, plus `app.output.dropped`. Red first, over `UnixStream::pair()` with a peer that stops reading: an `OUT` flood never blocks the print loop or the request handler (both return); once the peer reads again, it receives a byte stream that decodes cleanly (no interleaved frame), that request's `OUT` lines and NOTE before its `RespEndCost`, `Cost` and `Done` in that order, the queued WINDOW within one frame, and one drop notice. A second case parks an `OUT` frame and then writes a `RespBody` once the socket has room: the frames arrive whole and in order. A third case appends a request's last end frame while the scheduler sends nothing: its `Done` arrives with no further scheduler traffic. Also: a forged `OUT` in production is refused | `crates/blastit-frame/src/frame/{codes,message}.rs`, `crates/blastit-frame/tests/out.rs`, `crates/blastit-view/src/{wire,flow}.rs`, `crates/blastit-view/tests/out_ring.rs`, `crates/blastit-scheduler/src/scheduler/{mod,run,view_reply}.rs`, `crates/blastit-scheduler/tests/out.rs`, `crates/blastit/src/roles.rs`, `crates/blastit/src/stage1/boot.rs` | S1 |
 | **S2** (#660, reworked) | The log stream renderer: `Lane`/`Join`/`Tree`, classification, the dev `RowSpec`, block collapse, the ASCII table, the §12.8 JSON fields, `check --json` `errors`, the repeated-crash E2E | `crates/blastit-term/src/{lane,tree}.rs`, `crates/blastit-events/src/{app.rs,json/**}`, `crates/blastit/src/{logs/**,dev_errors/**,check/**}`, `crates/blastit/tests/e2e_dev_log_stream.rs`, `crates/blastit/tests/e2e_dev_errors_crash.rs`, `docs/design/cli-ux.md` (glyph table), `docs/reference/log-events.md` | S2.0, #610 S3 |
 | **S3 / S4** (extended) | The §12.2 output capture and the §12.5 dedup per runtime. Red-first E2E: one lane line per `print`/`console.log`/`error_log`, before its request row when written during the request; a line from a PHP shutdown function shown after the row; the Python handler created before and after the fork; Blastit's own Node lines as event rows | as in §8, plus `crates/blastit-view-python/src/zygote.rs`, `crates/blastit-view-node/bootstrap/{errors,view}.mjs`, `crates/blastit-php-sapi/c/blastit_php_sapi.c` | S2.0, and S3.0 / S4.0 |
 | **S5** (#665) | Adds #651 choices 4 and 5 | as in §8 | #651 |
@@ -1139,6 +1147,14 @@ bug. No rendering defect is left open.
 - **Declined:** folding library frames inside a plain-text traceback in the lane. It needs a text grammar for untrusted multi-line output, which round 1 rejected (arch-11). The lines stay as the app wrote them.
 
 **review-arch round 3:**
-- **[BLOCKER]** The request thread flushed the ring before `RESP_END`, so a response waited on log volume. **Fixed:** `RESP_END` and `DONE` are ring entries, so the request thread only appends. The I/O thread drains in FIFO order (§12.2, items 1, 3, 4).
+- **[BLOCKER]** The request thread flushed the ring before `RESP_END`, so a response waited on log volume. **Fixed:** the end frames are ring entries, so the request thread only appends. The I/O thread drains in FIFO order (§12.2, items 1, 3, 4).
 - **[MAJOR]** Frame atomicity contradicted "WINDOW never waits". **Fixed:** WINDOW waits behind at most one parked frame of about 2 KiB, and the S2.0 test asserts exactly that.
-- **[MINOR]** Never-dropped entries had no bound. **Fixed:** a reserved share for `RESP_END`/`DONE`, a rate-bounded NOTE, and the `noted: false` degradation.
+- **[MINOR]** Never-dropped entries had no bound. **Fixed:** a reserved share for the end frames, a rate-bounded NOTE, and the `noted: false` degradation.
+
+**review-arch round 4:**
+- **[BLOCKER]** A direct frame could land inside a parked frame. **Fixed:** a parked frame is always finished first, under the socket's one `Mutex`, and direct frames never park (§12.2, item 2).
+- **[MAJOR]** The frame names were wrong. **Fixed:** the ring carries `RespEnd`/`RespEndCost`/`RespAbort`, then `Cost`, then `Done`, in production order.
+- **[MINOR]** "No thread waits" was too strong. **Fixed:** item 4 states that the end frames follow the earlier lines in protocol order on one socket. There is no added wait, window or timer.
+- **Confirmed by the reviewer:** a body frame cannot arrive after its end or after `Done`.
+
+**review-arch round 5** ([MAJOR] the I/O thread's wake-up was unspecified): **fixed.** It `poll`s on `POLLIN`, on `POLLOUT` armed only while there is work, and on an `eventfd` signalled by each append to an empty ring. An S2.0 red case covers it (§12.2, item 3).

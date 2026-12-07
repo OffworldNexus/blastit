@@ -38,14 +38,16 @@ The captures showed:
    - Raw fd writes stay on the pipes, as today.
    - Production is unchanged.
 2. **The app is never blocked by its output.**
-   - **One FIFO ring per view process** (256 KiB) carries `OUT`, NOTE, `RESP_END` and `DONE`, in order.
-     - App and request threads only append to it.
-     - `RESP_END` and `DONE` have a reserved share, and NOTE is rate-bounded; neither is ever dropped.
+   - **One FIFO ring per view process** (256 KiB) carries `OUT`, NOTE and each request's end frames (`RespEnd`/`RespEndCost`/`RespAbort`, `Cost`, `Done`), in production order.
+     - Threads only append to it.
+     - End frames have a reserved share, and NOTE is rate-bounded; neither is ever dropped.
      - When the ring is full, the oldest `OUT` lines are dropped, with one `… N lines dropped` line.
-   - `view.chan` becomes `O_NONBLOCK`. The view's existing I/O thread drains the ring in FIFO order with `try_write_frame`.
-     - WINDOW jumps the FIFO at the next frame boundary, behind at most one parked frame of about 2 KiB.
-     - `RESP_HEAD` and `RESP_BODY` keep today's path and their own backpressure.
-   - So a request's output and NOTE precede its `RESP_END`/`DONE`. The only cost is that a response's end follows the lines queued before it, over a local socket the scheduler never stops reading.
+   - `view.chan` becomes `O_NONBLOCK`. The socket and its parked partial frame sit behind one `Mutex`.
+     - The view's existing I/O thread drains the ring in FIFO order with `try_write_frame`, parking at most one frame of about 2 KiB.
+     - A direct frame (`RespHead`/`RespBody`, WINDOW) always finishes a parked frame first, with no timeout, and never parks itself, so frames never interleave.
+     - WINDOW jumps the FIFO at the next frame boundary.
+     - The I/O thread `poll`s on `POLLIN`, on `POLLOUT` (armed only while there is work) and on an `eventfd` signalled by each append to an empty ring, so an end frame never waits for scheduler traffic.
+   - So a request's output and NOTE precede its end frames, in protocol order on one socket. The row is emitted when `RespEndCost`, `Cost` and `Done` arrive, as today. There is no added wait, window or timer, and `print()` and logger calls never wait.
    - The scheduler routes every event through **one ordered non-blocking queue** to init. In it, only `OUT` lines are droppable (over 1 MiB), with one `app.output.dropped` event. Rows and `error` events are never dropped.
    - There is no backpressure from logs onto the app, no rate limit on `OUT`, and no timer.
 3. **Order is arrival order at the one writer.**
