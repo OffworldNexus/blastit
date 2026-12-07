@@ -354,12 +354,24 @@ fn boot_with_a_held_request(
     PathBuf,
     std::thread::JoinHandle<Option<views::Response>>,
 ) {
+    boot_with_a_held_request_within(project, "30000")
+}
+
+/// [`boot_with_a_held_request`] with the probe limit `budget` (milliseconds).
+fn boot_with_a_held_request_within(
+    project: &Project,
+    budget: &str,
+) -> (
+    Running,
+    PathBuf,
+    std::thread::JoinHandle<Option<views::Response>>,
+) {
     let entered = project.path("entered");
     let release = project.path("release");
     project.write("Blastfile", MANIFEST);
     project.write("app.py", holding_app("old", &entered, &release));
     let mut running = boot_on_free_port(
-        |port| dev_boot(&project.dir, port, limit("30000")).spawn(port),
+        |port| dev_boot(&project.dir, port, limit(budget)).spawn(port),
         |running| lost_the_port(&text(running)),
     );
     answers(&mut running, "old");
@@ -503,6 +515,65 @@ fn a_save_that_breaks_the_app_while_the_probe_loads_it_is_refused() {
 
     project.write("app.py", holding_app("later", &entered, &release));
     answers(&mut running, "later");
+    running.terminate();
+}
+
+/// A drain-end check whose import starts a `sleep` the app keeps, then never finishes: the
+/// check is refused at the limit, and the probe's group, the `sleep` included, ends with it.
+/// The old app keeps answering, as for an ordinary save (#516, #537).
+#[test]
+fn a_drain_end_check_that_times_out_takes_its_grandchild_down() {
+    let project = Project::new("reload-drain-grandchild");
+    let (mut running, release, holder) = boot_with_a_held_request_within(&project, SHORT_LIMIT_MS);
+    let entered = project.path("entered");
+    let pids = project.path("pids.txt");
+
+    // The first save starts the cycle; its drain waits on the held request.
+    project.write("app.py", holding_app("one", &entered, &release));
+    running
+        .wait_event("dev.reload", wait::PATIENCE)
+        .unwrap_or_else(|err| panic!("the first save started no cycle: {err}"));
+
+    // The second save is deferred; its import is the drain-end check, and it hangs.
+    project.write(
+        "app.py",
+        format!(
+            "{}{}",
+            holding_app("two", &entered, &release),
+            spawning_app(&pids, "while True:\n    time.sleep(1)\n")
+        ),
+    );
+    std::thread::sleep(SETTLE);
+
+    std::fs::write(&release, b"released\n").expect("the release");
+    let held = holder
+        .join()
+        .expect("the held request's thread")
+        .expect("the held request is answered");
+    assert_eq!(
+        held.body, "old",
+        "the held request is answered by the old app"
+    );
+
+    output_names(
+        &mut running,
+        "the Python app did not finish loading within 2000 ms",
+    );
+    answers(&mut running, "old");
+
+    let (probe, grandchild) = recorded_pids(&pids);
+    let _probe = Leftover(probe);
+    let _grandchild = Leftover(grandchild);
+    assert!(
+        ended_within(grandchild, Duration::from_secs(2)),
+        "the grandchild (pid {grandchild}) a drain-end check started is still running:\n{}",
+        text(&running)
+    );
+    assert!(
+        ended_within(probe, Duration::from_secs(2)),
+        "the drain-end probe (pid {probe}) is still running after its refusal:\n{}",
+        text(&running)
+    );
     running.terminate();
 }
 

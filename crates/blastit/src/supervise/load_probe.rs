@@ -255,8 +255,10 @@ impl Supervisor<'_> {
         else {
             return;
         };
+        // A probe still running at its limit ends with its whole process group, as every
+        // probe ends (`end_probe`, #516): a grandchild the import started goes with it.
         if exited.is_none() {
-            let _ = blastit_sys::kill(pid, Signal::KILL);
+            let _ = blastit_sys::end_probe(pid, Duration::ZERO);
         }
         // The watcher reports a save only after its debounce, so the answer is checked
         // against the disk too: a file whose stamp moved since the spawn was read by a
