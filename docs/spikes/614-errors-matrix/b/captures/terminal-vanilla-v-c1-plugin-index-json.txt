@@ -1,0 +1,18 @@
+{"ts":"2026-12-07T12:26:35.802Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:26:35.802Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:26:35.909Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:26:35.909Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:26:36.018Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2518971,"uid":1000,"fork_ms":0.22751800000000003}
+{"ts":"2026-12-07T12:26:36.646Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:37.031Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view; no entry: Vite answers every request","part":1,"parts":1}
+{"cap":110,"component":"scheduler","estimate_bytes":183345128,"event":"process.cap","level":"info","ts":"2026-12-07T12:26:37.032Z"}
+{"ts":"2026-12-07T12:26:37.171Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: stream 1 failed: Error: boom from plugin transformIndexHtml","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":91,"component":"scheduler","cost_ns":37954580,"cpu_ns":null,"duration_ms":1165.8124599999999,"event":"request","level":"warn","method":"GET","outcome":"ok","path":"/","queued_ms":1025.195631,"remote_addr":"127.0.0.1","request_id":"0000005300000001","route":"site","rule":0,"status":500,"ts":"2026-12-07T12:26:37.177Z"}
+{"ts":"2026-12-07T12:26:41.068Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: stream 2 failed: Error: boom from plugin transformIndexHtml","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":91,"component":"scheduler","cost_ns":3080380,"cpu_ns":null,"duration_ms":26.725931000000003,"event":"request","level":"warn","method":"GET","outcome":"ok","path":"/","queued_ms":0.13111899999999999,"remote_addr":"127.0.0.1","request_id":"000013fe00000002","route":"site","rule":0,"status":500,"ts":"2026-12-07T12:26:41.068Z"}
+{"bytes_in":0,"bytes_out":83,"component":"scheduler","cost_ns":1744477,"cpu_ns":null,"duration_ms":11.215251,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/favicon.ico","queued_ms":0.133022,"remote_addr":"127.0.0.1","request_id":"0000150000000003","route":"site","rule":0,"status":404,"ts":"2026-12-07T12:26:41.311Z"}
+{"ts":"2026-12-07T12:26:46.460Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:26:46.463Z","level":"info","event":"process.exited","component":"init","pid":2518946,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:26:46.464Z","level":"info","event":"process.exited","component":"init","pid":2518947,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:26:46.499Z","level":"warn","event":"process.exited","component":"init","route":"site","pid":2518971,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:26:46.499Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}

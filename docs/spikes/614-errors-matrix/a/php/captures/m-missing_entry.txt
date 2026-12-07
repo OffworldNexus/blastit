@@ -1,0 +1,34 @@
+=================== FORMAT=pretty port=20270 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:57:54 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000096s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:57:54 [end] blastit pid=2786879 terminal lines so far: 6
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2786879 session pids: 
+### blastit exit code=1
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20270
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+12:57:54.266 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:57:54.295 ERROR app.output             stderr  route "app": entrypoint php "public/nope.php" is not a file (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/nope.php: No such file or directory (os error 2)); SCRIPT_FILENAME is pinned to it and never taken from the request
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20271 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:57:57 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000095s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:57:57 [end] blastit pid=2787084 terminal lines so far: 2
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2787084 session pids: 
+### blastit exit code=1
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:57:57.168Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:57:57.187Z","level":"error","event":"app.output","component":"init","stream":"stderr","line":"route \"app\": entrypoint php \"public/nope.php\" is not a file (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/nope.php: No such file or directory (os error 2)); SCRIPT_FILENAME is pinned to it and never taken from the request","part":1,"parts":1}
+### END TERMINAL (json)

@@ -1,0 +1,6 @@
+app "flask"
+
+entrypoint python "app:app"
+
+view all GET, POST "/*" {
+}

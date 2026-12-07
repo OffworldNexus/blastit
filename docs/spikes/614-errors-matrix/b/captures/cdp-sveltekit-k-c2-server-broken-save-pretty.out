@@ -1,0 +1,107 @@
+{
+  "outPath": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/browser-sveltekit-k-c2-server-broken-save.json",
+  "name": "sveltekit-k-c2-server-broken-save",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Value: ok",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 3564,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/sveltekit-k-c2-server-broken-save-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "01AA553A871BE58D585EB1003BC406E9"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    },
+    {
+      "label": "after1",
+      "title": "Internal Error",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "500 Internal Error",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 1313,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/sveltekit-k-c2-server-broken-save-after1.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "01AA553A871BE58D585EB1003BC406E9"
+        },
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 500,
+          "mime": "text/html",
+          "frame": "01AA553A871BE58D585EB1003BC406E9"
+        }
+      ],
+      "consoleErrors": [
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:8190/"
+        },
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 404 (Not Found) http://127.0.0.1:8190/favicon.ico"
+        }
+      ],
+      "exceptions": []
+    },
+    {
+      "label": "after2",
+      "title": "",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Value: ok",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 3564,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/sveltekit-k-c2-server-broken-save-after2.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "01AA553A871BE58D585EB1003BC406E9"
+        },
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 500,
+          "mime": "text/html",
+          "frame": "01AA553A871BE58D585EB1003BC406E9"
+        },
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "01AA553A871BE58D585EB1003BC406E9"
+        }
+      ],
+      "consoleErrors": [
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:8190/"
+        },
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 404 (Not Found) http://127.0.0.1:8190/favicon.ico"
+        }
+      ],
+      "exceptions": []
+    }
+  ],
+  "awaitFileSeen": [
+    true,
+    true
+  ]
+}

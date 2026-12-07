@@ -1,0 +1,26 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:36:37.732 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:36:37.732 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:36:37.876 INFO  reload                 1 directory
+12:36:37.876 INFO  ready                  serving  routes=1  workers=16
+12:36:38.102 INFO  process.spawned        site  pid=2598434 uid=1000  fork=0.3ms
+12:36:42.321 WARN  app.output             stderr    vite       starting in the view
+12:36:48.820 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:36:48.819 INFO  process.cap            estimate_bytes=149691312  cap=129
+12:36:52.055 WARN  process.exited         site  pid=2598434 uid=1000  signal=11
+12:36:52.055 WARN  request                GET / → site  502 view_died  13955.5ms
+12:36:58.030 INFO  process.spawned        site  pid=2602124 uid=1000  fork=0.2ms
+12:36:59.116 WARN  app.output             stderr    vite       starting in the view
+12:37:08.471 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:37:16.711 WARN  process.exited         site  pid=2602124 uid=1000  signal=11
+12:37:16.711 WARN  request                GET / → site  502 view_died  18693.9ms
+12:37:17.728 INFO  process.spawned        site  pid=2606746 uid=1000  fork=0.5ms
+12:37:18.303 WARN  app.output             stderr    vite       starting in the view
+12:37:21.420 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:37:22.215 INFO  shutdown               drain
+12:37:22.239 INFO  process.exited         -  pid=2598379 uid=0  signal=15
+12:37:22.301 INFO  process.exited         site  pid=2606746 uid=1000  status=0
+12:37:22.301 INFO  shutdown               stopped

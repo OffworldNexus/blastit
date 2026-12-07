@@ -1,0 +1,109 @@
+=================== FORMAT=pretty port=20094 ===================
+### wait_up rc=0 (0 ready, 1 blastit exited, 2 timeout)
+### MARK [ready] terminal lines so far: 12
+### CLIENT 13:30:55 GET /spawn -> status=200 curl_rc=0 (200 ct=text/html; charset=utf-8 t=0.003098s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Content-Length: 13
+
+--- body (first 1000 bytes):
+spawned rc=0
+
+### PROCESS TREE 13:30:56 [after GET /spawn] blastit pid=2556162 terminal lines so far: 13
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2556162 2534939 2556162 SNs        00:01  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556162-7148cc36651bef5b --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2556168 2556162 2556162 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556162-7148cc36651bef5b --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2556169 2556162 2556162 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556162-7148cc36651bef5b --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2556205 2556162 2556162 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556162-7148cc36651bef5b --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### MARK [after /spawn] terminal lines so far: 13
+### CLIENT 13:30:56 GET /ok -> status=200 curl_rc=0 (200 ct=text/html; charset=utf-8 t=0.001625s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Content-Length: 3
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:30:56 [end] blastit pid=2556162 terminal lines so far: 14
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2556162 2534939 2556162 SNs        00:01  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556162-7148cc36651bef5b --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2556168 2556162 2556162 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556162-7148cc36651bef5b --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2556169 2556162 2556162 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556162-7148cc36651bef5b --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2556205 2556162 2556162 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556162-7148cc36651bef5b --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### STOP blastit pid=2556162 session pids: 2556162 2556168 2556169 2556205
+### blastit exit code=0
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20094
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+12:30:55.189 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:30:55.189 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+12:30:55.394 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized=65958  immortalize_ms=18.1ms  mem_total=32768MiB  mem_used=9120MiB  max_view_processes=636
+12:30:55.394 INFO  reload                 1 directory
+12:30:55.394 INFO  ready                  serving  routes=1  workers=16
+12:30:55.694 INFO  process.spawned        all  pid=2556205 uid=1000  fork=0.7ms
+12:30:55.696 INFO  process.cap            estimate_bytes=33554432  cap=641
+12:30:55.699 INFO  request                GET / → all  404  6.5ms
+12:30:55.712 INFO  request                GET /spawn → all  200  2.2ms
+12:30:56.775 INFO  request                GET /ok → all  200  0.9ms
+12:30:56.806 INFO  shutdown               drain
+12:30:56.807 INFO  process.exited         -  pid=2556168 uid=0  signal=15
+12:30:56.808 INFO  process.exited         -  pid=2556169 uid=0  signal=15
+12:30:56.808 WARN  process.exited         all  pid=2556205 uid=1000  signal=15
+12:30:56.808 INFO  shutdown               stopped
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20095 ===================
+### wait_up rc=0 (0 ready, 1 blastit exited, 2 timeout)
+### MARK [ready] terminal lines so far: 7
+### CLIENT 13:30:59 GET /spawn -> status=200 curl_rc=0 (200 ct=text/html; charset=utf-8 t=0.008970s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Content-Length: 13
+
+--- body (first 1000 bytes):
+spawned rc=0
+
+### PROCESS TREE 13:31:00 [after GET /spawn] blastit pid=2556566 terminal lines so far: 8
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2556566 2534939 2556566 SNs        00:01  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556566-22b9179d3530e909 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2556579 2556566 2556566 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556566-22b9179d3530e909 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2556588 2556566 2556566 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556566-22b9179d3530e909 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2556816 2556566 2556566 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556566-22b9179d3530e909 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### MARK [after /spawn] terminal lines so far: 8
+### CLIENT 13:31:01 GET /ok -> status=200 curl_rc=0 (200 ct=text/html; charset=utf-8 t=0.033293s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Content-Length: 3
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:31:01 [end] blastit pid=2556566 terminal lines so far: 9
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2556566 2534939 2556566 SNs        00:02  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556566-22b9179d3530e909 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2556579 2556566 2556566 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556566-22b9179d3530e909 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2556588 2556566 2556566 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556566-22b9179d3530e909 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2556816 2556566 2556566 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2556566-22b9179d3530e909 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### STOP blastit pid=2556566 session pids: 2556566 2556579 2556588 2556816
+### blastit exit code=0
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:30:59.031Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:30:59.031Z","level":"info","event":"runtime","component":"init","entrypoint":"python","version":"3.13.5","environment":"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv"}
+{"ts":"2026-12-07T12:30:59.633Z","level":"info","event":"boot","component":"init","stage":"preload","privilege":"unprivileged-dev","build":"0.2.1","immortalize":"on","immortalized":65958,"immortalize_ms":61.615351,"mem_total":34359738368,"mem_used":10830361880,"max_view_processes":598,"preset":null}
+{"ts":"2026-12-07T12:30:59.633Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:30:59.633Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:30:59.634Z","level":"info","event":"process.spawned","component":"init","route":"all","pid":2556816,"uid":1000,"fork_ms":0.813983}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":3432734,"cpu_ns":3432734,"duration_ms":595.179149,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":571.848835,"remote_addr":"127.0.0.1","request_id":"0000000600000001","route":"all","rule":0,"status":404,"ts":"2026-12-07T12:30:59.671Z"}
+{"bytes_in":0,"bytes_out":13,"component":"scheduler","cost_ns":1530742,"cpu_ns":1530742,"duration_ms":6.908605,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/spawn","queued_ms":0.147942,"remote_addr":"127.0.0.1","request_id":"0000029100000002","route":"all","rule":0,"status":200,"ts":"2026-12-07T12:30:59.734Z"}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":600527,"cpu_ns":600527,"duration_ms":13.768425,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":0.163824,"remote_addr":"127.0.0.1","request_id":"000007a500000003","route":"all","rule":0,"status":200,"ts":"2026-12-07T12:31:01.041Z"}
+{"ts":"2026-12-07T12:31:01.206Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:31:01.208Z","level":"info","event":"process.exited","component":"init","pid":2556579,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:31:01.208Z","level":"warn","event":"process.exited","component":"init","route":"all","pid":2556816,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:31:01.210Z","level":"info","event":"process.exited","component":"init","pid":2556588,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:31:01.211Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}
+### END TERMINAL (json)

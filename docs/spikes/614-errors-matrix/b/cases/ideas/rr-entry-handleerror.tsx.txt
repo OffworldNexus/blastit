@@ -1,0 +1,7 @@
+
+// THROWAWAY EXPERIMENT (idea a): React Router calls this for unexpected server errors.
+// It logs the error like the default does, then hands it to the relay installed by vite.config.ts.
+export function handleError(error: unknown) {
+  console.error(error);
+  (globalThis as { __relaySsrError?: (e: unknown) => void }).__relaySsrError?.(error);
+}

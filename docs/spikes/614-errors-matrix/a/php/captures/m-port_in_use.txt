@@ -1,0 +1,40 @@
+=================== FORMAT=pretty port=20272 ===================
+### busy listener pid=2787174 (started by us) on 127.0.0.1:20272; this curl reaches that listener, not blastit
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:58:15 GET /ok -> status=000 curl_rc=28 (000 ct= t=12.006623s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:58:15 [end] blastit pid=2787209 terminal lines so far: 7
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2787209 session pids: 
+### blastit exit code=1
+### busy listener stopped by pid
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20272
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+12:58:01.108 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:58:01.223 INFO  runtime                php 8.4.28  libphp /usr/lib/libphp8.4.so  php.ini /etc/php/8.4/embed/php.ini
+12:58:01.233 ERROR app.output             stderr  binding 127.0.0.1:20272: Address already in use (os error 98)
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20273 ===================
+### busy listener pid=2788068 (started by us) on 127.0.0.1:20273; this curl reaches that listener, not blastit
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:58:36 GET /ok -> status=000 curl_rc=28 (000 ct= t=12.005832s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:58:36 [end] blastit pid=2788087 terminal lines so far: 3
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2788087 session pids: 
+### blastit exit code=1
+### busy listener stopped by pid
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:58:20.275Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:58:21.914Z","level":"info","event":"runtime","component":"init","entrypoint":"php","version":"8.4.28","libphp":"/usr/lib/libphp8.4.so","php_ini":"/etc/php/8.4/embed/php.ini"}
+{"ts":"2026-12-07T12:58:21.925Z","level":"error","event":"app.output","component":"init","stream":"stderr","line":"binding 127.0.0.1:20273: Address already in use (os error 98)","part":1,"parts":1}
+### END TERMINAL (json)

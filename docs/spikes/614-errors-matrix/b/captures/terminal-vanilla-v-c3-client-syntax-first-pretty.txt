@@ -1,0 +1,25 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:13:38.975 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:13:38.976 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:13:39.023 INFO  reload                 1 directory
+12:13:39.023 INFO  ready                  serving  routes=1  workers=16
+12:13:39.168 INFO  process.spawned        site  pid=2419241 uid=1000  fork=0.2ms
+12:13:39.691 WARN  app.output             stderr    vite       starting in the view
+12:13:39.796 WARN  app.output             stderr  blastit view: vite dev server in the view; no entry: Vite answers every request
+12:13:39.891 INFO  request                GET / → site  200  724.3ms
+12:13:40.901 INFO  request                GET / → site  200  23.1ms
+12:13:41.039 INFO  request                GET /src/main.js → site  200  49.2ms
+12:13:41.159 INFO  request                GET /@vite/client → site  200  169.2ms
+12:13:41.212 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  8.5ms
+12:13:41.273 INFO  websocket              GET / → site  open
+12:13:41.344 WARN  app.output             stderr  1:13:41 PM [vite] (client) [Unhandled error] SyntaxError: Unexpected token ';'
+12:13:41.345 WARN  app.output             stderr  
+12:13:41.360 INFO  request                GET /favicon.svg → site  200  91.1ms
+12:13:46.060 INFO  request                GET / → site  101  4795.9ms
+12:13:46.468 INFO  shutdown               drain
+12:13:46.472 INFO  process.exited         -  pid=2419220 uid=0  signal=15
+12:13:46.504 INFO  process.exited         site  pid=2419241 uid=1000  status=0
+12:13:46.504 INFO  shutdown               stopped

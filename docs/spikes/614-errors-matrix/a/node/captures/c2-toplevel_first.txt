@@ -1,0 +1,36 @@
+=================== FORMAT=pretty port=20034 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:11:38 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000182s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:11:38 [end] blastit pid=2399261 terminal lines so far: 7
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2399261 session pids: 
+### blastit exit code=1
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20034
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+12:11:37.467 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:11:37.467 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:11:37.699 ERROR app.output             stderr  Node entry "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/node/work/app/handler.mjs": the view stopped (exit code 1) before it reported READY while loading the entry; its own error is not copied here, so run `node <entry file>` from the project to see what it prints
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20035 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:11:41 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000137s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:11:41 [end] blastit pid=2400648 terminal lines so far: 3
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2400648 session pids: 
+### blastit exit code=1
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:11:40.515Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:11:40.515Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:11:40.771Z","level":"error","event":"app.output","component":"init","stream":"stderr","line":"Node entry \"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/node/work/app/handler.mjs\": the view stopped (exit code 1) before it reported READY while loading the entry; its own error is not copied here, so run `node <entry file>` from the project to see what it prints","part":1,"parts":1}
+### END TERMINAL (json)

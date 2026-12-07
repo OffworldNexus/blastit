@@ -1,0 +1,37 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:37:36.910 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:37:36.910 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:37:36.945 INFO  reload                 1 directory
+12:37:36.945 INFO  ready                  serving  routes=1  workers=16
+12:37:37.102 INFO  process.spawned        site  pid=2610433 uid=1000  fork=0.2ms
+12:37:37.268 WARN  app.output             stderr    vite       starting in the view
+12:37:38.253 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:37:38.255 INFO  process.cap            estimate_bytes=373155424  cap=54
+12:37:39.731 WARN  process.exited         site  pid=2610433 uid=1000  status=1
+12:37:39.731 WARN  request                GET / → site  502 view_died  2629.7ms
+12:37:39.755 INFO  process.spawned        site  pid=2611113 uid=1000  fork=4.5ms
+12:37:39.957 WARN  app.output             stderr    vite       starting in the view
+12:37:41.337 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:37:42.990 WARN  process.exited         site  pid=2611113 uid=1000  status=1
+12:37:42.995 WARN  request                GET / → site  502 view_died  3244.5ms
+12:37:43.004 INFO  process.spawned        site  pid=2612144 uid=1000  fork=0.2ms
+12:37:43.334 WARN  app.output             stderr    vite       starting in the view
+12:37:45.616 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:37:48.238 WARN  process.exited         site  pid=2612144 uid=1000  status=1
+12:37:48.238 WARN  request                GET / → site  502 view_died  5235.0ms
+12:37:48.268 INFO  process.spawned        site  pid=2614048 uid=1000  fork=0.3ms
+12:37:48.793 WARN  app.output             stderr    vite       starting in the view
+12:37:49.955 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:37:52.139 WARN  process.exited         site  pid=2614048 uid=1000  status=1
+12:37:52.139 WARN  request                GET / → site  502 view_died  3872.2ms
+12:37:52.160 INFO  process.spawned        site  pid=2615455 uid=1000  fork=0.2ms
+12:37:52.919 WARN  app.output             stderr    vite       starting in the view
+12:37:56.881 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:37:58.775 WARN  process.exited         site  pid=2615455 uid=1000  status=1
+12:37:58.775 WARN  request                GET / → site  502 view_died  6621.1ms
+12:37:59.767 INFO  shutdown               drain
+12:37:59.769 INFO  process.exited         -  pid=2610357 uid=0  signal=15
+12:37:59.771 INFO  shutdown               stopped

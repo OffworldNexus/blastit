@@ -1,0 +1,62 @@
+{"ts":"2026-12-07T12:59:18.840Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:59:18.840Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:59:19.001Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:59:19.001Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:59:19.061Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2794105,"uid":1000,"fork_ms":0.328362}
+{"ts":"2026-12-07T12:59:19.679Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:21.912Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view (entrypoint vite): Vite answers every request","part":1,"parts":1}
+{"cap":39,"component":"scheduler","estimate_bytes":426828008,"event":"process.cap","level":"info","ts":"2026-12-07T12:59:21.919Z"}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"Internal server error: Transform failed with 1 error:","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"[PARSE_ERROR] Unexpected token","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   ╭─[ src/lib/server/bad.ts:1:22 ]","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   │","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":" 1 │ export const value = ;","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   │                      ┬  ","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   │                      ╰── ","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"───╯","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  Plugin: vite:oxc","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/lib/server/bad.ts","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"      at transformWithOxc (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:7061:19)","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"      at TransformPluginContext.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:7135:26)","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"      at TransformPluginContext.<anonymous> (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:34638:27)","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"      at EnvironmentPluginContainer.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:8581:51)","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"      at async loadAndTransform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:19126:26)","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.471Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"Error: Transform failed with 1 error:","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.471Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.471Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"[PARSE_ERROR] Unexpected token","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.471Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   ╭─[ src/lib/server/bad.ts:1:22 ]","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.471Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   │","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.471Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":" 1 │ export const value = ;","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.471Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   │                      ┬  ","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.471Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   │                      ╰── ","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.471Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"───╯","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.472Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.472Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.475Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"500 GET /","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":41,"component":"scheduler","cost_ns":746584728,"cpu_ns":null,"duration_ms":5546.142234,"event":"request","level":"warn","method":"GET","outcome":"ok","path":"/","queued_ms":2889.566391,"remote_addr":"127.0.0.1","request_id":"0000001b00000001","route":"site","rule":0,"status":500,"ts":"2026-12-07T12:59:24.578Z"}
+{"ts":"2026-12-07T12:59:26.172Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"Error: Transform failed with 1 error:","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:26.172Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:26.172Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"[PARSE_ERROR] Unexpected token","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:26.172Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   ╭─[ src/lib/server/bad.ts:1:22 ]","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:26.172Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   │","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:26.172Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":" 1 │ export const value = ;","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:26.172Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   │                      ┬  ","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:26.172Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   │                      ╰── ","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:26.172Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"───╯","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:26.172Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:26.172Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:26.172Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:26.174Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"500 GET /","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":1333,"component":"scheduler","cost_ns":4886749,"cpu_ns":null,"duration_ms":8.861302,"event":"request","level":"warn","method":"GET","outcome":"ok","path":"/","queued_ms":0.149962,"remote_addr":"127.0.0.1","request_id":"00001bfb00000002","route":"site","rule":0,"status":500,"ts":"2026-12-07T12:59:26.178Z"}
+{"bytes_in":0,"bytes_out":224035,"component":"scheduler","cost_ns":17932435,"cpu_ns":null,"duration_ms":45.439554,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/@vite/client","queued_ms":0.132269,"remote_addr":"127.0.0.1","request_id":"00001c2600000003","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:59:26.256Z"}
+{"bytes_in":0,"bytes_out":6948,"component":"scheduler","cost_ns":1196312,"cpu_ns":null,"duration_ms":29.004781,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/node_modules/vite/dist/client/env.mjs","queued_ms":0.133619,"remote_addr":"127.0.0.1","request_id":"00001c6500000004","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:59:26.303Z"}
+{"ts":"2026-12-07T12:59:26.353Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"404 GET /favicon.ico","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":5002934,"cpu_ns":null,"duration_ms":17.798520000000003,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/favicon.ico","queued_ms":2.21568,"remote_addr":"127.0.0.1","request_id":"00001ca600000005","route":"site","rule":0,"status":404,"ts":"2026-12-07T12:59:26.356Z"}
+{"component":"scheduler","event":"websocket","level":"info","method":"GET","path":"/","request_id":"00001ca900000006","route":"site","ts":"2026-12-07T12:59:26.364Z"}
+{"bytes_in":0,"bytes_out":1471,"component":"scheduler","cost_ns":7757311,"cpu_ns":null,"duration_ms":4995.739909,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":0.042726,"remote_addr":"127.0.0.1","request_id":"00001ca900000006","route":"site","rule":0,"status":101,"ts":"2026-12-07T12:59:31.337Z"}
+{"ts":"2026-12-07T12:59:31.513Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:59:31.519Z","level":"info","event":"process.exited","component":"init","pid":2794080,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:59:31.554Z","level":"info","event":"process.exited","component":"init","route":"site","pid":2794105,"uid":1000,"status":0}
+{"ts":"2026-12-07T12:59:31.554Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}

@@ -1,0 +1,17 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:56:51.573 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:56:51.573 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:56:51.673 INFO  reload                 1 directory
+12:56:51.673 INFO  ready                  serving  routes=1  workers=16
+12:56:51.780 INFO  process.spawned        site  pid=2781667 uid=1000  fork=0.9ms
+12:56:52.538 WARN  app.output             stderr    vite       starting in the view
+12:56:54.666 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:56:54.678 INFO  process.cap            estimate_bytes=374204152  cap=49
+12:58:54.680 WARN  request                GET / → site  504 timeout  122902.5ms
+12:58:54.892 INFO  shutdown               drain
+12:58:54.895 INFO  process.exited         -  pid=2781637 uid=0  signal=15
+12:58:54.948 WARN  process.exited         site  pid=2781667 uid=1000  status=143
+12:58:54.948 INFO  shutdown               stopped

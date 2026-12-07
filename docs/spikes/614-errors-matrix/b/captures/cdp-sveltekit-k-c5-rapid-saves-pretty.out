@@ -1,0 +1,50 @@
+{
+  "outPath": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/browser-sveltekit-k-c5-rapid-saves.json",
+  "name": "sveltekit-k-c5-rapid-saves",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Welcome to SvelteKit Visit svelte.dev/docs/kit to read the documentation",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 3641,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/sveltekit-k-c5-rapid-saves-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "7D62DAB079FE69960F75754190BDA086"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    },
+    {
+      "label": "after1",
+      "title": "",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "save 10",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 3527,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/sveltekit-k-c5-rapid-saves-after1.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "7D62DAB079FE69960F75754190BDA086"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    }
+  ],
+  "awaitFileSeen": [
+    true
+  ]
+}

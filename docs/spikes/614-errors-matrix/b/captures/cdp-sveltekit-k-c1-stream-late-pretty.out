@@ -1,0 +1,34 @@
+{
+  "outPath": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/browser-sveltekit-k-c1-stream-late.json",
+  "name": "sveltekit-k-c1-stream-late",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Welcome to SvelteKit Visit svelte.dev/docs/kit to read the documentation",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 4341,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/sveltekit-k-c1-stream-late-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "2718E7352EF9DFD8CB6A1B5AE304A443"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": [
+        {
+          "text": "Uncaught (in promise)",
+          "desc": "Object",
+          "url": "http://127.0.0.1:8190/",
+          "line": 32
+        }
+      ]
+    }
+  ]
+}

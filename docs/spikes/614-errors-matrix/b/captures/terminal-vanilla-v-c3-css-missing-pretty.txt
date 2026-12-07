@@ -1,0 +1,38 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:13:55.135 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:13:55.135 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:13:55.266 INFO  reload                 1 directory
+12:13:55.266 INFO  ready                  serving  routes=1  workers=16
+12:13:55.319 INFO  process.spawned        site  pid=2421751 uid=1000  fork=0.2ms
+12:13:55.907 WARN  app.output             stderr    vite       starting in the view
+12:13:55.979 WARN  app.output             stderr  blastit view: vite dev server in the view; no entry: Vite answers every request
+12:13:55.980 INFO  process.cap            estimate_bytes=240282696  cap=72
+12:13:56.067 INFO  request                GET / → site  200  749.3ms
+12:13:56.248 WARN  app.output             stderr  Unable to resolve `@import "./nope.css"` from /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src
+12:13:56.313 WARN  app.output             stderr  1:13:56 PM [vite] (client) Pre-transform error: [postcss] ENOENT: no such file or directory, open './nope.css'
+12:13:56.314 WARN  app.output             stderr    Plugin: vite:css
+12:13:56.314 WARN  app.output             stderr    File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src/style.css:undefined:NaN
+12:13:57.334 INFO  request                GET / → site  200  20.8ms
+12:13:57.416 INFO  request                GET /src/main.js → site  200  16.8ms
+12:13:57.506 INFO  request                GET /src/assets/hero.png → site  200  48.1ms
+12:13:57.506 INFO  request                GET /src/assets/javascript.svg → site  200  47.5ms
+12:13:57.507 INFO  request                GET /src/counter.js → site  200  36.6ms
+12:13:57.507 INFO  request                GET /src/assets/vite.svg → site  200  36.6ms
+12:13:57.620 INFO  request                GET /@vite/client → site  200  223.2ms
+12:13:57.637 WARN  app.output             stderr  Unable to resolve `@import "./nope.css"` from /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src
+12:13:57.651 WARN  app.output             stderr  1:13:57 PM [vite] Internal server error: [postcss] ENOENT: no such file or directory, open './nope.css'
+12:13:57.651 WARN  app.output             stderr    Plugin: vite:css
+12:13:57.651 WARN  app.output             stderr    File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src/style.css:undefined:NaN
+12:13:57.651 WARN  app.output             stderr    
+12:13:57.652 WARN  request                GET /src/style.css → site  500  197.7ms
+12:13:57.709 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  20.1ms
+12:13:57.749 INFO  websocket              GET / → site  open
+12:13:57.826 INFO  request                GET /favicon.svg → site  200  88.5ms
+12:14:02.448 INFO  request                GET / → site  101  4714.2ms
+12:14:03.307 INFO  shutdown               drain
+12:14:03.311 INFO  process.exited         -  pid=2421728 uid=0  signal=15
+12:14:03.335 WARN  process.exited         site  pid=2421751 uid=1000  status=143
+12:14:03.335 INFO  shutdown               stopped

@@ -1,0 +1,151 @@
+=================== FORMAT=pretty port=20202 ===================
+### wait_up rc=0 (0 ready)
+### CLIENT 13:46:24 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.014703s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### MARK [baseline served] terminal lines so far: 14
+### SAVE 1 (break): sed -i '1i def (((' myshop/views.py
+### MARK [after break save] terminal lines so far: 15
+### CLIENT 13:46:28 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.005827s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:46:28 [after broken save] blastit pid=2686122 terminal lines so far: 16
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2686122 2677576 2686122 SNs        00:06  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2686122-ec02a061e3afe953 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2686141 2686122 2686122 SNl        00:06  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2686122-ec02a061e3afe953 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2686150 2686122 2686122 SNl        00:06  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2686122-ec02a061e3afe953 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2686306 2686122 2686122 SNl        00:04  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2686122-ec02a061e3afe953 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### SAVE 2 (fix): sed -i '1d' myshop/views.py
+### MARK [after fix save] terminal lines so far: 21
+### CLIENT 13:46:33 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=1.103894s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:46:33 [after fix save] blastit pid=2686122 terminal lines so far: 24
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2686122 2677576 2686122 SNs        00:12  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=7 --dev-root=/run/user/1000/blastit-dev-1000-2686122-ec02a061e3afe953 --dev-host=127.0.0.1 --dev-reload=on --dev-reload-since=1796647588386550818 --dev-adopt-fd=11 --dev-manifest-fd=14
+2686141 2686122 2686122 SNl        00:11  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2686122-ec02a061e3afe953 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2687020 2686122 2686122 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=7 --dev-root=/run/user/1000/blastit-dev-1000-2686122-ec02a061e3afe953 --dev-host=127.0.0.1 --dev-reload=on --dev-reload-since=1796647588386550818 --dev-adopt-fd=11 --dev-manifest-fd=14
+2687128 2686122 2686122 SNl        00:00  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=7 --dev-root=/run/user/1000/blastit-dev-1000-2686122-ec02a061e3afe953 --dev-host=127.0.0.1 --dev-reload=on --dev-reload-since=1796647588386550818 --dev-adopt-fd=11 --dev-manifest-fd=14
+### STOP blastit pid=2686122 session pids: 2686122 2686141 2687020 2687128
+### blastit exit code=0
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20202
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+12:46:21.500 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:46:21.500 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+12:46:23.732 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized=89467  immortalize_ms=77.4ms  mem_total=32768MiB  mem_used=13113MiB  max_view_processes=511
+12:46:23.732 INFO  reload                 1 directory
+12:46:23.732 INFO  ready                  serving  routes=1  workers=16
+12:46:23.734 INFO  process.spawned        all  pid=2686306 uid=1000  fork=2.0ms
+12:46:23.744 INFO  process.cap            estimate_bytes=33554432  cap=511
+12:46:23.754 INFO  request                GET / → all  404 client_gone  2202.6ms
+12:46:24.093 INFO  request                GET / → all  404  2.1ms
+12:46:24.149 INFO  request                GET /ok → all  200  2.0ms
+12:46:24.252 WARN  manifest.warning       /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/django/work/app/myshop/views.py: SyntaxError: invalid syntax (views.py, line 1)
+12:46:28.242 INFO  request                GET /ok → all  200  2.2ms
+12:46:28.445 INFO  reload.check           live reload: checking that the Python app loads; the last working version still serves
+12:46:31.580 INFO  dev.reload             -  routes=1  reason=loaded  files=1
+12:46:31.584 INFO  process.retired        all  pid=2686306 uid=1000  reason=reload
+12:46:31.587 INFO  process.exited         all  pid=2686306 uid=1000  status=0
+12:46:31.622 INFO  process.exited         -  pid=2686150 uid=0  status=0
+12:46:33.480 INFO  process.spawned        all  pid=2687128 uid=1000  fork=1.5ms
+12:46:33.484 INFO  process.cap            estimate_bytes=33554432  cap=532
+12:46:33.490 INFO  request                GET /ok → all  200  1098.8ms
+12:46:33.555 INFO  shutdown               drain
+12:46:33.556 INFO  process.exited         -  pid=2686141 uid=0  signal=15
+12:46:33.563 INFO  process.exited         all  pid=2687128 uid=1000  status=0
+12:46:33.563 INFO  shutdown               stopped
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20203 ===================
+### wait_up rc=0 (0 ready)
+### CLIENT 13:46:37 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.009670s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### MARK [baseline served] terminal lines so far: 9
+### SAVE 1 (break): sed -i '1i def (((' myshop/views.py
+### MARK [after break save] terminal lines so far: 10
+### CLIENT 13:46:41 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.003266s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:46:41 [after broken save] blastit pid=2687257 terminal lines so far: 11
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2687257 2677576 2687257 SNs        00:06  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2687257-50f5886f65fbcf00 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2687274 2687257 2687257 SNl        00:05  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2687257-50f5886f65fbcf00 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2687283 2687257 2687257 SNl        00:05  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2687257-50f5886f65fbcf00 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2687374 2687257 2687257 SNl        00:04  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2687257-50f5886f65fbcf00 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### SAVE 2 (fix): sed -i '1d' myshop/views.py
+### MARK [after fix save] terminal lines so far: 16
+### CLIENT 13:46:46 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.855759s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:46:46 [after fix save] blastit pid=2687257 terminal lines so far: 19
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2687257 2677576 2687257 SNs        00:10  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=7 --dev-root=/run/user/1000/blastit-dev-1000-2687257-50f5886f65fbcf00 --dev-host=127.0.0.1 --dev-reload=on --dev-reload-since=1796647601786225526 --dev-adopt-fd=13 --dev-manifest-fd=14
+2687274 2687257 2687257 SNl        00:10  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2687257-50f5886f65fbcf00 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2689240 2687257 2687257 SNl        00:03  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=7 --dev-root=/run/user/1000/blastit-dev-1000-2687257-50f5886f65fbcf00 --dev-host=127.0.0.1 --dev-reload=on --dev-reload-since=1796647601786225526 --dev-adopt-fd=13 --dev-manifest-fd=14
+2690888 2687257 2687257 SNl        00:00  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=7 --dev-root=/run/user/1000/blastit-dev-1000-2687257-50f5886f65fbcf00 --dev-host=127.0.0.1 --dev-reload=on --dev-reload-since=1796647601786225526 --dev-adopt-fd=13 --dev-manifest-fd=14
+### STOP blastit pid=2687257 session pids: 2687257 2687274 2689240 2690888
+### blastit exit code=0
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:46:35.823Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:46:35.823Z","level":"info","event":"runtime","component":"init","entrypoint":"python","version":"3.13.5","environment":"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv"}
+{"ts":"2026-12-07T12:46:37.544Z","level":"info","event":"boot","component":"init","stage":"preload","privilege":"unprivileged-dev","build":"0.2.1","immortalize":"on","immortalized":89468,"immortalize_ms":41.896678,"mem_total":34359738368,"mem_used":13357055896,"max_view_processes":523,"preset":null}
+{"ts":"2026-12-07T12:46:37.544Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:46:37.544Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:46:37.546Z","level":"info","event":"process.spawned","component":"init","route":"all","pid":2687374,"uid":1000,"fork_ms":1.357472}
+{"cap":523,"component":"scheduler","estimate_bytes":33554432,"event":"process.cap","level":"info","ts":"2026-12-07T12:46:37.552Z"}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":2906499,"cpu_ns":2906499,"duration_ms":1279.818376,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":1261.55596,"remote_addr":"127.0.0.1","request_id":"000001b000000001","route":"all","rule":0,"status":404,"ts":"2026-12-07T12:46:37.571Z"}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":447162,"cpu_ns":447162,"duration_ms":3.434899,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":0.10834300000000001,"remote_addr":"127.0.0.1","request_id":"000006bd00000002","route":"all","rule":0,"status":200,"ts":"2026-12-07T12:46:37.588Z"}
+{"ts":"2026-12-07T12:46:37.711Z","level":"warn","event":"manifest.warning","component":"init","message":"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/django/work/app/myshop/views.py: SyntaxError: invalid syntax (views.py, line 1)"}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":323854,"cpu_ns":323854,"duration_ms":1.236785,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":0.105377,"remote_addr":"127.0.0.1","request_id":"000016b200000003","route":"all","rule":0,"status":200,"ts":"2026-12-07T12:46:41.670Z"}
+{"ts":"2026-12-07T12:46:41.843Z","level":"info","event":"reload.check","component":"init","message":"live reload: checking that the Python app loads; the last working version still serves"}
+{"ts":"2026-12-07T12:46:42.752Z","level":"info","event":"dev.reload","component":"init","routes":["all"],"files":["/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/django/work/app/myshop/views.py"],"reason":"loaded"}
+{"component":"scheduler","event":"process.retired","level":"info","pid":2687374,"reason":"reload","route":"all","ts":"2026-12-07T12:46:42.752Z","uid":1000}
+{"ts":"2026-12-07T12:46:42.755Z","level":"info","event":"process.exited","component":"init","route":"all","pid":2687374,"uid":1000,"status":0}
+{"ts":"2026-12-07T12:46:42.757Z","level":"info","event":"process.exited","component":"init","pid":2687283,"uid":0,"status":0}
+{"ts":"2026-12-07T12:46:45.788Z","level":"info","event":"process.spawned","component":"init","route":"all","pid":2690888,"uid":1000,"fork_ms":0.947682}
+{"cap":545,"component":"scheduler","estimate_bytes":33554432,"event":"process.cap","level":"info","ts":"2026-12-07T12:46:45.791Z"}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":1704547,"cpu_ns":1704547,"duration_ms":6.188367,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":4.042145,"remote_addr":"127.0.0.1","request_id":"00000bbf00000001","route":"all","rule":0,"status":200,"ts":"2026-12-07T12:46:45.793Z"}
+{"ts":"2026-12-07T12:46:46.680Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:46:46.680Z","level":"info","event":"process.exited","component":"init","pid":2687274,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:46:46.682Z","level":"warn","event":"process.exited","component":"init","route":"all","pid":2690888,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:46:46.682Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}
+### END TERMINAL (json)

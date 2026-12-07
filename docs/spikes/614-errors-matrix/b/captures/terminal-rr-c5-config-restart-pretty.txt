@@ -1,0 +1,45 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:56:18.562 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:56:18.562 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:56:18.748 INFO  reload                 1 directory
+12:56:18.748 INFO  ready                  serving  routes=1  workers=16
+12:56:20.438 INFO  process.spawned        site  pid=2776378 uid=1000  fork=0.2ms
+12:56:21.479 WARN  app.output             stderr    vite       starting in the view
+12:56:24.119 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:56:24.120 INFO  process.cap            estimate_bytes=33554432  cap=549
+12:56:26.060 INFO  request                GET / → site  200  5623.7ms
+12:56:26.337 INFO  request                GET /app/welcome/logo-dark.svg → site  200  44.7ms
+12:56:26.337 INFO  request                GET /app/welcome/logo-light.svg → site  200  42.2ms
+12:56:26.448 INFO  request                GET /node_modules/@react-router/dev/dist/config/defaults/entry.client.tsx → site  200  156.1ms
+12:56:27.111 INFO  request                GET /app/root.tsx → site  200  816.6ms
+12:56:27.356 INFO  request                GET /app/routes/home.tsx → site  200  1060.9ms
+12:56:27.658 INFO  request                GET /@react-router/critical.css → site  200  1366.8ms
+12:56:27.816 INFO  request                GET /@id/__x00__virtual:react-router/hmr-runtime → site  200  8.5ms
+12:56:27.819 INFO  request                GET /node_modules/.vite/deps/react_jsx-dev-runtime.js → site  200  7.1ms
+12:56:27.848 INFO  request                GET /node_modules/.vite/deps/react-router.js → site  200  33.8ms
+12:56:27.849 INFO  request                GET /app/app.css → site  200  33.1ms
+12:56:27.857 INFO  request                GET /app/welcome/welcome.tsx → site  200  28.6ms
+12:56:27.868 INFO  request                GET /node_modules/.vite/deps/react-KD50BIoF.js → site  200  19.7ms
+12:56:27.928 INFO  request                GET /app/welcome/logo-light.svg → site  200  49.5ms
+12:56:27.929 INFO  request                GET /app/welcome/logo-dark.svg → site  200  46.7ms
+12:56:27.989 INFO  request                GET /node_modules/.vite/deps/development-vxrGb0kV.js → site  200  121.8ms
+12:56:27.991 INFO  request                GET /@id/__x00__virtual:react-router/inject-hmr-runtime → site  200  186.7ms
+12:56:28.074 INFO  request                GET /@vite/client → site  200  265.6ms
+12:56:28.130 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  2.3ms
+12:56:28.249 INFO  websocket              GET / → site  open
+12:56:28.401 INFO  request                GET /node_modules/.vite/deps/react.js → site  200  71.5ms
+12:56:28.402 INFO  request                GET /node_modules/.vite/deps/react-router_dom.js → site  200  68.5ms
+12:56:28.402 INFO  request                GET /favicon.ico → site  200  24.7ms
+12:56:28.455 INFO  request                GET /node_modules/.vite/deps/react-dom_client.js → site  200  125.5ms
+12:56:28.456 INFO  request                GET /node_modules/.vite/deps/react-dom-C6ZTrTOY.js → site  200  21.9ms
+12:56:32.336 INFO  dev.reload             -  routes=1  reason=loaded  files=1
+12:56:41.738 INFO  dev.reload             -  routes=1  reason=loaded  files=1
+12:56:48.924 INFO  request                GET / → site  101  20680.1ms
+12:56:48.924 INFO  process.retired        site  pid=2776378 uid=1000  reason=reload
+12:56:49.057 WARN  process.exited         site  pid=2776378 uid=1000  signal=9
+12:56:51.284 INFO  shutdown               drain
+12:56:51.290 INFO  process.exited         -  pid=2775880 uid=0  signal=15
+12:56:51.290 INFO  shutdown               stopped

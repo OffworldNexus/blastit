@@ -1,0 +1,138 @@
+=================== FORMAT=pretty port=20018 ===================
+### wait_up rc=0 (0 ready, 1 blastit exited, 2 timeout)
+### MARK [ready] terminal lines so far: 12
+### CLIENT 13:08:33 GET /abort -> status=502 curl_rc=0 (502 ct=text/plain; charset=utf-8 t=0.023654s)
+--- headers:
+HTTP/1.1 502 Bad Gateway
+Content-Type: text/plain; charset=utf-8
+Content-Length: 12
+
+--- body (first 1000 bytes):
+bad gateway
+
+### PROCESS TREE 13:08:34 [after GET /abort] blastit pid=2360371 terminal lines so far: 27
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2360371 2350613 2360371 SNs        00:02  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2360371-1e1ad4acd8df3999 --dev-host=127.0.0.1 --dev-policy-fd=3
+2360389 2360371 2360371 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2360371-1e1ad4acd8df3999 --dev-host=127.0.0.1 --dev-policy-fd=3
+2360390 2360371 2360371 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2360371-1e1ad4acd8df3999 --dev-host=127.0.0.1 --dev-policy-fd=3
+### MARK [after /abort] terminal lines so far: 27
+### CLIENT 13:08:34 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.149486s)
+--- headers:
+HTTP/1.1 200 OK
+content-type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:08:34 [end] blastit pid=2360371 terminal lines so far: 30
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2360371 2350613 2360371 SNs        00:02  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2360371-1e1ad4acd8df3999 --dev-host=127.0.0.1 --dev-policy-fd=3
+2360389 2360371 2360371 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2360371-1e1ad4acd8df3999 --dev-host=127.0.0.1 --dev-policy-fd=3
+2360390 2360371 2360371 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2360371-1e1ad4acd8df3999 --dev-host=127.0.0.1 --dev-policy-fd=3
+2360482 2360371 2360371 SNl        00:00  |   |   |       |   \_ node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=serve --frame-max=1048576 --entry=/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/node/work/app/handler.mjs --report=13:0
+### STOP blastit pid=2360371 session pids: 2360371 2360389 2360390 2360482
+### blastit exit code=0
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20018
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+12:08:32.618 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:08:32.618 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:08:32.870 INFO  reload                 1 directory
+12:08:32.870 INFO  ready                  serving  routes=1  workers=16
+12:08:33.232 INFO  process.spawned        app  pid=2360415 uid=1000  fork=0.3ms
+12:08:33.461 WARN  app.output             stderr  blastit view: serving the handler export
+12:08:33.461 INFO  process.cap            estimate_bytes=165544784  cap=110
+12:08:33.501 INFO  request                GET / → app  404  269.2ms
+12:08:33.542 WARN  app.output             stderr  ----- Native stack trace -----
+12:08:33.543 WARN  app.output             stderr  
+12:08:33.548 WARN  app.output             stderr   1: 0x55bc5198d385  [node]
+12:08:33.548 WARN  app.output             stderr   2: 0x55bc51999a04  [node]
+12:08:33.548 WARN  app.output             stderr   3: 0x7fa187dcfba9 
+12:08:33.548 WARN  app.output             stderr  
+12:08:33.548 WARN  app.output             stderr  ----- JavaScript stack trace -----
+12:08:33.548 WARN  app.output             stderr  
+12:08:33.548 WARN  app.output             stderr  1: handler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/node/work/app/handler.mjs:53:15)
+12:08:33.548 WARN  app.output             stderr  2: file:///proc/self/fd/5:1374:76
+12:08:33.548 WARN  app.output             stderr  3: processTicksAndRejections (node:internal/process/task_queues:104:5)
+12:08:33.548 WARN  app.output             stderr  
+12:08:33.549 WARN  app.output             stderr  
+12:08:33.556 WARN  request                GET /abort → app  502 view_died  14.5ms
+12:08:33.558 WARN  process.exited         app  pid=2360415 uid=1000  signal=6
+12:08:34.694 INFO  process.spawned        app  pid=2360482 uid=1000  fork=0.2ms
+12:08:34.839 WARN  app.output             stderr  blastit view: serving the handler export
+12:08:34.841 INFO  request                GET /ok → app  200  148.0ms
+12:08:35.051 INFO  shutdown               drain
+12:08:35.056 INFO  process.exited         -  pid=2360389 uid=0  signal=15
+12:08:35.056 WARN  process.exited         app  pid=2360482 uid=1000  signal=15
+12:08:35.056 INFO  shutdown               stopped
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20019 ===================
+### wait_up rc=0 (0 ready, 1 blastit exited, 2 timeout)
+### MARK [ready] terminal lines so far: 8
+### CLIENT 13:08:38 GET /abort -> status=502 curl_rc=0 (502 ct=text/plain; charset=utf-8 t=0.035529s)
+--- headers:
+HTTP/1.1 502 Bad Gateway
+Content-Type: text/plain; charset=utf-8
+Content-Length: 12
+
+--- body (first 1000 bytes):
+bad gateway
+
+### PROCESS TREE 13:08:39 [after GET /abort] blastit pid=2360658 terminal lines so far: 23
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2360658 2350613 2360658 SNs        00:02  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2360658-e5c8cd1686a80ff3 --dev-host=127.0.0.1 --dev-policy-fd=3
+2360716 2360658 2360658 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2360658-e5c8cd1686a80ff3 --dev-host=127.0.0.1 --dev-policy-fd=3
+2360717 2360658 2360658 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2360658-e5c8cd1686a80ff3 --dev-host=127.0.0.1 --dev-policy-fd=3
+### MARK [after /abort] terminal lines so far: 23
+### CLIENT 13:08:39 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.277910s)
+--- headers:
+HTTP/1.1 200 OK
+content-type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:08:40 [end] blastit pid=2360658 terminal lines so far: 26
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2360658 2350613 2360658 SNs        00:02  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2360658-e5c8cd1686a80ff3 --dev-host=127.0.0.1 --dev-policy-fd=3
+2360716 2360658 2360658 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2360658-e5c8cd1686a80ff3 --dev-host=127.0.0.1 --dev-policy-fd=3
+2360717 2360658 2360658 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2360658-e5c8cd1686a80ff3 --dev-host=127.0.0.1 --dev-policy-fd=3
+2360876 2360658 2360658 SNl        00:00  |   |   |       |   \_ node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=serve --frame-max=1048576 --entry=/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/node/work/app/handler.mjs --report=13:0
+### STOP blastit pid=2360658 session pids: 2360658 2360716 2360717 2360876
+### blastit exit code=0
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:08:37.577Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:08:37.577Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:08:38.077Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:08:38.077Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:08:38.163Z","level":"info","event":"process.spawned","component":"init","route":"app","pid":2360735,"uid":1000,"fork_ms":0.219603}
+{"cap":450,"component":"scheduler","estimate_bytes":38813584,"event":"process.cap","level":"info","ts":"2026-12-07T12:08:38.389Z"}
+{"ts":"2026-12-07T12:08:38.394Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"blastit view: serving the handler export","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":1692754,"cpu_ns":null,"duration_ms":251.71640299999999,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":230.442129,"remote_addr":"127.0.0.1","request_id":"0000004b00000001","route":"app","rule":0,"status":404,"ts":"2026-12-07T12:08:38.411Z"}
+{"ts":"2026-12-07T12:08:38.485Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"----- Native stack trace -----","part":1,"parts":1}
+{"ts":"2026-12-07T12:08:38.485Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:08:38.485Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":" 1: 0x55bddd1cc385  [node]","part":1,"parts":1}
+{"ts":"2026-12-07T12:08:38.485Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":" 2: 0x55bddd1d8a04  [node]","part":1,"parts":1}
+{"ts":"2026-12-07T12:08:38.485Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":" 3: 0x7f64fb58fba9 ","part":1,"parts":1}
+{"ts":"2026-12-07T12:08:38.485Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:08:38.485Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"----- JavaScript stack trace -----","part":1,"parts":1}
+{"ts":"2026-12-07T12:08:38.485Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:08:38.485Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"1: handler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/node/work/app/handler.mjs:53:15)","part":1,"parts":1}
+{"ts":"2026-12-07T12:08:38.485Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"2: file:///proc/self/fd/5:1374:76","part":1,"parts":1}
+{"ts":"2026-12-07T12:08:38.485Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"3: processTicksAndRejections (node:internal/process/task_queues:104:5)","part":1,"parts":1}
+{"ts":"2026-12-07T12:08:38.485Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:08:38.485Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:08:38.506Z","level":"warn","event":"process.exited","component":"init","route":"app","pid":2360735,"uid":1000,"signal":6}
+{"bytes_in":0,"bytes_out":12,"component":"scheduler","cost_ns":22918092,"cpu_ns":null,"duration_ms":23.056118,"event":"request","level":"warn","method":"GET","outcome":"view_died","path":"/abort","queued_ms":0.139817,"remote_addr":"127.0.0.1","request_id":"0000018f00000002","route":"app","rule":0,"status":502,"ts":"2026-12-07T12:08:38.506Z"}
+{"ts":"2026-12-07T12:08:39.710Z","level":"info","event":"process.spawned","component":"init","route":"app","pid":2360876,"uid":1000,"fork_ms":0.227803}
+{"ts":"2026-12-07T12:08:39.961Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"blastit view: serving the handler export","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":2371656,"cpu_ns":null,"duration_ms":269.43840800000004,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":253.91335700000002,"remote_addr":"127.0.0.1","request_id":"0000065900000003","route":"app","rule":0,"status":200,"ts":"2026-12-07T12:08:39.979Z"}
+{"ts":"2026-12-07T12:08:40.162Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:08:40.162Z","level":"warn","event":"process.exited","component":"init","route":"app","pid":2360876,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:08:40.163Z","level":"info","event":"process.exited","component":"init","pid":2360716,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:08:40.163Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}
+### END TERMINAL (json)

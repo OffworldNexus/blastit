@@ -1,0 +1,9 @@
+# curl -i http://127.0.0.1:8190/ (first request, as the developer sees it)
+HTTP/1.1 504 Gateway Timeout
+Content-Type: text/plain; charset=utf-8
+Content-Length: 16
+
+gateway timeout
+
+[curl-status=504 time=122.843541s]
+

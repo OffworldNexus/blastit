@@ -1,0 +1,57 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:51:10.854 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:51:10.854 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:51:10.886 INFO  reload                 1 directory
+12:51:10.886 INFO  ready                  serving  routes=1  workers=16
+12:51:11.038 INFO  process.spawned        site  pid=2728727 uid=1000  fork=0.1ms
+12:51:11.225 WARN  app.output             stderr    vite       starting in the view
+12:51:12.350 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:51:12.351 INFO  process.cap            estimate_bytes=212909816  cap=92
+12:51:12.857 WARN  app.output             stderr  1:51:12 PM [vite] Internal server error: Transform failed with 1 error:
+12:51:12.857 WARN  app.output             stderr  
+12:51:12.857 WARN  app.output             stderr  [PARSE_ERROR] Unexpected token
+12:51:12.857 WARN  app.output             stderr     ╭─[ app/routes/home.tsx:2:11 ]
+12:51:12.857 WARN  app.output             stderr     │
+12:51:12.857 WARN  app.output             stderr   2 │ const x = ;
+12:51:12.857 WARN  app.output             stderr     │           ┬  
+12:51:12.857 WARN  app.output             stderr     │           ╰── 
+12:51:12.857 WARN  app.output             stderr  ───╯
+12:51:12.857 WARN  app.output             stderr  
+12:51:12.857 WARN  app.output             stderr    Plugin: vite:oxc
+12:51:12.857 WARN  app.output             stderr    File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/routes/home.tsx
+12:51:12.857 WARN  app.output             stderr        at transformWithOxc (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:7061:19)
+12:51:12.857 WARN  app.output             stderr        at TransformPluginContext.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:7135:26)
+12:51:12.857 WARN  app.output             stderr        at TransformPluginContext.<anonymous> (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:34638:27)
+12:51:12.857 WARN  app.output             stderr        at EnvironmentPluginContainer.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:8581:51)
+12:51:12.857 WARN  app.output             stderr        at async loadAndTransform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:19126:26)
+12:51:12.858 WARN  request                GET / → site  500  1820.8ms
+12:51:13.800 WARN  app.output             stderr  1:51:13 PM [vite] Internal server error: Transform failed with 1 error:
+12:51:13.800 WARN  app.output             stderr  
+12:51:13.800 WARN  app.output             stderr  [PARSE_ERROR] Unexpected token
+12:51:13.800 WARN  app.output             stderr     ╭─[ app/routes/home.tsx:2:11 ]
+12:51:13.800 WARN  app.output             stderr     │
+12:51:13.800 WARN  app.output             stderr   2 │ const x = ;
+12:51:13.800 WARN  app.output             stderr     │           ┬  
+12:51:13.800 WARN  app.output             stderr     │           ╰── 
+12:51:13.800 WARN  app.output             stderr  ───╯
+12:51:13.800 WARN  app.output             stderr  
+12:51:13.800 WARN  app.output             stderr    Plugin: vite:oxc
+12:51:13.800 WARN  app.output             stderr    File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/routes/home.tsx
+12:51:13.800 WARN  app.output             stderr        at transformWithOxc (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:7061:19)
+12:51:13.800 WARN  app.output             stderr        at TransformPluginContext.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:7135:26)
+12:51:13.801 WARN  app.output             stderr        at TransformPluginContext.<anonymous> (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:34638:27)
+12:51:13.801 WARN  app.output             stderr        at EnvironmentPluginContainer.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:8581:51)
+12:51:13.801 WARN  app.output             stderr        at async loadAndTransform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:19126:26)
+12:51:13.801 WARN  request                GET / → site  500  3.9ms
+12:51:13.830 INFO  request                GET /favicon.ico → site  200  5.3ms
+12:51:13.866 INFO  request                GET /@vite/client → site  200  40.8ms
+12:51:13.879 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  2.9ms
+12:51:13.889 INFO  websocket              GET / → site  open
+12:51:18.875 INFO  request                GET / → site  101  4988.8ms
+12:51:18.954 INFO  shutdown               drain
+12:51:18.955 INFO  process.exited         -  pid=2728699 uid=0  signal=15
+12:51:18.983 WARN  process.exited         site  pid=2728727 uid=1000  signal=15
+12:51:18.983 INFO  shutdown               stopped

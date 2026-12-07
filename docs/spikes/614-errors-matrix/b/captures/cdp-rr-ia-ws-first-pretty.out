@@ -1,0 +1,32 @@
+{
+  "outPath": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/browser-rr-ia-ws-first.json",
+  "name": "rr-ia-ws-first",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Oops! boom in React Router loader (relay test) (The stacktrace appears to be already rewritten by something else, but was passed to vite.ssrFixStacktrace. This may cause incorrect stacktraces.) Error: boom in React Router loader (relay test) at loader (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/routes/home.tsx:3:34) at callRouteHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/server-runtime/data.js:14:21) at commonRoute.loader (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/server-runtime/routes.js:57:18) at actualHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2593:11) at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2605:86 at runHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2613:5) at callLoaderOrAction (file:///tmp/claude-1000/-home-remy-offworld-nexus",
+      "overlayPresent": true,
+      "overlayText": "[plugin:blastit-experiment-relay] boom in React Router loader (relay test) (The stacktrace appears to be already rewritten by something else, but was passed to vite.ssrFixStacktrace. This may cause incorrect stacktraces.)/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/routes/home.tsx:3:34Error: boom in React Router loader (relay test) at loader (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/routes/home.tsx:3:34) at callRouteHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/server-runtime/data.js:14:21) at commonRoute.loader (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/server-runtime/routes.js:57:18) at actualHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2593:11) at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2605:86 at runHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2613:5) at callLoaderOrAction (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2652:25) at Object.resolve (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.",
+      "htmlLen": 15441,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/rr-ia-ws-first-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 500,
+          "mime": "text/html",
+          "frame": "438F2CC109BAB4DC2D276014ED1DFE04"
+        }
+      ],
+      "consoleErrors": [
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:8190/"
+        }
+      ],
+      "exceptions": []
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+## boot-ready after ~400ms (port answers)
+# curl -i http://127.0.0.1:8190/ (first request, as the developer sees it)
+HTTP/1.1 500 Internal Server Error
+vary: Origin
+content-length: 3379
+content-type: text/html
+etag: "zlj5p8"
+x-sveltekit-page: true
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+## process tree [boot-after-first-curl] tag=sveltekit-k-c6-egress root=2799263 at 14:00:09
+2799263       1 2799263 SNs        00:06 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2799263-01fe9ffa66c56aad --dev-host=127.0.0.1 --dev-policy-fd=3
+2799279 2799263 2799263 SNl        00:06 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2799263-01fe9ffa66c56aad --dev-host=127.0.0.1 --dev-policy-fd=3
+2799280 2799263 2799263 SNl        00:06 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2799263-01fe9ffa66c56aad --dev-host=127.0.0.1 --dev-policy-fd=3
+2799323 2799263 2799263 SNl        00:06 node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=vite --frame-max=1048576 --vi
+[browser before] title="" overlay=false
+  docHTTP=[{"url":"http://127.0.0.1:8190/","status":500,"mime":"text/html","frame":"08F39B7888059A777FB5C5C5DE653747"}]
+  body="500 Internal Error"
+  console.error/warn=1 exceptions=0 shot=/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/sveltekit-k-c6-egress-before.png
+    console.log.network: Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:8190/
+## process tree [before-stop] tag=sveltekit-k-c6-egress root=2799263 at 14:00:16
+2799263       1 2799263 SNs        00:13 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2799263-01fe9ffa66c56aad --dev-host=127.0.0.1 --dev-policy-fd=3
+2799279 2799263 2799263 SNl        00:13 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2799263-01fe9ffa66c56aad --dev-host=127.0.0.1 --dev-policy-fd=3
+2799280 2799263 2799263 SNl        00:13 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2799263-01fe9ffa66c56aad --dev-host=127.0.0.1 --dev-policy-fd=3
+2799323 2799263 2799263 SNl        00:13 node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=vite --frame-max=1048576 --vi
+stopping tag=sveltekit-k-c6-egress pgid=2799263
+stopped cleanly after 3x100ms
+## terminal (99 lines) /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/terminal-sveltekit-k-c6-egress-json.txt
+{"ts":"2026-12-07T13:00:03.267Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T13:00:03.267Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T13:00:03.315Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T13:00:03.315Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T13:00:03.441Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2799323,"uid":1000,"fork_ms":0.23733200000000002}
+{"ts":"2026-12-07T13:00:04.335Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:07.110Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view (entrypoint vite): Vite answers every request","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:09.552Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"TypeError: fetch failed","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:09.552Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:09.552Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"Error: connect EPERM 127.0.0.1:8999 - Local (undefined:undefined)","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:09.552Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:09.749Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"500 GET /","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":3379,"component":"scheduler","cost_ns":781244074,"cpu_ns":null,"duration_ms":6322.303356,"event":"request","level":"warn","method":"GET","outcome":"ok","path":"/","queued_ms":3674.354445,"remote_addr":"127.0.0.1","request_id":"0000007b00000001","route":"site","rule":0,"status":500,"ts":"2026-12-07T13:00:09.763Z"}
+{"ts":"2026-12-07T13:00:11.153Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"TypeError: fetch failed","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:11.153Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:11.154Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"Error: connect EPERM 127.0.0.1:8999 - Local (undefined:undefined)","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:11.154Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:11.200Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"500 GET /","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":3379,"component":"scheduler","cost_ns":7289572,"cpu_ns":null,"duration_ms":69.018552,"event":"request","level":"warn","method":"GET","outcome":"ok","path":"/","queued_ms":0.12984199999999999,"remote_addr":"127.0.0.1","request_id":"00001e8800000002","route":"site","rule":0,"status":500,"ts":"2026-12-07T13:00:11.203Z"}
+{"bytes_in":0,"bytes_out":4820,"component":"scheduler","cost_ns":5452822,"cpu_ns":null,"duration_ms":51.501274,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/node_modules/@sveltejs/kit/src/runtime/client/entry.js","queued_ms":0.16264900000000002,"remote_addr":"127.0.0.1","request_id":"00001ff000000003","route":"site","rule":0,"status":200,"ts":"2026-12-07T13:00:11.545Z"}
+{"bytes_in":0,"bytes_out":4123,"component":"scheduler","cost_ns":715486,"cpu_ns":null,"duration_ms":1.644745,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/node_modules/@sveltejs/kit/src/runtime/client/payload.js","queued_ms":0.113008,"remote_addr":"127.0.0.1","request_id":"0000203a00000004","route":"site","rule":0,"status":200,"ts":"2026-12-07T13:00:11.569Z"}
+{"bytes_in":0,"bytes_out":224035,"component":"scheduler","cost_ns":10124172,"cpu_ns":null,"duration_ms":78.89418199999999,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/@vite/client","queued_ms":0.13047699999999998,"remote_addr":"127.0.0.1","request_id":"0000205100000005","route":"site","rule":0,"status":200,"ts":"2026-12-07T13:00:11.669Z"}
+{"bytes_in":0,"bytes_out":6948,"component":"scheduler","cost_ns":810197,"cpu_ns":null,"duration_ms":7.056671,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/node_modules/vite/dist/client/env.mjs","queued_ms":0.108106,"remote_addr":"127.0.0.1","request_id":"000020e600000006","route":"site","rule":0,"status":200,"ts":"2026-12-07T13:00:11.747Z"}
+{"component":"scheduler","event":"websocket","level":"info","method":"GET","path":"/","request_id":"000020f800000007","route":"site","ts":"2026-12-07T13:00:11.773Z"}
+{"bytes_in":0,"bytes_out":1496,"component":"scheduler","cost_ns":2629230,"cpu_ns":null,"duration_ms":39.524961999999995,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/node_modules/@sveltejs/kit/src/runtime/client/client-entry.js","queued_ms":0.10759600000000001,"remote_addr":"127.0.0.1","request_id":"000020fb00000008","route":"site","rule":0,"status":200,"ts":"2026-12-07T13:00:11.800Z"}
+{"bytes_in":0,"bytes_out":5304,"component":"scheduler","cost_ns":6040039,"cpu_ns":null,"duration_ms":59.828029,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/@fs/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/.svelte-kit/generated/dev/client/app.js","q

@@ -1,0 +1,35 @@
+{
+  "name": "vanilla-v-c2-viteconfig-syntax",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "bad gateway",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 163,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-v-c2-viteconfig-syntax-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 502,
+          "mime": "text/plain",
+          "frame": "53F80EE67A20191144EC39A988F76330"
+        }
+      ],
+      "consoleErrors": [
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 502 (Bad Gateway) http://127.0.0.1:8190/"
+        },
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 502 (Bad Gateway) http://127.0.0.1:8190/favicon.ico"
+        }
+      ],
+      "exceptions": []
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "outPath": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/browser-vanilla-v-c3-client-syntax-first.json",
+  "name": "vanilla-v-c3-client-syntax-first",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "vanilla",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 389,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-v-c3-client-syntax-first-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "C233D5766CAD428F55F11A50C2EB1BCF"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": [
+        {
+          "text": "Uncaught",
+          "desc": "SyntaxError: Unexpected token ';'",
+          "url": "http://127.0.0.1:8190/src/main.js",
+          "line": 0
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{"ts":"2026-12-07T12:24:20.137Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:24:20.137Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:24:20.219Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:24:20.219Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:24:20.355Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2502803,"uid":1000,"fork_ms":0.35485099999999997}
+{"ts":"2026-12-07T12:24:20.825Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:24:20.984Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view; no entry: Vite answers every request","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":414,"component":"scheduler","cost_ns":26100151,"cpu_ns":null,"duration_ms":771.8326159999999,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":632.616273,"remote_addr":"127.0.0.1","request_id":"0000008500000001","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:24:21.125Z"}
+{"ts":"2026-12-07T12:24:21.302Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:24:21.305Z","level":"info","event":"process.exited","component":"init","pid":2502777,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:24:21.332Z","level":"warn","event":"process.exited","component":"init","route":"site","pid":2502803,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:24:21.332Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}

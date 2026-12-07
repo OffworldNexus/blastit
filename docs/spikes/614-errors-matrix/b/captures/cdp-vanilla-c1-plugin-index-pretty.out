@@ -1,0 +1,36 @@
+{
+  "outPath": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/browser-vanilla-c1-plugin-index.json",
+  "name": "vanilla-c1-plugin-index",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "blastit dev: Vite could not transform this request (Error); the error is in this terminal.",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 242,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-c1-plugin-index-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 500,
+          "mime": "text/plain",
+          "frame": "6362632E962BAA0173B7F2DED49D05A2"
+        }
+      ],
+      "consoleErrors": [
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:8190/"
+        },
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 404 (Not Found) http://127.0.0.1:8190/favicon.ico"
+        }
+      ],
+      "exceptions": []
+    }
+  ]
+}

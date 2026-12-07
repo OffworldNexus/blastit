@@ -1,0 +1,32 @@
+{
+  "outPath": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/browser-rr-c1-response-404.json",
+  "name": "rr-c1-response-404",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "404 The requested page could not be found.",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 11158,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/rr-c1-response-404-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 404,
+          "mime": "text/html",
+          "frame": "4452CC4EA0317592FBA1548A64C8E5F5"
+        }
+      ],
+      "consoleErrors": [
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 404 (Not Found) http://127.0.0.1:8190/"
+        }
+      ],
+      "exceptions": []
+    }
+  ]
+}

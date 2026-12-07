@@ -1,0 +1,35 @@
+{
+  "name": "sveltekit-k-c1-hooks-throw",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "Internal Error",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "500 Internal Error",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 1313,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/sveltekit-k-c1-hooks-throw-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 500,
+          "mime": "text/html",
+          "frame": "9B09AD3E88238BC54D9BBDC192FCB8AE"
+        }
+      ],
+      "consoleErrors": [
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:8190/"
+        },
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:8190/favicon.ico"
+        }
+      ],
+      "exceptions": []
+    }
+  ]
+}

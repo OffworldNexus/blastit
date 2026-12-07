@@ -1,0 +1,6 @@
+app "raw"
+
+entrypoint python "app:application"
+
+view all GET, POST "/*" {
+}

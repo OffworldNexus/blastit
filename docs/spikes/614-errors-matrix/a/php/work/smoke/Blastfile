@@ -1,0 +1,6 @@
+app "php"
+
+entrypoint php "public/index.php"
+
+view app GET, POST "/*" {
+}

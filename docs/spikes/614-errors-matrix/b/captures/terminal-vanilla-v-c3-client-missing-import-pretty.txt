@@ -1,0 +1,53 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:13:46.760 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:13:46.760 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:13:46.934 INFO  reload                 1 directory
+12:13:46.934 INFO  ready                  serving  routes=1  workers=16
+12:13:47.194 INFO  process.spawned        site  pid=2420742 uid=1000  fork=3.0ms
+12:13:47.554 WARN  app.output             stderr    vite       starting in the view
+12:13:47.725 WARN  app.output             stderr  blastit view: vite dev server in the view; no entry: Vite answers every request
+12:13:47.905 INFO  request                GET / → site  200  715.5ms
+12:13:48.179 WARN  app.output             stderr  1:13:48 PM [vite] (client) Pre-transform error: Failed to resolve import "./nope.js" from "src/main.js". Does the file exist?
+12:13:48.179 WARN  app.output             stderr    Plugin: vite:import-analysis
+12:13:48.179 WARN  app.output             stderr    File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src/main.js:1:22
+12:13:48.179 WARN  app.output             stderr    1  |  import { nope } from './nope.js'
+12:13:48.179 WARN  app.output             stderr       |                        ^
+12:13:48.179 WARN  app.output             stderr    2  |  import './style.css'
+12:13:48.179 WARN  app.output             stderr    3  |  import heroImg from './assets/hero.png'
+12:13:49.454 INFO  request                GET / → site  200  9.5ms
+12:13:49.459 WARN  app.output             stderr  1:13:49 PM [vite] (client) Pre-transform error: Failed to resolve import "./nope.js" from "src/main.js". Does the file exist?
+12:13:49.459 WARN  app.output             stderr    Plugin: vite:import-analysis
+12:13:49.459 WARN  app.output             stderr    File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src/main.js:1:22
+12:13:49.459 WARN  app.output             stderr    1  |  import { nope } from './nope.js'
+12:13:49.459 WARN  app.output             stderr       |                        ^
+12:13:49.459 WARN  app.output             stderr    2  |  import './style.css'
+12:13:49.459 WARN  app.output             stderr    3  |  import heroImg from './assets/hero.png'
+12:13:49.567 WARN  app.output             stderr  1:13:49 PM [vite] Internal server error: Failed to resolve import "./nope.js" from "src/main.js". Does the file exist?
+12:13:49.567 WARN  app.output             stderr    Plugin: vite:import-analysis
+12:13:49.567 WARN  app.output             stderr    File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src/main.js:1:22
+12:13:49.567 WARN  app.output             stderr    1  |  import { nope } from './nope.js'
+12:13:49.567 WARN  app.output             stderr       |                        ^
+12:13:49.567 WARN  app.output             stderr    2  |  import './style.css'
+12:13:49.567 WARN  app.output             stderr    3  |  import heroImg from './assets/hero.png'
+12:13:49.567 WARN  app.output             stderr        at TransformPluginContext._formatLog (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:8811:39)
+12:13:49.567 WARN  app.output             stderr        at TransformPluginContext.error (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:8808:14)
+12:13:49.567 WARN  app.output             stderr        at resolveId (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:27769:18)
+12:13:49.567 WARN  app.output             stderr        at async file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:27868:23
+12:13:49.567 WARN  app.output             stderr        at async Promise.all (index 0)
+12:13:49.567 WARN  app.output             stderr        at async TransformPluginContext.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:27841:4)
+12:13:49.567 WARN  app.output             stderr        at async EnvironmentPluginContainer.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:8581:14)
+12:13:49.567 WARN  app.output             stderr        at async loadAndTransform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:19126:26)
+12:13:49.567 WARN  app.output             stderr        at async viteTransformMiddleware (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:19349:20)
+12:13:49.576 WARN  request                GET /src/main.js → site  500  40.3ms
+12:13:49.636 INFO  request                GET /@vite/client → site  200  102.1ms
+12:13:49.652 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  2.7ms
+12:13:49.674 INFO  websocket              GET / → site  open
+12:13:49.721 INFO  request                GET /favicon.svg → site  200  40.8ms
+12:13:54.654 INFO  request                GET / → site  101  4992.9ms
+12:13:54.857 INFO  shutdown               drain
+12:13:54.863 INFO  process.exited         -  pid=2420697 uid=0  signal=15
+12:13:54.907 INFO  process.exited         site  pid=2420742 uid=1000  status=0
+12:13:54.907 INFO  shutdown               stopped

@@ -1,0 +1,32 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:13:19.252 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:13:19.252 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:13:19.312 INFO  reload                 1 directory
+12:13:19.312 INFO  ready                  serving  routes=1  workers=16
+12:13:19.460 INFO  process.spawned        site  pid=2417431 uid=1000  fork=0.2ms
+12:13:20.042 WARN  app.output             stderr    vite       starting in the view
+12:13:20.126 WARN  app.output             stderr  failed to load config from /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/vite.config.js
+12:13:20.126 WARN  app.output             stderr  
+12:13:20.126 WARN  app.output             stderr  blastit view: vite did not start: boom at vite.config top level
+12:13:20.167 WARN  process.exited         site  pid=2417431 uid=1000  status=1
+12:13:20.167 WARN  request                GET / → site  502 view_died  708.1ms
+12:13:21.168 INFO  process.spawned        site  pid=2417740 uid=1000  fork=0.2ms
+12:13:21.893 WARN  app.output             stderr    vite       starting in the view
+12:13:21.951 WARN  app.output             stderr  failed to load config from /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/vite.config.js
+12:13:21.951 WARN  app.output             stderr  
+12:13:21.951 WARN  app.output             stderr  blastit view: vite did not start: boom at vite.config top level
+12:13:21.964 WARN  request                GET / → site  502 view_died  797.0ms
+12:13:21.965 WARN  process.exited         site  pid=2417740 uid=1000  status=1
+12:13:22.972 INFO  process.spawned        site  pid=2417863 uid=1000  fork=0.2ms
+12:13:23.412 WARN  app.output             stderr    vite       starting in the view
+12:13:23.464 WARN  app.output             stderr  failed to load config from /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/vite.config.js
+12:13:23.464 WARN  app.output             stderr  
+12:13:23.464 WARN  app.output             stderr  blastit view: vite did not start: boom at vite.config top level
+12:13:23.492 WARN  request                GET /favicon.ico → site  502 view_died  1466.4ms
+12:13:23.495 WARN  process.exited         site  pid=2417863 uid=1000  status=1
+12:13:30.367 INFO  shutdown               drain
+12:13:30.370 INFO  process.exited         -  pid=2417409 uid=0  signal=15
+12:13:30.373 INFO  shutdown               stopped

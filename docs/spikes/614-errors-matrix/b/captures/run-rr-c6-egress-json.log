@@ -1,0 +1,52 @@
+## boot-ready after ~400ms (port answers)
+# curl -i http://127.0.0.1:8190/ (first request, as the developer sees it)
+HTTP/1.1 500 Internal Server Error
+vary: Origin
+content-type: text/html
+Transfer-Encoding: chunked
+
+<!DOCTYPE html><html lang="en"><head><meta charSet="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="preconnect" href="https://fonts.googleapis.com"/><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous"/><link rel="modulepreload" href
+		if (!window.history.state || !window.history.state.key) {
+			let key = Math.random().toString(32).slice(2);
+			window.history.replaceState({ key }, "");
+		}
+		try {
+## process tree [boot-after-first-curl] tag=rr-c6-egress root=2806426 at 14:00:57
+2806426       1 2806426 SNs        00:04 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2806426-c4f0afbb708d6f1c --dev-host=127.0.0.1 --dev-policy-fd=3
+2806435 2806426 2806426 SNl        00:04 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2806426-c4f0afbb708d6f1c --dev-host=127.0.0.1 --dev-policy-fd=3
+2806436 2806426 2806426 SNl        00:04 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2806426-c4f0afbb708d6f1c --dev-host=127.0.0.1 --dev-policy-fd=3
+2806458 2806426 2806426 SNl        00:04 node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=vite --frame-max=1048576 --vi
+## process tree [before-stop] tag=rr-c6-egress root=2806426 at 14:00:57
+2806426       1 2806426 SNs        00:04 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2806426-c4f0afbb708d6f1c --dev-host=127.0.0.1 --dev-policy-fd=3
+2806435 2806426 2806426 SNl        00:04 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2806426-c4f0afbb708d6f1c --dev-host=127.0.0.1 --dev-policy-fd=3
+2806436 2806426 2806426 SNl        00:04 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2806426-c4f0afbb708d6f1c --dev-host=127.0.0.1 --dev-policy-fd=3
+2806458 2806426 2806426 SNl        00:04 node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=vite --frame-max=1048576 --vi
+stopping tag=rr-c6-egress pgid=2806426
+stopped cleanly after 2x100ms
+## terminal (26 lines) /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/terminal-rr-c6-egress-json.txt
+{"ts":"2026-12-07T13:00:53.254Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T13:00:53.254Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T13:00:53.377Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T13:00:53.377Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T13:00:53.521Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2806458,"uid":1000,"fork_ms":0.23664000000000002}
+{"ts":"2026-12-07T13:00:54.089Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:56.140Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view (entrypoint vite): Vite answers every request","part":1,"parts":1}
+{"cap":8,"component":"scheduler","estimate_bytes":2063547224,"event":"process.cap","level":"info","ts":"2026-12-07T13:00:56.149Z"}
+{"ts":"2026-12-07T13:00:57.307Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"[TypeError: fetch failed] {","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:57.307Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  [cause]: Error: connect EPERM 127.0.0.1:8999 - Local (undefined:undefined)","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:57.307Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"      at internalConnect (node:net:1468:16)","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:57.307Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"      at defaultTriggerAsyncIdScope (node:internal/async_hooks:474:12)","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:57.307Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"      at node:net:1793:9","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:57.307Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"      at process.processTicksAndRejections (node:internal/process/task_queues:85:11) {","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:57.307Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"    errno: -1,","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:57.307Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"    code: 'EPERM',","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:57.307Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"    syscall: 'connect',","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:57.307Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"    address: '127.0.0.1',","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:57.307Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"    port: 8999","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:57.307Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  }","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:57.307Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"}","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":3802,"component":"scheduler","cost_ns":340045448,"cpu_ns":null,"duration_ms":3908.408855,"event":"request","level":"warn","method":"GET","outcome":"ok","path":"/","queued_ms":2631.32911,"remote_addr":"127.0.0.1","request_id":"0000008a00000001","route":"site","rule":0,"status":500,"ts":"2026-12-07T13:00:57.426Z"}
+{"ts":"2026-12-07T13:00:58.172Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T13:00:58.173Z","level":"info","event":"process.exited","component":"init","pid":2806435,"uid":0,"signal":15}
+{"ts":"2026-12-07T13:00:58.247Z","level":"warn","event":"process.exited","component":"init","route":"site","pid":2806458,"uid":1000,"status":143}
+{"ts":"2026-12-07T13:00:58.247Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}

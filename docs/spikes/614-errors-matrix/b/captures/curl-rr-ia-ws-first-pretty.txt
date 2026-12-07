@@ -1,0 +1,10 @@
+# curl -i http://127.0.0.1:8190/ (first request, as the developer sees it)
+HTTP/1.1 500 Internal Server Error
+vary: Origin
+content-type: text/html
+Transfer-Encoding: chunked
+
+<!DOCTYPE html><html lang="en"><head><meta charSet="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="preconnect" href="https://fonts.googleapis.com"/><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous"/><link rel="modulepreload" href="/node_modules/@react-router/dev/dist/config/defaults/entry.client.tsx"/><link rel="modulepreload" href="/app/root.tsx"/><link rel="modulepreload" href="/app/routes/home.tsx"/><link data-react-router-critical-css="" rel="stylesheet" href="/@react-router/critical.css?pathname=/"/><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&amp;display=swap"/></head><body><main class="pt-16 p-4 container mx-auto"><h1>Oops!</h1><p>boom in React Router loader (relay test) (The stacktrace appears to be already rewritten by something else, but was passed to vite.ssrFixStacktrace. This may cause incorrect stacktraces.)</p><pre class="w-full p-4 overflow-x-auto"><code>Error: boom in React Router loader (relay test)
+    at loader (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/routes/home.tsx:3:34)
+    at callRouteHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/server-runtime/data.js:14:21)
+    at commonRoute.loader (file:///tmp/c

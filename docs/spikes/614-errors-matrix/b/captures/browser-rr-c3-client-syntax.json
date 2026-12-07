@@ -1,0 +1,31 @@
+{
+  "name": "rr-c3-client-syntax",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "Error",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "",
+      "overlayPresent": true,
+      "overlayText": "[plugin:vite:oxc] Transform failed with 1 error: [PARSE_ERROR] Unexpected token ╭─[ app/routes/home.tsx:2:11 ] │ 2 │ const x = ; │ ┬ │ ╰── ───╯/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/routes/home.tsx at transformWithOxc (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:7061:19) at TransformPluginContext.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:7135:26) at TransformPluginContext.<anonymous> (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:34638:27) at EnvironmentPluginContainer.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:8581:51) at async loadAndTransform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:19126:26)Click outside, press Esc key, or fix the code to dismiss.You can also disable this overlay by setting server.hmr.overlay to false in vite.config.ts. :host { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 99999; --monospace: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, Courier, monospace; --red: #ff5555; --yellow: #e2aa53; --purple: #cfa4ff; --cyan: #2dd9da; --dim: #c9c9c9; --window-background: #181818; --window-color: #d8d8d8; } .backdrop { position: fixed; z-index: 99999; top: 0; left: 0; width: 100%; height: 100%; overflow-y: scroll; margin: 0; background: rgba(0, 0, 0, 0.66); } .window { font-family: var(--monospace); line-height: 1.5; max-width: 80vw; color: var(--w",
+      "htmlLen": 2592,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/rr-c3-client-syntax-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 500,
+          "mime": "text/html",
+          "frame": "04D164D06E2FC765B6B8D0320F14EA1B"
+        }
+      ],
+      "consoleErrors": [
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:8190/"
+        }
+      ],
+      "exceptions": []
+    }
+  ]
+}

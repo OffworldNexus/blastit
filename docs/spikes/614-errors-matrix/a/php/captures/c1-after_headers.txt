@@ -1,0 +1,114 @@
+=================== FORMAT=pretty port=20232 ===================
+### wait_up rc=0 (0 ready, 1 blastit exited, 2 timeout)
+### MARK [ready] terminal lines so far: 10
+### CLIENT 13:52:41 GET /after-headers -> status=200 curl_rc=0 (200 ct=text/plain;charset=UTF-8 t=0.323010s)
+--- headers:
+HTTP/1.1 200 OK
+Content-type: text/plain;charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+part1
+
+### PROCESS TREE 13:52:42 [after GET /after-headers] blastit pid=2741077 terminal lines so far: 16
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2741077 2733216 2741077 SNs        00:02  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2741077-a501c2bb8ea592da --dev-host=127.0.0.1 --dev-policy-fd=3
+2741121 2741077 2741077 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2741077-a501c2bb8ea592da --dev-host=127.0.0.1 --dev-policy-fd=3
+2741122 2741077 2741077 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2741077-a501c2bb8ea592da --dev-host=127.0.0.1 --dev-policy-fd=3
+### MARK [after /after-headers] terminal lines so far: 16
+### CLIENT 13:52:42 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain;charset=UTF-8 t=0.088120s)
+--- headers:
+HTTP/1.1 200 OK
+Content-type: text/plain;charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:52:42 [end] blastit pid=2741077 terminal lines so far: 18
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2741077 2733216 2741077 SNs        00:02  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2741077-a501c2bb8ea592da --dev-host=127.0.0.1 --dev-policy-fd=3
+2741121 2741077 2741077 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2741077-a501c2bb8ea592da --dev-host=127.0.0.1 --dev-policy-fd=3
+2741122 2741077 2741077 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2741077-a501c2bb8ea592da --dev-host=127.0.0.1 --dev-policy-fd=3
+2742036 2741077 2741077 SN         00:00  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2741077-a501c2bb8ea592da --dev-host=127.0.0.1 --dev-policy-fd=3
+### STOP blastit pid=2741077 session pids: 2741077 2741121 2741122 2742036
+### blastit exit code=0
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20232
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+12:52:40.524 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:52:40.636 INFO  runtime                php 8.4.28  libphp /usr/lib/libphp8.4.so  php.ini /etc/php/8.4/embed/php.ini
+12:52:40.648 INFO  reload                 3 directories
+12:52:40.648 INFO  ready                  serving  routes=1  workers=16
+12:52:41.159 INFO  process.spawned        app  pid=2741342 uid=1000  fork=0.2ms
+12:52:41.216 INFO  request                GET / → app  404  73.6ms
+12:52:41.579 WARN  app.output             stderr  PHP Fatal error:  Uncaught RuntimeException: after headers boom SECRET-XYZ-123 in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php:64
+12:52:41.579 WARN  app.output             stderr  Stack trace:
+12:52:41.579 WARN  app.output             stderr  #0 {main}
+12:52:41.583 WARN  app.output             stderr    thrown in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 64
+12:52:41.592 INFO  request                GET /after-headers → app  200  318.6ms
+12:52:41.593 INFO  process.exited         app  pid=2741342 uid=1000  status=0
+12:52:42.739 INFO  process.spawned        app  pid=2742036 uid=1000  fork=0.2ms
+12:52:42.816 INFO  request                GET /ok → app  200  81.9ms
+12:52:42.971 INFO  shutdown               drain
+12:52:42.976 INFO  process.exited         -  pid=2741121 uid=0  signal=15
+12:52:42.982 INFO  process.exited         app  pid=2742036 uid=1000  status=0
+12:52:42.982 INFO  shutdown               stopped
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20233 ===================
+### wait_up rc=0 (0 ready, 1 blastit exited, 2 timeout)
+### MARK [ready] terminal lines so far: 6
+### CLIENT 13:52:46 GET /after-headers -> status=200 curl_rc=0 (200 ct=text/plain;charset=UTF-8 t=0.338491s)
+--- headers:
+HTTP/1.1 200 OK
+Content-type: text/plain;charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+part1
+
+### PROCESS TREE 13:52:47 [after GET /after-headers] blastit pid=2742639 terminal lines so far: 12
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2742639 2733216 2742639 SNs        00:02  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2742639-dd476a5c67da8a54 --dev-host=127.0.0.1 --dev-policy-fd=3
+2742667 2742639 2742639 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2742639-dd476a5c67da8a54 --dev-host=127.0.0.1 --dev-policy-fd=3
+2742668 2742639 2742639 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2742639-dd476a5c67da8a54 --dev-host=127.0.0.1 --dev-policy-fd=3
+### MARK [after /after-headers] terminal lines so far: 12
+### CLIENT 13:52:47 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain;charset=UTF-8 t=0.170020s)
+--- headers:
+HTTP/1.1 200 OK
+Content-type: text/plain;charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:52:47 [end] blastit pid=2742639 terminal lines so far: 14
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2742639 2733216 2742639 SNs        00:02  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2742639-dd476a5c67da8a54 --dev-host=127.0.0.1 --dev-policy-fd=3
+2742667 2742639 2742639 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2742639-dd476a5c67da8a54 --dev-host=127.0.0.1 --dev-policy-fd=3
+2742668 2742639 2742639 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2742639-dd476a5c67da8a54 --dev-host=127.0.0.1 --dev-policy-fd=3
+2743344 2742639 2742639 SN         00:00  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2742639-dd476a5c67da8a54 --dev-host=127.0.0.1 --dev-policy-fd=3
+### STOP blastit pid=2742639 session pids: 2742639 2742667 2742668 2743344
+### blastit exit code=0
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:52:45.166Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:52:45.323Z","level":"info","event":"runtime","component":"init","entrypoint":"php","version":"8.4.28","libphp":"/usr/lib/libphp8.4.so","php_ini":"/etc/php/8.4/embed/php.ini"}
+{"ts":"2026-12-07T12:52:45.339Z","level":"info","event":"reload","component":"init","directories":3}
+{"ts":"2026-12-07T12:52:45.339Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:52:45.738Z","level":"info","event":"process.spawned","component":"init","route":"app","pid":2742901,"uid":1000,"fork_ms":0.158942}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":928979,"cpu_ns":496316,"duration_ms":68.026498,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":64.170777,"remote_addr":"127.0.0.1","request_id":"0000018800000001","route":"app","rule":0,"status":404,"ts":"2026-12-07T12:52:45.803Z"}
+{"ts":"2026-12-07T12:52:46.184Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"PHP Fatal error:  Uncaught RuntimeException: after headers boom SECRET-XYZ-123 in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php:64","part":1,"parts":1}
+{"ts":"2026-12-07T12:52:46.184Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"Stack trace:","part":1,"parts":1}
+{"ts":"2026-12-07T12:52:46.184Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"#0 {main}","part":1,"parts":1}
+{"ts":"2026-12-07T12:52:46.184Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"  thrown in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 64","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":6,"component":"scheduler","cost_ns":862537,"cpu_ns":738084,"duration_ms":307.78076100000004,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/after-headers","queued_ms":0.14363,"remote_addr":"127.0.0.1","request_id":"0000021c00000002","route":"app","rule":0,"status":200,"ts":"2026-12-07T12:52:46.190Z"}
+{"ts":"2026-12-07T12:52:46.193Z","level":"info","event":"process.exited","component":"init","route":"app","pid":2742901,"uid":1000,"status":0}
+{"ts":"2026-12-07T12:52:47.382Z","level":"info","event":"process.spawned","component":"init","route":"app","pid":2743344,"uid":1000,"fork_ms":0.17131000000000002}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":765557,"cpu_ns":407426,"duration_ms":56.118688999999996,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":54.789367,"remote_addr":"127.0.0.1","request_id":"000007f700000003","route":"app","rule":0,"status":200,"ts":"2026-12-07T12:52:47.437Z"}
+{"ts":"2026-12-07T12:52:47.662Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:52:47.665Z","level":"info","event":"process.exited","component":"init","route":"app","pid":2743344,"uid":1000,"status":0}
+{"ts":"2026-12-07T12:52:47.665Z","level":"info","event":"process.exited","component":"init","pid":2742667,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:52:47.667Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}
+### END TERMINAL (json)

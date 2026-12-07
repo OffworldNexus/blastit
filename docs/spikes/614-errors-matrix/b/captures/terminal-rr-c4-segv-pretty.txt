@@ -1,0 +1,27 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:51:29.947 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:51:29.947 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:51:30.153 INFO  reload                 1 directory
+12:51:30.153 INFO  ready                  serving  routes=1  workers=16
+12:51:30.373 INFO  process.spawned        site  pid=2732584 uid=1000  fork=0.2ms
+12:51:34.535 WARN  app.output             stderr    vite       starting in the view
+12:51:40.780 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:51:40.772 INFO  process.cap            estimate_bytes=1663614136  cap=10
+12:51:42.484 WARN  process.exited         site  pid=2732584 uid=1000  signal=11
+12:51:42.482 WARN  request                GET / → site  502 view_died  12110.7ms
+12:51:42.537 INFO  process.spawned        site  pid=2734079 uid=1000  fork=0.3ms
+12:51:43.156 WARN  app.output             stderr    vite       starting in the view
+12:51:45.843 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:51:49.286 WARN  process.exited         site  pid=2734079 uid=1000  signal=11
+12:51:49.289 WARN  request                GET / → site  502 view_died  6767.6ms
+12:51:49.339 INFO  process.spawned        site  pid=2734947 uid=1000  fork=0.3ms
+12:51:49.753 WARN  app.output             stderr    vite       starting in the view
+12:51:51.084 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:51:51.908 WARN  request                GET / → site  502 view_died  2581.3ms
+12:51:51.911 WARN  process.exited         site  pid=2734947 uid=1000  signal=11
+12:51:52.081 INFO  shutdown               drain
+12:51:52.084 INFO  process.exited         -  pid=2732548 uid=0  signal=15
+12:51:54.095 INFO  shutdown               stopped

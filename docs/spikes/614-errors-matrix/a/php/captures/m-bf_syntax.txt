@@ -1,0 +1,28 @@
+=================== FORMAT=pretty port=20266 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:57:43 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.003944s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:57:43 [end] blastit pid=2786049 terminal lines so far: 1
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2786049 session pids: 
+### blastit exit code=1
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+blastit dev: manifest ./Blastfile: 8:1: the block opened on line 7 is not closed before the end of the file
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20267 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:57:46 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000097s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:57:46 [end] blastit pid=2786132 terminal lines so far: 1
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2786132 session pids: 
+### blastit exit code=1
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+blastit dev: manifest ./Blastfile: 8:1: the block opened on line 7 is not closed before the end of the file
+### END TERMINAL (json)

@@ -1,0 +1,111 @@
+=================== FORMAT=pretty port=20216 ===================
+### wait_up rc=0
+### client waits up to 130 s to see the timeout (BLASTIT_PROBE_TIMEOUT_MS 120 s applies to dev requests)
+### CLIENT 13:49:22 GET /hang -> status=504 curl_rc=0 (504 ct=text/plain; charset=utf-8 t=30.008921s)
+--- headers:
+HTTP/1.1 504 Gateway Timeout
+Content-Type: text/plain; charset=utf-8
+Content-Length: 16
+
+--- body (first 1000 bytes):
+gateway timeout
+
+### PROCESS TREE 13:49:22 [after hang] blastit pid=2710059 terminal lines so far: 13
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2710059 2710023 2710059 SNs        00:32  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2710059-79b0bb379464af86 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2710065 2710059 2710059 SNl        00:32  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2710059-79b0bb379464af86 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2710066 2710059 2710059 SNl        00:32  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2710059-79b0bb379464af86 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2710228 2710059 2710059 SNl        00:30  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2710059-79b0bb379464af86 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### CLIENT 13:49:40 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=11.901968s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### STOP blastit pid=2710059 session pids: 2710059 2710065 2710066 2710228
+### blastit exit code=0
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20216
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+12:48:50.247 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:48:50.247 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+12:48:51.949 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized=89467  immortalize_ms=63.6ms  mem_total=32768MiB  mem_used=10866MiB  max_view_processes=582
+12:48:51.949 INFO  reload                 1 directory
+12:48:51.949 INFO  ready                  serving  routes=1  workers=16
+12:48:51.952 INFO  process.spawned        all  pid=2710228 uid=1000  fork=2.7ms
+12:48:51.962 INFO  process.cap            estimate_bytes=33554432  cap=581
+12:48:51.975 INFO  request                GET / → all  404  1144.1ms
+12:49:22.004 WARN  request                GET /hang → all  504 timeout  30001.3ms
+12:49:28.230 INFO  request                GET /ok → all  200  0.9ms
+12:49:40.637 INFO  shutdown               drain
+12:49:40.809 INFO  process.exited         -  pid=2710065 uid=0  signal=15
+12:49:40.809 WARN  process.exited         all  pid=2710228 uid=1000  signal=15
+12:49:40.809 INFO  shutdown               stopped
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20217 ===================
+### wait_up rc=0
+### client waits up to 130 s to see the timeout (BLASTIT_PROBE_TIMEOUT_MS 120 s applies to dev requests)
+### CLIENT 13:50:47 GET /hang -> status=504 curl_rc=0 (504 ct=text/plain; charset=utf-8 t=30.002054s)
+--- headers:
+HTTP/1.1 504 Gateway Timeout
+Content-Type: text/plain; charset=utf-8
+Content-Length: 16
+
+--- body (first 1000 bytes):
+gateway timeout
+
+### PROCESS TREE 13:50:47 [after hang] blastit pid=2720503 terminal lines so far: 25
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2720503 2710023 2720503 SNs        01:03  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2720503-5a75e57a43441ff9 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2720619 2720503 2720503 SNl        01:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2720503-5a75e57a43441ff9 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2720628 2720503 2720503 SNl        01:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2720503-5a75e57a43441ff9 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2724387 2720503 2720503 SNl        00:30  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2720503-5a75e57a43441ff9 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### CLIENT 13:50:49 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=2.221248s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### STOP blastit pid=2720503 session pids: 2720503 2720619 2720628 2724387
+### blastit exit code=0
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:49:44.715Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:49:44.715Z","level":"info","event":"runtime","component":"init","entrypoint":"python","version":"3.13.5","environment":"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv"}
+{"ts":"2026-12-07T12:50:17.407Z","level":"info","event":"boot","component":"init","stage":"preload","privilege":"unprivileged-dev","build":"0.2.1","immortalize":"on","immortalized":89468,"immortalize_ms":25.06051,"mem_total":34359738368,"mem_used":11723456864,"max_view_processes":572,"preset":null}
+{"ts":"2026-12-07T12:50:17.407Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:50:17.407Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:50:17.409Z","level":"info","event":"process.spawned","component":"init","route":"all","pid":2724387,"uid":1000,"fork_ms":0.940923}
+{"ts":"2026-12-07T12:50:17.411Z","level":"info","event":"process.spawned","component":"init","route":"all","pid":2724388,"uid":1000,"fork_ms":2.074619}
+{"component":"scheduler","event":"manifest.warning","level":"warn","message":"route 0: the view process could not be started","ts":"2026-12-07T12:50:15.445Z"}
+{"bytes_in":0,"bytes_out":14,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":30007.532195,"event":"request","level":"warn","method":"GET","outcome":"queue_timeout","path":"/","queued_ms":30007.535247,"remote_addr":"127.0.0.1","request_id":"0000023800000001","route":"all","rule":0,"status":503,"ts":"2026-12-07T12:50:15.451Z"}
+{"bytes_in":0,"bytes_out":14,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":27496.094202999997,"event":"request","level":"warn","method":"GET","outcome":"queue_timeout","path":"/","queued_ms":27496.096906,"remote_addr":"127.0.0.1","request_id":"00000c0c00000002","route":"all","rule":0,"status":503,"ts":"2026-12-07T12:50:15.455Z"}
+{"bytes_in":0,"bytes_out":14,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":24921.781635,"event":"request","level":"warn","method":"GET","outcome":"queue_timeout","path":"/","queued_ms":24921.78289,"remote_addr":"127.0.0.1","request_id":"0000161a00000003","route":"all","rule":0,"status":503,"ts":"2026-12-07T12:50:15.455Z"}
+{"bytes_in":0,"bytes_out":14,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":22371.667258999998,"event":"request","level":"warn","method":"GET","outcome":"queue_timeout","path":"/","queued_ms":22371.668393,"remote_addr":"127.0.0.1","request_id":"0000201000000004","route":"all","rule":0,"status":503,"ts":"2026-12-07T12:50:15.455Z"}
+{"bytes_in":0,"bytes_out":14,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":19819.677693999998,"event":"request","level":"warn","method":"GET","outcome":"queue_timeout","path":"/","queued_ms":19819.678789,"remote_addr":"127.0.0.1","request_id":"00002a0800000005","route":"all","rule":0,"status":503,"ts":"2026-12-07T12:50:15.455Z"}
+{"bytes_in":0,"bytes_out":14,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":17270.42219,"event":"request","level":"warn","method":"GET","outcome":"queue_timeout","path":"/","queued_ms":17270.423271,"remote_addr":"127.0.0.1","request_id":"000033fd00000006","route":"all","rule":0,"status":503,"ts":"2026-12-07T12:50:15.455Z"}
+{"bytes_in":0,"bytes_out":14,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":14705.05052,"event":"request","level":"warn","method":"GET","outcome":"queue_timeout","path":"/","queued_ms":14705.051594,"remote_addr":"127.0.0.1","request_id":"00003e0300000007","route":"all","rule":0,"status":503,"ts":"2026-12-07T12:50:15.455Z"}
+{"bytes_in":0,"bytes_out":14,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":12137.995218,"event":"request","level":"warn","method":"GET","outcome":"queue_timeout","path":"/","queued_ms":12137.996355000001,"remote_addr":"127.0.0.1","request_id":"0000480a00000008","route":"all","rule":0,"status":503,"ts":"2026-12-07T12:50:15.455Z"}
+{"bytes_in":0,"bytes_out":14,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":10001.543858,"event":"request","level":"warn","method":"GET","outcome":"queue_timeout","path":"/","queued_ms":10001.548014,"remote_addr":"127.0.0.1","request_id":"0000522f00000009","route":"all","rule":0,"status":503,"ts":"2026-12-07T12:50:15.916Z"}
+{"cap":572,"component":"scheduler","estimate_bytes":33554432,"event":"process.cap","level":"info","ts":"2026-12-07T12:50:17.413Z"}
+{"ts":"2026-12-07T12:50:17.416Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"view all: view all: view channel I/O error: Broken pipe (os error 32)","part":1,"parts":1}
+{"ts":"2026-12-07T12:50:17.425Z","level":"warn","event":"process.exited","component":"init","route":"all","pid":2724388,"uid":1000,"status":1}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":2774664,"cpu_ns":null,"duration_ms":8948.010496,"event":"request","level":"info","method":"GET","outcome":"client_gone","path":"/","queued_ms":8938.593434,"remote_addr":"127.0.0.1","request_id":"00005c300000000a","route":"all","rule":0,"status":404,"ts":"2026-12-07T12:50:17.423Z"}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":451419,"cpu_ns":450795,"duration_ms":6411.7172709999995,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":6402.061532000001,"remote_addr":"127.0.0.1","request_id":"000066180000000b","route":"all","rule":0,"status":404,"ts":"2026-12-07T12:50:17.424Z"}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":248025,"cpu_ns":247616,"duration_ms":1340.2265300000001,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":1329.094308,"remote_addr":"127.0.0.1","request_id":"000079e90000000d","route":"all","rule":0,"status":404,"ts":"2026-12-07T12:50:17.426Z"}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":288592,"cpu_ns":287894,"duration_ms":3877.850112,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":3864.393646,"remote_addr":"127.0.0.1","request_id":"000070020000000c","route":"all","rule":0,"status":404,"ts":"2026-12-07T12:50:17.427Z"}
+{"bytes_in":0,"bytes_out":16,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":30001.353418000002,"event":"request","level":"warn","method":"GET","outcome":"timeout","path":"/hang","queued_ms":0.106815,"remote_addr":"127.0.0.1","request_id":"00007f460000000e","route":"all","rule":0,"status":504,"ts":"2026-12-07T12:50:47.459Z"}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":309143,"cpu_ns":309143,"duration_ms":0.651137,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":0.090756,"remote_addr":"127.0.0.1","request_id":"0000f4960000000f","route":"all","rule":0,"status":200,"ts":"2026-12-07T12:50:47.490Z"}
+{"ts":"2026-12-07T12:50:49.726Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:50:49.726Z","level":"info","event":"process.exited","component":"init","pid":2720619,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:50:49.727Z","level":"info","event":"process.exited","component":"init","pid":2720628,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:50:49.727Z","level":"warn","event":"process.exited","component":"init","route":"all","pid":2724387,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:50:49.728Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}
+### END TERMINAL (json)

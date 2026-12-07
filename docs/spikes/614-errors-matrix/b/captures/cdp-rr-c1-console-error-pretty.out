@@ -1,0 +1,27 @@
+{
+  "outPath": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/browser-rr-c1-console-error.json",
+  "name": "rr-c1-console-error",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "New React Router App",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "What's next? React Router Docs Join Discord",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 14439,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/rr-c1-console-error-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "EFF8B20565F4E83E0BE9553DA82BC468"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    }
+  ]
+}

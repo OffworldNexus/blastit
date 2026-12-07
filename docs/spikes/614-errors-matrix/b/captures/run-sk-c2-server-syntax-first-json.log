@@ -1,0 +1,59 @@
+## boot-ready after ~400ms (port answers)
+# curl -i http://127.0.0.1:8190/ (first request, as the developer sees it)
+HTTP/1.1 500 Internal Server Error
+vary: Origin
+content-type: application/json
+content-length: 41
+
+{"status":500,"message":"Internal Error"}
+[curl-status=500 time=5.543155s]
+
+## process tree [boot-after-first-curl] tag=sveltekit-k-c2-server-syntax-first root=2794073 at 13:59:24
+2794073       1 2794073 SNs        00:05 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2794073-e7cb3c0e464c8130 --dev-host=127.0.0.1 --dev-policy-fd=3
+2794080 2794073 2794073 SNl        00:05 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2794073-e7cb3c0e464c8130 --dev-host=127.0.0.1 --dev-policy-fd=3
+2794081 2794073 2794073 SNl        00:05 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2794073-e7cb3c0e464c8130 --dev-host=127.0.0.1 --dev-policy-fd=3
+2794105 2794073 2794073 SNl        00:05 node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=vite --frame-max=1048576 --vi
+[browser before] title="Internal Error" overlay=true
+  docHTTP=[{"url":"http://127.0.0.1:8190/","status":500,"mime":"text/html","frame":"3C928F054B2CF03D0072DB104E88C3EA"}]
+  body="500 Internal Error"
+  overlay="[plugin:vite:oxc] Transform failed with 1 error: [PARSE_ERROR] Unexpected token ╭─[ src/lib/server/bad.ts:1:22 ] │ 1 │ export const value = ; │ ┬ │ ╰── ───╯/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/lib/server/bad.tsError: Transform failed with 1 error: [PARSE_ERROR] Unexpected token ╭─[ src/lib/server/bad.ts:1:22 ] │ 1 │ export const value = ; │ ┬ │ ╰── ───╯ Click outside, press Esc key, or fix the code to dismiss.Yo"
+  console.error/warn=2 exceptions=0 shot=/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/sveltekit-k-c2-server-syntax-first-before.png
+    console.log.network: Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:8190/
+    console.log.network: Failed to load resource: the server responded with a status of 404 (Not Found) http://127.0.0.1:8190/favicon.ico
+## process tree [before-stop] tag=sveltekit-k-c2-server-syntax-first root=2794073 at 13:59:31
+2794073       1 2794073 SNs        00:12 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2794073-e7cb3c0e464c8130 --dev-host=127.0.0.1 --dev-policy-fd=3
+2794080 2794073 2794073 SNl        00:12 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2794073-e7cb3c0e464c8130 --dev-host=127.0.0.1 --dev-policy-fd=3
+2794081 2794073 2794073 SNl        00:12 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2794073-e7cb3c0e464c8130 --dev-host=127.0.0.1 --dev-policy-fd=3
+2794105 2794073 2794073 SNl        00:12 node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=vite --frame-max=1048576 --vi
+stopping tag=sveltekit-k-c2-server-syntax-first pgid=2794073
+stopped cleanly after 2x100ms
+## terminal (62 lines) /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/terminal-sveltekit-k-c2-server-syntax-first-json.txt
+{"ts":"2026-12-07T12:59:18.840Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:59:18.840Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:59:19.001Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:59:19.001Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:59:19.061Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2794105,"uid":1000,"fork_ms":0.328362}
+{"ts":"2026-12-07T12:59:19.679Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:21.912Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view (entrypoint vite): Vite answers every request","part":1,"parts":1}
+{"cap":39,"component":"scheduler","estimate_bytes":426828008,"event":"process.cap","level":"info","ts":"2026-12-07T12:59:21.919Z"}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"Internal server error: Transform failed with 1 error:","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"[PARSE_ERROR] Unexpected token","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   ╭─[ src/lib/server/bad.ts:1:22 ]","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   │","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":" 1 │ export const value = ;","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   │                      ┬  ","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   │                      ╰── ","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"───╯","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  Plugin: vite:oxc","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/lib/server/bad.ts","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"      at transformWithOxc (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:7061:19)","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"      at TransformPluginContext.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:7135:26)","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"      at TransformPluginContext.<anonymous> (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:34638:27)","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"      at EnvironmentPluginContainer.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:8581:51)","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.423Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"      at async loadAndTransform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:19126:26)","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.471Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"Error: Transform failed with 1 error:","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.471Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.471Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"[PARSE_ERROR] Unexpected token","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:24.471Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   ╭─[ src/lib/serve

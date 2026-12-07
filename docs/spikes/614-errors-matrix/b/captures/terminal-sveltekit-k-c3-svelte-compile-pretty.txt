@@ -1,0 +1,112 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:33:34.963 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:33:34.963 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:33:35.240 INFO  reload                 1 directory
+12:33:35.240 INFO  ready                  serving  routes=1  workers=16
+12:33:35.278 INFO  process.spawned        site  pid=2572779 uid=1000  fork=2.4ms
+12:33:38.622 WARN  app.output             stderr    vite       starting in the view
+12:33:47.979 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:33:50.502 WARN  app.output             stderr  Internal server error: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.svelte:1:0 Block was left open
+12:33:50.502 WARN  app.output             stderr  https://svelte.dev/e/block_unclosed
+12:33:50.502 WARN  app.output             stderr    Plugin: vite-plugin-svelte:compile
+12:33:50.502 WARN  app.output             stderr    File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.svelte:1:0
+12:33:50.502 WARN  app.output             stderr     1 |  {#if true}
+12:33:50.503 WARN  app.output             stderr           ^
+12:33:50.503 WARN  app.output             stderr     2 |  <h1>Unclosed block</h1>
+12:33:50.503 WARN  app.output             stderr     3 |  
+12:33:50.526 WARN  app.output             stderr  500 GET /
+12:33:50.542 WARN  request                GET / → site  500  15266.9ms
+12:33:55.572 WARN  app.output             stderr  Internal server error: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.svelte:1:0 Block was left open
+12:33:55.572 WARN  app.output             stderr  https://svelte.dev/e/block_unclosed
+12:33:55.572 WARN  app.output             stderr    Plugin: vite-plugin-svelte:compile
+12:33:55.572 WARN  app.output             stderr    File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.svelte:1:0
+12:33:55.572 WARN  app.output             stderr     1 |  {#if true}
+12:33:55.572 WARN  app.output             stderr           ^
+12:33:55.572 WARN  app.output             stderr     2 |  <h1>Unclosed block</h1>
+12:33:55.572 WARN  app.output             stderr     3 |  
+12:33:55.572 WARN  app.output             stderr  500 GET /
+12:33:55.560 WARN  request                GET / → site  500  732.6ms
+12:33:56.091 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/entry.js → site  200  363.0ms
+12:33:56.110 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/payload.js → site  200  2.3ms
+12:33:56.189 INFO  request                GET /@vite/client → site  200  50.0ms
+12:33:56.225 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  7.1ms
+12:33:56.303 INFO  websocket              GET / → site  open
+12:33:56.367 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/client-entry.js → site  200  97.3ms
+12:33:56.480 INFO  request                GET /@fs/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/.svelte-kit/generated/dev/client/app.js → site  200  209.8ms
+12:33:56.535 INFO  request                GET /.svelte-kit/generated/dev/client/matchers.js → site  200  49.8ms
+12:33:56.600 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/client.js → site  200  223.2ms
+12:33:56.861 INFO  request                GET /node_modules/.vite/deps/@sveltejs_kit_n_esm-env.js → site  200  211.9ms
+12:33:56.862 INFO  request                GET /node_modules/.vite/deps/svelte.js → site  200  193.3ms
+12:33:56.912 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/parse.js → site  200  213.5ms
+12:33:56.924 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/session-storage.js → site  200  50.0ms
+12:33:56.938 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/fetcher.js → site  200  250.1ms
+12:33:56.938 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/url.js → site  200  266.2ms
+12:33:56.968 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/focus.js → site  200  93.3ms
+12:33:56.981 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/scroll.js → site  200  56.7ms
+12:33:56.981 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/utils.js → site  200  48.4ms
+12:33:56.981 INFO  request                GET /node_modules/.vite/deps/@sveltejs_kit_n_devalue.js → site  200  30.4ms
+12:33:56.986 INFO  request                GET /node_modules/@sveltejs/kit/src/exports/internal/index.js → site  200  313.7ms
+12:33:57.025 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/paths/internal/client.js → site  200  74.7ms
+12:33:57.049 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/exports.js → site  200  39.7ms
+12:33:57.081 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/constants.js → site  200  71.2ms
+12:33:57.081 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/snapshots.js → site  200  70.9ms
+12:33:57.081 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/error.js → site  200  66.6ms
+12:33:57.081 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/functions.js → site  200  64.4ms
+12:33:57.101 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/shared.js → site  200  54.5ms
+12:33:57.114 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/state/client.svelte.js → site  200  31.2ms
+12:33:57.141 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/pathname.js → site  200  38.4ms
+12:33:57.141 INFO  request                GET /node_modules/@sveltejs/kit/src/telemetry.js → site  200  38.6ms
+12:33:57.148 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/ndjson.js → site  200  46.0ms
+12:33:57.150 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/components/root.svelte → site  200  47.2ms
+12:33:57.158 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/props.svelte.js → site  200  46.5ms
+12:33:57.158 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/internal/transport.js → site  200  43.6ms
+12:33:57.182 INFO  request                GET /node_modules/@sveltejs/kit/src/messages/client-errors.js → site  200  17.6ms
+12:33:57.182 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/error-chain.js → site  200  17.5ms
+12:33:57.183 INFO  request                GET /node_modules/@sveltejs/kit/src/messages/client-warnings.js → site  200  17.6ms
+12:33:57.192 INFO  request                GET /node_modules/@sveltejs/kit/src/messages/shared-errors.js → site  200  20.6ms
+12:33:57.192 INFO  request                GET /node_modules/@sveltejs/kit/src/messages/internal/shared.js → site  200  20.6ms
+12:33:57.193 INFO  request                GET /node_modules/.vite/deps/esm-env-D8Yi5ac9.js → site  200  20.7ms
+12:33:57.202 INFO  request                GET /node_modules/.vite/deps/legacy-client-DSa98jqC.js → site  200  2.0ms
+12:33:57.270 INFO  request                GET /node_modules/.vite/deps/index-client-V9k8dR2F.js → site  200  67.7ms
+12:33:57.270 INFO  request                GET /node_modules/.vite/deps/runtime-Bgi-ScTb.js → site  200  67.9ms
+12:33:57.272 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/hash.js → site  200  43.4ms
+12:33:57.272 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/routing.js → site  200  43.4ms
+12:33:57.272 INFO  request                GET /node_modules/@sveltejs/kit/src/messages/server-errors.js → site  200  43.5ms
+12:33:57.272 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/utils.js → site  200  29.7ms
+12:33:57.297 INFO  request                GET /node_modules/@sveltejs/kit/src/exports/internal/client.js → site  200  5.8ms
+12:33:57.333 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/format.js → site  200  21.8ms
+12:33:57.333 INFO  request                GET /node_modules/@sveltejs/kit/src/messages/shared-warnings.js → site  200  21.9ms
+12:33:57.355 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/paths/client.js → site  200  42.8ms
+12:33:57.355 INFO  request                GET /node_modules/.vite/deps/svelte_internal_client.js → site  200  42.9ms
+12:33:57.355 INFO  request                GET /node_modules/@sveltejs/kit/src/pathname.js → site  200  28.0ms
+12:33:57.356 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/env/index.js → site  200  28.3ms
+12:33:57.372 INFO  request                GET /node_modules/.vite/deps/svelte_internal_init-operations.js → site  200  4.9ms
+12:33:57.374 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/stream.js → site  200  6.4ms
+12:33:57.395 INFO  request                GET /node_modules/.vite/deps/events-D9RVslaG.js → site  200  12.0ms
+12:33:57.395 INFO  request                GET /node_modules/.vite/deps/svelte_internal_disclose-version.js → site  200  12.0ms
+12:33:57.395 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/navigation/index.js → site  200  12.1ms
+12:33:57.396 INFO  request                GET /node_modules/.vite/deps/create-subscriber-txtp9euE.js → site  200  10.0ms
+12:33:57.396 INFO  request                GET /node_modules/.vite/deps/warnings-Bhzs-uaI.js → site  200  9.7ms
+12:33:57.402 INFO  request                GET /node_modules/.vite/deps/flags-COiTmLvN.js → site  200  7.6ms
+12:33:57.411 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/regex.js → site  200  2.5ms
+12:33:57.424 INFO  request                GET /node_modules/@sveltejs/kit/src/exports/internal/shared.js → site  200  14.3ms
+12:33:57.426 INFO  request                GET /node_modules/@sveltejs/kit/src/messages/internal/server.js → site  200  16.1ms
+12:33:57.428 INFO  request                GET /node_modules/.vite/deps/shared-DS2s8V11.js → site  200  17.3ms
+12:33:57.446 INFO  request                GET /node_modules/.vite/deps/svelte_n_clsx.js → site  200  36.0ms
+12:33:57.447 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/env/client.js → site  200  35.8ms
+12:33:57.447 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/navigation/client.js → site  200  31.6ms
+12:33:57.565 INFO  request                GET /.svelte-kit/generated/dev/client/nodes/1.js → site  200  33.0ms
+12:33:57.565 INFO  request                GET /.svelte-kit/generated/dev/client/nodes/0.js → site  200  33.2ms
+12:33:57.610 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/components/error.svelte → site  200  5.9ms
+12:33:57.610 INFO  request                GET /src/routes/+layout.svelte → site  200  6.4ms
+12:33:57.631 INFO  request                GET /src/lib/assets/favicon.svg → site  200  5.2ms
+12:33:57.637 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/state/index.js → site  200  9.8ms
+12:34:00.789 INFO  request                GET / → site  101  4519.9ms
+12:34:01.396 INFO  shutdown               drain
+12:34:01.407 INFO  process.exited         -  pid=2572749 uid=0  signal=15
+12:34:01.407 INFO  process.exited         -  pid=2572750 uid=0  signal=15
+12:34:01.521 WARN  process.exited         site  pid=2572779 uid=1000  signal=15
+12:34:01.521 INFO  shutdown               stopped

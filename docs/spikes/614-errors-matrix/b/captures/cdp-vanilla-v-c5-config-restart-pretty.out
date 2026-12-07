@@ -1,0 +1,71 @@
+{
+  "outPath": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/browser-vanilla-v-c5-config-restart.json",
+  "name": "vanilla-v-c5-config-restart",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "vanilla",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Get started Edit src/main.js and save to test HMR Count is 0 Documentation Your questions, answered Explore Vite Learn more Connect with us Join the Vite community GitHub Discord X.com Bluesky",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 9818,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-v-c5-config-restart-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "4483BBF77221732E88E5D81EA2B3256F"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    },
+    {
+      "label": "after1",
+      "title": "vanilla",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Get started Edit src/main.js and save to test HMR Count is 0 Documentation Your questions, answered Explore Vite Learn more Connect with us Join the Vite community GitHub Discord X.com Bluesky",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 9818,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-v-c5-config-restart-after1.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "4483BBF77221732E88E5D81EA2B3256F"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    },
+    {
+      "label": "after2",
+      "title": "vanilla",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Get started Edit src/main.js and save to test HMR Count is 0 Documentation Your questions, answered Explore Vite Learn more Connect with us Join the Vite community GitHub Discord X.com Bluesky",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 9818,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-v-c5-config-restart-after2.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "4483BBF77221732E88E5D81EA2B3256F"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    }
+  ],
+  "awaitFileSeen": [
+    true,
+    true
+  ]
+}

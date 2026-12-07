@@ -1,0 +1,148 @@
+=================== FORMAT=pretty port=20108 ===================
+### wait_up rc=0 (0 ready)
+### CLIENT 13:33:25 GET /ok -> status=200 curl_rc=0 (200 ct=text/html; charset=utf-8 t=0.006531s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Content-Length: 3
+
+--- body (first 1000 bytes):
+ok
+
+### MARK [baseline served] terminal lines so far: 13
+### SAVE 1 (break): sed -i '1i raise RuntimeError("top-level boom SECRET-XYZ-123")' app.py
+### MARK [after break save] terminal lines so far: 15
+### CLIENT 13:33:30 GET /ok -> status=200 curl_rc=0 (200 ct=text/html; charset=utf-8 t=0.061266s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Content-Length: 3
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:33:30 [after broken save] blastit pid=2570780 terminal lines so far: 16
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2570780 2561814 2570780 SNs        00:05  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2570780-112563a39905666f --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2570805 2570780 2570780 SNl        00:05  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2570780-112563a39905666f --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2570806 2570780 2570780 SNl        00:05  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2570780-112563a39905666f --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2570885 2570780 2570780 SNl        00:04  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2570780-112563a39905666f --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### SAVE 2 (fix): sed -i '1d' app.py
+### MARK [after fix save] terminal lines so far: 17
+### CLIENT 13:33:34 GET /ok -> status=200 curl_rc=0 (200 ct=text/html; charset=utf-8 t=0.028037s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Content-Length: 3
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:33:34 [after fix save] blastit pid=2570780 terminal lines so far: 18
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2570780 2561814 2570780 SNs        00:09  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2570780-112563a39905666f --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2570805 2570780 2570780 SNl        00:09  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2570780-112563a39905666f --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2570806 2570780 2570780 SNl        00:09  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2570780-112563a39905666f --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2570885 2570780 2570780 SNl        00:08  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2570780-112563a39905666f --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2571794 2570780 2570780 DN         00:03  |   |   |       |   \_ /proc/self/exe --role=load-probe --config-fd=14 --py-lib-fd=3 --py-shim-fd=4
+### STOP blastit pid=2570780 session pids: 2570780 2570805 2570806 2570885 2571794
+### blastit exit code=0
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20108
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+12:33:24.922 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:33:24.922 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+12:33:25.637 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized=65959  immortalize_ms=22.7ms  mem_total=32768MiB  mem_used=10699MiB  max_view_processes=587
+12:33:25.642 INFO  reload                 1 directory
+12:33:25.642 INFO  ready                  serving  routes=1  workers=16
+12:33:25.652 INFO  process.spawned        all  pid=2570885 uid=1000  fork=1.1ms
+12:33:25.675 INFO  process.cap            estimate_bytes=33554432  cap=587
+12:33:25.692 INFO  request                GET / → all  404  714.1ms
+12:33:25.863 INFO  request                GET /ok → all  200  1.7ms
+12:33:25.982 INFO  reload.check           live reload: checking that the Python app loads; the last working version still serves
+12:33:26.096 WARN  manifest.warning       BLASTIT_APP (app:app): RuntimeError: top-level boom SECRET-XYZ-123; the last working version still serves, and the next save that loads is applied
+12:33:30.006 INFO  request                GET /ok → all  200  35.4ms
+12:33:30.900 INFO  reload.check           live reload: checking that the Python app loads; the last working version still serves
+12:33:34.238 INFO  request                GET /ok → all  200  9.7ms
+12:33:34.393 INFO  shutdown               drain
+12:33:34.446 INFO  process.exited         -  pid=2570805 uid=0  signal=15
+12:33:34.446 INFO  process.exited         -  pid=2570806 uid=0  signal=15
+12:33:34.446 WARN  process.exited         all  pid=2570885 uid=1000  signal=15
+12:33:34.446 INFO  shutdown               stopped
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20109 ===================
+### wait_up rc=0 (0 ready)
+### CLIENT 13:33:39 GET /ok -> status=200 curl_rc=0 (200 ct=text/html; charset=utf-8 t=0.004721s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Content-Length: 3
+
+--- body (first 1000 bytes):
+ok
+
+### MARK [baseline served] terminal lines so far: 9
+### SAVE 1 (break): sed -i '1i raise RuntimeError("top-level boom SECRET-XYZ-123")' app.py
+### MARK [after break save] terminal lines so far: 11
+### CLIENT 13:33:43 GET /ok -> status=200 curl_rc=0 (200 ct=text/html; charset=utf-8 t=0.001620s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Content-Length: 3
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:33:43 [after broken save] blastit pid=2573049 terminal lines so far: 12
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2573049 2561814 2573049 SNs        00:06  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2573049-5ab50466efc13212 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2573143 2573049 2573049 SNl        00:05  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2573049-5ab50466efc13212 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2573144 2573049 2573049 SNl        00:05  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2573049-5ab50466efc13212 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2573509 2573049 2573049 SNl        00:04  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2573049-5ab50466efc13212 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### SAVE 2 (fix): sed -i '1d' app.py
+### MARK [after fix save] terminal lines so far: 17
+### CLIENT 13:33:47 GET /ok -> status=200 curl_rc=0 (200 ct=text/html; charset=utf-8 t=0.038488s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Content-Length: 3
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:33:47 [after fix save] blastit pid=2573049 terminal lines so far: 20
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2573049 2561814 2573049 SNs        00:10  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=7 --dev-root=/run/user/1000/blastit-dev-1000-2573049-5ab50466efc13212 --dev-host=127.0.0.1 --dev-reload=on --dev-reload-since=1796646823766937642 --dev-adopt-fd=13 --dev-manifest-fd=14
+2573143 2573049 2573049 SNl        00:09  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2573049-5ab50466efc13212 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2573714 2573049 2573049 SNl        00:03  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=7 --dev-root=/run/user/1000/blastit-dev-1000-2573049-5ab50466efc13212 --dev-host=127.0.0.1 --dev-reload=on --dev-reload-since=1796646823766937642 --dev-adopt-fd=13 --dev-manifest-fd=14
+2573993 2573049 2573049 SNl        00:00  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=7 --dev-root=/run/user/1000/blastit-dev-1000-2573049-5ab50466efc13212 --dev-host=127.0.0.1 --dev-reload=on --dev-reload-since=1796646823766937642 --dev-adopt-fd=13 --dev-manifest-fd=14
+### STOP blastit pid=2573049 session pids: 2573049 2573143 2573714 2573993
+### blastit exit code=0
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:33:37.885Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:33:37.885Z","level":"info","event":"runtime","component":"init","entrypoint":"python","version":"3.13.5","environment":"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv"}
+{"ts":"2026-12-07T12:33:39.654Z","level":"info","event":"boot","component":"init","stage":"preload","privilege":"unprivileged-dev","build":"0.2.1","immortalize":"on","immortalized":65959,"immortalize_ms":29.523113,"mem_total":34359738368,"mem_used":10650895808,"max_view_processes":604,"preset":null}
+{"ts":"2026-12-07T12:33:39.654Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:33:39.654Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:33:39.657Z","level":"info","event":"process.spawned","component":"init","route":"all","pid":2573509,"uid":1000,"fork_ms":2.957613}
+{"cap":604,"component":"scheduler","estimate_bytes":33554432,"event":"process.cap","level":"info","ts":"2026-12-07T12:33:39.662Z"}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":3712052,"cpu_ns":3712052,"duration_ms":1340.721388,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":1325.2032250000002,"remote_addr":"127.0.0.1","request_id":"0000012200000001","route":"all","rule":0,"status":404,"ts":"2026-12-07T12:33:39.678Z"}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":829306,"cpu_ns":829306,"duration_ms":1.9989460000000001,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":0.165002,"remote_addr":"127.0.0.1","request_id":"0000066d00000002","route":"all","rule":0,"status":200,"ts":"2026-12-07T12:33:39.695Z"}
+{"ts":"2026-12-07T12:33:39.768Z","level":"info","event":"reload.check","component":"init","message":"live reload: checking that the Python app loads; the last working version still serves"}
+{"ts":"2026-12-07T12:33:39.811Z","level":"warn","event":"manifest.warning","component":"init","message":"BLASTIT_APP (app:app): RuntimeError: top-level boom SECRET-XYZ-123; the last working version still serves, and the next save that loads is applied"}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":291157,"cpu_ns":291157,"duration_ms":0.788612,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":0.08733,"remote_addr":"127.0.0.1","request_id":"0000162400000003","route":"all","rule":0,"status":200,"ts":"2026-12-07T12:33:43.717Z"}
+{"ts":"2026-12-07T12:33:43.797Z","level":"info","event":"reload.check","component":"init","message":"live reload: checking that the Python app loads; the last working version still serves"}
+{"ts":"2026-12-07T12:33:43.991Z","level":"info","event":"dev.reload","component":"init","routes":["all"],"files":["/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/flask/work/app/app.py"],"reason":"loaded"}
+{"component":"scheduler","event":"process.retired","level":"info","pid":2573509,"reason":"reload","route":"all","ts":"2026-12-07T12:33:44.359Z","uid":1000}
+{"ts":"2026-12-07T12:33:44.360Z","level":"info","event":"process.exited","component":"init","route":"all","pid":2573509,"uid":1000,"status":0}
+{"ts":"2026-12-07T12:33:44.362Z","level":"info","event":"process.exited","component":"init","pid":2573144,"uid":0,"status":0}
+{"ts":"2026-12-07T12:33:47.769Z","level":"info","event":"process.spawned","component":"init","route":"all","pid":2573993,"uid":1000,"fork_ms":1.002008}
+{"cap":606,"component":"scheduler","estimate_bytes":33554432,"event":"process.cap","level":"info","ts":"2026-12-07T12:33:47.773Z"}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":4548296,"cpu_ns":4548296,"duration_ms":24.33352,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":6.297073999999999,"remote_addr":"127.0.0.1","request_id":"00000d3e00000001","route":"all","rule":0,"status":200,"ts":"2026-12-07T12:33:47.791Z"}
+{"ts":"2026-12-07T12:33:47.851Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:33:47.854Z","level":"info","event":"process.exited","component":"init","pid":2573143,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:33:47.854Z","level":"warn","event":"process.exited","component":"init","route":"all","pid":2573993,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:33:47.861Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}
+### END TERMINAL (json)

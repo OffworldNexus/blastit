@@ -1,0 +1,8 @@
+app "myshop"
+
+entrypoint python "myshop.wsgi:application" {
+    preload "myshop.urls"
+}
+
+view all GET, POST "/*" {
+}

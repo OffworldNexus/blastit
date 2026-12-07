@@ -1,0 +1,42 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:33:08.246 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:33:08.246 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:33:08.279 INFO  reload                 1 directory
+12:33:08.279 INFO  ready                  serving  routes=1  workers=16
+12:33:08.458 INFO  process.spawned        site  pid=2568764 uid=1000  fork=0.2ms
+12:33:08.722 WARN  app.output             stderr    vite       starting in the view
+12:33:09.504 INFO  process.cap            estimate_bytes=245978536  cap=85
+12:33:09.505 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:33:10.317 WARN  app.output             stderr  Internal server error: Cannot find module 'nope-pkg' imported from '/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.server.ts'
+12:33:10.317 WARN  app.output             stderr        at fetchModule (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:36690:32)
+12:33:10.317 WARN  app.output             stderr        at RunnableDevEnvironment.fetchModule (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:37705:10)
+12:33:10.317 WARN  app.output             stderr        at fetchModule (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:37625:17)
+12:33:10.317 WARN  app.output             stderr        at handleInvoke (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:26329:52)
+12:33:10.317 WARN  app.output             stderr        at EventEmitter.listenerForInvokeHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:26384:19)
+12:33:10.317 WARN  app.output             stderr        at EventEmitter.emit (node:events:514:20)
+12:33:10.317 WARN  app.output             stderr        at Object.send (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:15847:37)
+12:33:10.317 WARN  app.output             stderr        at Object.invoke (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/module-runner.js:885:31)
+12:33:10.317 WARN  app.output             stderr        at Object.invoke (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/module-runner.js:938:31)
+12:33:10.317 WARN  app.output             stderr        at ModuleRunner.getModuleInformation (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/module-runner.js:1525:28)
+12:33:10.318 WARN  app.output             stderr  Error: Cannot find module 'nope-pkg' imported from '/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.server.ts'
+12:33:10.318 WARN  app.output             stderr  
+12:33:10.321 WARN  app.output             stderr  500 GET /
+12:33:10.339 WARN  request                GET / → site  500  1883.4ms
+12:33:10.744 WARN  app.output             stderr  Error: Cannot find module 'nope-pkg' imported from '/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.server.ts'
+12:33:10.744 WARN  app.output             stderr  
+12:33:10.744 WARN  app.output             stderr  
+12:33:10.747 WARN  app.output             stderr  500 GET /
+12:33:10.749 WARN  request                GET / → site  500  10.4ms
+12:33:10.808 INFO  request                GET /@vite/client → site  200  35.3ms
+12:33:10.824 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  1.7ms
+12:33:10.836 INFO  websocket              GET / → site  open
+12:33:10.845 WARN  app.output             stderr  404 GET /favicon.ico
+12:33:10.845 INFO  request                GET /favicon.ico → site  404  4.9ms
+12:33:15.825 INFO  request                GET / → site  101  4992.3ms
+12:33:15.880 INFO  shutdown               drain
+12:33:15.881 INFO  process.exited         -  pid=2568727 uid=0  signal=15
+12:33:15.919 WARN  process.exited         site  pid=2568764 uid=1000  signal=15
+12:33:15.919 INFO  shutdown               stopped

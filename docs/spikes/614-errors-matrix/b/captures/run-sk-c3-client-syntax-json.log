@@ -1,0 +1,62 @@
+## boot-ready after ~400ms (port answers)
+# curl -i http://127.0.0.1:8190/ (first request, as the developer sees it)
+HTTP/1.1 500 Internal Server Error
+vary: Origin
+content-length: 3379
+content-type: text/html
+etag: "8pau2v"
+x-sveltekit-page: true
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+## process tree [boot-after-first-curl] tag=sveltekit-k-c3-client-syntax root=2800986 at 14:00:23
+2800986       1 2800986 SNs        00:06 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2800986-99c0711fa74c6fd9 --dev-host=127.0.0.1 --dev-policy-fd=3
+2801009 2800986 2800986 SNl        00:05 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2800986-99c0711fa74c6fd9 --dev-host=127.0.0.1 --dev-policy-fd=3
+2801010 2800986 2800986 SNl        00:05 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2800986-99c0711fa74c6fd9 --dev-host=127.0.0.1 --dev-policy-fd=3
+2801031 2800986 2800986 SNl        00:05 node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=vite --frame-max=1048576 --vi
+[browser before] title="" overlay=true
+  docHTTP=[{"url":"http://127.0.0.1:8190/","status":500,"mime":"text/html","frame":"6E685C65D768E8AFE102D185D5FDB4C9"}]
+  body="500 Internal Error"
+  overlay="[plugin:vite-plugin-svelte:compile] /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.svelte:2:9 Unexpected token https://svelte.dev/e/js_parse_error+page.svelte:2:91 | <script lang=\"ts\"> 2 | let x = ; ^ 3 | </script> 4 | <h1>Broken</h1>Click outside, press Esc key, or fix the code to dismiss.You can also disable this overlay by setting server.hmr.overlay to false in vite.config.ts. :host { position: fixed; top:"
+  console.error/warn=1 exceptions=0 shot=/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/sveltekit-k-c3-client-syntax-before.png
+    console.log.network: Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:8190/
+## process tree [before-stop] tag=sveltekit-k-c3-client-syntax root=2800986 at 14:00:30
+2800986       1 2800986 SNs        00:12 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2800986-99c0711fa74c6fd9 --dev-host=127.0.0.1 --dev-policy-fd=3
+2801009 2800986 2800986 SNl        00:12 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2800986-99c0711fa74c6fd9 --dev-host=127.0.0.1 --dev-policy-fd=3
+2801010 2800986 2800986 SNl        00:12 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2800986-99c0711fa74c6fd9 --dev-host=127.0.0.1 --dev-policy-fd=3
+2801031 2800986 2800986 SNl        00:12 node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=vite --frame-max=1048576 --vi
+stopping tag=sveltekit-k-c3-client-syntax pgid=2800986
+stopped cleanly after 2x100ms
+## terminal (110 lines) /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/terminal-sveltekit-k-c3-client-syntax-json.txt
+{"ts":"2026-12-07T13:00:17.571Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T13:00:17.571Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T13:00:17.690Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T13:00:17.694Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T13:00:17.780Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2801031,"uid":1000,"fork_ms":0.17472700000000002}
+{"ts":"2026-12-07T13:00:18.880Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:21.334Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view (entrypoint vite): Vite answers every request","part":1,"parts":1}
+{"cap":33,"component":"scheduler","estimate_bytes":520779232,"event":"process.cap","level":"info","ts":"2026-12-07T13:00:21.336Z"}
+{"ts":"2026-12-07T13:00:23.598Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"Internal server error: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.svelte:2:9 Unexpected token","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:23.598Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"https://svelte.dev/e/js_parse_error","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:23.598Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  Plugin: vite-plugin-svelte:compile","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:23.598Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.svelte:2:9","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:23.598Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   1 |  <script lang=\"ts\">","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:23.598Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   2 |    let x = ;","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:23.598Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"                  ^","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:23.598Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   3 |  </script>","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:23.598Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   4 |  <h1>Broken</h1>","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:23.628Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"500 GET /","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":3379,"component":"scheduler","cost_ns":799692403,"cpu_ns":null,"duration_ms":5871.913089,"event":"request","level":"warn","method":"GET","outcome":"ok","path":"/","queued_ms":3557.34479,"remote_addr":"127.0.0.1","request_id":"0000005500000001","route":"site","rule":0,"status":500,"ts":"2026-12-07T13:00:23.651Z"}
+{"ts":"2026-12-07T13:00:24.950Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"Internal server error: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.svelte:2:9 Unexpected token","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:24.950Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"https://svelte.dev/e/js_parse_error","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:24.950Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  Plugin: vite-plugin-svelte:compile","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:24.950Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.svelte:2:9","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:24.950Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   1 |  <script lang=\"ts\">","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:24.950Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   2 |    let x = ;","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:24.950Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"                  ^","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:24.950Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   3 |  </script>","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:24.950Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"   4 |  <h1>Broken</h1>","part":1,"parts":1}
+{"ts":"2026-12-07T13:00:24.970Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"500 GET /","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":3379,"component":"scheduler","cost_ns":9406730,"cpu_ns":null,"duration_ms":68.811141,"event":"request","level":"warn","method":"GET","outcome":"ok","path":"/","queued_ms":0.132772,"remote_addr":"127.0.0.1","request_id":"00001c3100000002","route":"site","rule":0,"status":500,"t

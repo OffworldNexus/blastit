@@ -1,0 +1,63 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:48:33.439 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:48:33.439 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:48:33.513 INFO  reload                 1 directory
+12:48:33.513 INFO  ready                  serving  routes=1  workers=16
+12:48:33.690 INFO  process.spawned        site  pid=2707590 uid=1000  fork=0.2ms
+12:48:34.890 WARN  app.output             stderr    vite       starting in the view
+12:48:37.854 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:48:37.859 INFO  process.cap            estimate_bytes=220760568  cap=91
+12:48:38.267 WARN  app.output             stderr  Error: boom in component render
+12:48:38.267 WARN  app.output             stderr      at Home (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/routes/home.tsx:3:40)
+12:48:38.267 WARN  app.output             stderr      at Object.react_stack_bottom_frame (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:10956:18)
+12:48:38.267 WARN  app.output             stderr      at renderWithHooks (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:5633:19)
+12:48:38.267 WARN  app.output             stderr      at renderElement (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:6068:23)
+12:48:38.267 WARN  app.output             stderr      at retryNode (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:7099:31)
+12:48:38.267 WARN  app.output             stderr      at renderNodeDestructive (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:7044:11)
+12:48:38.267 WARN  app.output             stderr      at finishFunctionComponent (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:5677:13)
+12:48:38.267 WARN  app.output             stderr      at renderElement (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:6123:11)
+12:48:38.267 WARN  app.output             stderr      at retryNode (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:7099:31)
+12:48:38.267 WARN  app.output             stderr      at renderNodeDestructive (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:7044:11)
+12:48:38.283 WARN  request                GET / → site  500  4594.5ms
+12:48:40.543 WARN  app.output             stderr  Error: boom in component render
+12:48:40.543 WARN  app.output             stderr      at Home (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/routes/home.tsx:3:40)
+12:48:40.544 WARN  app.output             stderr      at Object.react_stack_bottom_frame (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:10956:18)
+12:48:40.544 WARN  app.output             stderr      at renderWithHooks (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:5633:19)
+12:48:40.544 WARN  app.output             stderr      at renderElement (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:6068:23)
+12:48:40.544 WARN  app.output             stderr      at retryNode (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:7099:31)
+12:48:40.544 WARN  app.output             stderr      at renderNodeDestructive (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:7044:11)
+12:48:40.544 WARN  app.output             stderr      at finishFunctionComponent (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:5677:13)
+12:48:40.544 WARN  app.output             stderr      at renderElement (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:6123:11)
+12:48:40.544 WARN  app.output             stderr      at retryNode (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:7099:31)
+12:48:40.544 WARN  app.output             stderr      at renderNodeDestructive (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-dom/cjs/react-dom-server.node.development.js:7044:11)
+12:48:40.549 WARN  request                GET / → site  500  9.6ms
+12:48:40.682 INFO  request                GET /node_modules/@react-router/dev/dist/config/defaults/entry.client.tsx → site  200  107.1ms
+12:48:40.696 INFO  request                GET /app/root.tsx → site  200  120.2ms
+12:48:40.702 INFO  request                GET /app/routes/home.tsx → site  200  124.5ms
+12:48:40.802 INFO  request                GET /@react-router/critical.css → site  200  228.2ms
+12:48:41.152 INFO  request                GET /@id/__x00__virtual:react-router/hmr-runtime → site  200  12.1ms
+12:48:41.153 INFO  request                GET /app/app.css → site  200  12.9ms
+12:48:41.154 INFO  request                GET /node_modules/.vite/deps/react-router.js → site  200  13.1ms
+12:48:41.154 INFO  request                GET /node_modules/.vite/deps/react_jsx-dev-runtime.js → site  200  13.6ms
+12:48:41.159 INFO  request                GET /app/welcome/welcome.tsx → site  200  2.5ms
+12:48:41.189 INFO  request                GET /node_modules/.vite/deps/react-KD50BIoF.js → site  200  24.2ms
+12:48:41.190 INFO  request                GET /app/welcome/logo-dark.svg → site  200  22.4ms
+12:48:41.191 INFO  request                GET /app/welcome/logo-light.svg → site  200  23.2ms
+12:48:41.199 INFO  request                GET /node_modules/.vite/deps/development-vxrGb0kV.js → site  200  38.9ms
+12:48:41.200 INFO  request                GET /@id/__x00__virtual:react-router/inject-hmr-runtime → site  200  59.8ms
+12:48:41.213 INFO  request                GET /@vite/client → site  200  72.6ms
+12:48:41.235 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  5.9ms
+12:48:41.262 INFO  websocket              GET / → site  open
+12:48:41.277 INFO  request                GET /node_modules/.vite/deps/react.js → site  200  6.0ms
+12:48:41.295 INFO  request                GET /node_modules/.vite/deps/react-router_dom.js → site  200  19.5ms
+12:48:41.303 INFO  request                GET /favicon.ico → site  200  24.0ms
+12:48:41.307 INFO  request                GET /node_modules/.vite/deps/react-dom_client.js → site  200  31.3ms
+12:48:41.309 INFO  request                GET /node_modules/.vite/deps/react-dom-C6ZTrTOY.js → site  200  2.4ms
+12:48:45.652 INFO  request                GET / → site  101  4402.6ms
+12:48:45.730 INFO  shutdown               drain
+12:48:45.731 INFO  process.exited         -  pid=2707513 uid=0  signal=15
+12:48:45.776 WARN  process.exited         site  pid=2707590 uid=1000  signal=15
+12:48:45.776 INFO  shutdown               stopped

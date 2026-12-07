@@ -1,0 +1,66 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:34:12.772 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:34:12.772 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:34:12.899 INFO  reload                 1 directory
+12:34:12.899 INFO  ready                  serving  routes=1  workers=16
+12:34:13.130 INFO  process.spawned        site  pid=2578639 uid=1000  fork=0.7ms
+12:34:13.782 WARN  app.output             stderr    vite       starting in the view
+12:34:16.941 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:34:19.102 WARN  app.output             stderr  Internal server error: Transform failed with 1 error:
+12:34:19.102 WARN  app.output             stderr  
+12:34:19.102 WARN  app.output             stderr  [PARSE_ERROR] Unexpected token
+12:34:19.102 WARN  app.output             stderr     ╭─[ src/lib/server/bad.ts:1:22 ]
+12:34:19.102 WARN  app.output             stderr     │
+12:34:19.102 WARN  app.output             stderr   1 │ export const value = ;
+12:34:19.103 WARN  app.output             stderr     │                      ┬  
+12:34:19.103 WARN  app.output             stderr     │                      ╰── 
+12:34:19.103 WARN  app.output             stderr  ───╯
+12:34:19.103 WARN  app.output             stderr  
+12:34:19.103 WARN  app.output             stderr    Plugin: vite:oxc
+12:34:19.103 WARN  app.output             stderr    File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/lib/server/bad.ts
+12:34:19.103 WARN  app.output             stderr        at transformWithOxc (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:7061:19)
+12:34:19.103 WARN  app.output             stderr        at TransformPluginContext.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:7135:26)
+12:34:19.103 WARN  app.output             stderr        at TransformPluginContext.<anonymous> (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:34638:27)
+12:34:19.103 WARN  app.output             stderr        at EnvironmentPluginContainer.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:8581:51)
+12:34:19.103 WARN  app.output             stderr        at async loadAndTransform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/vite/dist/node/chunks/node.js:19126:26)
+12:34:19.107 WARN  app.output             stderr  Error: Transform failed with 1 error:
+12:34:19.107 WARN  app.output             stderr  
+12:34:19.107 WARN  app.output             stderr  [PARSE_ERROR] Unexpected token
+12:34:19.107 WARN  app.output             stderr     ╭─[ src/lib/server/bad.ts:1:22 ]
+12:34:19.107 WARN  app.output             stderr     │
+12:34:19.107 WARN  app.output             stderr   1 │ export const value = ;
+12:34:19.107 WARN  app.output             stderr     │                      ┬  
+12:34:19.107 WARN  app.output             stderr     │                      ╰── 
+12:34:19.107 WARN  app.output             stderr  ───╯
+12:34:19.107 WARN  app.output             stderr  
+12:34:19.107 WARN  app.output             stderr  
+12:34:19.110 WARN  app.output             stderr  500 GET /
+12:34:19.123 WARN  request                GET / → site  500  5993.4ms
+12:34:20.208 WARN  app.output             stderr  Error: Transform failed with 1 error:
+12:34:20.208 WARN  app.output             stderr  
+12:34:20.208 WARN  app.output             stderr  [PARSE_ERROR] Unexpected token
+12:34:20.208 WARN  app.output             stderr     ╭─[ src/lib/server/bad.ts:1:22 ]
+12:34:20.208 WARN  app.output             stderr     │
+12:34:20.208 WARN  app.output             stderr   1 │ export const value = ;
+12:34:20.208 WARN  app.output             stderr     │                      ┬  
+12:34:20.208 WARN  app.output             stderr     │                      ╰── 
+12:34:20.208 WARN  app.output             stderr  ───╯
+12:34:20.208 WARN  app.output             stderr  
+12:34:20.208 WARN  app.output             stderr  
+12:34:20.208 WARN  app.output             stderr  
+12:34:20.243 WARN  app.output             stderr  500 GET /
+12:34:20.247 WARN  request                GET / → site  500  57.8ms
+12:34:20.376 INFO  request                GET /@vite/client → site  200  94.3ms
+12:34:20.834 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  3.3ms
+12:34:20.871 WARN  app.output             stderr  404 GET /favicon.ico
+12:34:20.873 INFO  request                GET /favicon.ico → site  404  13.9ms
+12:34:20.892 INFO  websocket              GET / → site  open
+12:34:25.395 INFO  request                GET / → site  101  4531.6ms
+12:34:25.568 INFO  shutdown               drain
+12:34:25.570 INFO  process.exited         -  pid=2578581 uid=0  signal=15
+12:34:25.570 INFO  process.exited         -  pid=2578582 uid=0  signal=15
+12:34:25.628 WARN  process.exited         site  pid=2578639 uid=1000  signal=15
+12:34:25.628 INFO  shutdown               stopped

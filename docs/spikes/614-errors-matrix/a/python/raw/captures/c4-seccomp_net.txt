@@ -1,0 +1,125 @@
+=================== FORMAT=pretty port=20142 ===================
+### wait_up rc=0 (0 ready, 1 blastit exited, 2 timeout)
+### MARK [ready] terminal lines so far: 12
+### CLIENT 13:39:14 GET /net -> status=500 curl_rc=0 (500 ct=text/plain; charset=utf-8 t=0.025356s)
+--- headers:
+HTTP/1.1 500 Internal Server Error
+Content-Type: text/plain; charset=utf-8
+Content-Length: 22
+
+--- body (first 1000 bytes):
+Internal Server Error
+
+### PROCESS TREE 13:39:15 [after GET /net] blastit pid=2628765 terminal lines so far: 20
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2628765 2595287 2628765 SNs        00:10  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2628765-e46760db7098df3d --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2629592 2628765 2628765 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2628765-e46760db7098df3d --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2629593 2628765 2628765 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2628765-e46760db7098df3d --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2629645 2628765 2628765 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2628765-e46760db7098df3d --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### MARK [after /net] terminal lines so far: 20
+### CLIENT 13:39:15 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.001051s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:39:15 [end] blastit pid=2628765 terminal lines so far: 21
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2628765 2595287 2628765 SNs        00:10  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2628765-e46760db7098df3d --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2629592 2628765 2628765 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2628765-e46760db7098df3d --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2629593 2628765 2628765 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2628765-e46760db7098df3d --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2629645 2628765 2628765 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2628765-e46760db7098df3d --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### STOP blastit pid=2628765 session pids: 2628765 2629592 2629593 2629645
+### blastit exit code=0
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20142
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+12:39:13.034 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:39:13.059 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+12:39:14.605 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized=19410  immortalize_ms=5.6ms  mem_total=32768MiB  mem_used=9775MiB  max_view_processes=616
+12:39:14.605 INFO  reload                 1 directory
+12:39:14.605 INFO  ready                  serving  routes=1  workers=16
+12:39:14.606 INFO  process.spawned        all  pid=2629645 uid=1000  fork=0.5ms
+12:39:14.611 INFO  process.cap            estimate_bytes=33554432  cap=616
+12:39:14.612 INFO  request                GET / → all  404  968.7ms
+12:39:14.640 WARN  app.output             stderr  Traceback (most recent call last):
+12:39:14.648 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/raw/work/app/app.py", line 74, in application
+12:39:14.648 WARN  app.output             stderr      s = socket.socket()
+12:39:14.648 WARN  app.output             stderr    File "/usr/lib/python3.13/socket.py", line 233, in __init__
+12:39:14.648 WARN  app.output             stderr      _socket.socket.__init__(self, family, type, proto, fileno)
+12:39:14.648 WARN  app.output             stderr      ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+12:39:14.648 WARN  app.output             stderr  PermissionError: [Errno 1] Operation not permitted
+12:39:14.648 WARN  request                GET /net → all  500  24.6ms
+12:39:15.680 INFO  request                GET /ok → all  200  0.5ms
+12:39:15.710 INFO  shutdown               drain
+12:39:15.711 INFO  process.exited         -  pid=2629593 uid=0  signal=15
+12:39:15.712 INFO  process.exited         -  pid=2629592 uid=0  signal=15
+12:39:15.712 WARN  process.exited         all  pid=2629645 uid=1000  signal=15
+12:39:15.712 INFO  shutdown               stopped
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20143 ===================
+### wait_up rc=0 (0 ready, 1 blastit exited, 2 timeout)
+### MARK [ready] terminal lines so far: 9
+### CLIENT 13:39:25 GET /net -> status=500 curl_rc=0 (500 ct=text/plain; charset=utf-8 t=0.102392s)
+--- headers:
+HTTP/1.1 500 Internal Server Error
+Content-Type: text/plain; charset=utf-8
+Content-Length: 22
+
+--- body (first 1000 bytes):
+Internal Server Error
+
+### PROCESS TREE 13:39:26 [after GET /net] blastit pid=2629872 terminal lines so far: 17
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2629872 2595287 2629872 SNs        00:08  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2629872-7922198dbd0569fc --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2629885 2629872 2629872 SNl        00:08  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2629872-7922198dbd0569fc --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2629886 2629872 2629872 SNl        00:08  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2629872-7922198dbd0569fc --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2630541 2629872 2629872 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2629872-7922198dbd0569fc --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### MARK [after /net] terminal lines so far: 17
+### CLIENT 13:39:26 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.007067s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:39:26 [end] blastit pid=2629872 terminal lines so far: 18
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2629872 2595287 2629872 SNs        00:08  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2629872-7922198dbd0569fc --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2629885 2629872 2629872 SNl        00:08  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2629872-7922198dbd0569fc --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2629886 2629872 2629872 SNl        00:08  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2629872-7922198dbd0569fc --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2630541 2629872 2629872 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2629872-7922198dbd0569fc --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### STOP blastit pid=2629872 session pids: 2629872 2629885 2629886 2630541
+### blastit exit code=0
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:39:17.785Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:39:17.785Z","level":"info","event":"runtime","component":"init","entrypoint":"python","version":"3.13.5","environment":"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv"}
+{"ts":"2026-12-07T12:39:17.877Z","level":"info","event":"boot","component":"init","stage":"preload","privilege":"unprivileged-dev","build":"0.2.1","immortalize":"on","immortalized":19410,"immortalize_ms":7.644692,"mem_total":34359738368,"mem_used":11029370392,"max_view_processes":592,"preset":null}
+{"ts":"2026-12-07T12:39:17.877Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:39:17.877Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:39:24.737Z","level":"info","event":"process.spawned","component":"init","route":"all","pid":2630541,"uid":1000,"fork_ms":613.1247239999999}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":321463,"cpu_ns":321463,"duration_ms":2920.68864,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":2914.0865590000003,"remote_addr":"127.0.0.1","request_id":"00000fef00000001","route":"all","rule":0,"status":404,"ts":"2026-12-07T12:39:24.862Z"}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":41030,"cpu_ns":41030,"duration_ms":1577.583161,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":1569.483308,"remote_addr":"127.0.0.1","request_id":"0000156b00000002","route":"all","rule":0,"status":404,"ts":"2026-12-07T12:39:24.863Z"}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":83195,"cpu_ns":83195,"duration_ms":1.3810719999999999,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":0.13694,"remote_addr":"127.0.0.1","request_id":"00001c9600000003","route":"all","rule":0,"status":404,"ts":"2026-12-07T12:39:25.122Z"}
+{"ts":"2026-12-07T12:39:25.218Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"Traceback (most recent call last):","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":22,"component":"scheduler","cost_ns":8207281,"cpu_ns":121548,"duration_ms":89.563729,"event":"request","level":"warn","method":"GET","outcome":"ok","path":"/net","queued_ms":0.137018,"remote_addr":"127.0.0.1","request_id":"00001cc300000004","route":"all","rule":0,"status":500,"ts":"2026-12-07T12:39:25.255Z"}
+{"ts":"2026-12-07T12:39:25.256Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"  File \"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/raw/work/app/app.py\", line 74, in application","part":1,"parts":1}
+{"ts":"2026-12-07T12:39:25.256Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"    s = socket.socket()","part":1,"parts":1}
+{"ts":"2026-12-07T12:39:25.256Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"  File \"/usr/lib/python3.13/socket.py\", line 233, in __init__","part":1,"parts":1}
+{"ts":"2026-12-07T12:39:25.256Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"    _socket.socket.__init__(self, family, type, proto, fileno)","part":1,"parts":1}
+{"ts":"2026-12-07T12:39:25.256Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^","part":1,"parts":1}
+{"ts":"2026-12-07T12:39:25.256Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"PermissionError: [Errno 1] Operation not permitted","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":63252,"cpu_ns":63252,"duration_ms":2.446682,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":0.13636299999999998,"remote_addr":"127.0.0.1","request_id":"0000219d00000005","route":"all","rule":0,"status":200,"ts":"2026-12-07T12:39:26.411Z"}
+{"ts":"2026-12-07T12:39:26.511Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:39:26.577Z","level":"info","event":"process.exited","component":"init","pid":2629885,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:39:26.577Z","level":"info","event":"process.exited","component":"init","pid":2629886,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:39:26.577Z","level":"warn","event":"process.exited","component":"init","route":"all","pid":2630541,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:39:26.577Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}
+### END TERMINAL (json)

@@ -1,0 +1,18 @@
+{"ts":"2026-12-07T12:07:11.212Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:07:11.216Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:07:11.873Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:07:11.873Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:07:11.898Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2347479,"uid":1000,"fork_ms":0.190187}
+{"ts":"2026-12-07T12:07:13.600Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"cap":200,"component":"scheduler","estimate_bytes":86651272,"event":"process.cap","level":"info","ts":"2026-12-07T12:07:15.382Z"}
+{"ts":"2026-12-07T12:07:15.383Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view; no entry: Vite answers every request","part":1,"parts":1}
+{"ts":"2026-12-07T12:07:15.519Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: stream 1 failed: Error: boom from plugin transformIndexHtml","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":91,"component":"scheduler","cost_ns":35622850,"cpu_ns":null,"duration_ms":3627.4051219999997,"event":"request","level":"warn","method":"GET","outcome":"client_gone","path":"/","queued_ms":3486.164444,"remote_addr":"127.0.0.1","request_id":"0000000500000001","route":"site","rule":0,"status":500,"ts":"2026-12-07T12:07:15.524Z"}
+{"ts":"2026-12-07T12:07:15.534Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: stream 2 failed: Error: boom from plugin transformIndexHtml","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":91,"component":"scheduler","cost_ns":4400776,"cpu_ns":null,"duration_ms":1439.140484,"event":"request","level":"warn","method":"GET","outcome":"ok","path":"/","queued_ms":1282.830248,"remote_addr":"127.0.0.1","request_id":"000008a000000002","route":"site","rule":0,"status":500,"ts":"2026-12-07T12:07:15.539Z"}
+{"ts":"2026-12-07T12:07:15.627Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: stream 3 failed: Error: boom from plugin transformIndexHtml","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":91,"component":"scheduler","cost_ns":3058172,"cpu_ns":null,"duration_ms":56.041352,"event":"request","level":"warn","method":"GET","outcome":"ok","path":"/","queued_ms":0.113051,"remote_addr":"127.0.0.1","request_id":"00000e5f00000003","route":"site","rule":0,"status":500,"ts":"2026-12-07T12:07:15.627Z"}
+{"ts":"2026-12-07T12:07:15.945Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:07:15.950Z","level":"info","event":"process.exited","component":"init","pid":2347460,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:07:15.976Z","level":"warn","event":"process.exited","component":"init","route":"site","pid":2347479,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:07:15.976Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}

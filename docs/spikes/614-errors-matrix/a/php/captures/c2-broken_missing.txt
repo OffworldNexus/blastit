@@ -1,0 +1,152 @@
+=================== FORMAT=pretty port=20260 ===================
+### wait_up rc=0 (0 ready)
+### CLIENT 13:56:38 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain;charset=UTF-8 t=0.011526s)
+--- headers:
+HTTP/1.1 200 OK
+Content-type: text/plain;charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### MARK [baseline served] terminal lines so far: 12
+### SAVE 1 (break): sed -i '1a require "nope_missing_file_xyz.php";' public/index.php
+### MARK [after break save] terminal lines so far: 15
+### CLIENT 13:56:42 GET /ok -> status=500 curl_rc=0 (500 ct=text/html; charset=UTF-8 t=0.087479s)
+--- headers:
+HTTP/1.1 500 Internal Server Error
+Content-type: text/html; charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+
+### PROCESS TREE 13:56:42 [after broken save] blastit pid=2779570 terminal lines so far: 23
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2779570 2765001 2779570 SNs        00:04  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2779570-d7c240f554acd806 --dev-host=127.0.0.1 --dev-policy-fd=3
+2779610 2779570 2779570 SNl        00:04  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2779570-d7c240f554acd806 --dev-host=127.0.0.1 --dev-policy-fd=3
+2779611 2779570 2779570 SNl        00:04  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2779570-d7c240f554acd806 --dev-host=127.0.0.1 --dev-policy-fd=3
+### SAVE 2 (fix): sed -i '2d' public/index.php
+### MARK [after fix save] terminal lines so far: 24
+### CLIENT 13:56:46 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain;charset=UTF-8 t=0.075859s)
+--- headers:
+HTTP/1.1 200 OK
+Content-type: text/plain;charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:56:46 [after fix save] blastit pid=2779570 terminal lines so far: 26
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2779570 2765001 2779570 SNs        00:09  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2779570-d7c240f554acd806 --dev-host=127.0.0.1 --dev-policy-fd=3
+2779610 2779570 2779570 SNl        00:08  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2779570-d7c240f554acd806 --dev-host=127.0.0.1 --dev-policy-fd=3
+2779611 2779570 2779570 SNl        00:08  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2779570-d7c240f554acd806 --dev-host=127.0.0.1 --dev-policy-fd=3
+2780633 2779570 2779570 SN         00:00  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2779570-d7c240f554acd806 --dev-host=127.0.0.1 --dev-policy-fd=3
+### STOP blastit pid=2779570 session pids: 2779570 2779610 2779611 2780633
+### blastit exit code=0
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20260
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+12:56:37.460 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:56:37.675 INFO  runtime                php 8.4.28  libphp /usr/lib/libphp8.4.so  php.ini /etc/php/8.4/embed/php.ini
+12:56:37.703 INFO  reload                 3 directories
+12:56:37.703 INFO  ready                  serving  routes=1  workers=16
+12:56:38.091 INFO  process.spawned        app  pid=2779666 uid=1000  fork=0.3ms
+12:56:38.128 INFO  process.cap            estimate_bytes=37009184  cap=498
+12:56:38.131 INFO  request                GET / → app  404  42.1ms
+12:56:38.174 INFO  request                GET /ok → app  200  4.6ms
+12:56:38.251 INFO  dev.reload             -  routes=1  reason=loaded  files=1
+12:56:38.254 INFO  process.retired        app  pid=2779666 uid=1000  reason=reload
+12:56:38.259 WARN  process.exited         app  pid=2779666 uid=1000  signal=9
+12:56:42.239 INFO  process.spawned        app  pid=2780035 uid=1000  fork=0.2ms
+12:56:42.316 WARN  app.output             stderr  PHP Warning:  require(nope_missing_file_xyz.php): Failed to open stream: No such file or directory in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 2
+12:56:42.316 WARN  app.output             stderr  PHP Fatal error:  Uncaught Error: Failed opening required 'nope_missing_file_xyz.php' (include_path='.') in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php:2
+12:56:42.316 WARN  app.output             stderr  Stack trace:
+12:56:42.316 WARN  app.output             stderr  #0 {main}
+12:56:42.316 WARN  app.output             stderr    thrown in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 2
+12:56:42.317 WARN  request                GET /ok → app  500 bailed  81.7ms
+12:56:42.327 INFO  process.exited         app  pid=2780035 uid=1000  status=0
+12:56:42.503 INFO  dev.reload             -  routes=1  reason=loaded  files=1
+12:56:46.501 INFO  process.spawned        app  pid=2780633 uid=1000  fork=0.2ms
+12:56:46.572 INFO  request                GET /ok → app  200  71.4ms
+12:56:46.781 INFO  shutdown               drain
+12:56:46.785 INFO  process.exited         -  pid=2779610 uid=0  signal=15
+12:56:46.789 WARN  process.exited         app  pid=2780633 uid=1000  signal=15
+12:56:46.789 INFO  shutdown               stopped
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20261 ===================
+### wait_up rc=0 (0 ready)
+### CLIENT 13:56:49 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain;charset=UTF-8 t=0.008378s)
+--- headers:
+HTTP/1.1 200 OK
+Content-type: text/plain;charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### MARK [baseline served] terminal lines so far: 8
+### SAVE 1 (break): sed -i '1a require "nope_missing_file_xyz.php";' public/index.php
+### MARK [after break save] terminal lines so far: 11
+### CLIENT 13:56:53 GET /ok -> status=500 curl_rc=0 (500 ct=text/html; charset=UTF-8 t=0.076848s)
+--- headers:
+HTTP/1.1 500 Internal Server Error
+Content-type: text/html; charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+
+### PROCESS TREE 13:56:53 [after broken save] blastit pid=2781230 terminal lines so far: 19
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2781230 2765001 2781230 SNs        00:04  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2781230-e66cfb4b6b591d3e --dev-host=127.0.0.1 --dev-policy-fd=3
+2781245 2781230 2781230 SNl        00:04  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2781230-e66cfb4b6b591d3e --dev-host=127.0.0.1 --dev-policy-fd=3
+2781246 2781230 2781230 SNl        00:04  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2781230-e66cfb4b6b591d3e --dev-host=127.0.0.1 --dev-policy-fd=3
+### SAVE 2 (fix): sed -i '2d' public/index.php
+### MARK [after fix save] terminal lines so far: 20
+### CLIENT 13:56:58 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain;charset=UTF-8 t=0.092649s)
+--- headers:
+HTTP/1.1 200 OK
+Content-type: text/plain;charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:56:58 [after fix save] blastit pid=2781230 terminal lines so far: 22
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2781230 2765001 2781230 SNs        00:09  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2781230-e66cfb4b6b591d3e --dev-host=127.0.0.1 --dev-policy-fd=3
+2781245 2781230 2781230 SNl        00:08  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2781230-e66cfb4b6b591d3e --dev-host=127.0.0.1 --dev-policy-fd=3
+2781246 2781230 2781230 SNl        00:08  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2781230-e66cfb4b6b591d3e --dev-host=127.0.0.1 --dev-policy-fd=3
+2782572 2781230 2781230 SN         00:00  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2781230-e66cfb4b6b591d3e --dev-host=127.0.0.1 --dev-policy-fd=3
+### STOP blastit pid=2781230 session pids: 2781230 2781245 2781246 2782572
+### blastit exit code=0
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:56:49.087Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:56:49.286Z","level":"info","event":"runtime","component":"init","entrypoint":"php","version":"8.4.28","libphp":"/usr/lib/libphp8.4.so","php_ini":"/etc/php/8.4/embed/php.ini"}
+{"ts":"2026-12-07T12:56:49.302Z","level":"info","event":"reload","component":"init","directories":3}
+{"ts":"2026-12-07T12:56:49.302Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:56:49.675Z","level":"info","event":"process.spawned","component":"init","route":"app","pid":2781277,"uid":1000,"fork_ms":0.236096}
+{"cap":552,"component":"scheduler","estimate_bytes":33554432,"event":"process.cap","level":"info","ts":"2026-12-07T12:56:49.735Z"}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":738510,"cpu_ns":402294,"duration_ms":83.38533600000001,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":71.990437,"remote_addr":"127.0.0.1","request_id":"0000016000000001","route":"app","rule":0,"status":404,"ts":"2026-12-07T12:56:49.747Z"}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":551092,"cpu_ns":412421,"duration_ms":1.890885,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":0.158613,"remote_addr":"127.0.0.1","request_id":"000001ec00000002","route":"app","rule":0,"status":200,"ts":"2026-12-07T12:56:49.806Z"}
+{"ts":"2026-12-07T12:56:49.878Z","level":"info","event":"dev.reload","component":"init","routes":["app"],"files":["/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php"],"reason":"loaded"}
+{"component":"scheduler","event":"process.retired","level":"info","pid":2781277,"reason":"reload","route":"app","ts":"2026-12-07T12:56:49.878Z","uid":1000}
+{"ts":"2026-12-07T12:56:49.880Z","level":"info","event":"process.exited","component":"init","route":"app","pid":2781277,"uid":1000,"status":0}
+{"ts":"2026-12-07T12:56:53.891Z","level":"info","event":"process.spawned","component":"init","route":"app","pid":2781995,"uid":1000,"fork_ms":0.245409}
+{"ts":"2026-12-07T12:56:53.960Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"PHP Warning:  require(nope_missing_file_xyz.php): Failed to open stream: No such file or directory in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 2","part":1,"parts":1}
+{"ts":"2026-12-07T12:56:53.961Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"PHP Fatal error:  Uncaught Error: Failed opening required 'nope_missing_file_xyz.php' (include_path='.') in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php:2","part":1,"parts":1}
+{"ts":"2026-12-07T12:56:53.961Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"Stack trace:","part":1,"parts":1}
+{"ts":"2026-12-07T12:56:53.961Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"#0 {main}","part":1,"parts":1}
+{"ts":"2026-12-07T12:56:53.961Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"  thrown in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 2","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":0,"component":"scheduler","cost_ns":10000000,"cpu_ns":747944,"duration_ms":71.38083400000001,"event":"request","level":"warn","method":"GET","outcome":"bailed","path":"/ok","queued_ms":68.185205,"remote_addr":"127.0.0.1","request_id":"000011e200000003","route":"app","rule":0,"status":500,"ts":"2026-12-07T12:56:53.961Z"}
+{"ts":"2026-12-07T12:56:53.964Z","level":"info","event":"process.exited","component":"init","route":"app","pid":2781995,"uid":1000,"status":0}
+{"ts":"2026-12-07T12:56:54.070Z","level":"info","event":"dev.reload","component":"init","routes":["app"],"files":["/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php"],"reason":"loaded"}
+{"ts":"2026-12-07T12:56:58.124Z","level":"info","event":"process.spawned","component":"init","route":"app","pid":2782572,"uid":1000,"fork_ms":0.157239}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":724159,"cpu_ns":377526,"duration_ms":91.52884399999999,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":84.356821,"remote_addr":"127.0.0.1","request_id":"0000226c00000004","route":"app","rule":0,"status":200,"ts":"2026-12-07T12:56:58.215Z"}
+{"ts":"2026-12-07T12:56:58.344Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:56:58.347Z","level":"info","event":"process.exited","component":"init","route":"app","pid":2782572,"uid":1000,"status":0}
+{"ts":"2026-12-07T12:56:58.348Z","level":"info","event":"process.exited","component":"init","pid":2781245,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:56:58.350Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}
+### END TERMINAL (json)

@@ -1,0 +1,32 @@
+{
+  "outPath": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/browser-sveltekit-k-c4-segv.json",
+  "name": "sveltekit-k-c4-segv",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "bad gateway",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 163,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/sveltekit-k-c4-segv-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 502,
+          "mime": "text/plain",
+          "frame": "3AF514BBC95DF0ED7C4376744D48F7B5"
+        }
+      ],
+      "consoleErrors": [
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 502 (Bad Gateway) http://127.0.0.1:8190/"
+        }
+      ],
+      "exceptions": []
+    }
+  ]
+}

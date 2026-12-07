@@ -1,0 +1,31 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:29:38.087 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:29:38.087 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:29:38.160 INFO  reload                 1 directory
+12:29:38.160 INFO  ready                  serving  routes=1  workers=16
+12:29:38.269 INFO  process.spawned        site  pid=2547124 uid=1000  fork=0.2ms
+12:29:38.998 WARN  app.output             stderr    vite       starting in the view
+12:29:43.219 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:29:44.108 WARN  app.output             stderr  Error: boom in hooks.server.ts handle
+12:29:44.110 WARN  app.output             stderr      at Object.handle (src/hooks.server.ts:2:8)
+12:29:44.111 WARN  app.output             stderr  500 GET /
+12:29:44.121 WARN  request                GET / → site  500  5852.9ms
+12:29:45.502 WARN  app.output             stderr  Error: boom in hooks.server.ts handle
+12:29:45.502 WARN  app.output             stderr      at Object.handle (src/hooks.server.ts:2:8)
+12:29:45.504 WARN  app.output             stderr  500 GET /
+12:29:45.506 WARN  request                GET / → site  500  6.7ms
+12:29:45.542 INFO  request                GET /@vite/client → site  200  21.2ms
+12:29:45.571 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  1.5ms
+12:29:45.580 INFO  websocket              GET / → site  open
+12:29:45.584 WARN  app.output             stderr  Error: boom in hooks.server.ts handle
+12:29:45.584 WARN  app.output             stderr      at Object.handle (src/hooks.server.ts:2:8)
+12:29:45.584 WARN  app.output             stderr  500 GET /favicon.ico
+12:29:45.585 WARN  request                GET /favicon.ico → site  500  5.7ms
+12:29:50.579 INFO  request                GET / → site  101  5001.7ms
+12:29:50.676 INFO  shutdown               drain
+12:29:50.678 INFO  process.exited         -  pid=2547102 uid=0  signal=15
+12:29:50.731 WARN  process.exited         site  pid=2547124 uid=1000  signal=15
+12:29:50.731 INFO  shutdown               stopped

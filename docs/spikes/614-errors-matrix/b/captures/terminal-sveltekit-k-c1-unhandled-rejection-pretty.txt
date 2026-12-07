@@ -1,0 +1,59 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:31:41.425 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:31:41.425 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:31:41.950 INFO  reload                 1 directory
+12:31:41.950 INFO  ready                  serving  routes=1  workers=16
+12:31:54.620 INFO  process.spawned        site  pid=2559451 uid=1000  fork=0.2ms
+12:32:00.840 WARN  app.output             stderr    vite       starting in the view
+12:32:04.688 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:32:04.689 INFO  process.cap            estimate_bytes=228892176  cap=95
+12:32:06.136 WARN  app.output             stderr  /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.server.ts:2
+12:32:06.136 WARN  app.output             stderr  \tPromise.reject(new Error('unawaited rejection in load'));
+12:32:06.136 WARN  app.output             stderr  \t               ^
+12:32:06.136 WARN  app.output             stderr  
+12:32:06.136 WARN  app.output             stderr  Error: unawaited rejection in load
+12:32:06.136 WARN  app.output             stderr      at load (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.server.ts:2:17)
+12:32:06.136 WARN  app.output             stderr      at eval (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/@sveltejs/kit/src/runtime/server/page/load_data.js:94:10)
+12:32:06.136 WARN  app.output             stderr      at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)
+12:32:06.136 WARN  app.output             stderr      at with_request_store (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/@sveltejs/kit/src/exports/internal/server/event.js:61:20)
+12:32:06.136 WARN  app.output             stderr      at fn (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/@sveltejs/kit/src/runtime/server/page/load_data.js:93:25)
+12:32:06.136 WARN  app.output             stderr      at record_span (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/@sveltejs/kit/src/exports/internal/server/telemetry.js:35:10)
+12:32:06.136 WARN  app.output             stderr      at load_server_data (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/@sveltejs/kit/src/runtime/server/page/load_data.js:83:23)
+12:32:06.136 WARN  app.output             stderr      at eval (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/@sveltejs/kit/src/runtime/server/page/index.js:179:32)
+12:32:06.137 WARN  app.output             stderr  
+12:32:06.137 WARN  app.output             stderr  Node.js v26.14.0
+12:32:06.215 WARN  request                GET / → site  502 view_died  18539.9ms
+12:32:06.217 WARN  process.exited         site  pid=2559451 uid=1000  status=1
+12:32:07.358 INFO  process.spawned        site  pid=2559988 uid=1000  fork=0.2ms
+12:32:07.714 WARN  app.output             stderr    vite       starting in the view
+12:32:08.601 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:32:09.344 WARN  app.output             stderr  /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.server.ts:2
+12:32:09.344 WARN  app.output             stderr  \tPromise.reject(new Error('unawaited rejection in load'));
+12:32:09.345 WARN  app.output             stderr  \t               ^
+12:32:09.345 WARN  app.output             stderr  
+12:32:09.345 WARN  app.output             stderr  Error: unawaited rejection in load
+12:32:09.345 WARN  app.output             stderr      at load (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.server.ts:2:17)
+12:32:09.345 WARN  app.output             stderr      at eval (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/@sveltejs/kit/src/runtime/server/page/load_data.js:94:10)
+12:32:09.345 WARN  app.output             stderr      at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)
+12:32:09.345 WARN  app.output             stderr      at with_request_store (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/@sveltejs/kit/src/exports/internal/server/event.js:61:20)
+12:32:09.345 WARN  app.output             stderr      at fn (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/@sveltejs/kit/src/runtime/server/page/load_data.js:93:25)
+12:32:09.345 WARN  app.output             stderr      at record_span (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/@sveltejs/kit/src/exports/internal/server/telemetry.js:35:10)
+12:32:09.345 WARN  app.output             stderr      at load_server_data (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/@sveltejs/kit/src/runtime/server/page/load_data.js:83:23)
+12:32:09.345 WARN  app.output             stderr      at eval (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/node_modules/@sveltejs/kit/src/runtime/server/page/index.js:179:32)
+12:32:09.345 WARN  app.output             stderr  
+12:32:09.345 WARN  app.output             stderr  Node.js v26.14.0
+12:32:09.391 WARN  process.exited         site  pid=2559988 uid=1000  status=1
+12:32:09.391 WARN  request                GET / → site  502 view_died  2033.7ms
+12:32:09.422 INFO  process.spawned        site  pid=2560379 uid=1000  fork=0.2ms
+12:32:09.569 WARN  app.output             stderr    vite       starting in the view
+12:32:10.119 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:32:10.876 WARN  app.output             stderr  404 GET /favicon.ico
+12:32:10.883 INFO  request                GET /favicon.ico → site  404  1461.0ms
+12:32:14.547 INFO  shutdown               drain
+12:32:14.547 INFO  process.exited         -  pid=2559360 uid=0  signal=15
+12:32:14.547 INFO  process.exited         -  pid=2559361 uid=0  signal=15
+12:32:14.599 WARN  process.exited         site  pid=2560379 uid=1000  signal=15
+12:32:14.599 INFO  shutdown               stopped

@@ -1,0 +1,80 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:14:19.521 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:14:19.521 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:14:19.611 INFO  reload                 1 directory
+12:14:19.611 INFO  ready                  serving  routes=1  workers=16
+12:14:19.664 INFO  process.spawned        site  pid=2423975 uid=1000  fork=0.3ms
+12:14:19.992 WARN  app.output             stderr    vite       starting in the view
+12:14:20.467 INFO  process.cap            estimate_bytes=263413856  cap=67
+12:14:20.471 WARN  app.output             stderr  blastit view: vite dev server in the view; no entry: Vite answers every request
+12:14:20.647 INFO  request                GET / → site  200  983.7ms
+12:14:21.908 WARN  app.output             stderr  file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/.vite-temp/vite.config.js.timestamp-1796645660347-1bdc4ef164ac.mjs:6
+12:14:21.908 WARN  app.output             stderr  \t\t\tthrow new Error("boom from a timer, no request");
+12:14:21.908 WARN  app.output             stderr  \t\t\t^
+12:14:21.908 WARN  app.output             stderr  
+12:14:21.908 WARN  app.output             stderr  Error: boom from a timer, no request
+12:14:21.908 WARN  app.output             stderr      at Timeout._onTimeout (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/.vite-temp/vite.config.js.timestamp-1796645660347-1bdc4ef164ac.mjs:6:10)
+12:14:21.908 WARN  app.output             stderr      at listOnTimeout (node:internal/timers:685:17)
+12:14:21.908 WARN  app.output             stderr      at process.processTimers (node:internal/timers:618:7)
+12:14:21.908 WARN  app.output             stderr  
+12:14:21.908 WARN  app.output             stderr  Node.js v26.14.0
+12:14:21.922 WARN  process.exited         site  pid=2423975 uid=1000  status=1
+12:14:28.084 INFO  process.spawned        site  pid=2424871 uid=1000  fork=0.2ms
+12:14:28.895 WARN  app.output             stderr    vite       starting in the view
+12:14:29.252 WARN  app.output             stderr  blastit view: vite dev server in the view; no entry: Vite answers every request
+12:14:29.579 INFO  request                GET / → site  200  1495.7ms
+12:14:29.795 INFO  request                GET /src/main.js → site  200  96.3ms
+12:14:29.826 INFO  request                GET /src/style.css → site  200  10.3ms
+12:14:29.826 INFO  request                GET /src/assets/hero.png → site  200  10.3ms
+12:14:29.851 INFO  request                GET /src/assets/javascript.svg → site  200  25.2ms
+12:14:29.851 INFO  request                GET /src/assets/vite.svg → site  200  25.3ms
+12:14:29.863 INFO  request                GET /src/counter.js → site  200  37.5ms
+12:14:29.971 INFO  request                GET /@vite/client → site  200  276.4ms
+12:14:29.996 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  2.5ms
+12:14:30.030 INFO  websocket              GET / → site  open
+12:14:30.056 INFO  request                GET /icons.svg → site  200  26.9ms
+12:14:30.063 INFO  request                GET /src/assets/vite.svg → site  200  25.8ms
+12:14:30.065 INFO  request                GET /src/assets/hero.png → site  200  34.8ms
+12:14:30.195 INFO  request                GET /favicon.svg → site  200  27.0ms
+12:14:30.715 WARN  app.output             stderr  file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/.vite-temp/vite.config.js.timestamp-1796645668982-ddc2796c253ed8.mjs:6
+12:14:30.715 WARN  app.output             stderr  \t\t\tthrow new Error("boom from a timer, no request");
+12:14:30.715 WARN  app.output             stderr  \t\t\t^
+12:14:30.715 WARN  app.output             stderr  
+12:14:30.715 WARN  app.output             stderr  Error: boom from a timer, no request
+12:14:30.715 WARN  app.output             stderr      at Timeout._onTimeout (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/.vite-temp/vite.config.js.timestamp-1796645668982-ddc2796c253ed8.mjs:6:10)
+12:14:30.715 WARN  app.output             stderr      at listOnTimeout (node:internal/timers:685:17)
+12:14:30.715 WARN  app.output             stderr      at process.processTimers (node:internal/timers:618:7)
+12:14:30.715 WARN  app.output             stderr  
+12:14:30.715 WARN  app.output             stderr  Node.js v26.14.0
+12:14:30.752 INFO  request                GET / → site  101 view_died  740.1ms
+12:14:30.761 WARN  process.exited         site  pid=2424871 uid=1000  status=1
+12:14:30.824 INFO  process.spawned        site  pid=2425385 uid=1000  fork=0.3ms
+12:14:31.711 WARN  app.output             stderr    vite       starting in the view
+12:14:32.109 WARN  app.output             stderr  blastit view: vite dev server in the view; no entry: Vite answers every request
+12:14:32.126 WARN  app.output             stderr  blastit view: no upgrade export in this view, so this websocket is refused with 403
+12:14:32.156 INFO  request                GET / → site  403  1332.8ms
+12:14:33.163 WARN  app.output             stderr  blastit view: no upgrade export in this view, so this websocket is refused with 403
+12:14:33.163 INFO  request                GET / → site  403  1.7ms
+12:14:33.551 WARN  app.output             stderr  file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/.vite-temp/vite.config.js.timestamp-1796645671863-fcaf9531743b38.mjs:6
+12:14:33.551 WARN  app.output             stderr  \t\t\tthrow new Error("boom from a timer, no request");
+12:14:33.552 WARN  app.output             stderr  \t\t\t^
+12:14:33.552 WARN  app.output             stderr  
+12:14:33.552 WARN  app.output             stderr  Error: boom from a timer, no request
+12:14:33.552 WARN  app.output             stderr      at Timeout._onTimeout (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/.vite-temp/vite.config.js.timestamp-1796645671863-fcaf9531743b38.mjs:6:10)
+12:14:33.552 WARN  app.output             stderr      at listOnTimeout (node:internal/timers:685:17)
+12:14:33.552 WARN  app.output             stderr      at process.processTimers (node:internal/timers:618:7)
+12:14:33.552 WARN  app.output             stderr  
+12:14:33.552 WARN  app.output             stderr  Node.js v26.14.0
+12:14:33.594 WARN  process.exited         site  pid=2425385 uid=1000  status=1
+12:14:34.174 INFO  process.spawned        site  pid=2426009 uid=1000  fork=0.2ms
+12:14:34.778 INFO  request                GET / → site  0 client_gone  605.2ms
+12:14:35.212 WARN  app.output             stderr    vite       starting in the view
+12:14:35.577 WARN  app.output             stderr  blastit view: vite dev server in the view; no entry: Vite answers every request
+12:14:35.639 INFO  shutdown               drain
+12:14:35.641 INFO  process.exited         -  pid=2423951 uid=0  signal=15
+12:14:35.656 INFO  process.exited         -  pid=2423952 uid=0  signal=15
+12:14:35.689 WARN  process.exited         site  pid=2426009 uid=1000  status=143
+12:14:35.689 INFO  shutdown               stopped

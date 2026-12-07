@@ -1,0 +1,55 @@
+## boot-ready after ~600ms (port answers)
+# curl -i http://127.0.0.1:8190/ (first request, as the developer sees it)
+HTTP/1.1 502 Bad Gateway
+Content-Type: text/plain; charset=utf-8
+Content-Length: 12
+
+bad gateway
+
+[curl-status=502 time=3.431632s]
+
+[extra curl 1] status=502 time=3.624411s
+[extra curl 2] status=502 time=3.776567s
+[extra curl 3] status=502 time=4.127336s
+[extra curl 4] status=502 time=3.010434s
+## process tree [boot-after-first-curl] tag=sveltekit-k-c4-exit1 root=2795528 at 13:59:50
+2795528       1 2795528 SNs        00:18 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2795528-108541b899bc75f8 --dev-host=127.0.0.1 --dev-policy-fd=3
+2795560 2795528 2795528 SNl        00:18 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2795528-108541b899bc75f8 --dev-host=127.0.0.1 --dev-policy-fd=3
+2795561 2795528 2795528 SNl        00:18 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2795528-108541b899bc75f8 --dev-host=127.0.0.1 --dev-policy-fd=3
+## process tree [before-stop] tag=sveltekit-k-c4-exit1 root=2795528 at 13:59:50
+2795528       1 2795528 SNs        00:18 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2795528-108541b899bc75f8 --dev-host=127.0.0.1 --dev-policy-fd=3
+2795560 2795528 2795528 SNl        00:18 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2795528-108541b899bc75f8 --dev-host=127.0.0.1 --dev-policy-fd=3
+2795561 2795528 2795528 SNl        00:18 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2795528-108541b899bc75f8 --dev-host=127.0.0.1 --dev-policy-fd=3
+stopping tag=sveltekit-k-c4-exit1 pgid=2795528
+stopped cleanly after 2x100ms
+## terminal (32 lines) /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/terminal-sveltekit-k-c4-exit1-json.txt
+{"ts":"2026-12-07T12:59:31.888Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:59:31.888Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:59:32.119Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:59:32.119Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:59:32.229Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2795627,"uid":1000,"fork_ms":0.245437}
+{"ts":"2026-12-07T12:59:32.692Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:33.718Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view (entrypoint vite): Vite answers every request","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:35.655Z","level":"warn","event":"process.exited","component":"init","route":"site","pid":2795627,"uid":1000,"status":1}
+{"bytes_in":0,"bytes_out":12,"component":"scheduler","cost_ns":1935966115,"cpu_ns":null,"duration_ms":3427.831917,"event":"request","level":"warn","method":"GET","outcome":"view_died","path":"/","queued_ms":1491.866519,"remote_addr":"127.0.0.1","request_id":"0000006400000001","route":"site","rule":0,"status":502,"ts":"2026-12-07T12:59:35.655Z"}
+{"ts":"2026-12-07T12:59:35.681Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2795855,"uid":1000,"fork_ms":0.186066}
+{"ts":"2026-12-07T12:59:36.134Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:37.431Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view (entrypoint vite): Vite answers every request","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":12,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":3618.5729929999998,"event":"request","level":"warn","method":"GET","outcome":"view_died","path":"/","queued_ms":1753.2648570000001,"remote_addr":"127.0.0.1","request_id":"00000de100000002","route":"site","rule":0,"status":502,"ts":"2026-12-07T12:59:39.299Z"}
+{"ts":"2026-12-07T12:59:39.299Z","level":"warn","event":"process.exited","component":"init","route":"site","pid":2795855,"uid":1000,"status":1}
+{"ts":"2026-12-07T12:59:39.356Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2796349,"uid":1000,"fork_ms":0.192365}
+{"ts":"2026-12-07T12:59:39.706Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:41.379Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view (entrypoint vite): Vite answers every request","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:43.111Z","level":"warn","event":"process.exited","component":"init","route":"site","pid":2796349,"uid":1000,"status":1}
+{"bytes_in":0,"bytes_out":12,"component":"scheduler","cost_ns":1720840722,"cpu_ns":null,"duration_ms":3755.823655,"event":"request","level":"warn","method":"GET","outcome":"view_died","path":"/","queued_ms":2034.983783,"remote_addr":"127.0.0.1","request_id":"00001c3c00000003","route":"site","rule":0,"status":502,"ts":"2026-12-07T12:59:43.111Z"}
+{"ts":"2026-12-07T12:59:43.130Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2796696,"uid":1000,"fork_ms":0.241931}
+{"ts":"2026-12-07T12:59:43.473Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:45.333Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view (entrypoint vite): Vite answers every request","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":12,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":4126.0833999999995,"event":"request","level":"warn","method":"GET","outcome":"view_died","path":"/","queued_ms":2204.5358840000004,"remote_addr":"127.0.0.1","request_id":"00002af900000004","route":"site","rule":0,"status":502,"ts":"2026-12-07T12:59:47.255Z"}
+{"ts":"2026-12-07T12:59:47.257Z","level":"warn","event":"process.exited","component":"init","route":"site","pid":2796696,"uid":1000,"status":1}
+{"ts":"2026-12-07T12:59:47.273Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2797108,"uid":1000,"fork_ms":0.154195}
+{"ts":"2026-12-07T12:59:47.710Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:48.906Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view (entrypoint vite): Vite answers every request","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:50.275Z","level":"warn","event":"process.exited","component":"init","route":"site","pid":2797108,"uid":1000,"status":1}
+{"bytes_in":0,"bytes_out":12,"component":"scheduler","cost_ns":1371832491,"cpu_ns":null,"duration_ms":3008.026709,"event":"request","level":"warn","method":"GET","outcome":"view_died","path":"/","queued_ms":1636.196384,"remote_addr":"127.0.0.1","request_id":"00003b2800000005","route":"site","rule":0,"status":502,"ts":"2026-12-07T12:59:50.279Z"}
+{"ts":"2026-12-07T12:59:50.345Z","level":"info","event":"shutdown","component":"init","s

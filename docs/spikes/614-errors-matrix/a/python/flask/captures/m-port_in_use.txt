@@ -1,0 +1,40 @@
+=================== FORMAT=pretty port=20118 ===================
+### busy listener pid=2581280 (started by us) on 127.0.0.1:20118; this curl reaches that listener, not blastit
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:34:41 GET /ok -> status=000 curl_rc=28 (000 ct= t=12.004897s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:34:41 [end] blastit pid=2581487 terminal lines so far: 7
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2581487 session pids: 
+### blastit exit code=1
+### busy listener stopped by pid
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20118
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+12:34:26.932 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:34:26.932 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+12:34:26.955 ERROR app.output             stderr  binding 127.0.0.1:20118: Address already in use (os error 98)
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20119 ===================
+### busy listener pid=2583055 (started by us) on 127.0.0.1:20119; this curl reaches that listener, not blastit
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:34:59 GET /ok -> status=000 curl_rc=28 (000 ct= t=12.007129s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:34:59 [end] blastit pid=2583064 terminal lines so far: 3
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2583064 session pids: 
+### blastit exit code=1
+### busy listener stopped by pid
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:34:44.704Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:34:44.704Z","level":"info","event":"runtime","component":"init","entrypoint":"python","version":"3.13.5","environment":"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv"}
+{"ts":"2026-12-07T12:34:44.721Z","level":"error","event":"app.output","component":"init","stream":"stderr","line":"binding 127.0.0.1:20119: Address already in use (os error 98)","part":1,"parts":1}
+### END TERMINAL (json)

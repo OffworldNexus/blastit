@@ -1,0 +1,23 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:06:53.836 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:06:53.836 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:06:53.981 INFO  reload                 1 directory
+12:06:53.981 INFO  ready                  serving  routes=1  workers=16
+12:06:54.168 INFO  process.spawned        site  pid=2344014 uid=1000  fork=0.3ms
+12:06:54.995 WARN  app.output             stderr    vite       starting in the view
+12:06:55.429 WARN  app.output             stderr  blastit view: vite dev server in the view; no entry: Vite answers every request
+12:06:55.549 WARN  app.output             stderr  blastit view: stream 1 failed: Error: boom from plugin transformIndexHtml
+12:06:55.551 WARN  request                GET / → site  500  1384.5ms
+12:06:55.641 WARN  app.output             stderr  blastit view: stream 2 failed: Error: boom from plugin transformIndexHtml
+12:06:55.642 WARN  request                GET / → site  500  41.0ms
+12:06:58.080 WARN  app.output             stderr  blastit view: stream 3 failed: Error: boom from plugin transformIndexHtml
+12:06:58.096 WARN  request                GET / → site  500  34.0ms
+12:06:58.177 INFO  request                GET /favicon.ico → site  404  5.8ms
+12:07:05.324 INFO  shutdown               drain
+12:07:05.327 INFO  process.exited         -  pid=2343979 uid=0  signal=15
+12:07:05.339 INFO  process.exited         -  pid=2343978 uid=0  signal=15
+12:07:05.360 INFO  process.exited         site  pid=2344014 uid=1000  status=0
+12:07:05.360 INFO  shutdown               stopped

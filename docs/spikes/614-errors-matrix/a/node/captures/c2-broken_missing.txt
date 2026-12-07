@@ -1,0 +1,186 @@
+=================== FORMAT=pretty port=20040 ===================
+### wait_up rc=0 (0 ready)
+### CLIENT 13:12:36 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.006254s)
+--- headers:
+HTTP/1.1 200 OK
+content-type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### MARK [baseline served] terminal lines so far: 13
+### SAVE 1 (break): sed -i '1i import 'nope';' handler.mjs
+### MARK [after break save] terminal lines so far: 16
+### CLIENT 13:12:42 GET /ok -> status=502 curl_rc=0 (502 ct=text/plain; charset=utf-8 t=0.829734s)
+--- headers:
+HTTP/1.1 502 Bad Gateway
+Content-Type: text/plain; charset=utf-8
+Content-Length: 12
+
+--- body (first 1000 bytes):
+bad gateway
+
+### PROCESS TREE 13:12:42 [after broken save] blastit pid=2412795 terminal lines so far: 38
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2412795 2409501 2412795 SNs        00:06  |       |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2412795-29c339541e85b942 --dev-host=127.0.0.1 --dev-policy-fd=3
+2412827 2412795 2412795 SNl        00:05  |       |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2412795-29c339541e85b942 --dev-host=127.0.0.1 --dev-policy-fd=3
+2412828 2412795 2412795 SNl        00:05  |       |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2412795-29c339541e85b942 --dev-host=127.0.0.1 --dev-policy-fd=3
+### SAVE 2 (fix): sed -i '1d' handler.mjs
+### MARK [after fix save] terminal lines so far: 39
+### CLIENT 13:12:46 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.375253s)
+--- headers:
+HTTP/1.1 200 OK
+content-type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:12:46 [after fix save] blastit pid=2412795 terminal lines so far: 42
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2412795 2409501 2412795 SNs        00:10  |       |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2412795-29c339541e85b942 --dev-host=127.0.0.1 --dev-policy-fd=3
+2412827 2412795 2412795 SNl        00:10  |       |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2412795-29c339541e85b942 --dev-host=127.0.0.1 --dev-policy-fd=3
+2412828 2412795 2412795 SNl        00:10  |       |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2412795-29c339541e85b942 --dev-host=127.0.0.1 --dev-policy-fd=3
+2413476 2412795 2412795 SNl        00:00  |       |       |   \_ node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=serve --frame-max=1048576 --entry=/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/node/work/app/handler.mjs --report=13:0
+### STOP blastit pid=2412795 session pids: 2412795 2412827 2412828 2413476
+### blastit exit code=0
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20040
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+12:12:35.824 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:12:35.824 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:12:36.038 INFO  reload                 1 directory
+12:12:36.038 INFO  ready                  serving  routes=1  workers=16
+12:12:36.423 INFO  process.spawned        app  pid=2412884 uid=1000  fork=0.2ms
+12:12:36.560 INFO  process.cap            estimate_bytes=61306688  cap=295
+12:12:36.561 WARN  app.output             stderr  blastit view: serving the handler export
+12:12:36.579 INFO  request                GET / → app  404  163.4ms
+12:12:36.611 INFO  request                GET /ok → app  200  2.0ms
+12:12:36.681 INFO  dev.reload             -  routes=1  reason=loaded  files=1
+12:12:36.681 INFO  process.retired        app  pid=2412884 uid=1000  reason=reload
+12:12:36.689 WARN  process.exited         app  pid=2412884 uid=1000  signal=9
+12:12:41.175 INFO  process.spawned        app  pid=2413064 uid=1000  fork=0.2ms
+12:12:41.991 WARN  app.output             stderr  node:internal/modules/package_json_reader:378
+12:12:41.991 WARN  app.output             stderr    throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);
+12:12:41.991 WARN  app.output             stderr          ^
+12:12:41.991 WARN  app.output             stderr  
+12:12:41.991 WARN  app.output             stderr  Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'nope' imported from /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/node/work/app/handler.mjs
+12:12:41.991 WARN  app.output             stderr      at Object.getPackageJSONURL (node:internal/modules/package_json_reader:378:9)
+12:12:41.991 WARN  app.output             stderr      at packageResolve (node:internal/modules/esm/resolve:751:25)
+12:12:41.991 WARN  app.output             stderr      at moduleResolve (node:internal/modules/esm/resolve:840:18)
+12:12:41.991 WARN  app.output             stderr      at defaultResolve (node:internal/modules/esm/resolve:973:11)
+12:12:41.991 WARN  app.output             stderr      at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+12:12:41.991 WARN  app.output             stderr      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+12:12:41.991 WARN  app.output             stderr      at ModuleLoader.resolveSync (node:internal/modules/esm/loader:814:56)
+12:12:41.991 WARN  app.output             stderr      at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:655:27)
+12:12:41.991 WARN  app.output             stderr      at ModuleJobSync.syncLink (node:internal/modules/esm/module_job:328:33)
+12:12:41.991 WARN  app.output             stderr      at ModuleJobSync.link (node:internal/modules/esm/module_job:626:17) {
+12:12:41.991 WARN  app.output             stderr    code: 'ERR_MODULE_NOT_FOUND'
+12:12:41.991 WARN  app.output             stderr  }
+12:12:41.991 WARN  app.output             stderr  
+12:12:41.991 WARN  app.output             stderr  Node.js v26.14.0
+12:12:41.996 WARN  process.exited         app  pid=2413064 uid=1000  status=1
+12:12:41.996 WARN  request                GET /ok → app  502 view_died  821.3ms
+12:12:42.094 INFO  dev.reload             -  routes=1  reason=loaded  files=1
+12:12:46.107 INFO  process.spawned        app  pid=2413476 uid=1000  fork=0.3ms
+12:12:46.452 WARN  app.output             stderr  blastit view: serving the handler export
+12:12:46.480 INFO  request                GET /ok → app  200  374.0ms
+12:12:46.617 INFO  shutdown               drain
+12:12:46.619 INFO  process.exited         -  pid=2412827 uid=0  signal=15
+12:12:46.621 WARN  process.exited         app  pid=2413476 uid=1000  signal=15
+12:12:46.621 INFO  shutdown               stopped
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20041 ===================
+### wait_up rc=0 (0 ready)
+### CLIENT 13:12:49 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.003680s)
+--- headers:
+HTTP/1.1 200 OK
+content-type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### MARK [baseline served] terminal lines so far: 9
+### SAVE 1 (break): sed -i '1i import 'nope';' handler.mjs
+### MARK [after break save] terminal lines so far: 12
+### CLIENT 13:12:53 GET /ok -> status=502 curl_rc=0 (502 ct=text/plain; charset=utf-8 t=0.191784s)
+--- headers:
+HTTP/1.1 502 Bad Gateway
+Content-Type: text/plain; charset=utf-8
+Content-Length: 12
+
+--- body (first 1000 bytes):
+bad gateway
+
+### PROCESS TREE 13:12:53 [after broken save] blastit pid=2413976 terminal lines so far: 34
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2413976 2409501 2413976 SNs        00:05  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2413976-d221ed0324ab59cf --dev-host=127.0.0.1 --dev-policy-fd=3
+2414051 2413976 2413976 SNl        00:04  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2413976-d221ed0324ab59cf --dev-host=127.0.0.1 --dev-policy-fd=3
+2414052 2413976 2413976 SNl        00:04  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2413976-d221ed0324ab59cf --dev-host=127.0.0.1 --dev-policy-fd=3
+### SAVE 2 (fix): sed -i '1d' handler.mjs
+### MARK [after fix save] terminal lines so far: 35
+### CLIENT 13:12:58 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.134417s)
+--- headers:
+HTTP/1.1 200 OK
+content-type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:12:58 [after fix save] blastit pid=2413976 terminal lines so far: 38
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2413976 2409501 2413976 SNs        00:09  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2413976-d221ed0324ab59cf --dev-host=127.0.0.1 --dev-policy-fd=3
+2414051 2413976 2413976 SNl        00:09  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2413976-d221ed0324ab59cf --dev-host=127.0.0.1 --dev-policy-fd=3
+2414052 2413976 2413976 SNl        00:09  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2413976-d221ed0324ab59cf --dev-host=127.0.0.1 --dev-policy-fd=3
+2414702 2413976 2413976 SNl        00:00  |   |   |       |   \_ node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=serve --frame-max=1048576 --entry=/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/node/work/app/handler.mjs --report=13:0
+### STOP blastit pid=2413976 session pids: 2413976 2414051 2414052 2414702
+### blastit exit code=0
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:12:48.869Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:12:48.869Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:12:49.227Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:12:49.227Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:12:49.479Z","level":"info","event":"process.spawned","component":"init","route":"app","pid":2414126,"uid":1000,"fork_ms":0.216874}
+{"ts":"2026-12-07T12:12:49.591Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"blastit view: serving the handler export","part":1,"parts":1}
+{"cap":114,"component":"scheduler","estimate_bytes":166644056,"event":"process.cap","level":"info","ts":"2026-12-07T12:12:49.596Z"}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":1659657,"cpu_ns":null,"duration_ms":132.767601,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":120.624105,"remote_addr":"127.0.0.1","request_id":"0000010700000001","route":"app","rule":0,"status":404,"ts":"2026-12-07T12:12:49.608Z"}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":637935,"cpu_ns":null,"duration_ms":1.94849,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":0.120641,"remote_addr":"127.0.0.1","request_id":"000001c900000002","route":"app","rule":0,"status":200,"ts":"2026-12-07T12:12:49.671Z"}
+{"ts":"2026-12-07T12:12:49.735Z","level":"info","event":"dev.reload","component":"init","routes":["app"],"files":["/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/node/work/app/handler.mjs"],"reason":"loaded"}
+{"component":"scheduler","event":"process.retired","level":"info","pid":2414126,"reason":"reload","route":"app","ts":"2026-12-07T12:12:49.735Z","uid":1000}
+{"ts":"2026-12-07T12:12:49.745Z","level":"warn","event":"process.exited","component":"init","route":"app","pid":2414126,"uid":1000,"signal":9}
+{"ts":"2026-12-07T12:12:53.733Z","level":"info","event":"process.spawned","component":"init","route":"app","pid":2414304,"uid":1000,"fork_ms":0.225219}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"node:internal/modules/package_json_reader:378","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"  throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"        ^","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'nope' imported from /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/node/work/app/handler.mjs","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:378:9)","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"    at packageResolve (node:internal/modules/esm/resolve:751:25)","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"    at moduleResolve (node:internal/modules/esm/resolve:840:18)","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"    at defaultResolve (node:internal/modules/esm/resolve:973:11)","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"    at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:814:56)","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"    at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:655:27)","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"    at ModuleJobSync.syncLink (node:internal/modules/esm/module_job:328:33)","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"    at ModuleJobSync.link (node:internal/modules/esm/module_job:626:17) {","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"  code: 'ERR_MODULE_NOT_FOUND'","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.912Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"}","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.913Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:12:53.913Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"Node.js v26.14.0","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":12,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":190.11758,"event":"request","level":"warn","method":"GET","outcome":"view_died","path":"/ok","queued_ms":190.122693,"remote_addr":"127.0.0.1","request_id":"000011a800000003","route":"app","rule":0,"status":502,"ts":"2026-12-07T12:12:53.922Z"}
+{"ts":"2026-12-07T12:12:53.924Z","level":"warn","event":"process.exited","component":"init","route":"app","pid":2414304,"uid":1000,"status":1}
+{"ts":"2026-12-07T12:12:54.069Z","level":"info","event":"dev.reload","component":"init","routes":["app"],"files":["/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/node/work/app/handler.mjs"],"reason":"loaded"}
+{"ts":"2026-12-07T12:12:58.051Z","level":"info","event":"process.spawned","component":"init","route":"app","pid":2414702,"uid":1000,"fork_ms":0.166954}
+{"ts":"2026-12-07T12:12:58.178Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"blastit view: serving the handler export","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":1662491,"cpu_ns":null,"duration_ms":133.367481,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":127.43591500000001,"remote_addr":"127.0.0.1","request_id":"0000228700000004","route":"app","rule":0,"status":200,"ts":"2026-12-07T12:12:58.184Z"}
+{"ts":"2026-12-07T12:12:58.339Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:12:58.340Z","level":"info","event":"process.exited","component":"init","pid":2414051,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:12:58.364Z","level":"warn","event":"process.exited","component":"init","route":"app","pid":2414702,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:12:58.364Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}
+### END TERMINAL (json)

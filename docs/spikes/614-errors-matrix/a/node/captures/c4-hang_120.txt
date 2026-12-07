@@ -1,0 +1,94 @@
+=================== FORMAT=pretty port=20072 ===================
+### wait_up rc=0
+### client waits up to 130 s to see the timeout the docs promise for a Node dev request (BLASTIT_PROBE_TIMEOUT_MS 120 s)
+### CLIENT 13:18:48 GET /hang -> status=504 curl_rc=0 (504 ct=text/plain; charset=utf-8 t=121.231058s)
+--- headers:
+HTTP/1.1 504 Gateway Timeout
+Content-Type: text/plain; charset=utf-8
+Content-Length: 16
+
+--- body (first 1000 bytes):
+gateway timeout
+
+### PROCESS TREE 13:18:48 [after hang] blastit pid=2447842 terminal lines so far: 13
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2447842 2447804 2447842 DNs        02:06  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2447842-f639c5a7c0f326ca --dev-host=127.0.0.1 --dev-policy-fd=3
+2447900 2447842 2447842 SNl        02:05  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2447842-f639c5a7c0f326ca --dev-host=127.0.0.1 --dev-policy-fd=3
+2447901 2447842 2447842 SNl        02:05  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2447842-f639c5a7c0f326ca --dev-host=127.0.0.1 --dev-policy-fd=3
+2447942 2447842 2447842 SNl        02:05  |   |   |       |   \_ node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=serve --frame-max=1048576 --entry=/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/node/work/app/handler.mjs --report=13:0
+### CLIENT 13:18:53 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=3.302647s)
+--- headers:
+HTTP/1.1 200 OK
+content-type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### STOP blastit pid=2447842 session pids: 2447842 2447900 2447901 2447942
+### blastit exit code=137
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20072
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+12:16:42.516 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:16:42.516 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:16:42.835 INFO  reload                 1 directory
+12:16:42.835 INFO  ready                  serving  routes=1  workers=16
+12:16:43.108 INFO  process.spawned        app  pid=2447942 uid=1000  fork=0.2ms
+12:16:43.288 WARN  app.output             stderr  blastit view: serving the handler export
+12:16:43.290 INFO  process.cap            estimate_bytes=33554432  cap=552
+12:16:43.302 INFO  request                GET / → app  404  194.7ms
+12:18:44.477 WARN  request                GET /hang → app  504 timeout  120470.5ms
+12:18:52.287 INFO  request                GET /ok → app  200  1956.9ms
+12:18:53.640 INFO  shutdown               drain
+12:18:53.664 INFO  process.exited         -  pid=2447900 uid=0  signal=15
+12:18:53.665 WARN  process.exited         app  pid=2447942 uid=1000  signal=15
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20073 ===================
+### wait_up rc=0
+### client waits up to 130 s to see the timeout the docs promise for a Node dev request (BLASTIT_PROBE_TIMEOUT_MS 120 s)
+### CLIENT 13:20:59 GET /hang -> status=504 curl_rc=0 (504 ct=text/plain; charset=utf-8 t=120.780577s)
+--- headers:
+HTTP/1.1 504 Gateway Timeout
+Content-Type: text/plain; charset=utf-8
+Content-Length: 16
+
+--- body (first 1000 bytes):
+gateway timeout
+
+### PROCESS TREE 13:20:59 [after hang] blastit pid=2457552 terminal lines so far: 9
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2457552 2447804 2457552 DNs        02:02  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2457552-86945b42e1032699 --dev-host=127.0.0.1 --dev-policy-fd=3
+2457823 2457552 2457552 SNl        02:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2457552-86945b42e1032699 --dev-host=127.0.0.1 --dev-policy-fd=3
+2457825 2457552 2457552 SNl        02:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2457552-86945b42e1032699 --dev-host=127.0.0.1 --dev-policy-fd=3
+2457956 2457552 2457552 SNl        02:00  |   |   |       |   \_ node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=serve --frame-max=1048576 --entry=/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/node/work/app/handler.mjs --report=13:0
+### CLIENT 13:20:59 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.069061s)
+--- headers:
+HTTP/1.1 200 OK
+content-type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### STOP blastit pid=2457552 session pids: 2457552 2457823 2457825 2457956
+### blastit exit code=0
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:18:57.269Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:18:57.269Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:18:57.919Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:18:57.919Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:18:58.138Z","level":"info","event":"process.spawned","component":"init","route":"app","pid":2457956,"uid":1000,"fork_ms":0.175427}
+{"ts":"2026-12-07T12:18:58.228Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"blastit view: serving the handler export","part":1,"parts":1}
+{"cap":590,"component":"scheduler","estimate_bytes":33554432,"event":"process.cap","level":"info","ts":"2026-12-07T12:18:58.231Z"}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":1533754,"cpu_ns":null,"duration_ms":97.766934,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":94.519519,"remote_addr":"127.0.0.1","request_id":"000000d800000001","route":"app","rule":0,"status":404,"ts":"2026-12-07T12:18:58.235Z"}
+{"bytes_in":0,"bytes_out":16,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":120718.062542,"event":"request","level":"warn","method":"GET","outcome":"timeout","path":"/hang","queued_ms":0.168917,"remote_addr":"127.0.0.1","request_id":"0000014b00000002","route":"app","rule":0,"status":504,"ts":"2026-12-07T12:20:59.009Z"}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":891125,"cpu_ns":null,"duration_ms":59.435696,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":52.805247,"remote_addr":"127.0.0.1","request_id":"0001d9b500000003","route":"app","rule":0,"status":200,"ts":"2026-12-07T12:20:59.250Z"}
+{"ts":"2026-12-07T12:20:59.294Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:20:59.302Z","level":"info","event":"process.exited","component":"init","pid":2457825,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:20:59.302Z","level":"info","event":"process.exited","component":"init","pid":2457823,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:20:59.308Z","level":"warn","event":"process.exited","component":"init","route":"app","pid":2457956,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:20:59.308Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}
+### END TERMINAL (json)

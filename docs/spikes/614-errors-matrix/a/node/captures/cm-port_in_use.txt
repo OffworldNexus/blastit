@@ -1,0 +1,40 @@
+=================== FORMAT=pretty port=20054 ===================
+### busy listener pid=2422920 (started by us) on 127.0.0.1:20054
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:14:21 GET /ok -> status=000 curl_rc=28 (000 ct= t=12.006383s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:14:21 [end] blastit pid=2422947 terminal lines so far: 7
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2422947 session pids: 
+### blastit exit code=1
+### busy listener stopped by pid
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20054
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+12:14:07.215 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:14:07.215 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:14:07.528 ERROR app.output             stderr  binding 127.0.0.1:20054: Address already in use (os error 98)
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20055 ===================
+### busy listener pid=2424552 (started by us) on 127.0.0.1:20055
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:14:39 GET /ok -> status=000 curl_rc=28 (000 ct= t=12.005784s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:14:39 [end] blastit pid=2424631 terminal lines so far: 3
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2424631 session pids: 
+### blastit exit code=1
+### busy listener stopped by pid
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:14:25.099Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:14:25.099Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:14:25.513Z","level":"error","event":"app.output","component":"init","stream":"stderr","line":"binding 127.0.0.1:20055: Address already in use (os error 98)","part":1,"parts":1}
+### END TERMINAL (json)

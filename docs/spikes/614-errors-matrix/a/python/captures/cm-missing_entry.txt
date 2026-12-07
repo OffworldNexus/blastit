@@ -1,0 +1,28 @@
+=================== FORMAT=pretty port=20062 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:15:28 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000102s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:15:28 [end] blastit pid=2433678 terminal lines so far: 1
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2433678 session pids: 
+### blastit exit code=1
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+blastit dev: CPython 3.13 is ready, but no libblastit_py313-x86_64-gnu.so shim was found (looked in /home/remy/offworld-nexus/blastit/.worktrees/614-errors-matrix/target/debug, /home/remy/offworld-nexus/blastit/.worktrees/614-errors-matrix/target/py-sapi); build one with make py-sapi, or point BLASTIT_PY_SHIM_DIR at a directory that holds it
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20063 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:15:30 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000117s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:15:30 [end] blastit pid=2434026 terminal lines so far: 1
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2434026 session pids: 
+### blastit exit code=1
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+blastit dev: CPython 3.13 is ready, but no libblastit_py313-x86_64-gnu.so shim was found (looked in /home/remy/offworld-nexus/blastit/.worktrees/614-errors-matrix/target/debug, /home/remy/offworld-nexus/blastit/.worktrees/614-errors-matrix/target/py-sapi); build one with make py-sapi, or point BLASTIT_PY_SHIM_DIR at a directory that holds it
+### END TERMINAL (json)

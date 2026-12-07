@@ -1,0 +1,53 @@
+## boot-ready after ~400ms (port answers)
+# curl -i http://127.0.0.1:8190/ (first request, as the developer sees it)
+HTTP/1.1 200 OK
+vary: Origin
+content-type: text/html; charset=utf-8
+cache-control: no-cache
+content-length: 414
+x-content-type-options: nosniff
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <script type="module" src="/@vite/client"></script>
+## process tree [boot-after-first-curl] tag=vanilla-v-c3-client-syntax-first root=2521119 at 13:26:55
+2521119       1 2521119 SNs        00:00 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2521119-b0562d6acd76db03 --dev-host=127.0.0.1 --dev-policy-fd=3
+2521124 2521119 2521119 SNl        00:00 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2521119-b0562d6acd76db03 --dev-host=127.0.0.1 --dev-policy-fd=3
+2521125 2521119 2521119 SNl        00:00 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2521119-b0562d6acd76db03 --dev-host=127.0.0.1 --dev-policy-fd=3
+2521190 2521119 2521119 RNl        00:00 node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=vite --frame-max=1048576 --vi
+[browser before] title="vanilla" overlay=false
+  docHTTP=[{"url":"http://127.0.0.1:8190/","status":200,"mime":"text/html","frame":"C233D5766CAD428F55F11A50C2EB1BCF"}]
+  body=""
+  console.error/warn=0 exceptions=1 shot=/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-v-c3-client-syntax-first-before.png
+    exception: SyntaxError: Unexpected token ';'
+## process tree [before-stop] tag=vanilla-v-c3-client-syntax-first root=2521119 at 13:27:03
+2521119       1 2521119 SNs        00:08 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2521119-b0562d6acd76db03 --dev-host=127.0.0.1 --dev-policy-fd=3
+2521124 2521119 2521119 SNl        00:08 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2521119-b0562d6acd76db03 --dev-host=127.0.0.1 --dev-policy-fd=3
+2521125 2521119 2521119 SNl        00:08 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2521119-b0562d6acd76db03 --dev-host=127.0.0.1 --dev-policy-fd=3
+2521190 2521119 2521119 SNl        00:08 node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=vite --frame-max=1048576 --vi
+stopping tag=vanilla-v-c3-client-syntax-first pgid=2521119
+stopped cleanly after 2x100ms
+## terminal (22 lines) /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/terminal-vanilla-v-c3-client-syntax-first-json.txt
+{"ts":"2026-12-07T12:26:55.039Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:26:55.039Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:26:55.127Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:26:55.127Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:26:55.249Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2521190,"uid":1000,"fork_ms":0.25557599999999997}
+{"ts":"2026-12-07T12:26:55.515Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:55.587Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view; no entry: Vite answers every request","part":1,"parts":1}
+{"cap":105,"component":"scheduler","estimate_bytes":185266448,"event":"process.cap","level":"info","ts":"2026-12-07T12:26:55.592Z"}
+{"bytes_in":0,"bytes_out":414,"component":"scheduler","cost_ns":36340497,"cpu_ns":null,"duration_ms":400.03843500000005,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":343.43042099999997,"remote_addr":"127.0.0.1","request_id":"0000007c00000001","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:26:55.648Z"}
+{"bytes_in":0,"bytes_out":414,"component":"scheduler","cost_ns":4599425,"cpu_ns":null,"duration_ms":12.897033,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":0.123746,"remote_addr":"127.0.0.1","request_id":"00000d2700000002","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:26:58.504Z"}
+{"bytes_in":0,"bytes_out":14452,"component":"scheduler","cost_ns":5026537,"cpu_ns":null,"duration_ms":16.231346000000002,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/src/main.js","queued_ms":0.146019,"remote_addr":"127.0.0.1","request_id":"00000d8600000004","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:26:58.603Z"}
+{"bytes_in":0,"bytes_out":224047,"component":"scheduler","cost_ns":20069655,"cpu_ns":null,"duration_ms":59.929923,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/@vite/client","queued_ms":0.138047,"remote_addr":"127.0.0.1","request_id":"00000d7700000003","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:26:58.631Z"}
+{"bytes_in":0,"bytes_out":3390,"component":"scheduler","cost_ns":1295985,"cpu_ns":null,"duration_ms":15.421107,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/node_modules/vite/dist/client/env.mjs","queued_ms":0.132746,"remote_addr":"127.0.0.1","request_id":"00000de300000005","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:26:58.695Z"}
+{"component":"scheduler","event":"websocket","level":"info","method":"GET","path":"/","request_id":"00000e0b00000006","route":"site","ts":"2026-12-07T12:26:58.741Z"}
+{"ts":"2026-12-07T12:26:58.782Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"1:26:58 PM [vite] (client) [Unhandled error] SyntaxError: Unexpected token ';'","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:58.782Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":9523,"component":"scheduler","cost_ns":3274013,"cpu_ns":null,"duration_ms":70.33030799999999,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/favicon.svg","queued_ms":0.09568,"remote_addr":"127.0.0.1","request_id":"00000e2100000007","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:26:58.812Z"}
+{"bytes_in":0,"bytes_out":20,"component":"scheduler","cost_ns":38478775,"cpu_ns":null,"duration_ms":4870.9643209999995,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":0.053986,"remote_addr":"127.0.0.1","request_id":"00000e0b00000006","route":"site","rule":0,"status":101,"ts":"2026-12-07T12:27:03.590Z"}
+{"ts":"2026-12-07T12:27:03.836Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:27:03.842Z","level":"info","event":"process.exited","component":"init","pid":2521124,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:27:03.851Z","level":"warn","event":"process.exited","component":"init","route":"site","pid":2521190,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:27:03.851Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}

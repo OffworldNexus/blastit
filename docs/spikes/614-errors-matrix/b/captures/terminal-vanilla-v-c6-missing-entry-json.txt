@@ -1,0 +1,13 @@
+{"ts":"2026-12-07T12:26:27.000Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:26:27.000Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:26:27.065Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:26:27.065Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:26:27.194Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2517523,"uid":1000,"fork_ms":0.222828}
+{"ts":"2026-12-07T12:26:27.392Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:27.426Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view; the entry loads on the first request Vite passes on","part":1,"parts":1}
+{"cap":311,"component":"scheduler","estimate_bytes":70020104,"event":"process.cap","level":"info","ts":"2026-12-07T12:26:27.428Z"}
+{"bytes_in":0,"bytes_out":414,"component":"scheduler","cost_ns":30474468,"cpu_ns":null,"duration_ms":279.64389,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":235.05447099999998,"remote_addr":"127.0.0.1","request_id":"0000008000000001","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:26:27.473Z"}
+{"ts":"2026-12-07T12:26:27.533Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:26:27.534Z","level":"info","event":"process.exited","component":"init","pid":2517501,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:26:27.545Z","level":"warn","event":"process.exited","component":"init","route":"site","pid":2517523,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:26:27.545Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}

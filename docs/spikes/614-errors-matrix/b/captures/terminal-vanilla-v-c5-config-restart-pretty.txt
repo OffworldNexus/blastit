@@ -1,0 +1,34 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:18:55.942 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:18:55.976 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:18:57.430 INFO  reload                 1 directory
+12:18:57.430 INFO  ready                  serving  routes=1  workers=16
+12:20:01.686 INFO  process.spawned        site  pid=2462959 uid=1000  fork=3.9ms
+12:20:03.290 WARN  app.output             stderr    vite       starting in the view
+12:20:03.606 WARN  app.output             stderr  blastit view: vite dev server in the view; no entry: Vite answers every request
+12:20:03.609 INFO  process.cap            estimate_bytes=707334592  cap=29
+12:20:03.732 INFO  request                GET / → site  200  2315.2ms
+12:20:03.818 INFO  request                GET /src/main.js → site  200  19.2ms
+12:20:03.851 INFO  request                GET /src/style.css → site  200  6.7ms
+12:20:03.856 INFO  request                GET /src/assets/hero.png → site  200  5.4ms
+12:20:03.873 INFO  request                GET /src/assets/javascript.svg → site  200  22.3ms
+12:20:03.874 INFO  request                GET /src/assets/vite.svg → site  200  22.6ms
+12:20:03.874 INFO  request                GET /src/counter.js → site  200  23.0ms
+12:20:03.930 INFO  request                GET /@vite/client → site  200  129.6ms
+12:20:03.958 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  3.8ms
+12:20:04.046 INFO  websocket              GET / → site  open
+12:20:04.050 INFO  request                GET /src/assets/vite.svg → site  200  16.8ms
+12:20:04.051 INFO  request                GET /icons.svg → site  200  36.5ms
+12:20:04.053 INFO  request                GET /src/assets/hero.png → site  200  38.2ms
+12:20:04.233 INFO  request                GET /favicon.svg → site  200  77.9ms
+12:20:09.962 INFO  dev.reload             -  routes=1  reason=loaded  files=1
+12:20:21.107 INFO  dev.reload             -  routes=1  reason=loaded  files=1
+12:20:28.458 INFO  request                GET / → site  101  24443.4ms
+12:20:28.459 INFO  process.retired        site  pid=2462959 uid=1000  reason=reload
+12:20:28.492 WARN  process.exited         site  pid=2462959 uid=1000  signal=9
+12:20:30.819 INFO  shutdown               drain
+12:20:30.824 INFO  process.exited         -  pid=2457657 uid=0  signal=15
+12:20:30.824 INFO  shutdown               stopped

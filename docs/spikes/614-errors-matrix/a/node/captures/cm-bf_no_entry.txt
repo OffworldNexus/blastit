@@ -1,0 +1,28 @@
+=================== FORMAT=pretty port=20052 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:14:00 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000156s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:14:00 [end] blastit pid=2422430 terminal lines so far: 1
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2422430 session pids: 
+### blastit exit code=1
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+blastit dev: BLASTIT_APP: the WSGI callable (`module:attribute`) is required
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20053 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:14:03 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000095s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:14:03 [end] blastit pid=2422779 terminal lines so far: 1
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2422779 session pids: 
+### blastit exit code=1
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+blastit dev: BLASTIT_APP: the WSGI callable (`module:attribute`) is required
+### END TERMINAL (json)

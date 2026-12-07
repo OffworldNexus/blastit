@@ -1,0 +1,47 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:20:31.182 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:20:31.182 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:20:31.312 INFO  reload                 1 directory
+12:20:31.312 INFO  ready                  serving  routes=1  workers=16
+12:20:32.698 INFO  process.spawned        site  pid=2468224 uid=1000  fork=0.2ms
+12:20:33.213 WARN  app.output             stderr    vite       starting in the view
+12:20:33.321 WARN  app.output             stderr  blastit view: vite dev server in the view; no entry: Vite answers every request
+12:20:33.322 INFO  process.cap            estimate_bytes=44055800  cap=461
+12:20:33.375 INFO  request                GET / → site  200  681.5ms
+12:20:33.450 INFO  request                GET /src/main.js → site  200  7.2ms
+12:20:33.491 INFO  request                GET /@vite/client → site  200  48.7ms
+12:20:33.503 INFO  request                GET /src/style.css → site  200  37.9ms
+12:20:33.503 INFO  request                GET /src/assets/hero.png → site  200  38.0ms
+12:20:33.503 INFO  request                GET /src/assets/javascript.svg → site  200  37.0ms
+12:20:33.503 INFO  request                GET /src/assets/vite.svg → site  200  36.4ms
+12:20:33.503 INFO  request                GET /src/counter.js → site  200  35.9ms
+12:20:33.527 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  4.1ms
+12:20:33.551 INFO  websocket              GET / → site  open
+12:20:33.572 INFO  request                GET /src/assets/vite.svg → site  200  6.1ms
+12:20:33.572 INFO  request                GET /src/assets/hero.png → site  200  15.4ms
+12:20:33.576 INFO  request                GET /icons.svg → site  200  21.2ms
+12:20:33.643 INFO  request                GET /favicon.svg → site  200  5.6ms
+12:20:39.610 INFO  dev.reload             -  routes=1  reason=hot  files=1
+12:20:39.676 INFO  request                GET / → site  200  17.1ms
+12:20:39.693 INFO  request                GET / → site  101  6144.7ms
+12:20:39.708 INFO  request                GET /src/main.js → site  200  3.9ms
+12:20:39.719 INFO  request                GET /@vite/client → site  304  13.6ms
+12:20:39.726 INFO  request                GET /src/counter.js → site  304  7.1ms
+12:20:39.726 INFO  request                GET /src/style.css → site  304  10.2ms
+12:20:39.726 INFO  request                GET /src/assets/hero.png → site  304  9.0ms
+12:20:39.726 INFO  request                GET /src/assets/javascript.svg → site  304  8.8ms
+12:20:39.732 INFO  request                GET /src/assets/vite.svg → site  304  14.3ms
+12:20:39.740 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  304  7.8ms
+12:20:39.749 INFO  websocket              GET / → site  open
+12:20:39.768 INFO  request                GET /src/assets/hero.png → site  304  16.8ms
+12:20:39.768 INFO  request                GET /src/assets/vite.svg → site  304  13.0ms
+12:20:39.768 INFO  request                GET /icons.svg → site  304  12.1ms
+12:20:39.789 INFO  request                GET /favicon.svg → site  304  1.3ms
+12:20:46.855 INFO  request                GET / → site  101  7108.7ms
+12:20:49.024 INFO  shutdown               drain
+12:20:49.024 INFO  process.exited         -  pid=2467757 uid=0  signal=15
+12:20:49.031 WARN  process.exited         site  pid=2468224 uid=1000  signal=15
+12:20:49.031 INFO  shutdown               stopped

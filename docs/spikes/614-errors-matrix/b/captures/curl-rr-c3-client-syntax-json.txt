@@ -1,0 +1,13 @@
+# curl -i http://127.0.0.1:8190/ (first request, as the developer sees it)
+HTTP/1.1 500 Internal Server Error
+vary: Origin
+Transfer-Encoding: chunked
+
+
+        <!DOCTYPE html>
+        <html lang="en">
+          <head>
+            <meta charset="UTF-8" />
+            <title>Error</title>
+            <script type="module">
+              const error = {"message":"Transform failed with 1 error:\n\n[PARSE_ERROR] Unexpected token\n   ╭─[ app/routes/home.tsx:2:11 ]\n   │\n 2 │ const x = ;\n   │           ┬  \n   │           ╰── \n───╯\n","stack":"    at transformWithOxc (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:7061:19)\n    at TransformPluginContext.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:7135:26)\n    at TransformPluginContext.\u003canonymous> (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:34638:27)\n    at EnvironmentPluginContainer.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:8581:51)\n    at async loadAndTransform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/vite/dist/node/chunks/node.js:19126:26)","id":"/tmp/claude-1000/-home-remy-offworld-nexus-b

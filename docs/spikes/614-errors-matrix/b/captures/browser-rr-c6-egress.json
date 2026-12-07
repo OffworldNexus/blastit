@@ -1,0 +1,31 @@
+{
+  "name": "rr-c6-egress",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Oops! fetch failed TypeError: fetch failed",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 11236,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/rr-c6-egress-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 500,
+          "mime": "text/html",
+          "frame": "2DC6FCDB9A5C8DAECAB11FF26D899028"
+        }
+      ],
+      "consoleErrors": [
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:8190/"
+        }
+      ],
+      "exceptions": []
+    }
+  ]
+}

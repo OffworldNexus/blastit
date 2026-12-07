@@ -1,0 +1,57 @@
+## boot-ready after ~400ms (port answers)
+# curl -i http://127.0.0.1:8190/ (first request, as the developer sees it)
+HTTP/1.1 200 OK
+vary: Origin
+content-type: text/html; charset=utf-8
+cache-control: no-cache
+content-length: 414
+x-content-type-options: nosniff
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <script type="module" src="/@vite/client"></script>
+## process tree [boot-after-first-curl] tag=vanilla-v-c3-css-missing root=2522901 at 13:27:13
+2522901       1 2522901 SNs        00:00 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2522901-c320430a4eed3d76 --dev-host=127.0.0.1 --dev-policy-fd=3
+2522906 2522901 2522901 SNl        00:00 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2522901-c320430a4eed3d76 --dev-host=127.0.0.1 --dev-policy-fd=3
+2522907 2522901 2522901 SNl        00:00 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2522901-c320430a4eed3d76 --dev-host=127.0.0.1 --dev-policy-fd=3
+2522945 2522901 2522901 RNl        00:00 node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=vite --frame-max=1048576 --vi
+[browser before] title="vanilla" overlay=true
+  docHTTP=[{"url":"http://127.0.0.1:8190/","status":200,"mime":"text/html","frame":"307012E93FB29B71AF6BE63C7C00A107"}]
+  body=""
+  overlay="[plugin:vite:css] [postcss] ENOENT: no such file or directory, open './nope.css'/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src/style.css:undefined:nullClick outside, press Esc key, or fix the code to dismiss.You can also disable this overlay by setting server.hmr.overlay to false in vite.config.js. :host { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 99999; --monospace: 'SFMono-Regular', Consolas, '"
+  console.error/warn=1 exceptions=0 shot=/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-v-c3-css-missing-before.png
+    console.log.network: Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:8190/src/style.css
+## process tree [before-stop] tag=vanilla-v-c3-css-missing root=2522901 at 13:27:19
+2522901       1 2522901 SNs        00:06 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2522901-c320430a4eed3d76 --dev-host=127.0.0.1 --dev-policy-fd=3
+2522906 2522901 2522901 SNl        00:06 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2522901-c320430a4eed3d76 --dev-host=127.0.0.1 --dev-policy-fd=3
+2522907 2522901 2522901 SNl        00:06 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2522901-c320430a4eed3d76 --dev-host=127.0.0.1 --dev-policy-fd=3
+2522945 2522901 2522901 SNl        00:06 node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=vite --frame-max=1048576 --vi
+stopping tag=vanilla-v-c3-css-missing pgid=2522901
+stopped cleanly after 2x100ms
+## terminal (34 lines) /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/terminal-vanilla-v-c3-css-missing-json.txt
+{"ts":"2026-12-07T12:27:12.892Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:27:12.892Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:27:12.923Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:27:12.923Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:27:13.107Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2522945,"uid":1000,"fork_ms":8.873977}
+{"ts":"2026-12-07T12:27:13.450Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:27:13.502Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view; no entry: Vite answers every request","part":1,"parts":1}
+{"cap":575,"component":"scheduler","estimate_bytes":33554432,"event":"process.cap","level":"info","ts":"2026-12-07T12:27:13.503Z"}
+{"bytes_in":0,"bytes_out":414,"component":"scheduler","cost_ns":24429551,"cpu_ns":null,"duration_ms":455.85585499999996,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":408.60373100000004,"remote_addr":"127.0.0.1","request_id":"000000aa00000001","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:27:13.551Z"}
+{"ts":"2026-12-07T12:27:13.747Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"Unable to resolve `@import \"./nope.css\"` from /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src","part":1,"parts":1}
+{"ts":"2026-12-07T12:27:13.808Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"1:27:13 PM [vite] (client) Pre-transform error: [postcss] ENOENT: no such file or directory, open './nope.css'","part":1,"parts":1}
+{"ts":"2026-12-07T12:27:13.808Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  Plugin: vite:css","part":1,"parts":1}
+{"ts":"2026-12-07T12:27:13.808Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src/style.css:undefined:NaN","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":414,"component":"scheduler","cost_ns":4239410,"cpu_ns":null,"duration_ms":12.128395,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":0.12987,"remote_addr":"127.0.0.1","request_id":"0000058a00000002","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:27:14.355Z"}
+{"bytes_in":0,"bytes_out":14363,"component":"scheduler","cost_ns":3875718,"cpu_ns":null,"duration_ms":7.935243,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/src/main.js","queued_ms":0.113995,"remote_addr":"127.0.0.1","request_id":"000005b700000004","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:27:14.396Z"}
+{"bytes_in":0,"bytes_out":5925,"component":"scheduler","cost_ns":1083069,"cpu_ns":null,"duration_ms":25.235065000000002,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/src/assets/javascript.svg","queued_ms":0.054792,"remote_addr":"127.0.0.1","request_id":"000005c800000006","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:27:14.430Z"}
+{"bytes_in":0,"bytes_out":352,"component":"scheduler","cost_ns":524290,"cpu_ns":null,"duration_ms":25.395917999999998,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/src/assets/hero.png","queued_ms":0.068402,"remote_addr":"127.0.0.1","request_id":"000005c800000007","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:27:14.430Z"}
+{"bytes_in":0,"bytes_out":1430,"component":"scheduler","cost_ns":415483,"cpu_ns":null,"duration_ms":25.539296,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/src/counter.js","queued_ms":0.058719,"remote_addr":"127.0.0.1","request_id":"000005c800000008","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:27:14.431Z"}
+{"bytes_in":0,"bytes_out":352,"component":"scheduler","cost_ns":471373,"cpu_ns":null,"duration_ms":25.745984,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/src/assets/vite.svg","queued_ms":0.045454999999999995,"remote_addr":"127.0.0.1","request_id":"000005c800000009","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:27:14.431Z"}
+{"ts":"2026-12-07T12:27:14.475Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"Unable to resolve `@import \"./nope.css\"` from /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src","part":1,"parts":1}
+{"ts":"2026-12-07T12:27:14.477Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"1:27:14 PM [vite] Internal server error: [postcss] ENOENT: no such file or directory, open './nope.css'","part":1,"parts":1}
+{"ts":"2026-12-07T12:27:14.477Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  Plugin: vite:css","part":1,"parts":1}
+{"ts":"2026-12-07T12:27:14.478Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src/style.css:undefined:NaN","part":1,"parts":1}
+{"ts":"2026-12-07T12:27:14.478Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  ","part":1,"parts":1}
+{"bytes_in":0,"b

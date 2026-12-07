@@ -1,0 +1,108 @@
+=================== FORMAT=pretty port=20224 ===================
+### wait_up rc=0 (0 ready, 1 blastit exited, 2 timeout)
+### MARK [ready] terminal lines so far: 11
+### CLIENT 13:52:05 GET /notice-undef-key -> status=200 curl_rc=0 (200 ct=text/html; charset=UTF-8 t=0.003016s)
+--- headers:
+HTTP/1.1 200 OK
+Content-type: text/html; charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+
+
+### PROCESS TREE 13:52:06 [after GET /notice-undef-key] blastit pid=2736815 terminal lines so far: 13
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2736815 2733216 2736815 SNs        00:01  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2736815-89b56273dc75b7e9 --dev-host=127.0.0.1 --dev-policy-fd=3
+2736840 2736815 2736815 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2736815-89b56273dc75b7e9 --dev-host=127.0.0.1 --dev-policy-fd=3
+2736841 2736815 2736815 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2736815-89b56273dc75b7e9 --dev-host=127.0.0.1 --dev-policy-fd=3
+2736884 2736815 2736815 SN         00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2736815-89b56273dc75b7e9 --dev-host=127.0.0.1 --dev-policy-fd=3
+### MARK [after /notice-undef-key] terminal lines so far: 13
+### CLIENT 13:52:06 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain;charset=UTF-8 t=0.007768s)
+--- headers:
+HTTP/1.1 200 OK
+Content-type: text/plain;charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:52:06 [end] blastit pid=2736815 terminal lines so far: 14
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2736815 2733216 2736815 SNs        00:01  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2736815-89b56273dc75b7e9 --dev-host=127.0.0.1 --dev-policy-fd=3
+2736840 2736815 2736815 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2736815-89b56273dc75b7e9 --dev-host=127.0.0.1 --dev-policy-fd=3
+2736841 2736815 2736815 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2736815-89b56273dc75b7e9 --dev-host=127.0.0.1 --dev-policy-fd=3
+2736884 2736815 2736815 SN         00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2736815-89b56273dc75b7e9 --dev-host=127.0.0.1 --dev-policy-fd=3
+### STOP blastit pid=2736815 session pids: 2736815 2736840 2736841 2736884
+### blastit exit code=0
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20224
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+12:52:04.593 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:52:04.711 INFO  runtime                php 8.4.28  libphp /usr/lib/libphp8.4.so  php.ini /etc/php/8.4/embed/php.ini
+12:52:04.717 INFO  reload                 3 directories
+12:52:04.717 INFO  ready                  serving  routes=1  workers=16
+12:52:05.178 INFO  process.spawned        app  pid=2736884 uid=1000  fork=0.9ms
+12:52:05.249 INFO  process.cap            estimate_bytes=33554432  cap=474
+12:52:05.254 INFO  request                GET / → app  404  77.6ms
+12:52:05.295 INFO  request                GET /notice-undef-key → app  200  1.1ms
+12:52:05.296 WARN  app.output             stderr  PHP Warning:  Undefined array key "missing_key" in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 27
+12:52:06.455 INFO  request                GET /ok → app  200  1.5ms
+12:52:06.564 INFO  shutdown               drain
+12:52:06.567 INFO  process.exited         app  pid=2736884 uid=1000  status=0
+12:52:06.569 INFO  process.exited         -  pid=2736840 uid=0  signal=15
+12:52:06.571 INFO  shutdown               stopped
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20225 ===================
+### wait_up rc=0 (0 ready, 1 blastit exited, 2 timeout)
+### MARK [ready] terminal lines so far: 7
+### CLIENT 13:52:09 GET /notice-undef-key -> status=200 curl_rc=0 (200 ct=text/html; charset=UTF-8 t=0.011985s)
+--- headers:
+HTTP/1.1 200 OK
+Content-type: text/html; charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+
+
+### PROCESS TREE 13:52:10 [after GET /notice-undef-key] blastit pid=2737175 terminal lines so far: 9
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2737175 2733216 2737175 SNs        00:01  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2737175-3f167cfc8e6b00bd --dev-host=127.0.0.1 --dev-policy-fd=3
+2737187 2737175 2737175 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2737175-3f167cfc8e6b00bd --dev-host=127.0.0.1 --dev-policy-fd=3
+2737188 2737175 2737175 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2737175-3f167cfc8e6b00bd --dev-host=127.0.0.1 --dev-policy-fd=3
+2737220 2737175 2737175 SN         00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2737175-3f167cfc8e6b00bd --dev-host=127.0.0.1 --dev-policy-fd=3
+### MARK [after /notice-undef-key] terminal lines so far: 9
+### CLIENT 13:52:10 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain;charset=UTF-8 t=0.005322s)
+--- headers:
+HTTP/1.1 200 OK
+Content-type: text/plain;charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:52:10 [end] blastit pid=2737175 terminal lines so far: 10
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2737175 2733216 2737175 SNs        00:01  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2737175-3f167cfc8e6b00bd --dev-host=127.0.0.1 --dev-policy-fd=3
+2737187 2737175 2737175 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2737175-3f167cfc8e6b00bd --dev-host=127.0.0.1 --dev-policy-fd=3
+2737188 2737175 2737175 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2737175-3f167cfc8e6b00bd --dev-host=127.0.0.1 --dev-policy-fd=3
+2737220 2737175 2737175 SN         00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2737175-3f167cfc8e6b00bd --dev-host=127.0.0.1 --dev-policy-fd=3
+### STOP blastit pid=2737175 session pids: 2737175 2737187 2737188 2737220
+### blastit exit code=0
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:52:08.781Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:52:08.904Z","level":"info","event":"runtime","component":"init","entrypoint":"php","version":"8.4.28","libphp":"/usr/lib/libphp8.4.so","php_ini":"/etc/php/8.4/embed/php.ini"}
+{"ts":"2026-12-07T12:52:08.914Z","level":"info","event":"reload","component":"init","directories":3}
+{"ts":"2026-12-07T12:52:08.914Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:52:09.389Z","level":"info","event":"process.spawned","component":"init","route":"app","pid":2737220,"uid":1000,"fork_ms":0.41510199999999997}
+{"cap":506,"component":"scheduler","estimate_bytes":33554432,"event":"process.cap","level":"info","ts":"2026-12-07T12:52:09.426Z"}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":877843,"cpu_ns":500110,"duration_ms":43.178009,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":38.862942,"remote_addr":"127.0.0.1","request_id":"000001d200000001","route":"app","rule":0,"status":404,"ts":"2026-12-07T12:52:09.431Z"}
+{"bytes_in":0,"bytes_out":1,"component":"scheduler","cost_ns":506599,"cpu_ns":424637,"duration_ms":3.544985,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/notice-undef-key","queued_ms":0.120575,"remote_addr":"127.0.0.1","request_id":"0000022400000002","route":"app","rule":0,"status":200,"ts":"2026-12-07T12:52:09.473Z"}
+{"ts":"2026-12-07T12:52:09.475Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"PHP Warning:  Undefined array key \"missing_key\" in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 27","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":499858,"cpu_ns":408384,"duration_ms":0.95036,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":0.10384,"remote_addr":"127.0.0.1","request_id":"0000067000000003","route":"app","rule":0,"status":200,"ts":"2026-12-07T12:52:10.570Z"}
+{"ts":"2026-12-07T12:52:10.681Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:52:10.682Z","level":"info","event":"process.exited","component":"init","pid":2737187,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:52:10.684Z","level":"warn","event":"process.exited","component":"init","route":"app","pid":2737220,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:52:12.692Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}
+### END TERMINAL (json)

@@ -1,0 +1,56 @@
+{
+  "outPath": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/browser-vanilla-v-c5-rapid-saves.json",
+  "name": "vanilla-v-c5-rapid-saves",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "vanilla",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Get started Edit src/main.js and save to test HMR Count is 0 Documentation Your questions, answered Explore Vite Learn more Connect with us Join the Vite community GitHub Discord X.com Bluesky",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 9818,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-v-c5-rapid-saves-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "FA2435F4CFAA79B0A2B038E61AB3AA1F"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    },
+    {
+      "label": "after1",
+      "title": "vanilla",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Get started Edit src/main.js and save to test HMR Count is 0 Documentation Your questions, answered Explore Vite Learn more Connect with us Join the Vite community GitHub Discord X.com Bluesky",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 9834,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-v-c5-rapid-saves-after1.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "FA2435F4CFAA79B0A2B038E61AB3AA1F"
+        },
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "FA2435F4CFAA79B0A2B038E61AB3AA1F"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    }
+  ],
+  "awaitFileSeen": [
+    true
+  ]
+}

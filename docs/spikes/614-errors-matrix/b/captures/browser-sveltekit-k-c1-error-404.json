@@ -1,0 +1,31 @@
+{
+  "name": "sveltekit-k-c1-error-404",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "404 Deliberate 404 from load",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 3374,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/sveltekit-k-c1-error-404-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 404,
+          "mime": "text/html",
+          "frame": "D4B1819B4BE021A3C999E61590198BE4"
+        }
+      ],
+      "consoleErrors": [
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 404 (Not Found) http://127.0.0.1:8190/"
+        }
+      ],
+      "exceptions": []
+    }
+  ]
+}

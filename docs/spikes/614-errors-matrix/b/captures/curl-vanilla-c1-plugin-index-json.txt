@@ -1,0 +1,10 @@
+# curl -i http://127.0.0.1:8190/ (first request, as the developer sees it)
+HTTP/1.1 500 Internal Server Error
+vary: Origin
+content-type: text/plain; charset=utf-8
+Transfer-Encoding: chunked
+
+blastit dev: Vite could not transform this request (Error); the error is in this terminal.
+
+[curl-status=500 time=0.061539s]
+

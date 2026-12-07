@@ -1,0 +1,1 @@
+blastit dev: manifest ./Blastfile: 2:1: the block opened on line 1 is not closed before the end of the file

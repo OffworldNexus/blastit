@@ -1,0 +1,6 @@
+app "php"
+
+entrypoint php "public/nope.php"
+
+view app GET, POST "/*" {
+}

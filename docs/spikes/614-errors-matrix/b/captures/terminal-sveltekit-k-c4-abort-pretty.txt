@@ -1,0 +1,50 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:37:22.627 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:37:22.627 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:37:22.758 INFO  reload                 1 directory
+12:37:22.758 INFO  ready                  serving  routes=1  workers=16
+12:37:22.863 INFO  process.spawned        site  pid=2607918 uid=1000  fork=0.2ms
+12:37:23.321 WARN  app.output             stderr    vite       starting in the view
+12:37:24.714 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:37:24.715 INFO  process.cap            estimate_bytes=219900208  cap=94
+12:37:25.923 WARN  app.output             stderr  ----- Native stack trace -----
+12:37:25.923 WARN  app.output             stderr  
+12:37:25.924 WARN  app.output             stderr   1: 0x557760c87385  [node]
+12:37:25.924 WARN  app.output             stderr   2: 0x557760c93a04  [node]
+12:37:25.924 WARN  app.output             stderr   3: 0x7f86c7dcfba9 
+12:37:25.924 WARN  app.output             stderr  
+12:37:25.924 WARN  app.output             stderr  ----- JavaScript stack trace -----
+12:37:25.924 WARN  app.output             stderr  
+12:37:25.924 WARN  app.output             stderr  1: [eval] (:6:10)
+12:37:25.924 WARN  app.output             stderr  
+12:37:25.924 WARN  app.output             stderr  
+12:37:25.971 WARN  request                GET / → site  502 view_died  3108.7ms
+12:37:25.972 WARN  process.exited         site  pid=2607918 uid=1000  signal=6
+12:37:27.279 INFO  process.spawned        site  pid=2608697 uid=1000  fork=0.2ms
+12:37:27.768 WARN  app.output             stderr    vite       starting in the view
+12:37:29.413 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:37:31.426 WARN  app.output             stderr  ----- Native stack trace -----
+12:37:31.426 WARN  app.output             stderr  
+12:37:31.426 WARN  app.output             stderr   1: 0x562c377c4385  [node]
+12:37:31.426 WARN  app.output             stderr   2: 0x562c377d0a04  [node]
+12:37:31.426 WARN  app.output             stderr   3: 0x7f0c41d8fba9 
+12:37:31.426 WARN  app.output             stderr  
+12:37:31.426 WARN  app.output             stderr  ----- JavaScript stack trace -----
+12:37:31.426 WARN  app.output             stderr  
+12:37:31.426 WARN  app.output             stderr  1: [eval] (:6:10)
+12:37:31.426 WARN  app.output             stderr  
+12:37:31.426 WARN  app.output             stderr  
+12:37:31.531 WARN  process.exited         site  pid=2608697 uid=1000  signal=6
+12:37:31.542 WARN  request                GET / → site  502 view_died  4261.6ms
+12:37:31.604 INFO  process.spawned        site  pid=2609195 uid=1000  fork=0.2ms
+12:37:32.279 WARN  app.output             stderr    vite       starting in the view
+12:37:34.244 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:37:35.313 WARN  app.output             stderr  404 GET /favicon.ico
+12:37:35.323 INFO  request                GET /favicon.ico → site  404  3718.9ms
+12:37:36.744 INFO  shutdown               drain
+12:37:36.744 INFO  process.exited         -  pid=2607869 uid=0  signal=15
+12:37:36.796 INFO  process.exited         site  pid=2609195 uid=1000  status=0
+12:37:36.796 INFO  shutdown               stopped

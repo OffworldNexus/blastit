@@ -1,0 +1,90 @@
+=================== FORMAT=pretty port=20254 ===================
+### wait_up rc=0 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:55:59 GET /ok -> status=500 curl_rc=0 (500 ct=text/html; charset=UTF-8 t=0.105328s)
+--- headers:
+HTTP/1.1 500 Internal Server Error
+Content-type: text/html; charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+
+### PROCESS TREE 13:55:59 [end] blastit pid=2771722 terminal lines so far: 25
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2771722 2765001 2771722 SNs        00:01  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2771722-97390ef4a2f6bba8 --dev-host=127.0.0.1 --dev-policy-fd=3
+2771798 2771722 2771722 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2771722-97390ef4a2f6bba8 --dev-host=127.0.0.1 --dev-policy-fd=3
+2771799 2771722 2771722 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2771722-97390ef4a2f6bba8 --dev-host=127.0.0.1 --dev-policy-fd=3
+### STOP blastit pid=2771722 session pids: 2771722 2771798 2771799
+### blastit exit code=0
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20254
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  app  GET, HEAD, POST  /.*
+12:55:58.809 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:55:58.914 INFO  runtime                php 8.4.28  libphp /usr/lib/libphp8.4.so  php.ini /etc/php/8.4/embed/php.ini
+12:55:58.932 INFO  reload                 3 directories
+12:55:58.932 INFO  ready                  serving  routes=1  workers=16
+12:55:59.632 INFO  process.spawned        app  pid=2771980 uid=1000  fork=0.2ms
+12:55:59.774 INFO  process.cap            estimate_bytes=33554432  cap=539
+12:55:59.792 WARN  app.output             stderr  PHP Warning:  require(nope_missing_file_xyz.php): Failed to open stream: No such file or directory in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 2
+12:55:59.792 WARN  app.output             stderr  PHP Fatal error:  Uncaught Error: Failed opening required 'nope_missing_file_xyz.php' (include_path='.') in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php:2
+12:55:59.792 WARN  app.output             stderr  Stack trace:
+12:55:59.792 WARN  app.output             stderr  #0 {main}
+12:55:59.792 WARN  app.output             stderr    thrown in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 2
+12:55:59.805 WARN  request                GET / → app  500 bailed  194.0ms
+12:55:59.805 INFO  process.exited         app  pid=2771980 uid=1000  status=0
+12:55:59.857 INFO  process.spawned        app  pid=2772029 uid=1000  fork=0.2ms
+12:55:59.940 WARN  app.output             stderr  PHP Warning:  require(nope_missing_file_xyz.php): Failed to open stream: No such file or directory in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 2
+12:55:59.940 WARN  app.output             stderr  PHP Fatal error:  Uncaught Error: Failed opening required 'nope_missing_file_xyz.php' (include_path='.') in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php:2
+12:55:59.940 WARN  app.output             stderr  Stack trace:
+12:55:59.940 WARN  app.output             stderr  #0 {main}
+12:55:59.940 WARN  app.output             stderr    thrown in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 2
+12:55:59.945 WARN  request                GET /ok → app  500 bailed  88.9ms
+12:55:59.954 INFO  process.exited         app  pid=2772029 uid=1000  status=0
+12:56:00.187 INFO  shutdown               drain
+12:56:00.192 INFO  process.exited         -  pid=2771798 uid=0  signal=15
+12:56:00.205 INFO  shutdown               stopped
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20255 ===================
+### wait_up rc=0 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:56:03 GET /ok -> status=500 curl_rc=0 (500 ct=text/html; charset=UTF-8 t=0.178829s)
+--- headers:
+HTTP/1.1 500 Internal Server Error
+Content-type: text/html; charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+
+### PROCESS TREE 13:56:03 [end] blastit pid=2772582 terminal lines so far: 21
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2772582 2765001 2772582 SNs        00:01  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2772582-15ad7d1368e152ce --dev-host=127.0.0.1 --dev-policy-fd=3
+2772673 2772582 2772582 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2772582-15ad7d1368e152ce --dev-host=127.0.0.1 --dev-policy-fd=3
+2772674 2772582 2772582 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2772582-15ad7d1368e152ce --dev-host=127.0.0.1 --dev-policy-fd=3
+### STOP blastit pid=2772582 session pids: 2772582 2772673 2772674
+### blastit exit code=0
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:56:02.491Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:56:02.683Z","level":"info","event":"runtime","component":"init","entrypoint":"php","version":"8.4.28","libphp":"/usr/lib/libphp8.4.so","php_ini":"/etc/php/8.4/embed/php.ini"}
+{"ts":"2026-12-07T12:56:02.714Z","level":"info","event":"reload","component":"init","directories":3}
+{"ts":"2026-12-07T12:56:02.714Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:56:03.223Z","level":"info","event":"process.spawned","component":"init","route":"app","pid":2772937,"uid":1000,"fork_ms":0.227045}
+{"cap":85,"component":"scheduler","estimate_bytes":218378064,"event":"process.cap","level":"info","ts":"2026-12-07T12:56:03.484Z"}
+{"ts":"2026-12-07T12:56:03.502Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"PHP Warning:  require(nope_missing_file_xyz.php): Failed to open stream: No such file or directory in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 2","part":1,"parts":1}
+{"ts":"2026-12-07T12:56:03.502Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"PHP Fatal error:  Uncaught Error: Failed opening required 'nope_missing_file_xyz.php' (include_path='.') in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php:2","part":1,"parts":1}
+{"ts":"2026-12-07T12:56:03.502Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"Stack trace:","part":1,"parts":1}
+{"ts":"2026-12-07T12:56:03.503Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"#0 {main}","part":1,"parts":1}
+{"ts":"2026-12-07T12:56:03.503Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"  thrown in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 2","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":0,"component":"scheduler","cost_ns":10000000,"cpu_ns":548691,"duration_ms":281.35415400000005,"event":"request","level":"warn","method":"GET","outcome":"bailed","path":"/","queued_ms":262.039386,"remote_addr":"127.0.0.1","request_id":"0000020400000001","route":"app","rule":0,"status":500,"ts":"2026-12-07T12:56:03.503Z"}
+{"ts":"2026-12-07T12:56:03.521Z","level":"info","event":"process.exited","component":"init","route":"app","pid":2772937,"uid":1000,"status":0}
+{"ts":"2026-12-07T12:56:03.539Z","level":"info","event":"process.spawned","component":"init","route":"app","pid":2773053,"uid":1000,"fork_ms":1.960397}
+{"bytes_in":0,"bytes_out":0,"component":"scheduler","cost_ns":20000000,"cpu_ns":720410,"duration_ms":168.42313000000001,"event":"request","level":"warn","method":"GET","outcome":"bailed","path":"/ok","queued_ms":158.557893,"remote_addr":"127.0.0.1","request_id":"0000033f00000002","route":"app","rule":0,"status":500,"ts":"2026-12-07T12:56:03.705Z"}
+{"ts":"2026-12-07T12:56:03.714Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"PHP Warning:  require(nope_missing_file_xyz.php): Failed to open stream: No such file or directory in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 2","part":1,"parts":1}
+{"ts":"2026-12-07T12:56:03.714Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"PHP Fatal error:  Uncaught Error: Failed opening required 'nope_missing_file_xyz.php' (include_path='.') in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php:2","part":1,"parts":1}
+{"ts":"2026-12-07T12:56:03.714Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"Stack trace:","part":1,"parts":1}
+{"ts":"2026-12-07T12:56:03.714Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"#0 {main}","part":1,"parts":1}
+{"ts":"2026-12-07T12:56:03.714Z","level":"warn","event":"app.output","component":"view","route":"app","stream":"stderr","line":"  thrown in /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/work/app/public/index.php on line 2","part":1,"parts":1}
+{"ts":"2026-12-07T12:56:03.750Z","level":"info","event":"process.exited","component":"init","route":"app","pid":2773053,"uid":1000,"status":0}
+{"ts":"2026-12-07T12:56:03.988Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:56:03.990Z","level":"info","event":"process.exited","component":"init","pid":2772673,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:56:03.990Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}
+### END TERMINAL (json)

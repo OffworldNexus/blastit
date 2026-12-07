@@ -1,0 +1,1 @@
+blastit dev: manifest ./Blastfile: 1:1: `frobnicate` is not a keyword; the sections are `app`, `entrypoint`, `postgres`, `trait`, `view`, `static`

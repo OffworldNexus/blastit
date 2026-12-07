@@ -1,0 +1,31 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:21:10.303 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:21:10.303 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:21:10.389 INFO  ready                  serving  routes=1  workers=16
+12:21:12.908 INFO  process.spawned        site  pid=2477681 uid=1000  fork=0.2ms
+12:21:13.407 WARN  app.output             stderr    vite       starting in the view
+12:21:13.475 WARN  app.output             stderr  blastit view: vite dev server in the view; no entry: Vite answers every request
+12:21:13.477 INFO  process.cap            estimate_bytes=231053488  cap=81
+12:21:13.597 INFO  request                GET / → site  200  690.5ms
+12:21:13.840 INFO  request                GET /src/main.js → site  200  105.8ms
+12:21:13.896 INFO  request                GET /src/assets/hero.png → site  200  32.4ms
+12:21:13.915 INFO  request                GET /src/style.css → site  200  53.0ms
+12:21:13.925 INFO  request                GET /src/assets/javascript.svg → site  200  60.9ms
+12:21:13.932 INFO  request                GET /src/assets/vite.svg → site  200  68.6ms
+12:21:13.940 INFO  request                GET /src/counter.js → site  200  76.3ms
+12:21:14.012 INFO  request                GET /@vite/client → site  200  277.1ms
+12:21:14.036 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  10.5ms
+12:21:14.395 INFO  websocket              GET / → site  open
+12:21:14.419 INFO  request                GET /src/assets/vite.svg → site  200  353.5ms
+12:21:14.419 INFO  request                GET /icons.svg → site  200  353.1ms
+12:21:14.419 INFO  request                GET /src/assets/hero.png → site  200  353.0ms
+12:21:14.487 INFO  request                GET /favicon.svg → site  200  7.9ms
+12:21:27.175 INFO  request                GET / → site  101  13092.7ms
+12:21:29.353 INFO  shutdown               drain
+12:21:29.353 INFO  process.exited         -  pid=2477284 uid=0  signal=15
+12:21:29.354 INFO  process.exited         -  pid=2477285 uid=0  signal=15
+12:21:29.373 INFO  process.exited         site  pid=2477681 uid=1000  status=0
+12:21:29.373 INFO  shutdown               stopped

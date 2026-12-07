@@ -1,0 +1,49 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:51:19.098 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:51:19.098 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:51:19.133 INFO  reload                 1 directory
+12:51:19.133 INFO  ready                  serving  routes=1  workers=16
+12:51:19.295 INFO  process.spawned        site  pid=2730844 uid=1000  fork=0.2ms
+12:51:19.562 WARN  app.output             stderr    vite       starting in the view
+12:51:20.534 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:51:20.866 WARN  app.output             stderr  1:51:20 PM [vite] Internal server error: Cannot apply unknown utility class `no-such-utility-xyz`
+12:51:20.866 WARN  app.output             stderr    Plugin: @tailwindcss/vite:generate:serve
+12:51:20.866 WARN  app.output             stderr    File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/app.css
+12:51:20.866 WARN  app.output             stderr        at onInvalidCandidate (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:21:1867)
+12:51:20.866 WARN  app.output             stderr        at Se (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:16:40671)
+12:51:20.866 WARN  app.output             stderr        at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:21:711
+12:51:20.866 WARN  app.output             stderr        at ri (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:5:1775)
+12:51:20.866 WARN  app.output             stderr        at I (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:5:1377)
+12:51:20.866 WARN  app.output             stderr        at Ce (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:21:172)
+12:51:20.866 WARN  app.output             stderr        at An (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:38:294)
+12:51:20.866 WARN  app.output             stderr        at async qa (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:38:631)
+12:51:20.866 WARN  app.output             stderr        at async nc (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:38:1387)
+12:51:20.866 WARN  app.output             stderr        at async wu (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/@tailwindcss/node/dist/index.mjs:10:3592)
+12:51:20.869 WARN  request                GET / → site  500  1573.0ms
+12:51:24.187 WARN  request                GET / → site  500  16.1ms
+12:51:24.199 WARN  app.output             stderr  1:51:24 PM [vite] Internal server error: Cannot apply unknown utility class `no-such-utility-xyz`
+12:51:24.199 WARN  app.output             stderr    Plugin: @tailwindcss/vite:generate:serve
+12:51:24.199 WARN  app.output             stderr    File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/app.css
+12:51:24.199 WARN  app.output             stderr        at onInvalidCandidate (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:21:1867)
+12:51:24.199 WARN  app.output             stderr        at Se (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:16:40671)
+12:51:24.199 WARN  app.output             stderr        at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:21:711
+12:51:24.199 WARN  app.output             stderr        at ri (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:5:1775)
+12:51:24.199 WARN  app.output             stderr        at I (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:5:1377)
+12:51:24.199 WARN  app.output             stderr        at Ce (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:21:172)
+12:51:24.199 WARN  app.output             stderr        at An (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:38:294)
+12:51:24.199 WARN  app.output             stderr        at async qa (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:38:631)
+12:51:24.199 WARN  app.output             stderr        at async nc (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/tailwindcss/dist/lib.mjs:38:1387)
+12:51:24.199 WARN  app.output             stderr        at async wu (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/@tailwindcss/node/dist/index.mjs:10:3592)
+12:51:24.350 INFO  request                GET /favicon.ico → site  200  23.5ms
+12:51:24.470 INFO  request                GET /@vite/client → site  200  143.6ms
+12:51:24.512 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  4.5ms
+12:51:24.538 INFO  websocket              GET / → site  open
+12:51:29.379 INFO  request                GET / → site  101  4843.5ms
+12:51:29.641 INFO  shutdown               drain
+12:51:29.644 INFO  process.exited         -  pid=2730823 uid=0  signal=15
+12:51:29.644 INFO  process.exited         -  pid=2730824 uid=0  signal=15
+12:51:29.693 WARN  process.exited         site  pid=2730844 uid=1000  signal=15
+12:51:29.693 INFO  shutdown               stopped

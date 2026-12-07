@@ -1,0 +1,49 @@
+{
+  "name": "vanilla-v-c5-no-reload",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "vanilla",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Get started Edit src/main.js and save to test HMR Count is 0 Documentation Your questions, answered Explore Vite Learn more Connect with us Join the Vite community GitHub Discord X.com Bluesky",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 9818,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-v-c5-no-reload-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "C3CF746915D8F5172CA6370EB4576419"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    },
+    {
+      "label": "after1",
+      "title": "vanilla",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Get started Edit src/main.js and save to test HMR Count is 0 Documentation Your questions, answered Explore Vite Learn more Connect with us Join the Vite community GitHub Discord X.com Bluesky",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 9818,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-v-c5-no-reload-after1.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "C3CF746915D8F5172CA6370EB4576419"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    }
+  ],
+  "awaitFileSeen": [
+    true
+  ]
+}

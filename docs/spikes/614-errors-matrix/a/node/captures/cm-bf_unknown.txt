@@ -1,0 +1,28 @@
+=================== FORMAT=pretty port=20048 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:13:49 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000124s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:13:49 [end] blastit pid=2421150 terminal lines so far: 1
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2421150 session pids: 
+### blastit exit code=1
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+blastit dev: manifest ./Blastfile: 5:1: `frobnicate` is not a keyword; the sections are `app`, `entrypoint`, `postgres`, `trait`, `view`, `static`
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20049 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:13:51 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000095s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:13:52 [end] blastit pid=2421311 terminal lines so far: 1
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2421311 session pids: 
+### blastit exit code=1
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+blastit dev: manifest ./Blastfile: 5:1: `frobnicate` is not a keyword; the sections are `app`, `entrypoint`, `postgres`, `trait`, `view`, `static`
+### END TERMINAL (json)

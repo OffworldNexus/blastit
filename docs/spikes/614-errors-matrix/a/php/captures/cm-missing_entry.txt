@@ -1,0 +1,28 @@
+=================== FORMAT=pretty port=20068 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:15:58 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000098s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:15:58 [end] blastit pid=2439751 terminal lines so far: 1
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2439751 session pids: 
+### blastit exit code=1
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+blastit dev: route "app": entrypoint php "public/nope.php": no shim libblastit_php84-x86_64-gnu.so was found for the NTS libphp /usr/lib/libphp8.4.so (looked in /home/remy/offworld-nexus/blastit/.worktrees/614-errors-matrix/target/debug, /home/remy/offworld-nexus/blastit/.worktrees/614-errors-matrix/target/php-sapi); this host is (PHP 8.4, x86_64-gnu), and libblastit_php84-x86_64-gnu.so is what that tuple needs; install the PHP embed package — Debian/Ubuntu: apt install libphp8.4-embed (stock Debian: apt install libphp-embed), Alpine: apk add php84-embed, Fedora/RHEL: dnf install php-embedded, or set BLASTIT_LIBPHP=/path/to/libphp.so
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20069 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:16:01 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000102s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:16:01 [end] blastit pid=2440823 terminal lines so far: 1
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2440823 session pids: 
+### blastit exit code=1
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+blastit dev: route "app": entrypoint php "public/nope.php": no shim libblastit_php84-x86_64-gnu.so was found for the NTS libphp /usr/lib/libphp8.4.so (looked in /home/remy/offworld-nexus/blastit/.worktrees/614-errors-matrix/target/debug, /home/remy/offworld-nexus/blastit/.worktrees/614-errors-matrix/target/php-sapi); this host is (PHP 8.4, x86_64-gnu), and libblastit_php84-x86_64-gnu.so is what that tuple needs; install the PHP embed package — Debian/Ubuntu: apt install libphp8.4-embed (stock Debian: apt install libphp-embed), Alpine: apk add php84-embed, Fedora/RHEL: dnf install php-embedded, or set BLASTIT_LIBPHP=/path/to/libphp.so
+### END TERMINAL (json)

@@ -1,0 +1,60 @@
+## boot-ready after ~400ms (port answers)
+# curl -i http://127.0.0.1:8190/ (first request, as the developer sees it)
+HTTP/1.1 200 OK
+vary: Origin
+content-type: text/html; charset=utf-8
+cache-control: no-cache
+content-length: 414
+x-content-type-options: nosniff
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <script type="module" src="/@vite/client"></script>
+## process tree [boot-after-first-curl] tag=vanilla-v-c2-missing-dep root=2520138 at 13:26:47
+2520138       1 2520138 SNs        00:00 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2520138-6c7f71a2877242cb --dev-host=127.0.0.1 --dev-policy-fd=3
+2520158 2520138 2520138 SNl        00:00 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2520138-6c7f71a2877242cb --dev-host=127.0.0.1 --dev-policy-fd=3
+2520159 2520138 2520138 SNl        00:00 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2520138-6c7f71a2877242cb --dev-host=127.0.0.1 --dev-policy-fd=3
+2520190 2520138 2520138 SNl        00:00 node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=vite --frame-max=1048576 --vi
+[browser before] title="vanilla" overlay=true
+  docHTTP=[{"url":"http://127.0.0.1:8190/","status":200,"mime":"text/html","frame":"AF887283B7BF2D5008BD3F588F85255C"}]
+  body=""
+  overlay="[plugin:vite:import-analysis] Failed to resolve import \"nope-pkg\" from \"src/main.js\". Does the file exist?/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src/main.js:1:81 | import 'nope-pkg' | ^ 2 | import './style.css' 3 | import heroImg from './assets/hero.png' at TransformPluginContext._formatLog (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_mo"
+  console.error/warn=1 exceptions=0 shot=/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-v-c2-missing-dep-before.png
+    console.log.network: Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:8190/src/main.js
+## process tree [before-stop] tag=vanilla-v-c2-missing-dep root=2520138 at 13:26:54
+2520138       1 2520138 SNs        00:08 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2520138-6c7f71a2877242cb --dev-host=127.0.0.1 --dev-policy-fd=3
+2520158 2520138 2520138 SNl        00:07 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2520138-6c7f71a2877242cb --dev-host=127.0.0.1 --dev-policy-fd=3
+2520159 2520138 2520138 SNl        00:07 /proc/self/exe --stage=1 --config-fd=4 --dev-root=/run/user/1000/blastit-dev-1000-2520138-6c7f71a2877242cb --dev-host=127.0.0.1 --dev-policy-fd=3
+2520190 2520138 2520138 SNl        00:07 node --disable-proto=delete --preserve-symlinks-main --experimental-detect-module /proc/self/fd/5 --view-fd=15 --shim-fd=6 --mode=vite --frame-max=1048576 --vi
+stopping tag=vanilla-v-c2-missing-dep pgid=2520138
+stopped cleanly after 2x100ms
+## terminal (57 lines) /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/terminal-vanilla-v-c2-missing-dep-json.txt
+{"ts":"2026-12-07T12:26:46.755Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:26:46.755Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:26:46.853Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:26:46.853Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:26:46.968Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2520190,"uid":1000,"fork_ms":1.935732}
+{"ts":"2026-12-07T12:26:47.397Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:47.533Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view; no entry: Vite answers every request","part":1,"parts":1}
+{"cap":586,"component":"scheduler","estimate_bytes":33554432,"event":"process.cap","level":"info","ts":"2026-12-07T12:26:47.543Z"}
+{"bytes_in":0,"bytes_out":414,"component":"scheduler","cost_ns":37731510,"cpu_ns":null,"duration_ms":701.041831,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":578.097115,"remote_addr":"127.0.0.1","request_id":"0000006900000001","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:26:47.666Z"}
+{"ts":"2026-12-07T12:26:47.749Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"(!) Failed to run dependency scan. Skipping dependency pre-bundling. Error: The following dependencies are imported but could not be resolved:","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:47.750Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:47.750Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  nope-pkg (imported by /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src/main.js)","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:47.750Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:47.750Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"Are they installed?","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:47.750Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"    at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:29782:33","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:47.760Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"    at async file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:36378:15","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:47.816Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"1:26:47 PM [vite] (client) Pre-transform error: Failed to resolve import \"nope-pkg\" from \"src/main.js\". Does the file exist?","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:47.816Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  Plugin: vite:import-analysis","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:47.816Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src/main.js:1:8","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:47.816Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  1  |  import 'nope-pkg'","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:47.816Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"     |          ^","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:47.816Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  2  |  import './style.css'","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:47.816Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  3  |  import heroImg from './assets/hero.png'","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":414,"component":"scheduler","cost_ns":4914421,"cpu_ns":null,"duration_ms":14.2743,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":0.115064,"remote_addr":"127.0.0.1","request_id":"0000066700000002","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:26:48.513Z"}
+{"ts":"2026-12-07T12:26:48.519Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"1:26:48 PM [vite] (client) Pre-transform error: Failed to resolve import \"nope-pkg\" from \"src/main.js\". Does the file exist?","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:48.519Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  Plugin: vite:import-analysis","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:48.519Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  File: /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src/main.js:1:8","part":1,"parts":1}
+{"ts":"2026-12-07T12:26:48.519Z","level":"warn","event":"app.output","component":"view","route":"site",

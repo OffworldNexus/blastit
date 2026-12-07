@@ -1,0 +1,71 @@
+{
+  "outPath": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/captures/browser-rr-c5-config-restart.json",
+  "name": "rr-c5-config-restart",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "New React Router App",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "What's next? React Router Docs Join Discord",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 14452,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/rr-c5-config-restart-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "B395A6CA9875B8496761738745E2FA34"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    },
+    {
+      "label": "after1",
+      "title": "New React Router App",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "What's next? React Router Docs Join Discord",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 14452,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/rr-c5-config-restart-after1.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "B395A6CA9875B8496761738745E2FA34"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    },
+    {
+      "label": "after2",
+      "title": "New React Router App",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "What's next? React Router Docs Join Discord",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 14452,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/rr-c5-config-restart-after2.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "B395A6CA9875B8496761738745E2FA34"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    }
+  ],
+  "awaitFileSeen": [
+    true,
+    true
+  ]
+}

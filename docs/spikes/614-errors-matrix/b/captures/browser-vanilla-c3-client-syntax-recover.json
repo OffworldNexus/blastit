@@ -1,0 +1,102 @@
+{
+  "name": "vanilla-c3-client-syntax-recover",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "vanilla",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Get started Edit src/main.js and save to test HMR Count is 0 Documentation Your questions, answered Explore Vite Learn more Connect with us Join the Vite community GitHub Discord X.com Bluesky",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 9818,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-c3-client-syntax-recover-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "B957E225A494CDE251F0D65D86864CC2"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    },
+    {
+      "label": "after1",
+      "title": "vanilla",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 405,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-c3-client-syntax-recover-after1.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "B957E225A494CDE251F0D65D86864CC2"
+        },
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "B957E225A494CDE251F0D65D86864CC2"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": [
+        {
+          "text": "Uncaught",
+          "desc": "SyntaxError: Unexpected token ';'",
+          "url": "http://127.0.0.1:8190/src/main.js?t=1796645519546",
+          "line": 0
+        }
+      ]
+    },
+    {
+      "label": "after2",
+      "title": "vanilla",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Get started Edit src/main.js and save to test HMR Count is 0 Documentation Your questions, answered Explore Vite Learn more Connect with us Join the Vite community GitHub Discord X.com Bluesky",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 9834,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-c3-client-syntax-recover-after2.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "B957E225A494CDE251F0D65D86864CC2"
+        },
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "B957E225A494CDE251F0D65D86864CC2"
+        },
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "B957E225A494CDE251F0D65D86864CC2"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": [
+        {
+          "text": "Uncaught",
+          "desc": "SyntaxError: Unexpected token ';'",
+          "url": "http://127.0.0.1:8190/src/main.js?t=1796645519546",
+          "line": 0
+        }
+      ]
+    }
+  ],
+  "awaitFileSeen": [
+    true,
+    true
+  ]
+}

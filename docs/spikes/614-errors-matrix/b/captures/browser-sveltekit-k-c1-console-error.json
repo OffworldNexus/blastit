@@ -1,0 +1,26 @@
+{
+  "name": "sveltekit-k-c1-console-error",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "Welcome to SvelteKit Visit svelte.dev/docs/kit to read the documentation",
+      "overlayPresent": false,
+      "overlayText": null,
+      "htmlLen": 3673,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/sveltekit-k-c1-console-error-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "D04BB3288D4290683148CA5E0BF912FB"
+        }
+      ],
+      "consoleErrors": [],
+      "exceptions": []
+    }
+  ]
+}

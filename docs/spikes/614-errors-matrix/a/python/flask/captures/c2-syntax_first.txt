@@ -1,0 +1,38 @@
+=================== FORMAT=pretty port=20098 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:32:24 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000108s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:32:24 [end] blastit pid=2561832 terminal lines so far: 8
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2561832 session pids: 
+### blastit exit code=1
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20098
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+12:32:23.948 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:32:23.948 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+12:32:24.070 INFO  reload                 1 directory
+12:32:24.070 ERROR app.output             stderr  BLASTIT_APP (app:app): SyntaxError: invalid syntax (app.py, line 1)
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20099 ===================
+### wait_up rc=1 (0 ready, 1 blastit exited, 2 timeout)
+### CLIENT 13:32:27 GET /ok -> status=000 curl_rc=7 (000 ct= t=0.000111s)
+--- headers:
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:32:27 [end] blastit pid=2561954 terminal lines so far: 4
+    PID    PPID     SID STAT     ELAPSED COMMAND
+### STOP blastit pid=2561954 session pids: 
+### blastit exit code=1
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:32:26.697Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:32:26.697Z","level":"info","event":"runtime","component":"init","entrypoint":"python","version":"3.13.5","environment":"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv"}
+{"ts":"2026-12-07T12:32:26.767Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:32:26.767Z","level":"error","event":"app.output","component":"init","stream":"stderr","line":"BLASTIT_APP (app:app): SyntaxError: invalid syntax (app.py, line 1)","part":1,"parts":1}
+### END TERMINAL (json)

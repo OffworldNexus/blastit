@@ -1,0 +1,22 @@
+### CLIENT 13:54:46 GET / -> status=200 curl_rc=0 (200 ct=text/plain;charset=UTF-8 t=0.005731s)
+--- headers:
+HTTP/1.1 200 OK
+Content-type: text/plain;charset=UTF-8
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+shell_exec     no
+exec           no
+system         no
+passthru       no
+proc_open      no
+popen          no
+posix_kill     no
+getmypid       yes
+fsockopen      yes
+pcntl_fork     no
+extensions: Core,date,libxml,openssl,pcre,zlib,filter,hash,json,pcntl,random,Reflection,SPL,session,standard,sodium,PDO,xml,calendar,ctype,curl,dom,mbstring,FFI,fileinfo,ftp,gettext,iconv,exif,Phar,posix,readline,shmop,SimpleXML,sockets,sysvmsg,sysvsem,sysvshm,tokenizer,xmlreader,xmlwriter,xsl,Zend OPcache
+ffi.enable=0 open_basedir='/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/php/probe:/run/user/1000/blastit-dev-1000-2759345-f5d30aec94b46bfa/views/0'
+
+### STOP blastit pid=2759345 session pids: 2759345 2759356 2759357 2759421
+### blastit exit code=0

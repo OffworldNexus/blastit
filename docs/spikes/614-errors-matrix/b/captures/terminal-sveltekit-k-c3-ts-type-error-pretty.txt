@@ -1,0 +1,96 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:34:25.804 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:34:25.805 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:34:25.866 INFO  reload                 1 directory
+12:34:25.866 INFO  ready                  serving  routes=1  workers=16
+12:34:25.997 INFO  process.spawned        site  pid=2581320 uid=1000  fork=0.9ms
+12:34:26.182 WARN  app.output             stderr    vite       starting in the view
+12:34:27.401 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:34:28.375 INFO  request                GET / → site  200  2379.5ms
+12:34:28.954 INFO  request                GET / → site  200  18.6ms
+12:34:29.044 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/entry.js → site  200  32.5ms
+12:34:29.058 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/payload.js → site  200  5.5ms
+12:34:29.100 INFO  request                GET /@vite/client → site  200  29.5ms
+12:34:29.123 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  7.1ms
+12:34:29.134 INFO  websocket              GET / → site  open
+12:34:29.157 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/client-entry.js → site  200  24.5ms
+12:34:29.177 INFO  request                GET /@fs/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/.svelte-kit/generated/dev/client/app.js → site  200  37.7ms
+12:34:29.225 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/client.js → site  200  58.8ms
+12:34:29.267 INFO  request                GET /.svelte-kit/generated/dev/client/matchers.js → site  200  83.9ms
+12:34:29.279 INFO  request                GET /node_modules/.vite/deps/@sveltejs_kit_n_esm-env.js → site  200  38.1ms
+12:34:29.279 INFO  request                GET /node_modules/.vite/deps/svelte.js → site  200  14.4ms
+12:34:29.313 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/session-storage.js → site  200  34.2ms
+12:34:29.313 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/url.js → site  200  46.9ms
+12:34:29.317 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/fetcher.js → site  200  49.9ms
+12:34:29.317 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/parse.js → site  200  46.2ms
+12:34:29.331 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/focus.js → site  200  47.8ms
+12:34:29.342 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/scroll.js → site  200  21.3ms
+12:34:29.342 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/utils.js → site  200  9.1ms
+12:34:29.344 INFO  request                GET /node_modules/@sveltejs/kit/src/exports/internal/index.js → site  200  78.0ms
+12:34:29.349 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/paths/internal/client.js → site  200  4.8ms
+12:34:29.352 INFO  request                GET /node_modules/.vite/deps/@sveltejs_kit_n_devalue.js → site  200  3.2ms
+12:34:29.380 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/functions.js → site  200  9.4ms
+12:34:29.381 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/constants.js → site  200  11.0ms
+12:34:29.381 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/snapshots.js → site  200  11.1ms
+12:34:29.382 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/exports.js → site  200  11.1ms
+12:34:29.382 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/error.js → site  200  11.2ms
+12:34:29.382 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/shared.js → site  200  10.2ms
+12:34:29.399 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/ndjson.js → site  200  5.2ms
+12:34:29.409 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/state/client.svelte.js → site  200  14.7ms
+12:34:29.409 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/pathname.js → site  200  14.8ms
+12:34:29.409 INFO  request                GET /node_modules/@sveltejs/kit/src/telemetry.js → site  200  14.9ms
+12:34:29.409 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/props.svelte.js → site  200  13.0ms
+12:34:29.409 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/components/root.svelte → site  200  12.9ms
+12:34:29.410 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/internal/transport.js → site  200  7.7ms
+12:34:29.429 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/error-chain.js → site  200  4.5ms
+12:34:29.434 INFO  request                GET /node_modules/@sveltejs/kit/src/messages/client-errors.js → site  200  6.7ms
+12:34:29.437 INFO  request                GET /node_modules/@sveltejs/kit/src/messages/client-warnings.js → site  200  4.3ms
+12:34:29.455 INFO  request                GET /node_modules/.vite/deps/runtime-Bgi-ScTb.js → site  200  18.4ms
+12:34:29.455 INFO  request                GET /node_modules/@sveltejs/kit/src/messages/shared-errors.js → site  200  18.4ms
+12:34:29.455 INFO  request                GET /node_modules/@sveltejs/kit/src/messages/internal/shared.js → site  200  18.5ms
+12:34:29.455 INFO  request                GET /node_modules/.vite/deps/esm-env-D8Yi5ac9.js → site  200  18.4ms
+12:34:29.464 INFO  request                GET /node_modules/.vite/deps/index-client-V9k8dR2F.js → site  200  16.9ms
+12:34:29.467 INFO  request                GET /node_modules/.vite/deps/legacy-client-DSa98jqC.js → site  200  16.0ms
+12:34:29.486 INFO  request                GET /node_modules/@sveltejs/kit/src/messages/server-errors.js → site  200  11.1ms
+12:34:29.496 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/utils.js → site  200  9.9ms
+12:34:29.496 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/routing.js → site  200  9.9ms
+12:34:29.496 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/hash.js → site  200  10.0ms
+12:34:29.502 INFO  request                GET /node_modules/@sveltejs/kit/src/exports/internal/client.js → site  200  14.8ms
+12:34:29.502 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/format.js → site  200  6.4ms
+12:34:29.513 INFO  request                GET /node_modules/@sveltejs/kit/src/messages/shared-warnings.js → site  200  4.5ms
+12:34:29.516 INFO  request                GET /node_modules/.vite/deps/svelte_internal_client.js → site  200  5.9ms
+12:34:29.516 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/client/stream.js → site  200  5.7ms
+12:34:29.521 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/paths/client.js → site  200  9.3ms
+12:34:29.526 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/env/index.js → site  200  13.5ms
+12:34:29.527 INFO  request                GET /node_modules/@sveltejs/kit/src/pathname.js → site  200  14.9ms
+12:34:29.530 INFO  request                GET /node_modules/.vite/deps/svelte_internal_init-operations.js → site  200  15.4ms
+12:34:29.533 INFO  request                GET /node_modules/.vite/deps/svelte_internal_disclose-version.js → site  200  6.9ms
+12:34:29.534 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/navigation/index.js → site  200  5.3ms
+12:34:29.545 INFO  request                GET /node_modules/.vite/deps/warnings-Bhzs-uaI.js → site  200  6.6ms
+12:34:29.547 INFO  request                GET /node_modules/.vite/deps/flags-COiTmLvN.js → site  200  6.1ms
+12:34:29.551 INFO  request                GET /node_modules/.vite/deps/events-D9RVslaG.js → site  200  8.6ms
+12:34:29.551 INFO  request                GET /node_modules/.vite/deps/create-subscriber-txtp9euE.js → site  200  7.2ms
+12:34:29.555 INFO  request                GET /node_modules/@sveltejs/kit/src/utils/regex.js → site  200  7.0ms
+12:34:29.559 INFO  request                GET /node_modules/@sveltejs/kit/src/exports/internal/shared.js → site  200  6.3ms
+12:34:29.573 INFO  request                GET /node_modules/@sveltejs/kit/src/messages/internal/server.js → site  200  8.1ms
+12:34:29.573 INFO  request                GET /node_modules/.vite/deps/svelte_n_clsx.js → site  200  5.1ms
+12:34:29.580 INFO  request                GET /node_modules/.vite/deps/shared-DS2s8V11.js → site  200  7.4ms
+12:34:29.580 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/env/client.js → site  200  3.9ms
+12:34:29.580 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/navigation/client.js → site  200  2.5ms
+12:34:29.621 INFO  request                GET /.svelte-kit/generated/dev/client/nodes/0.js → site  200  10.1ms
+12:34:29.622 INFO  request                GET /.svelte-kit/generated/dev/client/nodes/1.js → site  200  10.4ms
+12:34:29.635 INFO  request                GET /src/routes/+layout.svelte → site  200  8.4ms
+12:34:29.637 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/components/error.svelte → site  200  8.9ms
+12:34:29.644 INFO  request                GET /src/lib/assets/favicon.svg → site  200  2.9ms
+12:34:29.648 INFO  request                GET /node_modules/@sveltejs/kit/src/runtime/app/state/index.js → site  200  5.5ms
+12:34:29.676 INFO  request                GET /.svelte-kit/generated/dev/client/nodes/2.js → site  200  14.0ms
+12:34:29.688 INFO  request                GET /src/routes/+page.svelte → site  200  5.9ms
+12:34:34.048 INFO  request                GET / → site  101  4918.9ms
+12:34:34.129 INFO  shutdown               drain
+12:34:34.131 INFO  process.exited         -  pid=2581258 uid=0  signal=15
+12:34:34.131 INFO  process.exited         -  pid=2581259 uid=0  signal=15
+12:34:34.171 WARN  process.exited         site  pid=2581320 uid=1000  signal=15
+12:34:34.171 INFO  shutdown               stopped

@@ -1,0 +1,14 @@
+{"ts":"2026-12-07T12:24:11.710Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:24:11.710Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:24:11.801Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:24:11.801Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:24:11.917Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2501269,"uid":1000,"fork_ms":0.220341}
+{"ts":"2026-12-07T12:24:12.354Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:24:12.485Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"failed to load config from /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/vite.config.js","part":1,"parts":1}
+{"ts":"2026-12-07T12:24:12.485Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:24:12.485Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite did not start: boom at vite.config top level","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":12,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":597.594825,"event":"request","level":"warn","method":"GET","outcome":"view_died","path":"/","queued_ms":597.597469,"remote_addr":"127.0.0.1","request_id":"0000006600000001","route":"site","rule":0,"status":502,"ts":"2026-12-07T12:24:12.508Z"}
+{"ts":"2026-12-07T12:24:12.508Z","level":"warn","event":"process.exited","component":"init","route":"site","pid":2501269,"uid":1000,"status":1}
+{"ts":"2026-12-07T12:24:12.667Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:24:12.671Z","level":"info","event":"process.exited","component":"init","pid":2501229,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:24:12.671Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}

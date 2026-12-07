@@ -1,0 +1,88 @@
+  blastit dev · single-uid simulation · http://127.0.0.1:8190
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  site  any method  /.*
+12:54:29.966 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:54:29.966 INFO  runtime                node 26.14.0  binary /home/remy/.nvm/versions/node/v26.14.0/bin/node
+12:54:30.098 INFO  reload                 1 directory
+12:54:30.098 INFO  ready                  serving  routes=1  workers=16
+12:54:30.158 INFO  process.spawned        site  pid=2758146 uid=1000  fork=0.2ms
+12:54:30.534 WARN  app.output             stderr    vite       starting in the view
+12:54:36.162 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:54:36.170 INFO  process.cap            estimate_bytes=553920768  cap=34
+12:54:37.249 INFO  request                GET / → site  200  7091.7ms
+12:54:37.254 WARN  app.output             stderr  /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/routes/home.tsx:3
+12:54:37.254 WARN  app.output             stderr  export function loader() { Promise.reject(new Error("unawaited rejection in loader")); return null; }
+12:54:37.254 WARN  app.output             stderr                                            ^
+12:54:37.254 WARN  app.output             stderr  
+12:54:37.254 WARN  app.output             stderr  Error: unawaited rejection in loader
+12:54:37.254 WARN  app.output             stderr      at loader (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/routes/home.tsx:3:43)
+12:54:37.254 WARN  app.output             stderr      at callRouteHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/server-runtime/data.js:14:21)
+12:54:37.254 WARN  app.output             stderr      at commonRoute.loader (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/server-runtime/routes.js:57:18)
+12:54:37.254 WARN  app.output             stderr      at actualHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2593:11)
+12:54:37.254 WARN  app.output             stderr      at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2605:86
+12:54:37.254 WARN  app.output             stderr      at runHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2613:5)
+12:54:37.254 WARN  app.output             stderr      at callLoaderOrAction (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2652:25)
+12:54:37.255 WARN  app.output             stderr      at Object.resolve (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2512:92)
+12:54:37.255 WARN  app.output             stderr      at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2397:48
+12:54:37.255 WARN  app.output             stderr      at Array.map (<anonymous>)
+12:54:37.255 WARN  app.output             stderr  
+12:54:37.255 WARN  app.output             stderr  Node.js v26.14.0
+12:54:37.303 WARN  process.exited         site  pid=2758146 uid=1000  status=1
+12:54:39.483 INFO  process.spawned        site  pid=2758834 uid=1000  fork=0.2ms
+12:54:39.913 WARN  app.output             stderr    vite       starting in the view
+12:54:41.704 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:54:42.566 INFO  request                GET / → site  200  3084.5ms
+12:54:42.570 WARN  app.output             stderr  /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/routes/home.tsx:3
+12:54:42.570 WARN  app.output             stderr  export function loader() { Promise.reject(new Error("unawaited rejection in loader")); return null; }
+12:54:42.570 WARN  app.output             stderr                                            ^
+12:54:42.570 WARN  app.output             stderr  
+12:54:42.570 WARN  app.output             stderr  Error: unawaited rejection in loader
+12:54:42.570 WARN  app.output             stderr      at loader (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/app/routes/home.tsx:3:43)
+12:54:42.570 WARN  app.output             stderr      at callRouteHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/server-runtime/data.js:14:21)
+12:54:42.570 WARN  app.output             stderr      at commonRoute.loader (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/server-runtime/routes.js:57:18)
+12:54:42.570 WARN  app.output             stderr      at actualHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2593:11)
+12:54:42.570 WARN  app.output             stderr      at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2605:86
+12:54:42.571 WARN  app.output             stderr      at runHandler (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2613:5)
+12:54:42.571 WARN  app.output             stderr      at callLoaderOrAction (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2652:25)
+12:54:42.571 WARN  app.output             stderr      at Object.resolve (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2512:92)
+12:54:42.571 WARN  app.output             stderr      at file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/rr/node_modules/react-router/dist/production/lib/router/router.js:2397:48
+12:54:42.571 WARN  app.output             stderr      at Array.map (<anonymous>)
+12:54:42.571 WARN  app.output             stderr  
+12:54:42.571 WARN  app.output             stderr  Node.js v26.14.0
+12:54:42.643 WARN  request                GET /app/welcome/logo-dark.svg → site  502 view_died  4.3ms
+12:54:42.657 WARN  request                GET /@react-router/critical.css → site  502 view_died  34.9ms
+12:54:42.657 WARN  request                GET /app/root.tsx → site  502 view_died  18.6ms
+12:54:42.657 WARN  request                GET /app/welcome/logo-light.svg → site  502 view_died  18.5ms
+12:54:42.657 WARN  request                GET /app/routes/home.tsx → site  502 view_died  18.5ms
+12:54:42.657 WARN  request                GET /node_modules/@react-router/dev/dist/config/defaults/entry.client.tsx → site  502 view_died  19.1ms
+12:54:42.663 WARN  process.exited         site  pid=2758834 uid=1000  status=1
+12:54:42.740 INFO  process.spawned        site  pid=2759136 uid=1000  fork=0.2ms
+12:54:43.175 WARN  app.output             stderr    vite       starting in the view
+12:54:44.716 WARN  app.output             stderr  blastit view: vite dev server in the view (entrypoint vite): Vite answers every request
+12:54:44.935 INFO  request                GET /app/root.tsx → site  200  2181.2ms
+12:54:44.951 INFO  request                GET /app/routes/home.tsx → site  200  2175.3ms
+12:54:44.980 INFO  request                GET /@id/__x00__virtual:react-router/hmr-runtime → site  200  35.2ms
+12:54:44.998 INFO  request                GET /node_modules/.vite/deps/react-router.js → site  200  52.9ms
+12:54:45.009 INFO  request                GET /node_modules/.vite/deps/react_jsx-dev-runtime.js → site  200  50.0ms
+12:54:45.017 INFO  request                GET /@id/__x00__virtual:react-router/inject-hmr-runtime → site  200  2278.0ms
+12:54:45.234 INFO  request                GET /app/app.css → site  200  289.0ms
+12:54:45.236 INFO  request                GET /node_modules/.vite/deps/react-KD50BIoF.js → site  200  210.1ms
+12:54:45.274 INFO  request                GET /app/welcome/welcome.tsx → site  200  287.1ms
+12:54:45.355 INFO  request                GET /app/welcome/logo-dark.svg → site  200  72.5ms
+12:54:45.356 INFO  request                GET /app/welcome/logo-light.svg → site  200  73.2ms
+12:54:45.367 INFO  request                GET /@vite/client → site  200  422.1ms
+12:54:45.369 INFO  request                GET /node_modules/.vite/deps/development-vxrGb0kV.js → site  200  360.7ms
+12:54:45.388 INFO  request                GET /node_modules/vite/dist/client/env.mjs → site  200  5.6ms
+12:54:45.434 INFO  websocket              GET / → site  open
+12:54:45.478 INFO  request                GET /node_modules/@react-router/dev/dist/config/defaults/entry.client.tsx → site  200  26.8ms
+12:54:45.543 INFO  request                GET /node_modules/.vite/deps/react.js → site  200  54.2ms
+12:54:45.573 INFO  request                GET /node_modules/.vite/deps/react-router_dom.js → site  200  82.9ms
+12:54:45.692 INFO  request                GET /node_modules/.vite/deps/react-dom-C6ZTrTOY.js → site  200  92.1ms
+12:54:45.706 INFO  request                GET /node_modules/.vite/deps/react-dom_client.js → site  200  216.9ms
+12:54:45.771 INFO  request                GET /favicon.ico → site  200  17.0ms
+12:54:47.748 INFO  request                GET / → site  101  2320.2ms
+12:54:48.135 INFO  shutdown               drain
+12:54:48.141 INFO  process.exited         -  pid=2758125 uid=0  signal=15
+12:54:48.270 WARN  process.exited         site  pid=2759136 uid=1000  signal=15
+12:54:48.270 INFO  shutdown               stopped

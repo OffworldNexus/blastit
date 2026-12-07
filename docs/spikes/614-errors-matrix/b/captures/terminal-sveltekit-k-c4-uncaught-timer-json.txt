@@ -1,0 +1,26 @@
+{"ts":"2026-12-07T12:59:50.576Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:59:50.576Z","level":"info","event":"runtime","component":"init","entrypoint":"node","version":"26.14.0","binary":"/home/remy/.nvm/versions/node/v26.14.0/bin/node"}
+{"ts":"2026-12-07T12:59:50.636Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:59:50.637Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:59:50.761Z","level":"info","event":"process.spawned","component":"init","route":"site","pid":2797614,"uid":1000,"fork_ms":0.219024}
+{"ts":"2026-12-07T12:59:50.972Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"  vite       starting in the view","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:52.011Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"blastit view: vite dev server in the view (entrypoint vite): Vite answers every request","part":1,"parts":1}
+{"cap":59,"component":"scheduler","estimate_bytes":287417000,"event":"process.cap","level":"info","ts":"2026-12-07T12:59:52.014Z"}
+{"bytes_in":0,"bytes_out":3472,"component":"scheduler","cost_ns":861090011,"cpu_ns":null,"duration_ms":3427.631821,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":1254.6513670000002,"remote_addr":"127.0.0.1","request_id":"0000007300000001","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:59:54.189Z"}
+{"bytes_in":0,"bytes_out":3472,"component":"scheduler","cost_ns":4825305,"cpu_ns":null,"duration_ms":19.375445000000003,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":0.12239600000000002,"remote_addr":"127.0.0.1","request_id":"00000dff00000002","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:59:54.247Z"}
+{"bytes_in":0,"bytes_out":3472,"component":"scheduler","cost_ns":6884871,"cpu_ns":null,"duration_ms":35.856569,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":0.130935,"remote_addr":"127.0.0.1","request_id":"0000127400000003","route":"site","rule":0,"status":200,"ts":"2026-12-07T12:59:55.403Z"}
+{"ts":"2026-12-07T12:59:55.526Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.server.ts:1","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:55.526Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"setTimeout(() => { throw new Error('boom from a timer outside any request'); }, 1500);","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:55.526Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"                   ^","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:55.526Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:55.526Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"Error: boom from a timer outside any request","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:55.526Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"    at Timeout.eval (/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/sveltekit/src/routes/+page.server.ts:1:26)","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:55.526Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"    at listOnTimeout (node:internal/timers:685:17)","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:55.526Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"    at process.processTimers (node:internal/timers:618:7)","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:55.526Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"","part":1,"parts":1}
+{"ts":"2026-12-07T12:59:55.526Z","level":"warn","event":"app.output","component":"view","route":"site","stream":"stderr","line":"Node.js v26.14.0","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":12,"component":"scheduler","cost_ns":0,"cpu_ns":null,"duration_ms":202.631958,"event":"request","level":"warn","method":"GET","outcome":"view_died","path":"/node_modules/@sveltejs/kit/src/runtime/client/entry.js","queued_ms":0.12868800000000002,"remote_addr":"127.0.0.1","request_id":"000012f100000004","route":"site","rule":0,"status":502,"ts":"2026-12-07T12:59:55.696Z"}
+{"ts":"2026-12-07T12:59:55.696Z","level":"warn","event":"process.exited","component":"init","route":"site","pid":2797614,"uid":1000,"status":1}
+{"ts":"2026-12-07T13:00:00.946Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T13:00:00.953Z","level":"info","event":"process.exited","component":"init","pid":2797592,"uid":0,"signal":15}
+{"ts":"2026-12-07T13:00:02.963Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}

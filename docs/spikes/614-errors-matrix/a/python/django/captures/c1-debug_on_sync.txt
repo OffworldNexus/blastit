@@ -1,0 +1,172 @@
+=================== FORMAT=pretty port=20176 ===================
+### wait_up rc=0 (0 ready, 1 blastit exited, 2 timeout)
+### MARK [ready] terminal lines so far: 13
+### CLIENT 13:43:57 GET /sync-raise -> status=500 curl_rc=0 (500 ct=text/html t=0.038044s)
+--- headers:
+HTTP/1.1 500 Internal Server Error
+Content-Type: text/html
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta http-equiv="content-type" content="text/html; charset=utf-8">
+  <meta name="color-scheme" content="light" />
+  <meta name="robots" content="NONE,NOARCHIVE">
+  <title>ValueError
+          at /sync-raise</title>
+  <style>
+    html * { padding:0; margin:0; }
+    body * { padding:10px 20px; }
+    body * * { padding:0; }
+    body { font-family: sans-serif; background-color:#fff; color:#000; }
+    body > header, body > main, body > footer { border-bottom:1px solid #ddd; }
+    h1 { font-weight:normal; }
+    h2 { margin-bottom:.8em; }
+    h3 { margin:1em 0 .5em 0; }
+    h4 { margin:0 0 .5em 0; font-weight: normal; }
+    code, pre { font-size: 100%; white-space: pre-wrap; word-break: break-word; }
+    summary { cursor: pointer; }
+    table { border:1px solid #ccc; border-collapse: collapse; width:100%; background:white; }
+    tbody td, tbody th { vertical-align:top; padding:2px 3px; }
+    thead th {
+      padding:1px 6px 1px 3px; background:#fefef
+### PROCESS TREE 13:43:58 [after GET /sync-raise] blastit pid=2662941 terminal lines so far: 23
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2662941 2660084 2662941 SNs        00:02  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2662941-982403f3be9e4b45 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2662947 2662941 2662941 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2662941-982403f3be9e4b45 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2662948 2662941 2662941 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2662941-982403f3be9e4b45 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2662979 2662941 2662941 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2662941-982403f3be9e4b45 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### MARK [after /sync-raise] terminal lines so far: 23
+### CLIENT 13:43:58 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.001519s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:43:58 [end] blastit pid=2662941 terminal lines so far: 24
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2662941 2660084 2662941 SNs        00:02  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2662941-982403f3be9e4b45 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2662947 2662941 2662941 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2662941-982403f3be9e4b45 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2662948 2662941 2662941 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2662941-982403f3be9e4b45 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2662979 2662941 2662941 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2662941-982403f3be9e4b45 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### STOP blastit pid=2662941 session pids: 2662941 2662947 2662948 2662979
+### blastit exit code=0
+### TERMINAL (pretty, NO_COLOR=1) verbatim, ANSI stripped:
+  blastit dev · single-uid simulation · http://127.0.0.1:20176
+  Not a sandbox. Production `blastit` refuses to run like this.
+  http · scheduler · dbproxy · 1 route
+  view  all  GET, HEAD, POST  /.*
+12:43:56.375 INFO  boot                   stage0  seccomp=on  privilege=unprivileged-dev
+12:43:56.375 INFO  runtime                python 3.13.5  environment /tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv
+12:43:57.372 INFO  boot                   preload  privilege=unprivileged-dev  build=0.2.1  immortalize=on  immortalized=89469  immortalize_ms=33.7ms  mem_total=32768MiB  mem_used=11706MiB  max_view_processes=555
+12:43:57.372 INFO  reload                 1 directory
+12:43:57.372 INFO  ready                  serving  routes=1  workers=16
+12:43:57.373 INFO  process.spawned        all  pid=2662979 uid=1000  fork=1.3ms
+12:43:57.376 INFO  process.cap            estimate_bytes=33554432  cap=555
+12:43:57.380 INFO  request                GET / → all  404  473.8ms
+12:43:57.382 WARN  app.output             stderr  Not Found: /
+12:43:57.430 WARN  app.output             stderr  Internal Server Error: /sync-raise
+12:43:57.430 WARN  app.output             stderr  Traceback (most recent call last):
+12:43:57.430 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/django/core/handlers/exception.py", line 56, in inner
+12:43:57.430 WARN  app.output             stderr      response = get_response(request)
+12:43:57.430 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/django/core/handlers/base.py", line 199, in _get_response
+12:43:57.431 WARN  app.output             stderr      response = wrapped_callback(request, *callback_args, **callback_kwargs)
+12:43:57.431 WARN  app.output             stderr    File "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/django/work/app/myshop/views.py", line 24, in dispatch
+12:43:57.431 WARN  app.output             stderr      raise ValueError("sync boom SECRET-XYZ-123 in /sync-raise")
+12:43:57.431 WARN  app.output             stderr  ValueError: sync boom SECRET-XYZ-123 in /sync-raise
+12:43:57.431 WARN  request                GET /sync-raise → all  500  36.9ms
+12:43:58.465 INFO  request                GET /ok → all  200  0.7ms
+12:43:58.497 INFO  shutdown               drain
+12:43:58.498 INFO  process.exited         -  pid=2662947 uid=0  signal=15
+12:43:58.499 WARN  process.exited         all  pid=2662979 uid=1000  signal=15
+12:43:58.500 INFO  shutdown               stopped
+### END TERMINAL (pretty)
+=================== FORMAT=json port=20177 ===================
+### wait_up rc=0 (0 ready, 1 blastit exited, 2 timeout)
+### MARK [ready] terminal lines so far: 8
+### CLIENT 13:44:01 GET /sync-raise -> status=500 curl_rc=0 (500 ct=text/html t=0.058045s)
+--- headers:
+HTTP/1.1 500 Internal Server Error
+Content-Type: text/html
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta http-equiv="content-type" content="text/html; charset=utf-8">
+  <meta name="color-scheme" content="light" />
+  <meta name="robots" content="NONE,NOARCHIVE">
+  <title>ValueError
+          at /sync-raise</title>
+  <style>
+    html * { padding:0; margin:0; }
+    body * { padding:10px 20px; }
+    body * * { padding:0; }
+    body { font-family: sans-serif; background-color:#fff; color:#000; }
+    body > header, body > main, body > footer { border-bottom:1px solid #ddd; }
+    h1 { font-weight:normal; }
+    h2 { margin-bottom:.8em; }
+    h3 { margin:1em 0 .5em 0; }
+    h4 { margin:0 0 .5em 0; font-weight: normal; }
+    code, pre { font-size: 100%; white-space: pre-wrap; word-break: break-word; }
+    summary { cursor: pointer; }
+    table { border:1px solid #ccc; border-collapse: collapse; width:100%; background:white; }
+    tbody td, tbody th { vertical-align:top; padding:2px 3px; }
+    thead th {
+      padding:1px 6px 1px 3px; background:#fefef
+### PROCESS TREE 13:44:02 [after GET /sync-raise] blastit pid=2663293 terminal lines so far: 18
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2663293 2660084 2663293 SNs        00:02  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2663293-5969514894c731b1 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2663299 2663293 2663293 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2663293-5969514894c731b1 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2663300 2663293 2663293 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2663293-5969514894c731b1 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2663644 2663293 2663293 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2663293-5969514894c731b1 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### MARK [after /sync-raise] terminal lines so far: 18
+### CLIENT 13:44:02 GET /ok -> status=200 curl_rc=0 (200 ct=text/plain t=0.003901s)
+--- headers:
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Transfer-Encoding: chunked
+
+--- body (first 1000 bytes):
+ok
+
+### PROCESS TREE 13:44:02 [end] blastit pid=2663293 terminal lines so far: 19
+    PID    PPID     SID STAT     ELAPSED COMMAND
+2663293 2660084 2663293 SNs        00:02  |   |   |       \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2663293-5969514894c731b1 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2663299 2663293 2663293 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2663293-5969514894c731b1 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2663300 2663293 2663293 SNl        00:02  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2663293-5969514894c731b1 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+2663644 2663293 2663293 SNl        00:01  |   |   |       |   \_ /proc/self/exe --stage=1 --config-fd=6 --dev-root=/run/user/1000/blastit-dev-1000-2663293-5969514894c731b1 --dev-host=127.0.0.1 --py-lib-fd=3 --py-shim-fd=4 --dev-policy-fd=5
+### STOP blastit pid=2663293 session pids: 2663293 2663299 2663300 2663644
+### blastit exit code=0
+### TERMINAL (json, NO_COLOR=1, BLASTIT_LOG_FORMAT=json) verbatim, ANSI stripped:
+{"ts":"2026-12-07T12:44:00.551Z","level":"info","event":"boot","component":"init","stage":"stage0","seccomp":true,"privilege":"unprivileged-dev","preset":null}
+{"ts":"2026-12-07T12:44:00.551Z","level":"info","event":"runtime","component":"init","entrypoint":"python","version":"3.13.5","environment":"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv"}
+{"ts":"2026-12-07T12:44:01.548Z","level":"info","event":"boot","component":"init","stage":"preload","privilege":"unprivileged-dev","build":"0.2.1","immortalize":"on","immortalized":89468,"immortalize_ms":42.578442,"mem_total":34359738368,"mem_used":12889139936,"max_view_processes":537,"preset":null}
+{"ts":"2026-12-07T12:44:01.548Z","level":"info","event":"reload","component":"init","directories":1}
+{"ts":"2026-12-07T12:44:01.548Z","level":"info","event":"ready","component":"init","stage":"serving","routes":1,"workers":16}
+{"ts":"2026-12-07T12:44:01.550Z","level":"info","event":"process.spawned","component":"init","route":"all","pid":2663644,"uid":1000,"fork_ms":1.760013}
+{"bytes_in":0,"bytes_out":9,"component":"scheduler","cost_ns":3037008,"cpu_ns":3037008,"duration_ms":495.569198,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/","queued_ms":481.268085,"remote_addr":"127.0.0.1","request_id":"000001fa00000001","route":"all","rule":0,"status":404,"ts":"2026-12-07T12:44:01.571Z"}
+{"ts":"2026-12-07T12:44:01.571Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"Not Found: /","part":1,"parts":1}
+{"ts":"2026-12-07T12:44:01.631Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"Internal Server Error: /sync-raise","part":1,"parts":1}
+{"ts":"2026-12-07T12:44:01.632Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"Traceback (most recent call last):","part":1,"parts":1}
+{"ts":"2026-12-07T12:44:01.632Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"  File \"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/django/core/handlers/exception.py\", line 56, in inner","part":1,"parts":1}
+{"ts":"2026-12-07T12:44:01.632Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"    response = get_response(request)","part":1,"parts":1}
+{"ts":"2026-12-07T12:44:01.632Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"  File \"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/venv/lib/python3.13/site-packages/django/core/handlers/base.py\", line 199, in _get_response","part":1,"parts":1}
+{"ts":"2026-12-07T12:44:01.632Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"    response = wrapped_callback(request, *callback_args, **callback_kwargs)","part":1,"parts":1}
+{"ts":"2026-12-07T12:44:01.632Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"  File \"/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-a/python/django/work/app/myshop/views.py\", line 24, in dispatch","part":1,"parts":1}
+{"ts":"2026-12-07T12:44:01.632Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"    raise ValueError(\"sync boom SECRET-XYZ-123 in /sync-raise\")","part":1,"parts":1}
+{"ts":"2026-12-07T12:44:01.632Z","level":"warn","event":"app.output","component":"view","route":"all","stream":"stderr","line":"ValueError: sync boom SECRET-XYZ-123 in /sync-raise","part":1,"parts":1}
+{"bytes_in":0,"bytes_out":51926,"component":"scheduler","cost_ns":43977966,"cpu_ns":43977966,"duration_ms":55.268882,"event":"request","level":"warn","method":"GET","outcome":"ok","path":"/sync-raise","queued_ms":0.15493700000000002,"remote_addr":"127.0.0.1","request_id":"000003fa00000002","route":"all","rule":0,"status":500,"ts":"2026-12-07T12:44:01.643Z"}
+{"bytes_in":0,"bytes_out":3,"component":"scheduler","cost_ns":410649,"cpu_ns":410649,"duration_ms":1.849966,"event":"request","level":"info","method":"GET","outcome":"ok","path":"/ok","queued_ms":0.12536399999999998,"remote_addr":"127.0.0.1","request_id":"0000086800000003","route":"all","rule":0,"status":200,"ts":"2026-12-07T12:44:02.723Z"}
+{"ts":"2026-12-07T12:44:02.824Z","level":"info","event":"shutdown","component":"init","stage":"drain"}
+{"ts":"2026-12-07T12:44:02.830Z","level":"info","event":"process.exited","component":"init","pid":2663299,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:44:02.830Z","level":"info","event":"process.exited","component":"init","pid":2663300,"uid":0,"signal":15}
+{"ts":"2026-12-07T12:44:02.830Z","level":"warn","event":"process.exited","component":"init","route":"all","pid":2663644,"uid":1000,"signal":15}
+{"ts":"2026-12-07T12:44:02.830Z","level":"info","event":"shutdown","component":"init","stage":"stopped"}
+### END TERMINAL (json)

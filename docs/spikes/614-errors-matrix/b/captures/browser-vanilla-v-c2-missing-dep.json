@@ -1,0 +1,31 @@
+{
+  "name": "vanilla-v-c2-missing-dep",
+  "url": "http://127.0.0.1:8190/",
+  "snapshots": [
+    {
+      "label": "before",
+      "title": "vanilla",
+      "url": "http://127.0.0.1:8190/",
+      "bodyText": "",
+      "overlayPresent": true,
+      "overlayText": "[plugin:vite:import-analysis] Failed to resolve import \"nope-pkg\" from \"src/main.js\". Does the file exist?/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/src/main.js:1:81 | import 'nope-pkg' | ^ 2 | import './style.css' 3 | import heroImg from './assets/hero.png' at TransformPluginContext._formatLog (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:8811:39) at TransformPluginContext.error (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:8808:14) at resolveId (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:27769:18) at async file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:27868:23 at async Promise.all (index 0) at async TransformPluginContext.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:27841:4) at async EnvironmentPluginContainer.transform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:8581:14) at async loadAndTransform (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js:19126:26) at async viteTransformMiddleware (file:///tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/vanilla/node_modules/vite/dist/node/chunks/node.js",
+      "htmlLen": 430,
+      "screenshot": "/tmp/claude-1000/-home-remy-offworld-nexus-blastit/9aa88aaf-86cc-42be-88e6-c5f61029eb33/scratchpad/matrix-b/shots/vanilla-v-c2-missing-dep-before.png",
+      "docResponses": [
+        {
+          "url": "http://127.0.0.1:8190/",
+          "status": 200,
+          "mime": "text/html",
+          "frame": "AF887283B7BF2D5008BD3F588F85255C"
+        }
+      ],
+      "consoleErrors": [
+        {
+          "type": "log.network",
+          "text": "Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:8190/src/main.js"
+        }
+      ],
+      "exceptions": []
+    }
+  ]
+}
