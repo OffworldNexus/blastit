@@ -8,7 +8,7 @@ repository = "https://github.com/OffworldNexus/blastit"
 
 [grammars.blastfile]
 repository = "https://github.com/OffworldNexus/blastit"
-rev = "5bbd2441dcd2f7429d9e9e7835eb5814a6102179"
+rev = "305954f09fe68b7cfd10545942798eb8cefa8084"
 path = "editors/tree-sitter-blastfile"
 
 [language_servers.blastit-lsp]
