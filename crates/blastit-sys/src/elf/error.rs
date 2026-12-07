@@ -200,7 +200,7 @@ pub enum ElfError {
 
     /// A dynamic entry's `d_tag` value does not name a string this build can read, or
     /// the names the walk has read so far have spent its
-    /// [`MAX_DYNAMIC_STRING_TOTAL_BYTES`].
+    /// [`super::MAX_DYNAMIC_STRING_TOTAL_BYTES`].
     #[error("a dynamic string entry is not a string this build can read")]
     DynamicString,
 
