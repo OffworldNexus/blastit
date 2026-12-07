@@ -166,6 +166,14 @@ pub type FileIncludedFn =
 pub type FileSinkInstallFn =
     unsafe extern "C" fn(ctx: *mut c_void, included: Option<FileIncludedFn>) -> i32;
 
+/// `int32_t blastit_php_compile_check(const char *entry, const sink *)`.
+///
+/// **Optional and additive**, like [`FileSinkInstallFn`]: a shim without it
+/// predates the check, and the loader reports that as "not checked" rather than
+/// as a refusal. The return is `0` (compiles), `1` (the engine refuses it) or
+/// `-1` (a caller error).
+pub type CompileCheckFn = unsafe extern "C" fn(entry: *const c_char, sink: *const SinkV1) -> i32;
+
 // The C side asserts the same numbers with `_Static_assert`; a change to either
 // file that moves a field fails one build or the other, never a request.
 const _: () = assert!(core::mem::size_of::<ResultV1>() == 32);
