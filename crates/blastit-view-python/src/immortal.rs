@@ -179,9 +179,10 @@ pub const MIN_MINOR: u8 = 12;
 /// write the count alone, and 3.14 and 3.15 write the split word instead
 /// ([`marker`]).
 ///
-/// 3.16 is **not supported yet**. Its only interpreter is the pre-release
-/// `cpython-3.16.0a2` (nightly channel), so there is no stable layout to probe,
-/// and until one exists 3.16 is refused here and its views copy the heap. This
+/// 3.16 has **no marker yet**. Its only interpreter is the pre-release
+/// `cpython-3.16.0a2` (nightly channel), so there is no stable layout to probe.
+/// A 3.16 view still serves, but without immortalisation, so its views copy the
+/// heap (the `Decision::Off` boot event says so). This
 /// constant moves to 16 only once a stable 3.16 passes the heap-share test, the
 /// way `tests/immortal_versions.rs` checks 3.15 against a real interpreter.
 pub const MAX_MINOR: u8 = 15;
