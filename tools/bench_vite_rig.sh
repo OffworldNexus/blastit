@@ -8,7 +8,7 @@ cd /root/src
 
 tarball=$(curl -fsSL https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | grep -o 'node-v[0-9.]*-linux-x64.tar.xz' | head -1)
 curl -fsSL "https://nodejs.org/dist/latest-v24.x/$tarball" -o /root/node.tar.xz
-mkdir -p /opt/node && tar -xJf /root/node.tar.xz -C /opt/node --strip-components=1
+mkdir -p /opt/node && tar -xJf /root/node.tar.xz -C /opt/node --strip-components=1 --no-same-owner
 export PATH="/opt/node/bin:$PATH"
 node --version
 npm --version
