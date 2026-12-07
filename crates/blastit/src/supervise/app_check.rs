@@ -121,14 +121,14 @@ impl Supervisor<'_> {
     /// entry (`node_check.rs`) or a PHP entry (#643).
     pub(super) fn app_check_applies(&self) -> bool {
         #[cfg(feature = "node")]
-        if self.node_check_applies() {
-            return true;
-        }
+        let node = self.node_check_applies();
+        #[cfg(not(feature = "node"))]
+        let node = false;
         #[cfg(feature = "php")]
-        if self.php_check_applies() {
-            return true;
-        }
-        false
+        let php = self.php_check_applies();
+        #[cfg(not(feature = "php"))]
+        let php = false;
+        node || php
     }
 
     /// Whether a PHP entry is compiled before a save reloads it (#643): a dev boot with

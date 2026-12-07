@@ -21,12 +21,14 @@
 //! asked for, is still a WARN `process.exited` with `signal: 9` and no `reason`. The planned
 //! exit of A never hides a real crash.
 
+#[cfg(feature = "node")]
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "node")]
 use serde_json::Value;
 
 /// The HTTP client every request goes through.
@@ -76,7 +78,9 @@ use project::Project;
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 
 /// The body a working app answers with, and the body a fix save puts in its place.
+#[cfg(feature = "node")]
 const OLD: &str = "old-body-v1";
+#[cfg(feature = "node")]
 const NEW: &str = "new-body-v2";
 
 /// How long a reload, a body or a file may take to appear.

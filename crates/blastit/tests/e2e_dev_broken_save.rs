@@ -31,7 +31,9 @@
 //! documented limit): no view dies for it either, and PHP answers that per request.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "node")]
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -86,6 +88,7 @@ use ports::{boot_on_free_port, lost_the_port};
 use project::Project;
 
 /// The binary cargo built for this suite.
+#[cfg(feature = "php")]
 const BINARY: &str = env!("CARGO_BIN_EXE_blastit");
 
 /// The body a working app answers with, and the body a fix save puts in its place.
@@ -150,6 +153,7 @@ fn parse_events<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Value> {
 }
 
 /// How many events announce a save: a reload the boot started, or a warning it printed.
+#[cfg(feature = "node")]
 fn notices(events: &[Value]) -> usize {
     events
         .iter()
@@ -204,6 +208,7 @@ fn exit_of(events: &[Value], pid: u32) -> Option<Value> {
 /// channel the scheduler closed for the reload can leave by itself before init reads the
 /// `RETIRE`; init then logs that exit with no reason, and the `process.retired` the test
 /// awaited carries it.
+#[cfg(feature = "php")]
 fn ended_for_reload(exit: &Value) -> bool {
     let reason_ok = exit["reason"].is_null() || exit["reason"] == "reload";
     exit["level"] == "info"
