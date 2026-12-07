@@ -106,6 +106,23 @@ $ GIT_SHA=$(git rev-parse --short HEAD)
 $ docker build --platform linux/amd64 -t registry.digitalocean.com/REPLACE_WITH_REGISTRY/myshop:$GIT_SHA . && docker push registry.digitalocean.com/REPLACE_WITH_REGISTRY/myshop:$GIT_SHA
 ```
 
+A Node view needs Node 22 or later in the image. The Dockerfile lines and owner rule are in
+[Anywhere else](anything-else.md#node-view), placed after `COPY . .` here, and the shim goes beside
+the real `blastit` file, which the installer puts in `/usr/share/blastit/lib/`:
+
+```dockerfile title="Dockerfile: the shim"
+COPY libblastit_node-x86_64-gnu.node /usr/share/blastit/lib/
+```
+
+```text title="Blastfile"
+app "site"
+
+entrypoint node "dist/server/handler.mjs"
+
+view site GET "/*" {
+}
+```
+
 ### 2. The cluster
 
 ```console

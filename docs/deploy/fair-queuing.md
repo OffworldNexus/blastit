@@ -41,6 +41,23 @@ flowchart TB
     other["outer flow · 198.51.100.0/24"] --> next["served first"]
 ```
 
+## Node views
+
+A Node view is charged its own CPU the same way. Its process reports the CPU it spent since its last
+send, before each send: a response head, a body chunk, the end of a response, and each websocket
+message. The flow is debited at the send, and waiting costs nothing.
+
+- **Websocket messages.** A socket keeps at most four messages inside its view at once, with fair
+  queuing on or off. The rest wait in the scheduler, and other requests still answer.
+- **Unowned CPU.** CPU that no request paid for, such as a timer started before any request or a
+  pooled connection opened before its request, belongs to the view. In production, a view whose
+  unowned CPU reaches `BLASTIT_FQ_MAX_DEBT`, and which has had no open request for
+  `BLASTIT_FQ_DEBT_TTL`, is recycled. `process.unowned` records it with action `recycled` and reason
+  `cpu_without_request`. `blastit dev` only warns.
+- **The debt cap.** With `BLASTIT_FAIR_QUEUING=on`, a socket whose flow has spent its debt cap is
+  closed `1013` while another request or socket message waits, and its view is told the socket closed
+  `1013`. [Websockets](../frameworks/node/websockets.md) lists every close code.
+
 ## Turn it on safely
 
 !!! warning

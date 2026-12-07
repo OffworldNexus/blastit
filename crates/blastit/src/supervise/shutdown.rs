@@ -32,6 +32,8 @@ impl<'a> Supervisor<'a> {
         if self.shutting_down {
             return;
         }
+        // A save still being probed is no longer wanted: the drain never starts.
+        self.drop_probe();
         self.shutting_down = true;
         self.shutdown = Shutdown::Drain(Deadline::after(self.cfg.graceful_timeout));
         self.emitter.emit(&Event::now(

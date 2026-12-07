@@ -16,6 +16,7 @@ use crate::child::Deadline;
 use crate::dev_reload;
 use blastit_manifest::Manifest;
 
+use super::load_probe::Pending;
 use super::retry::Deferred;
 use super::{Adoption, ComponentFds, Supervisor};
 
@@ -136,10 +137,34 @@ impl<'a> Supervisor<'a> {
         if !self.changed_sources_compile(files) {
             return;
         }
+        let pending = Pending {
+            since,
+            manifest_text: text,
+            manifest,
+            files: files.to_vec(),
+            reason,
+            retried,
+        };
+        // The app must load before anything is drained: a probe asks first, and
+        // the cycle drains only on an answer that allows it (#513).
+        self.probe_or_drain(pending);
+    }
+
+    /// Hands the validated Blastfile to the replacement and drains the views
+    /// (§4.6 steps 2–3). Called once the save is known to be applicable.
+    pub(super) fn drain_cycle(&mut self, pending: Pending) {
+        let Pending {
+            since,
+            manifest_text,
+            manifest,
+            files,
+            reason,
+            retried,
+        } = pending;
         // The validated text is handed over before anything is emitted or
         // drained, so a refusal here (oversize, a full pipe) keeps the previous
         // topology serving and has cost nothing.
-        let handoff = match super::handoff::send(&text) {
+        let handoff = match super::handoff::send(&manifest_text) {
             Ok(handoff) => handoff,
             Err(message) => {
                 self.warn(message);
@@ -153,7 +178,7 @@ impl<'a> Supervisor<'a> {
             .iter()
             .map(|route| route.name().to_string())
             .collect();
-        self.emit_reload(&routes, files, reason);
+        self.emit_reload(&routes, &files, reason);
         // §4.6 step 2, before `Ctl::Reload`: dbproxy's allowlist is refreshed
         // from the new manifest's own pairs, so the first query a replacement
         // view runs is decided by the new grants. A refusal or a timeout keeps
@@ -167,7 +192,7 @@ impl<'a> Supervisor<'a> {
             deadline: Deadline::after(CYCLE_GRACE),
             handoff,
             since,
-            files: files.to_vec(),
+            files,
             reason,
             retried,
             deferred: Deferred::default(),

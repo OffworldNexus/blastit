@@ -17,7 +17,7 @@
 //! NodeRuntime::prepare(node, shim, entry, identity)            // pins, seals the bootstrap
 //! fork_node_view(NodeViewSpawn { ctx, runtime, working_dir, env, .. }, forker)
 //!     -> ForkedNodeView { pid, scheduler_end, stdout, stderr, fork_ms }
-//! await_ready(forked, within)   // the boot probe: READY, or the refusal sentence
+//! await_ready(forked, route, within)   // the boot probe: READY, or the refusal sentence
 //! NodeRuntime::verify_pins()    // before the view is used again: a replaced file is refused
 //! ```
 

@@ -404,6 +404,19 @@ fn dispatch(args: Args, host: &Host, colour: Colour) -> u8 {
                 let code = crate::roles::dbproxy(secrets_fd, events_fd, ready_fd, seccomp);
                 u8::try_from(code).unwrap_or(FAILURE)
             }
+            // The reload's load probe (#513): a hidden role, never in `--help`.
+            #[cfg(feature = "python")]
+            "load-probe" => {
+                let (Some(config_fd), Some(lib), Some(shim)) =
+                    (args.config_fd, args.py_lib_fd, args.py_shim_fd)
+                else {
+                    eprintln!(
+                        "blastit: --role=load-probe needs --config-fd, --py-lib-fd and --py-shim-fd"
+                    );
+                    return FAILURE;
+                };
+                stage1::run_load_probe(config_fd, lib, shim)
+            }
             other => {
                 eprintln!("blastit: unknown role `{other}`");
                 FAILURE

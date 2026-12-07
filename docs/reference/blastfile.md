@@ -115,7 +115,13 @@ view app {
 Declare only the methods the app answers: an undeclared one is a `405`. A JSON
 API beside the app is a second view with `body json` and its own grant, written
 above the catch-all because the first match wins. A `Blastfile` declares one
-entrypoint, so a file is either a Python app, a PHP app, a Node app, or static only. `entrypoint node "dist/server/handler.mjs"` names a built `.mjs`, `.js` or `.cjs` file, relative to the Blastfile and without `..`; blastit never builds it.
+entrypoint, so a file is either a Python app, a PHP app, a Node app, or static only.
+`entrypoint node "dist/server/handler.mjs"` names a built `.mjs`, `.js` or `.cjs` file, relative
+to the Blastfile and without `..`; blastit never builds it. The file must exist: with Vite in
+`blastit dev` it loads on the first request, and otherwise the boot loads it once and refuses a
+missing one. A Node view takes websocket upgrades through an `upgrade` export, and nothing is
+declared for them here. A view with no `body` directive is `body none`, so a request with a body
+gets `413` ([the Node Blastfile](../frameworks/node/blastfile.md)).
 
 ## Stores
 
