@@ -149,9 +149,16 @@ fn a_php_entry_that_fails_to_compile_is_refused_before_ready() {
         "a refused boot is never ready:\n{stdout}{stderr}"
     );
     let refusal = app_output(&stdout);
+    // The engine words this fatal differently by minor: PHP 8.4 says
+    // `Cannot redeclare function f()`, PHP 8.3 says `Cannot redeclare f()`. Assert
+    // only the parts every minor shares, so the same test runs on both.
     assert!(
-        refusal.contains("Cannot redeclare function f()") && refusal.contains("public/index.php"),
-        "the refusal names the engine's message and the file:\n{refusal}"
+        refusal.contains("PHP Fatal error")
+            && refusal.contains("Cannot redeclare")
+            && refusal.contains("f()")
+            && refusal.contains("public/index.php")
+            && refusal.contains("on line 3"),
+        "the refusal names the engine's fatal, the function, the file and the line:\n{refusal}"
     );
 }
 
