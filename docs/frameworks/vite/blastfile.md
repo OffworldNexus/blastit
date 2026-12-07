@@ -20,7 +20,7 @@ entrypoint vite "web/vite.config.ts" "build/handler.js"
 
 The target is the one override. It replaces the production convention and nothing else: the build command is still the one your lockfile selects, and blastit never runs it. A target ending in `.mjs`, `.js` or `.cjs` is a server module, checked by the [Node gate](../node/production.md). Any other target is a folder of built static files, served at `/` with `index.html` as the fallback, and it needs no Node.
 
-The convention also refuses Nitro, Nuxt, Next, Astro, Express, Fastify, Koa, Solid Start, TanStack Start and Remix. Each of them takes the override. A convention refusal prints the override line to write.
+The convention also refuses Nitro, Nuxt, Next, Astro, Express, Fastify, Koa, Hono, React Router, Solid Start, TanStack Start and Remix. Each of them takes the override. A convention refusal prints the override line to write.
 
 ## Without an entrypoint
 

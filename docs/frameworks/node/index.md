@@ -9,9 +9,11 @@ A Node view runs a server file you write. `entrypoint node "<file>"` names a mod
 
 ## Three steps
 
-**1. Install blastit and check Node.** Follow [Install](../../install.md), then:
+**1. Install blastit and check Node.** Node 22 or later must be on `PATH` ([install](../../install.md#node-views)). Run the installer, then add `~/.local/bin` to `PATH` (bash/zsh; in fish, `fish_add_path ~/.local/bin`):
 
 ```console
+$ curl -fsSL https://offworldnexus.github.io/blastit/install.sh | sh
+$ export PATH="$HOME/.local/bin:$PATH"
 $ blastit --version
 $ node --version
 ```
@@ -60,7 +62,7 @@ The body is `hello from your handler`.
 ## How a request flows
 
 ```mermaid
-flowchart LR
+flowchart TB
     client(["client"]) --> http["http<br/>parses HTTP, own uid"] --> sched["scheduler"] --> view["node view<br/>your handler"] --> dbproxy["dbproxy<br/>holds the credential"] --> db[("PostgreSQL")]
 ```
 
@@ -72,9 +74,9 @@ The view never parses HTTP. `http` does that under its own uid, and the view rec
 |---|---|
 | `export default { fetch }` or `export function handler(req, res)` | Yes, through the [entry contract](entry.md#the-contract) |
 | `export function upgrade(req, socket, head)` | Yes, for `ws` and `@hono/node-ws` ([websockets](websockets.md)) |
-| An app that calls `listen()` | Blastit serves the entry's `handler` or `default` through the route; a port the app opens itself is not a Blastit route. Without `egress any` the view cannot create an IPv4 or IPv6 socket, so `listen()` fails |
+| An app that calls `listen()` | Served through the route as `handler` or `default`; a port the app opens itself is not a route, and `listen()` fails ([details](blastfile.md#an-app-that-calls-listen)) |
 | A Vite project with no server file of your own | Yes, in [Vite & SvelteKit](../vite/index.md). `entrypoint vite` names it, and production serves its build |
-| `blastit check` | Runs the Node gate (binary, version, fresh build), then exits `2` with one sentence and runs no suite: Node has no test runner ([CLI](../../reference/cli.md#blastit-check)) |
+| `blastit check` | Runs the Node gate, then exits `2` with one sentence and no suite ([CLI](../../reference/cli.md#blastit-check)) |
 
 ## blastit dev
 
@@ -83,7 +85,7 @@ The view never parses HTTP. `http` does that under its own uid, and the view rec
 - The watched set is the entry, `package.json`, the lockfile and the `Blastfile`. A save to one of them restarts the view on the same URL, and the next request reaches the new process.
 - A save to a module the entry imports does not reload.
 - In a `blastit dev` boot that has a Node view, a dispatched request may take up to `BLASTIT_PROBE_TIMEOUT_MS` (120 s by default) instead of `BLASTIT_REQUEST_TIMEOUT`. Every route of that boot gets the longer wait, and production keeps `BLASTIT_REQUEST_TIMEOUT`.
-- `--host` binds beyond loopback, and a writable shim is printed as a `node:` line. Both are in [Network and uid](../vite/dev.md#network-and-uid).
+- `--host` binds beyond loopback ([Beyond loopback](../../local.md#beyond-loopback)), and a writable shim is printed as a `node:` line ([Ownership rules](security.md#the-shim-the-entry-and-the-folders)).
 
 ## Where next
 

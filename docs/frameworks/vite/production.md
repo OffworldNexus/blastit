@@ -8,23 +8,17 @@ $ npm ci && npm run build        # as you, no root: lockfile install, then the b
 
 !!! warning "Production runs as root"
 
-    `blastit` in production refuses an unprivileged boot before any check runs, because each view drops to its own uid. `blastit dev` is the one-uid simulation; [Deployments](../../deploy/index.md) covers a real install.
+    The rule is stated once, in [Node in production](../node/production.md). [Deployments](../../deploy/index.md) covers a real install.
 
 ## Boot the build as root
 
-This walkthrough boots a SvelteKit build with `adapter-node`, which is a server module. With `sudo`, copy the project to `/opt/x/app`, the `blastit` executable and its shim to `/opt/x/bin/`, and a Node 22+ binary to `/opt/x/node`. The Blastfile is `entrypoint vite` plus `view site "/*" { }` with no grants. Then give the tree to root and boot it. `BLASTIT_NODE` names the Node binary, because a host `node` older than 22 is refused.
+This walkthrough boots a SvelteKit build with `adapter-node`, a server module. Copy the project to `/opt/x/app`, the `blastit` executable and its shim to `/opt/x/bin/`, and a Node 22+ binary to `/opt/x/node`. The Blastfile is `entrypoint vite` plus `view site "/*" { }` with no grants. Then run three commands:
 
-```console
-$ sudo chown -R root:root /opt/x && sudo chmod -R go-w /opt/x
-$ cd /opt/x/app && sudo env BLASTIT_NODE=/opt/x/node /opt/x/bin/blastit
-$ curl -i http://127.0.0.1:8080/        # from a second shell: 200 with the SvelteKit HTML
-```
+1. Give the tree to root: `sudo chown -R root:root /opt/x && sudo chmod -R go-w /opt/x`. The tree must be root-owned, as [Node ownership rules](../node/security.md) describe.
+2. Boot it: `cd /opt/x/app && sudo env BLASTIT_NODE=/opt/x/node /opt/x/bin/blastit`.
+3. From a second shell, request it: `curl -i http://127.0.0.1:8080/`, which answers `200` with the SvelteKit HTML.
 
 Production logs one JSON line per event and prints no URL. It logs a `ready` event once it listens on `0.0.0.0:8080`, and `/_app/immutable/` assets answer `200` too.
-
-!!! note "What must be root-owned"
-
-    The project, the `blastit` executable, the shim and the Node binary must be owned by root and not group- or other-writable. [Node ownership rules](../node/security.md) gives each rule, and [Release layout](../../deploy/release-layout.md) covers the deploy tree.
 
 ## Which output is served
 
@@ -70,7 +64,7 @@ A stale build is refused with the newest source it is older than, for example `d
 
 ## A server module
 
-A target ending in `.mjs`, `.js` or `.cjs` passes the Node checks before it serves: Node 22 or later, root ownership, the shim, and a probe view that reports `READY`. [Node in production](../node/production.md) gives those checks. The freshness rule above applies to the module the same way.
+A target ending in `.mjs`, `.js` or `.cjs` is a server module: it passes [the Node checks](../node/production.md) before it serves, and [the shim](../node/production.md#the-shim) is one of them. The freshness rule above applies to the module the same way.
 
 ## Where next
 

@@ -1,24 +1,20 @@
 # Getting started
 
-Blastit is a **Linux** application server: three steps from a `./Blastfile`, no root, no `sudo`.
-One binary serves Python WSGI, embedded NTS PHP (one shim per `libphp` minor — the [install table](install.md#one-package-per-language-version) lists them), Vite and Node projects, and static sites.
+Blastit is a **Linux** application server: three steps from a `./Blastfile`, no root, no `sudo`. One binary serves Python WSGI, embedded NTS PHP (one shim per `libphp` minor — the [install table](install.md#one-package-per-language-version) lists them), Vite and Node projects, and static sites.
 
 ## 1. Install
-
-Python views need CPython 3.13, 3.14 or 3.15 on the host ([install table](install.md#one-package-per-language-version)); on another version pin it in your project ([per-project pins](install.md#per-project-pins)).
 
 ```console
 $ curl -fsSL https://offworldnexus.github.io/blastit/install.sh | sh
 $ export PATH="$HOME/.local/bin:$PATH"   # bash/zsh; fish: fish_add_path ~/.local/bin
 ```
 
-The installer adds the signed Blastit APT (Debian/Ubuntu) or RPM (Fedora/RHEL/Rocky/Alma) repository and installs `blastit` plus a shim per runtime it finds. With no root it uses `~/.local/bin` and prints the `PATH` line above when that directory is not on `PATH`. musl needs `apk add libgcc` ([install reference](install.md)).
+Python views need CPython 3.13, 3.14 or 3.15 on the host ([install table](install.md#one-package-per-language-version)); on another version pin it in your project ([per-project pins](install.md#per-project-pins)). The installer adds the signed Blastit APT (Debian/Ubuntu) or RPM (Fedora/RHEL/Rocky/Alma) repository and installs `blastit` plus a shim per runtime it finds. With no root it uses `~/.local/bin` and prints the `PATH` line above when that directory is not on `PATH`. musl needs `apk add libgcc` ([install reference](install.md)).
 
 ## 2. Write two files
 
 === "Python (WSGI)"
     `blastit check` runs `pytest -q`, so the project needs it: `uv add --dev pytest`.
-
     ```python title="hello.py"
     def application(environ, start_response):
         start_response("200 OK", [("Content-Type", "text/plain")])
@@ -68,7 +64,11 @@ The installer adds the signed Blastit APT (Debian/Ubuntu) or RPM (Fedora/RHEL/Ro
     ```
 
 === "Vite / SvelteKit"
-    Scaffold a Vite app and write this Blastfile beside its `package.json`. No server file is needed.
+    Scaffold a Vite app, then write this Blastfile beside its `package.json`. No server file is needed.
+    ```console
+    $ npm create vite@latest my-app -- --template react
+    $ cd my-app && npm install
+    ```
 
     ```text title="Blastfile"
     entrypoint vite

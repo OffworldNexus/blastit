@@ -12,12 +12,12 @@ hide:
 
 [Get started](getting-started.md){ .md-button .md-button--primary } [How it works](how-it-works.md){ .md-button }
 
-Python views need CPython 3.13, 3.14 or 3.15 on the host ([install table](install.md#one-package-per-language-version)); on another version use the pinned path under `blastit check` below. The `export` and heredocs are bash/zsh; in fish, use `fish_add_path ~/.local/bin`.
-
 ```console
 $ curl -fsSL https://offworldnexus.github.io/blastit/install.sh | sh
 $ export PATH="$HOME/.local/bin:$PATH"   # printed when ~/.local/bin is not on PATH (no root)
 ```
+
+Python views need CPython 3.13, 3.14 or 3.15 on the host ([install table](install.md#one-package-per-language-version)); on another version use the pinned path under `blastit check` below. The `export` and heredocs are bash/zsh; in fish, use `fish_add_path ~/.local/bin`.
 
 ```sh title="the two files"
 cat > hello.py <<'EOF'
@@ -50,7 +50,7 @@ $ blastit check     # exits 3 with "no tests ran" until you add a test
 
 `blastit check` fails on an unrouted request, a dead or missing grant, an unexercised view or an undeclared body; production is `blastit --preset digitalocean-paas` under real uids.
 
-## One file, no code changes
+## Just the Blastfile
 
 === "Python (WSGI)"
     ```text title="Blastfile"

@@ -51,7 +51,7 @@ The workspace root is the first folder going up that holds one of these:
 - a `pnpm-workspace.yaml`;
 - a `package.json` with a `workspaces` key.
 
-The search stops at that root. A member with its own lockfile is its own root. With no root above the folder, only the Blastfile's folder is searched. An install above the Blastfile must resolve, links included, inside the root, so a link out of the workspace is not used.
+The search stops at that root. A member with its own lockfile is its own root. With no root above the folder, only the Blastfile's folder is searched. A link that leaves the workspace root is ignored.
 
 ```mermaid
 flowchart TD
@@ -62,7 +62,7 @@ flowchart TD
 
 !!! note "Dev only, bounded at the root"
 
-    Production and `blastit check` never load Vite. Outside the Blastfile's folder the search reads only that one Vite package, never anything above the workspace root, and a link out of the root does not count. Vite's file access is its default, the workspace root, and `.env*` stays denied.
+    Production and `blastit check` never load Vite. `blastit dev` reads only that one package, never anything above the workspace root, and `.env*` stays denied.
 
 ## When no Vite is found
 

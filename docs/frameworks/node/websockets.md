@@ -4,7 +4,7 @@ Every Node view takes websockets. Export an `upgrade` function next to your hand
 
 ## Add an `upgrade` export
 
-With `ws`, run `npm install ws` once. Then add these lines to `handler.mjs`, keeping the `export default` object above them:
+With `ws`, run `npm install ws` once. Then add these lines to `handler.mjs`:
 
 ```js title="handler.mjs"
 import { WebSocketServer } from "ws";

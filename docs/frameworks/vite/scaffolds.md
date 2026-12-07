@@ -58,10 +58,6 @@ flowchart LR
     page -.->|"save: HMR update, same page"| vite
 ```
 
-??? note "Versions these recipes ran on"
-
-    Node 26.14.0 with the scaffolders as published on 2026-12-07: `sv` 1.7.1, which scaffolds SvelteKit 3 and Vite 8; and `create-react-router` 8.5.3, which scaffolds React Router 8 and Vite 8.
-
 ## Where next
 
 - [The Blastfile for Vite](blastfile.md): the three `entrypoint vite` forms.

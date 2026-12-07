@@ -1,7 +1,6 @@
 # Local development
 
-Blastit runs on **Linux**: `blastit dev` starts your app the way production does, without root, so a
-misconfiguration fails here instead of in production.
+Blastit runs on **Linux**: `blastit dev` starts your app the way production does, without root, so a misconfiguration fails here instead of in production.
 
 ```console
 $ blastit dev        # your machine, no root
@@ -49,9 +48,7 @@ $ blastit dev --learn
     $ blastit dev             # the release archive: no language runtime, no store
     ```
 
-It binds `127.0.0.1:8080` (`--port N`, `--host ADDR`), prints one components line and a row per view and
-per `static` mount, and reloads every view on save (`--no-reload`). A request still queued when a reload
-swaps the image gets `503` with `Retry-After`: retry it. A request already in flight is never dropped.
+It binds `127.0.0.1:8080` (`--port N`, `--host ADDR`), prints one components line and a row per view and per `static` mount, and reloads every view on save (`--no-reload`). A request still queued when a reload swaps the image gets `503` with `Retry-After`: retry it. A request already in flight is never dropped.
 
 ```mermaid
 flowchart LR
@@ -61,6 +58,14 @@ flowchart LR
 ```
 
 `blastit dev` runs Vite inside a Node view when Vite 6 or later sits in `node_modules` (beside the Blastfile or at the workspace root) and an `index.html` or a `vite.config.*` sits beside the Blastfile. The result is one process and one URL, with HMR for saved modules. A server handler is optional; the [Vite dev rules](frameworks/vite/dev.md#saving-changes) and the [Node dev rules](frameworks/node/index.md#blastit-dev) say which saves reload.
+
+## Beyond loopback
+
+`--host ADDR` binds beyond `127.0.0.1` only when `BLASTIT_DEV_EXPOSE=1` is set. Without it the boot refuses, and the refusal reads:
+
+```text
+`--host 0.0.0.0` exposes `blastit dev` beyond loopback. The simulation has no authentication: anyone who reaches it drives every route as uid <your uid>. Set BLASTIT_DEV_EXPOSE=1 if that is what you want
+```
 
 ## PostgreSQL and `DATABASE_URL`
 
@@ -96,15 +101,11 @@ files, so `blastit check` needs no store and no URL.
     $ blastit check            # roots audited; nothing to learn
     ```
 
-Learn mode allows what the file does not cover and records it, so one pass sees every view and statement
-instead of stopping at the first denial.
+Learn mode allows what the file does not cover and records it, so one pass sees every view and statement instead of stopping at the first denial.
 
 ## A denial
 
-A statement a view is not granted fails with PostgreSQL's `42501`, and the log names it normalised, each
-literal replaced by `…`. Swap every `…` for `$?` and it is what a grant must contain: add that `query '…'`
-to the view's `postgres` block. If it does not belong there, the view does more than you thought. The
-request itself is a `500`, and every other view is untouched:
+A statement a view is not granted fails with PostgreSQL's `42501`, and the log names it normalised, each literal replaced by `…`. Swap every `…` for `$?` and it is what a grant must contain: add that `query '…'` to the view's `postgres` block. If it does not belong there, the view does more than you thought. The request itself is a `500`, and every other view is untouched:
 
 ```console
 15:41:02.118 WARN  sql.denied             products  db  parse  SELECT "shop_product"."price" FROM "shop_product" WHERE "shop_product"."id" = $?

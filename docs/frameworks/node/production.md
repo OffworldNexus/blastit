@@ -27,21 +27,21 @@ flowchart LR
     probe -- yes --> serve(["serve"])
 ```
 
-A failed check exits `1` at boot, and `blastit check` exits `2` on a stale or missing build.
+A failed check exits `1` at boot. `blastit check` exits `2` on a stale or missing build, as [the CLI reference](../../reference/cli.md#blastit-check) describes.
 
 For a server module, the last step forks one contained view before the listener binds and waits for its `READY`. An entry with no usable export never reaches `READY`, so the boot is refused there rather than on the first request. The probe's timing and its refusal sentences are in [What blastit checks](entry.md#what-blastit-checks-before-it-serves).
 
 ## Node 22 or later
 
-A server module needs Node 22, 24 or 26. Production looks for `node` in `/usr/local/bin` and then `/usr/bin`. `blastit dev` and `blastit check` search each absolute directory on `PATH`. `BLASTIT_NODE` names the binary outright, and it is the only candidate when set.
+A server module needs Node 22 or later. Production looks for `node` in `/usr/local/bin` and then `/usr/bin`. `blastit dev` and `blastit check` search each absolute directory on `PATH`. `BLASTIT_NODE` names the binary outright, and it is the only candidate when set.
 
 A binary that is older, or that prints no version, is refused, and the refusal names `BLASTIT_NODE`:
 
 ```text
-node at /usr/bin/node is v20.11.0; Node 22 or later is required: install Node 22 or later, or set BLASTIT_NODE to a Node 22+ binary
+node at /usr/bin/node is v20.11.0; Node 22 or later is required: install Node 22 or later (NodeSource packages it), or set BLASTIT_NODE to a Node 22+ binary
 ```
 
-On Debian and Ubuntu, a `node` from the distro or from NodeSource both work. With `update-alternatives`, `/usr/bin/node` is a symbolic link. blastit follows that link to the file it names, judges and pins that file, and judges each link on the way by its own owner (see [Ownership rules](security.md)).
+A `node` from the distro or from NodeSource both work. A symbolic link is followed and the file it names is the one checked ([Ownership rules](security.md) judges each link).
 
 ## The shim
 

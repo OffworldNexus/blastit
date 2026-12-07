@@ -14,12 +14,12 @@ flowchart LR
 | Symptom (the sentence) | Cause | Fix |
 |---|---|---|
 | `no Node view shim (libblastit_node-x86_64-gnu.node) beside the blastit executable` | The shim is missing from beside `blastit`. | Install the `blastit-node` package or the release archive ([Node views](../../install.md#node-views)). A file you copy in must be owned by root and not group- or other-writable. |
-| `node at /usr/bin/node is v20.11.0; Node 22 or later is required: install Node 22 or later, or set BLASTIT_NODE to a Node 22+ binary` | The `node` found is older than 22. | Install Node 22, 24 or 26, or point `BLASTIT_NODE` at one. |
-| ``node at /usr/bin/node did not print a Node version for `--version`: install Node 22 or later, or set BLASTIT_NODE to its path`` | The file found is not a Node binary. | Point `BLASTIT_NODE` at a real Node binary. |
+| `node at /usr/bin/node is v20.11.0; Node 22 or later is required: install Node 22 or later (NodeSource packages it), or set BLASTIT_NODE to a Node 22+ binary` | The `node` found is older than 22. | Install Node 22 or later, or point `BLASTIT_NODE` at one. |
+| ``node at /usr/bin/node did not print a Node version for `--version`: install Node 22 or later (NodeSource packages it), or set BLASTIT_NODE to its path`` | The file found is not a Node binary. | Point `BLASTIT_NODE` at a real Node binary. |
 | `BLASTIT_NODE: /opt/node does not exist or is not an executable file; point it at Node 22 or later` | The path is wrong, or the file lacks an execute bit. | Correct the path, or `chmod +x` it. |
-| `no node found in /usr/local/bin or /usr/bin: install Node 22 or later, or set BLASTIT_NODE to its path` | Production found no `node` in its two fixed folders. | Install Node there, or set `BLASTIT_NODE`. |
-| `no node found on PATH: install Node 22 or later, or set BLASTIT_NODE to its path` | `dev` or `check` found no absolute `PATH` entry with `node`. | Put Node on `PATH`, or set `BLASTIT_NODE`. |
-| `no node found on PATH: /usr/local/bin/node is a dangling symbolic link to /opt/node-22/bin/node; install Node 22 or later, or set BLASTIT_NODE to its path` | A link on `PATH` names a file that is gone. | Repair or remove the link, or set `BLASTIT_NODE`. |
+| `no node found in /usr/local/bin or /usr/bin: install Node 22 or later (NodeSource packages it), or set BLASTIT_NODE to its path` | Production found no `node` in its two fixed folders. | Install Node there, or set `BLASTIT_NODE`. |
+| `no node found on PATH: install Node 22 or later (NodeSource packages it), or set BLASTIT_NODE to its path` | `dev` or `check` found no absolute `PATH` entry with `node`. | Put Node on `PATH`, or set `BLASTIT_NODE`. |
+| `no node found on PATH: /usr/local/bin/node is a dangling symbolic link to /opt/node-22/bin/node; install Node 22 or later (NodeSource packages it), or set BLASTIT_NODE to its path` | A link on `PATH` names a file that is gone. | Repair or remove the link, or set `BLASTIT_NODE`. |
 | `dist/server/handler.mjs is missing; run npm run build first` | The build has not written the entry. The command named follows the lockfile. | Run the build command the sentence names. |
 | `dist/server/handler.mjs is older than src/routes/+page.ts; run npm run build first` | A source file is newer than the built entry. | Rebuild and redeploy the new output. |
 | `dist/server/handler.mjs is missing; package.json has no scripts.build: add the script that writes the entry` | `package.json` has no `scripts.build`. | Add the script that writes the entry. |
@@ -33,6 +33,9 @@ flowchart LR
 
 | Symptom (the sentence) | Cause | Fix |
 |---|---|---|
+| `blastit view: vite dev server in the view; the entry loads on the first request Vite passes on` | `blastit dev` found Vite, and a server file named by `entrypoint node` loads on the first request. | Expected. The first request is slow, and an error in that file shows there. |
+| `blastit view: vite dev server in the view; no entry: Vite answers every request` | `blastit dev` found Vite by the search, and the Blastfile names no entrypoint, so Vite serves the view. | Expected. Nothing to fix. Name a server file with `entrypoint node "<file>"` if you want one to answer ([Node, your own server](index.md)). |
+| ``blastit dev: found Vite in <where>, but there is no vite.config.* or index.html for it to serve; add a vite.config.js (or an index.html), or name a server file with entrypoint node "<file>"`` (`blastit dev` exits `1`) | Vite is found by the search, and the Blastfile has views and no `entrypoint` or `app`, but neither a `vite.config.*` nor an `index.html` sits beside the Blastfile ([Vite troubleshooting](../vite/troubleshooting.md#dev-with-vite)). | Add a `vite.config.js` (or `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`) or an `index.html` beside the Blastfile, or name the config with `entrypoint vite "<config>"`. |
 | ``GET / answers `500` with `blastit dev: the entry "<entry>" did not load; the error is in this terminal.`, and the view's stderr says `blastit view: the entry did not load: <first line of the error>` `` | Under `blastit dev` with Vite, the file `entrypoint node` names exists, and loading it threw: a syntax error, or an import that does not resolve. | Fix the error the terminal line names. The next request loads the file again. |
 | ``blastit dev: nothing answers GET <path>: no file in this project matches it, and the entrypoint node "<entry>" does not exist.`` (`404`, `text/plain`) | Under `blastit dev` with Vite, Vite has no file for the path, and the file `entrypoint node` names is missing. An entry under `dist/` exists only after `npm run build`. | Build the file the Blastfile names, or correct the path. The `404` ends once the file exists, with no restart. |
 | ``blastit dev: your handler threw (<ErrorName>); the error is in this terminal.`` (`500`) | The entry's `handler` or `default` threw while it answered. | Read the terminal line `blastit view: stream <id> failed:` and fix the code it names. |
@@ -64,7 +67,7 @@ flowchart LR
 | An upgrade answers `501` (no sentence is printed) | The route is a Python or PHP view, and neither takes a websocket. | Send the socket to a Node view. |
 | An upgrade answers `404` (no sentence is printed) | The path is a static file, or no view matches it. | Route the path to a Node view with an `upgrade` export. |
 | A request answers `502` (no sentence is printed) | The view that served it died mid-request. | Read the boot log for the view's own error. |
-| The app's port does not answer (no sentence is printed) | Blastit serves only the entry's `handler` or `default`, and a port the app opens itself is not a Blastit route. Without `egress any` the view cannot create a socket, so `listen()` fails. | Export `handler` or `default`, and serve the app through its route, as [Production](production.md) describes. |
+| The app's port does not answer (no sentence is printed) | Blastit serves only the entry's `handler` or `default`, and a port the app opens itself is not a Blastit route. Without `egress any` the view cannot create a socket, so `listen()` fails. | Export `handler` or `default`, and serve the app through its route ([An app that calls `listen()`](blastfile.md#an-app-that-calls-listen)). |
 
 !!! note "Exit codes"
 

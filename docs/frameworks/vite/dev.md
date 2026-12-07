@@ -13,7 +13,7 @@ Vite runs only in `blastit dev`, and only when both conditions hold:
 
 An older Vite stops the boot. The message names the version you have, for example `vite 5.4.0 is installed; blastit dev needs vite 6 or later`.
 
-With `entrypoint vite` the file says so, and its refusals name the path: a Vite the search does not find, or a config that does not exist, stops the boot with exit `1`. [Troubleshooting](troubleshooting.md#entrypoint-vite-refusals) lists each sentence.
+An `entrypoint vite` line makes its refusals name the path: a Vite the search does not find, or a config that does not exist, stops the boot with exit `1`. [Troubleshooting](troubleshooting.md#entrypoint-vite-refusals) lists each sentence.
 
 `npm init -y` writes a CommonJS package. Vite then warns about an ESM `vite.config.js`, so set `"type": "module"` in `package.json`.
 
@@ -34,7 +34,7 @@ flowchart LR
 
 Vite's middleware runs first on every request. A request Vite does not answer is passed on: when the Blastfile names a server file, that file answers it ([Node, your own server](../node/index.md#blastit-dev)); otherwise blastit answers `404`.
 
-The first request can take longer than the others while Vite starts inside the view. In a `blastit dev` boot with a Node view, a dispatched request waits up to `BLASTIT_PROBE_TIMEOUT_MS` (120 s by default) instead of `BLASTIT_REQUEST_TIMEOUT`. Production keeps `BLASTIT_REQUEST_TIMEOUT`.
+The first request can take longer than the others while Vite starts inside the view. The wait limit is set as [blastit dev](../node/index.md#blastit-dev) describes.
 
 | Symptom | Cause |
 |---|---|
@@ -72,19 +72,9 @@ SvelteKit's dev server skips its form-origin check; `blastit` in production enfo
 
     Every view shares your uid in `blastit dev`, so any process can read `.env`. Use a throwaway database.
 
-`--host` binds beyond loopback. Without `BLASTIT_DEV_EXPOSE=1`, the boot refuses it, and the refusal reads:
+`--host` binds beyond loopback and is refused without `BLASTIT_DEV_EXPOSE=1`: see [Beyond loopback](../../local.md#beyond-loopback).
 
-```text
-`--host 0.0.0.0` exposes `blastit dev` beyond loopback. The simulation has no authentication: anyone who reaches it drives every route as uid <your uid>. Set BLASTIT_DEV_EXPOSE=1 if that is what you want
-```
-
-`blastit dev` accepts a `node` binary another uid can write and prints nothing about it. It prints one `node:` line when the shim or entry is group- or other-writable:
-
-```text
-node: the shim <path> (mode 666) is group- or other-writable; production refuses it. Fix: chmod go-w on the file(s) named above
-```
-
-Production refuses all of these, so fix the mode before you deploy.
+`blastit dev` prints one `node:` line when the shim or entry is group- or other-writable; [Ownership rules](../node/security.md#the-shim-the-entry-and-the-folders) gives the rule.
 
 ## Where next
 

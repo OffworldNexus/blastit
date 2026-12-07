@@ -18,12 +18,12 @@ Linux only; on macOS or Windows run it in Docker/Compose or a Linux VM ([Local](
 
 ## Try it in an empty directory
 
-Python views need CPython 3.13, 3.14 or 3.15 on the host ([install table](https://offworldnexus.github.io/blastit/install/#one-package-per-language-version)); on another version use the pinned path under `blastit check` below.
-
 ```console
 $ curl -fsSL https://offworldnexus.github.io/blastit/install.sh | sh
 $ export PATH="$HOME/.local/bin:$PATH"   # the installer prints this when ~/.local/bin is not on PATH (no root)
 ```
+
+Python views need CPython 3.13, 3.14 or 3.15 on the host ([install table](https://offworldnexus.github.io/blastit/install/#one-package-per-language-version)); on another version use the pinned path under `blastit check` below.
 
 The installer adds the signed Blastit APT (Debian/Ubuntu) or RPM (Fedora/RHEL/Rocky/Alma)
 repository and installs `blastit` plus a shim for each runtime it finds; with no root it puts
@@ -85,7 +85,6 @@ flowchart LR
 ```console
 $ npm create vite@latest my-app -- --template react
 $ cd my-app && npm install      # then write the Blastfile beside package.json
-$ blastit dev                   # open the URL it prints
 ```
 
 ```text title="Blastfile"
@@ -93,6 +92,10 @@ entrypoint vite
 
 view site "/*" {
 }
+```
+
+```console
+$ blastit dev                   # open the URL it prints
 ```
 
 The React app runs from source on that one URL, with HMR through Vite's socket and no second port.
