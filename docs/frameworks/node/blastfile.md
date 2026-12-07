@@ -54,7 +54,7 @@ entrypoint vite "web/vite.config.ts" "build/handler.js"
 
 | Form | `blastit dev` | Production (`blastit`, and `check`) |
 |---|---|---|
-| `entrypoint vite` | Vite's own config lookup in the Blastfile's folder; Vite itself may be installed at the workspace root ([monorepo](dev.md#a-vite-app-in-a-monorepo)) | The convention: `dist/` for a Vite front end, `build/handler.js` for SvelteKit with `adapter-node` |
+| `entrypoint vite` | Vite's own config lookup in the Blastfile's folder; Vite itself may be installed at the workspace root ([monorepo](monorepo.md)) | The convention: `dist/` for a Vite front end, `build/handler.js` for SvelteKit with `adapter-node` |
 | `entrypoint vite "<config>"` | That config, and its folder is Vite's root | The same convention, read from `package.json` beside the Blastfile |
 | `entrypoint vite "<config>" "<target>"` | That config; the target is ignored | The target, as the override below describes |
 
@@ -62,7 +62,7 @@ The target is the one override. It replaces the production convention and nothin
 
 !!! note "Declare the line in every deployed file"
 
-    `blastit dev` still runs Vite for a Blastfile with views and no `entrypoint`, when Vite is installed beside the Blastfile or at its workspace root ([monorepo](dev.md#a-vite-app-in-a-monorepo)). Production refuses that file, so declare `entrypoint vite` in any file you deploy.
+    `blastit dev` still runs Vite for a Blastfile with views and no `entrypoint`, when Vite is installed beside the Blastfile or at its workspace root ([monorepo](monorepo.md)). Production refuses that file, so declare `entrypoint vite` in any file you deploy.
 
 ## The handler contract
 
