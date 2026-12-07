@@ -45,7 +45,6 @@ flowchart LR
 | `· same as 14:15:11.874 (3×)` | the same error again, as one line with a count |
 | `serving the last version that loaded` | a save broke the app, and the last working version is still serving |
 | `restarting on the next request` | the view stopped; the next request starts a new one |
-| `paused after 3 crashes; saving a file resumes it` | the view keeps crashing, so requests get `503` until you save |
 | `hint: …` | what to change, when Blastit knows it |
 
 Your app's own prints and logs still appear as they are, as `app` lines.
@@ -56,8 +55,8 @@ Your app's own prints and logs still appear as they are, as `app` lines.
 |---|---|---|
 | `exception` | a raise in a view, a PHP fatal, a rejected promise | keeps serving |
 | `warning` | a PHP notice or deprecation, a Python or Node warning | keeps serving |
-| `crash` | a segfault, `exit(1)`, an abort | restarted; paused after 3 crashes in a minute |
-| `timeout` | a request that never answers | a `still waiting` line at 10 s, then `504` |
+| `crash` | a segfault, `exit(1)`, an abort | the next request starts it again, as always |
+| `timeout` | a request that never answers | `504` at the request timeout, as always, reported once |
 | `boot` | a syntax or import error at start | `blastit dev` stops and shows it |
 | `reload` | a save that does not load | the last working version keeps serving |
 | `compile` | a Vite, Svelte or Tailwind compile error | keeps serving; the page shows it |
@@ -94,7 +93,7 @@ text.
 ## In CI and production
 
 - `blastit check --json` lists the run's errors under `errors`. They do not fail the check on their own.
-- Production writes the same entry, with every detail, to the log (`BLASTIT_LOG_FORMAT=json`). The client gets a plain `500`, `502`, `503` or `504`, never a trace.
+- Production writes the same entry, with every detail, to the log (`BLASTIT_LOG_FORMAT=json`). The client gets a plain `500`, `502` or `504`, never a trace.
 
 ## Where next
 
