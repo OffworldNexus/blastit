@@ -192,6 +192,149 @@ fn a_save_that_ends_the_process_while_loading_is_refused_and_a_later_good_save_i
     running.terminate();
 }
 
+/// An app whose import starts a `sleep` it keeps, records the probe's pid and the
+/// `sleep`'s pid in `pids`, then runs `tail` (a loop or a raise).
+fn spawning_app(pids: &Path, tail: &str) -> String {
+    format!(
+        "import os, subprocess, time\n\
+         grandchild = subprocess.Popen(['sleep', '600'], stdin=subprocess.DEVNULL, \
+         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n\
+         with open('{}', 'w') as f:\n    f.write(f'{{os.getpid()}} {{grandchild.pid}}')\n\
+         {tail}",
+        pids.display()
+    )
+}
+
+/// `pid grandchild` as a save's import wrote them, read back from its file.
+fn recorded_pids(path: &Path) -> (i32, i32) {
+    let text = std::fs::read_to_string(path)
+        .unwrap_or_else(|err| panic!("the import recorded no pids: {err}"));
+    let mut parts = text
+        .split_whitespace()
+        .map(|part| part.parse::<i32>().expect("a pid"));
+    (
+        parts.next().expect("the probe's pid"),
+        parts.next().expect("the grandchild's pid"),
+    )
+}
+
+/// Whether `pid` has ended: no `/proc` entry, or a zombie nothing has collected.
+fn ended(pid: i32) -> bool {
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Err(_) => true,
+        Ok(stat) => stat
+            .rsplit_once(')')
+            .is_some_and(|(_, rest)| matches!(rest.trim_start().chars().next(), Some('Z' | 'X'))),
+    }
+}
+
+/// Polls [`ended`] for up to `within`.
+fn ended_within(pid: i32, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    while !ended(pid) {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+/// Kills a process a case started and may have left running, so a failing run leaks
+/// no `sleep` and no probe.
+struct Leftover(i32);
+
+impl Drop for Leftover {
+    fn drop(&mut self) {
+        if ended(self.0) {
+            return;
+        }
+        if let Some(pid) = rustix::process::Pid::from_raw(self.0) {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+    }
+}
+
+/// A save whose import starts a `sleep` the app keeps, then never finishes (#516): the
+/// probe is refused at the limit, and both the probe and the `sleep` are gone within two
+/// seconds. The old app keeps answering.
+#[test]
+fn a_save_whose_import_leaves_a_grandchild_running_is_refused_and_takes_it_down() {
+    let project = project("reload-grandchild", "ok");
+    let mut running = boot_on_free_port(
+        |port| dev_boot(&project.dir, port, limit(SHORT_LIMIT_MS)).spawn(port),
+        |running| lost_the_port(&text(running)),
+    );
+    answers(&mut running, "ok");
+
+    let pids = project.dir.join("pids.txt");
+    project.write(
+        "app.py",
+        spawning_app(&pids, "while True:\n    time.sleep(1)\n"),
+    );
+    output_names(
+        &mut running,
+        "the Python app did not finish loading within 2000 ms",
+    );
+    answers(&mut running, "ok");
+
+    let (probe, grandchild) = recorded_pids(&pids);
+    let _probe = Leftover(probe);
+    let _grandchild = Leftover(grandchild);
+    assert!(
+        ended_within(grandchild, Duration::from_secs(2)),
+        "the grandchild (pid {grandchild}) the refused save started is still running:\n{}",
+        text(&running)
+    );
+    assert!(
+        ended_within(probe, Duration::from_secs(2)),
+        "the load probe (pid {probe}) is still running after its refusal:\n{}",
+        text(&running)
+    );
+    running.terminate();
+}
+
+/// A save whose import starts a `sleep` the app keeps, then raises (#516): the probe ends
+/// on its own, and its group, the `sleep` included, is ended with it. The refusal names
+/// the exception, and the old app keeps answering.
+#[test]
+fn a_save_that_raises_after_starting_a_grandchild_takes_the_grandchild_down() {
+    let project = project("reload-grandchild-raises", "ok");
+    let mut running = boot_on_free_port(
+        |port| dev_boot(&project.dir, port, limit("30000")).spawn(port),
+        |running| lost_the_port(&text(running)),
+    );
+    answers(&mut running, "ok");
+
+    let pids = project.dir.join("pids.txt");
+    project.write(
+        "app.py",
+        spawning_app(&pids, "raise RuntimeError('boom-516')\n"),
+    );
+    output_names(&mut running, "boom-516");
+    assert!(
+        text(&running).contains("RuntimeError"),
+        "the refusal names the exception:\n{}",
+        text(&running)
+    );
+    answers(&mut running, "ok");
+
+    let (probe, grandchild) = recorded_pids(&pids);
+    let _probe = Leftover(probe);
+    let _grandchild = Leftover(grandchild);
+    assert!(
+        ended_within(grandchild, Duration::from_secs(2)),
+        "the grandchild (pid {grandchild}) outlived the probe that started it:\n{}",
+        text(&running)
+    );
+    assert!(
+        ended_within(probe, Duration::from_secs(2)),
+        "the load probe (pid {probe}) is still running after its refusal:\n{}",
+        text(&running)
+    );
+    running.terminate();
+}
+
 /// A save whose import never finishes is refused at the probe limit: one warning with the
 /// limit's sentence, the old app keeps answering, and the next good save is served.
 #[test]

@@ -3,9 +3,11 @@
 use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::time::Duration;
 
 use crate::Signal;
 use crate::pid::{ExitStatus, Pid, impossible};
+use crate::probe_kill::end_probe;
 
 /// A saved signal mask.
 ///
@@ -231,21 +233,29 @@ pub struct Reaped {
 /// nor `ECHILD`; children reaped before it are lost, which is why the caller
 /// should treat it as fatal.
 pub fn reap() -> io::Result<Reaped> {
+    reap_with_probe(None)
+}
+
+/// [`reap`] for a caller that runs a boot probe of its own (`#516`).
+///
+/// Every sweep first peeks at the next exited child (`waitid` with `WNOWAIT`, so it is
+/// not collected yet). A peeked `probe` is ended with [`end_probe`] instead: its group
+/// is killed while its leader is still a zombie, so the group id cannot be reused,
+/// and the status is reported like any other exit. Every other child is collected by
+/// its own pid, as before. No sweep can therefore reap the probe without ending its
+/// group.
+///
+/// `exhausted` means what it means for [`reap`]: `ECHILD`, no child left.
+///
+/// # Errors
+///
+/// [`io::Error`] from `waitid` or `waitpid` other than `EINTR` and `ECHILD`.
+pub fn reap_with_probe(probe: Option<Pid>) -> io::Result<Reaped> {
     let mut ended = Vec::new();
     loop {
-        let mut status = 0;
-        // SAFETY: `waitpid` writes one status word to `status`, which is valid
-        // storage; `-1` means "any child".
-        let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-        if pid == 0 {
-            return Ok(Reaped {
-                ended,
-                exhausted: false,
-            });
-        }
-        if pid < 0 {
-            let err = io::Error::last_os_error();
-            match err.raw_os_error() {
+        let next = match next_exited() {
+            Ok(next) => next,
+            Err(err) => match err.raw_os_error() {
                 // A signal arrived while we were waiting; try again.
                 Some(libc::EINTR) => continue,
                 // No children left at all: the drain is over.
@@ -256,11 +266,42 @@ pub fn reap() -> io::Result<Reaped> {
                     });
                 }
                 _ => return Err(err),
-            }
-        }
-        let Some(pid) = Pid::from_raw(pid) else {
-            return Err(impossible("waitpid", i64::from(pid)));
+            },
         };
+        let Some(pid) = next else {
+            return Ok(Reaped {
+                ended,
+                exhausted: false,
+            });
+        };
+        if Some(pid) == probe {
+            match end_probe(pid, Duration::ZERO) {
+                Some(status) => ended.push((pid, status)),
+                // Not collected (the pid is no longer this process's child, or the
+                // reap budget ran out): stop here; the next sweep asks again.
+                None => {
+                    return Ok(Reaped {
+                        ended,
+                        exhausted: false,
+                    });
+                }
+            }
+            continue;
+        }
+        let mut status = 0;
+        // SAFETY: `waitpid` writes one status word to `status`, which is valid storage.
+        // `pid` is a child the peek just reported as exited, so this does not block.
+        let reaped = unsafe { libc::waitpid(pid.as_raw(), &mut status, libc::WNOHANG) };
+        if reaped < 0 {
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            return Err(err);
+        }
+        if reaped == 0 {
+            return Err(impossible("waitpid", i64::from(pid.as_raw())));
+        }
         match ExitStatus::from_raw(status) {
             Some(status) => ended.push((pid, status)),
             // Stopped or continued: nothing in this crate asks for those, so
@@ -268,6 +309,31 @@ pub fn reap() -> io::Result<Reaped> {
             None => continue,
         }
     }
+}
+
+/// The pid of the next child that has exited, left waitable (`WNOWAIT`); `None` when
+/// none has.
+fn next_exited() -> io::Result<Option<Pid>> {
+    // SAFETY: a zeroed `siginfo_t` is a valid output buffer for `waitid`.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: `waitid` writes at most one `siginfo_t` into `info`, which lives across
+    // the call. `WNOHANG` makes it return at once, and `WNOWAIT` leaves the child
+    // waitable for the `waitpid` that collects it.
+    let rc = unsafe {
+        libc::waitid(
+            libc::P_ALL,
+            0,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if rc == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `waitid` filled `info` in for the child it reports; when none has exited
+    // the zeroed `info` reads `si_pid` as 0, which `Pid::from_raw` refuses.
+    let raw = unsafe { info.si_pid() };
+    Ok(Pid::from_raw(raw))
 }
 
 /// Send `sig` to `pid`.

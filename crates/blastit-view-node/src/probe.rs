@@ -21,7 +21,7 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::time::{Duration, Instant};
 
-use blastit_sys::{ExitStatus, Pid, Signal, not_loaded_refusal};
+use blastit_sys::{ExitStatus, end_probe, not_loaded_refusal};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::io::Errno;
 
@@ -30,6 +30,10 @@ use crate::spawn::ForkedNodeView;
 /// The most of the view's stderr the probe keeps: the bootstrap's sentence is the
 /// last line it writes.
 const STDERR_KEEP: usize = 2048;
+
+/// How long a view that closed its channel may still finish exiting on its own, so
+/// the refusal quotes its real status rather than the `SIGKILL` that ends the group.
+const EXIT_GRACE: Duration = Duration::from_secs(2);
 
 /// The most of one quoted line a refusal keeps.
 const LINE_MAX: usize = 400;
@@ -72,20 +76,20 @@ pub fn await_ready(view: ForkedNodeView, route: &str, within: Duration) -> Resul
     };
     match watch(&scheduler_end, &mut pipes, within) {
         Verdict::Ready => {
-            end(pid);
+            end_probe(pid, Duration::ZERO);
             Ok(())
         }
         Verdict::Closed => {
             drain_after_end(&mut pipes);
-            let status = reap(pid);
+            let status = end_probe(pid, EXIT_GRACE);
             Err(refusal(route, status, &pipes.tail))
         }
         Verdict::Silent => {
-            end(pid);
+            end_probe(pid, Duration::ZERO);
             Err(not_loaded_refusal("Node app", within))
         }
         Verdict::Failed(reason) => {
-            end(pid);
+            end_probe(pid, Duration::ZERO);
             Err(format!("the view's channel could not be read: {reason}"))
         }
     }
@@ -206,28 +210,6 @@ fn drain_after_end(pipes: &mut Pipes) {
         match readable(&fds, TAIL_QUIET) {
             Ok([_, _, true]) => pump(&mut pipes.stderr, &mut buf, Some(&mut pipes.tail)),
             _ => break,
-        }
-    }
-}
-
-/// `SIGKILL`s the view and reaps it, bounded so a view that cannot die never holds
-/// the boot.
-fn end(pid: Pid) {
-    let _ = blastit_sys::kill(pid, Signal::KILL);
-    let _ = reap(pid);
-}
-
-/// The status of `pid` once it ends, waiting at most two seconds.
-fn reap(pid: Pid) -> Option<ExitStatus> {
-    let raw = rustix::process::Pid::from_raw(pid.as_raw())?;
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        match rustix::process::waitpid(Some(raw), rustix::process::WaitOptions::NOHANG) {
-            Ok(Some((_, status))) => return ExitStatus::from_raw(status.as_raw()),
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Ok(None) | Err(_) => return None,
         }
     }
 }
