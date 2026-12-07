@@ -12,7 +12,6 @@ mod common;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use blastit_sys::elf::{Class, Elf, ElfError, ElfSymbol, STV_HIDDEN, STV_INTERNAL};
 use blastit_testkit::scratch::Scratch;
@@ -586,15 +585,12 @@ fn long_gnu_chain(count: u32, chain: u32) -> Vec<u8> {
 fn a_long_gnu_chain_of_non_matching_hashes_is_walked_and_resolves_to_nothing() {
     // 200 000 chain words, none carrying the name's hash: each is one word read, and the end
     // bit on the last ends the walk with no match.
+    // Structural proof, not a timer: the walk must finish and resolve to nothing, without
+    // exceeding the gates' budget (an over-budget walk is an error, not `None`).
     let object = long_gnu_chain(200_000, 0);
-    let started = Instant::now();
     assert_eq!(
         resolve_in("long-chain-misses", &object, "main").expect("readable"),
         None
-    );
-    assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "a 200 000-word chain is walked in well under a few seconds"
     );
 }
 
@@ -604,15 +600,12 @@ fn a_long_gnu_chain_of_matching_hashes_naming_another_symbol_is_read_within_the_
     // The names are all `x`, which the walk decides on the first byte, so the walk costs a
     // few bytes per symbol and resolves to nothing.
     let chain = gnu_name_hash("main") & !1;
+    // Structural proof, not a timer: every entry and name is compared, the walk stays within
+    // the budget (an over-budget walk is an error, not `None`), and the result is `None`.
     let object = long_gnu_chain(200_000, chain);
-    let started = Instant::now();
     assert_eq!(
         resolve_in("long-chain-names", &object, "main").expect("readable"),
         None
-    );
-    assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "200 000 symbol entries and names are compared in well under a few seconds"
     );
 }
 
