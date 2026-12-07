@@ -26,7 +26,7 @@
 ┗▶ 15:41:27 ✗ 502 GET /products → shop  442.0ms
             ╰─ TypeError: Cannot read properties of undefined (reading
                'removeListener')
-               at (none in your code, inside incoming)
+               at (none in your code, inside node:internal/http/incoming)
                … 9 library frames
    15:41:27 ✗ view shop stopped (exit 1) · restarts on next request
    15:41:28 · view shop: serving the default export
@@ -42,7 +42,9 @@
 ┃ WARN  price missing, using 0  name=shop sku=1042
 ┗▶ 15:41:29 ✗ 502 GET /cart → shop  404.0ms
             ╰─ TypeError: Cannot read properties of undefined (reading
-               'removeListener') · same as before (2×)
+               'removeListener')
+               at (none in your code, inside node:internal/http/incoming)
+               … 9 library frames
    15:41:29 ✗ view shop stopped (exit 1) · restarts on next request
    15:41:30 · view shop: serving the default export
 ▌ ERROR checkout failed  name=shop
@@ -60,11 +62,13 @@
 ┃ (node:internal/process/task_queues:90:21)
 ┃ Node.js v26.14.0
 ┗▶ 15:41:31 · view shop: serving the default export
-│ same lines as before (2×)
+┃ same lines as before (2×)
 ┗▶ 15:41:31 ✗ view shop stopped (exit 1) · restarts on next request
    15:41:31 ✗ 502 GET /boom → shop  348.4ms
             ╰─ TypeError: Cannot read properties of undefined (reading
-               'removeListener') · same as before (3×)
+               'removeListener')
+               at (none in your code, inside node:internal/http/incoming)
+               … 9 library frames
    15:41:33 · view shop: serving the default export
 │ listing 3 products
 │ INFO  served products  name=shop count=3
@@ -80,5 +84,5 @@
 ┃ Node.js v26.14.0
 ┗▶ 15:41:33 ✗ 502 GET /products → shop  328.6ms
             ╰─ TypeError: Cannot read properties of undefined (reading
-               'removeListener') · same as before (4×)
+               'removeListener') · same as before (2×)
    15:41:33 ✗ view shop stopped (exit 1) · restarts on next request

@@ -1,0 +1,83 @@
+   15:40:39 ● ready  1 view(s)
+   15:40:39 · view shop: serving the default export
+┃ node:events:505
+┃     throw er; // Unhandled 'error' event
+┃     ^
+┃ Emitted 'error' event on IncomingMessage instance at:
+┃     at emitErrorNT (node:internal/streams/destroy:170:8)
+┃     at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+┃     at process.processTicksAndRejections (node:internal/process/task_queues:90:21)
+┃ Node.js v26.14.0
+┗▶ 15:40:40 ✗ view shop stopped (exit 1) · restarts on next request
+   15:40:41 · view shop: serving the default export
+│ listing 3 products
+│ INFO  served products  name=shop count=3
+│ INFO  products listed  count=3
+┃ node:events:505
+┃     throw er; // Unhandled 'error' event
+┃     ^
+┃ Emitted 'error' event on IncomingMessage instance at:
+┃     at emitErrorNT (node:internal/streams/destroy:170:8)
+┃     at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+┃     at process.processTicksAndRejections (node:internal/process/task_queues:90:21)
+┃ Node.js v26.14.0
+┗▶ 15:40:41 ✗ view shop stopped (exit 1) · restarts on next request
+   15:40:41 ✗ 502 GET /products → shop  242.5ms
+            ╰─ TypeError: Cannot read properties of undefined (reading 'removeListener')
+               at (none in your code, inside node:internal/http/incoming)
+               … 9 library frames
+   15:40:42 · view shop: serving the default export
+┃ WARN  price missing, using 0  name=shop sku=1042
+┃ node:events:505
+┃     throw er; // Unhandled 'error' event
+┃     ^
+┃ Emitted 'error' event on IncomingMessage instance at:
+┃     at emitErrorNT (node:internal/streams/destroy:170:8)
+┃     at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+┃     at process.processTicksAndRejections (node:internal/process/task_queues:90:21)
+┃ Node.js v26.14.0
+┗▶ 15:40:42 ✗ view shop stopped (exit 1) · restarts on next request
+   15:40:42 ✗ 502 GET /cart → shop  294.8ms
+            ╰─ TypeError: Cannot read properties of undefined (reading 'removeListener')
+               at (none in your code, inside node:internal/http/incoming)
+               … 9 library frames
+   15:40:43 · view shop: serving the default export
+▌ ERROR checkout failed  name=shop
+▌   Error: price is missing
+▌   at priceOf  /tmp/claude-1000/-home-remy-offworld-nexus-blastit/1834de47-b4f8-4bae-bc69-557bd4b0d98f/scratchpad/ls667
+▌     /apps/express/server.mjs:10  ← your code
+┃ node:events:505
+┃     throw er; // Unhandled 'error' event
+┃     ^
+┃ Emitted 'error' event on IncomingMessage instance at:
+┃     at emitErrorNT (node:internal/streams/destroy:170:8)
+┃     at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+┃     at process.processTicksAndRejections (node:internal/process/task_queues:90:21)
+┃ Node.js v26.14.0
+┗▶ 15:40:43 ✗ 502 GET /checkout → shop  267.2ms
+            ╰─ TypeError: Cannot read properties of undefined (reading 'removeListener')
+               at (none in your code, inside node:internal/http/incoming)
+               … 9 library frames
+   15:40:43 ✗ view shop stopped (exit 1) · restarts on next request
+   15:40:45 · view shop: serving the default export
+┃ same lines as before (2×)
+┗▶ 15:40:45 ✗ view shop stopped (exit 1) · restarts on next request
+   15:40:45 ✗ 502 GET /boom → shop  172.2ms
+            ╰─ TypeError: Cannot read properties of undefined (reading 'removeListener')
+               at (none in your code, inside node:internal/http/incoming)
+               … 9 library frames
+   15:40:46 · view shop: serving the default export
+│ listing 3 products
+│ INFO  served products  name=shop count=3
+│ INFO  products listed  count=3
+┃ node:events:505
+┃     throw er; // Unhandled 'error' event
+┃     ^
+┃ Emitted 'error' event on IncomingMessage instance at:
+┃     at emitErrorNT (node:internal/streams/destroy:170:8)
+┃     at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+┃     at process.processTicksAndRejections (node:internal/process/task_queues:90:21)
+┃ Node.js v26.14.0
+┗▶ 15:40:46 ✗ view shop stopped (exit 1) · restarts on next request
+   15:40:46 ✗ 502 GET /products → shop  204.2ms
+            ╰─ TypeError: Cannot read properties of undefined (reading 'removeListener') · same as before (2×)

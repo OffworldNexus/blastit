@@ -9,9 +9,9 @@ Flask 3.1, Django 6.1, structlog 26.1 and loguru 0.8 on CPython 3.13; Node 26 wi
   - The stand-in keeps the events in **arrival order**. It reorders nothing, and no time window is involved.
   - Every proposal output is **drawn by the stand-in, not printed by `blastit`**.
 - `casts/<fw>-proposal-80-ascii.*`: the same with `NO_COLOR` and ASCII glyphs (as on `TERM=dumb`).
-- **The one simulation.** Where a printed traceback is followed by a 5xx row of the same route, the stand-in hangs that traceback's tree under the row. This simulates the design's **request-tagged NOTE**, which is exact; Blastit itself never joins by route.
+- **The one simulation.** A printed traceback is turned into a tree under the **very next** row of its view, and only when that row is a 5xx; otherwise it is discarded, never re-attached. This simulates the design's **request-tagged NOTE**, which is exact; Blastit itself never joins by route or position. It is done only where the design has a hook (an uncaught exception, a standard-library `logging` record, loguru's sink, PHP's error callback, Node's `console.error`/catch). structlog's own printer has no hook, so its traceback stays plain lines.
 - **Two "simulated adapter" variants fill data gaps today's binary has:**
-  - `django-sim-adapter-*` is Django with DEBUG off, plus the NOTE that the adapter's `got_request_exception` hook sends. It uses the djangolog run's events, with the `django.request` log lines removed.
+  - `django-sim-adapter-*` is Django with DEBUG off, plus the NOTE that the adapter's `got_request_exception` hook sends. It uses the djangolog run's events, with the `django.request` log lines removed, the in-request lines moved ahead of their row and given their `logging` level, as the adapter's `OUT` frames would deliver them.
   - `node-sim-adapter-*` is a raw Node `throw`, plus the NOTE carrying `err.stack`. The bare `stream N failed: Error` line is replaced by the same error's stack, taken from the `/logged` request.
 - `casts/python-chains.txt`: the Python chained/grouped exception decision table, applied by `lab/chain_lab.py` to **real exception objects** raised through Flask, Django and FastAPI test clients.
 

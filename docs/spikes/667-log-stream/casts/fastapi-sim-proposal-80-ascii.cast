@@ -1,3 +1,10 @@
 {"version": 2, "width": 80, "height": 60, "env": {"TERM": "xterm-256color"}}
-[0.171494, "o", "   16:10:00 * ready  1 view(s)\r\n"]
-[0.171989, "o", "| INFO:     Started server process [190182]\r\n| INFO:     Waiting for application startup.\r\n| INFO:     Application startup complete.\r\n| INFO:     Uvicorn running on http://127.0.0.1:23421 (Press CTRL+C to quit)\r\n| INFO:     127.0.0.1:43496 - \"GET /ok HTTP/1.1\" 200 OK\r\n| listing 3 products\r\n| INFO:     served 3 products\r\n| INFO:     127.0.0.1:43506 - \"GET /products HTTP/1.1\" 200 OK\r\n! WARNING:  price missing for sku 1042, using 0\r\n| INFO:     127.0.0.1:36904 - \"GET /cart HTTP/1.1\" 200 OK\r\n| INFO:     127.0.0.1:36920 - \"GET /checkout HTTP/1.1\" 500 Internal Server Error\r\n# ERROR:    Exception in ASGI application\r\n"]
+[0.06308, "o", "   16:10:00 * ready  1 view(s)\r\n"]
+[0.063837, "o", "| INFO:     Started server process [190182]\r\n| INFO:     Waiting for application startup.\r\n"]
+[0.06386, "o", "| INFO:     Application startup complete.\r\n| INFO:     Uvicorn running on http://127.0.0.1:23421 (Press CTRL+C to quit)\r\n| INFO:     127.0.0.1:43496 - \"GET /ok HTTP/1.1\" 200 OK\r\n"]
+[0.063871, "o", "| listing 3 products\r\n"]
+[0.063881, "o", "| INFO:     served 3 products\r\n"]
+[0.063898, "o", "| INFO:     127.0.0.1:43506 - \"GET /products HTTP/1.1\" 200 OK\r\n! WARNING:  price missing for sku 1042, using 0\r\n"]
+[0.063907, "o", "| INFO:     127.0.0.1:36904 - \"GET /cart HTTP/1.1\" 200 OK\r\n"]
+[0.063914, "o", "| INFO:     127.0.0.1:36920 - \"GET /checkout HTTP/1.1\" 500 Internal Server Error\r\n"]
+[0.063923, "o", "# ERROR:    Exception in ASGI application\r\n"]

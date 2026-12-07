@@ -315,7 +315,7 @@ def core_view(excs):
     inside = None
     if not yf and head["frames"]:
         inside = (
-            head["frames"][-1][0].split("/")[-1].split(":")[0]
+            head["frames"][-1][0]
             if head["frames"][-1][0].startswith("node:")
             else short(head["frames"][-1][0])
         )
@@ -323,7 +323,22 @@ def core_view(excs):
 
 
 # ---------------- the stream ----------------
+HOOKED_HEADERS = (
+    LEVEL_FORMATS[0],
+    LEVEL_FORMATS[1],
+    LEVEL_FORMATS[2],
+    LEVEL_FORMATS[3],
+)  # stdlib logging, Flask, 'LEVEL name:', loguru (sink)
+RANK = {"out": 0, "warn": 1, "err": 2}
+
+
 class Stream:
+    """v4. A simulated NOTE (tree under a row) is made only where the design has a hook:
+    an uncaught exception, a stdlib-logging record, loguru's sink, PHP's error callback,
+    Node's console.error / catch. structlog's own printer has no hook: its traceback stays
+    plain lane lines. A pending simulated NOTE is used only by the very next row of its
+    route, and only if that row is a 5xx; otherwise it is discarded (never re-attached)."""
+
     def __init__(self):
         self.pending_lane = False
         self.trace, self.kind, self.header = [], None, None
@@ -331,6 +346,7 @@ class Stream:
         self.seen = {}
         self.php_chain, self.php_route = [], None
         self.block, self.last_block, self.block_repeat = [], None, 0
+        self.hidden = 0
 
     def out(self, s):
         sys.stdout.write(s + "\n")
@@ -345,70 +361,99 @@ class Stream:
         for p in parts[1:]:
             self.out(cont_prefix + p)
 
-    # lane lines are buffered per block so an identical repeated block collapses
+    def bar(self, cls):
+        if "--tag" in ARGS:
+            return {
+                "out": c(DIM, "out"),
+                "warn": c(ORG, "err"),
+                "err": c(B + RED, "ERR"),
+            }[cls]
+        if "--one-glyph" in ARGS:
+            return {"out": c(DIM, "┃"), "warn": c(ORG, "┃"), "err": c(RED, "┃")}[cls]
+        return {
+            "out": c(DIM, G["out"]),
+            "warn": c(ORG, G["warn"]),
+            "err": c(RED, G["err"]),
+        }[cls]
+
     def lane(self, cls, text):
+        if "--quiet-stdout" in ARGS and cls == "out":  # owner option 5B
+            self.hidden += 1
+            return
         self.block.append((cls, text))
         self.pending_lane = True
 
     def flush_block(self):
+        if self.hidden and "--quiet-stdout" in ARGS:
+            self.block.append(
+                (
+                    "out",
+                    c(
+                        DIM,
+                        f"{self.hidden} output line{'s' if self.hidden > 1 else ''} hidden (-v shows them)",
+                    ),
+                )
+            )
+            self.hidden = 0
+            self.pending_lane = True
         if not self.block:
             return
         sig = [(k, plain(t)) for k, t in self.block]
         if sig == self.last_block:
             self.block_repeat += 1
-            bar = c(DIM, G["out"])
+            top = max((k for k, _ in self.block), key=RANK.get)
             self.out(
-                f"{bar} {c(DIM, f'same lines as before ({self.block_repeat + 1}{G["times"]})')}"
+                f"{self.bar(top)} {c(DIM, f'same lines as before ({self.block_repeat + 1}{G["times"]})')}"
             )
         else:
             self.block_repeat = 0
-            for cls, text in self.block:
-                bar = {
-                    "out": c(DIM, G["out"]),
-                    "warn": c(ORG, G["warn"]),
-                    "err": c(RED, G["err"]),
-                }[cls]
-                if "--quiet-stdout" in ARGS and cls == "out":  # owner option 5B
-                    continue
-                if "--one-glyph" in ARGS:  # owner option 4B
-                    bar = {"out": c(DIM, "┃"), "warn": c(ORG, "┃"), "err": c(RED, "┃")}[cls]
-                if "--tag" in ARGS:  # owner option 4C
-                    bar = {"out": c(DIM, "out"), "warn": c(ORG, "err"), "err": c(B + RED, "ERR")}[cls]
-                self.wrap(
-                    f"{bar} ",
-                    f"{bar} ",
-                    c(RED, text) if cls == "err" else text,
-                    WIDTH - 2,
-                )
+            i = 0
+            while i < len(self.block):  # identical consecutive single lines collapse
+                cls, text = self.block[i]
+                j = i
+                while j + 1 < len(self.block) and plain(self.block[j + 1][1]) == plain(
+                    text
+                ):
+                    j += 1
+                shown = c(RED, text) if cls == "err" else text
+                if j > i:
+                    shown += c(DIM, f"  ({j - i + 1}{G['times']})")
+                self.wrap(f"{self.bar(cls)} ", f"{self.bar(cls)} ", shown, WIDTH - 2)
+                i = j + 1
         self.last_block = sig
         self.block = []
 
-    def row(self, ts, glyph, text):
+    def row(self, ts, glyph, text, wrap=False):
         self.flush_block()
         lead = c(DIM, G["join"]) + " " if self.pending_lane else "   "
         self.pending_lane = False
-        self.out(f"{lead}{c(DIM, ts[11:19])} {glyph} {text}")
+        first = f"{lead}{c(DIM, ts[11:19])} {glyph} "
+        if wrap:
+            self.wrap(first, " " * 14, text, WIDTH - 14)
+        else:
+            self.out(first + text)
 
-    def tree(self, view, under_row=True):
+    def tree(self, view, route, under_row=True):
         if under_row:
             pad, head_glyph, cont = " " * 12, c(RED, G["tree"]) + " ", " " * 15
         else:
             bar = c(RED, G["err"])
             pad, head_glyph, cont = f"{bar}   ", "", f"{bar}   "
-        key = (under_row, view["title"], view["yf"])
+        key = (route, under_row, view["title"], view["yf"])
         n = self.seen.get(key, 0) + 1
         self.seen[key] = n
+        width = WIDTH - len(plain(cont))
+        if n > 1 and not under_row and self.block_repeat:  # the collapsed block above already says it
+            return
         if n > 1:
             self.wrap(
                 pad + head_glyph,
                 cont,
                 f"{c(RED, view['title'])} {c(DIM, G['dot'] + ' same as before (' + str(n) + G['times'] + ')')}",
-                WIDTH - len(plain(cont)),
+                width,
             )
             return
-        self.wrap(
-            pad + head_glyph, cont, c(B + RED, view["title"]), WIDTH - len(plain(cont))
-        )
+        self.wrap(pad + head_glyph, cont, c(B + RED, view["title"]), width)
         f = view["yf"]
         if f:
             fn = f"{f[2]}  " if f[2] else ""
@@ -416,17 +461,17 @@ class Stream:
                 cont,
                 cont + "  ",
                 f"{c(DIM, 'at')} {fn}{c(B, short(f[0]))}:{f[1]}  {c(CYN, G['you'])}",
-                WIDTH - len(plain(cont)),
+                width,
             )
         elif view.get("inside"):
             self.wrap(
                 cont,
                 cont + "  ",
                 c(DIM, f"at (none in your code, inside {view['inside']})"),
-                WIDTH - len(plain(cont)),
+                width,
             )
         for e in view["extra"]:
-            self.wrap(cont, cont + "  ", c(DIM, e), WIDTH - len(plain(cont)))
+            self.wrap(cont, cont + "  ", c(DIM, e), width)
         if view["nlib"] and under_row:
             self.out(
                 cont
@@ -440,19 +485,22 @@ class Stream:
     def flush_trace(self, route):
         if not self.trace:
             return
-        lines, kind = self.trace, self.kind
-        self.trace, self.kind = [], None
-        excs = parse_python(lines) if kind == "py" else parse_node(lines)
+        lines, kind, header = self.trace, self.kind, self.header
+        self.trace, self.kind, self.header = [], None, None
+        hooked = header is None or any(rx.match(header) for rx in HOOKED_HEADERS)
+        excs = (
+            (parse_python(lines) if kind == "py" else parse_node(lines))
+            if hooked
+            else None
+        )
+        if header:
+            self.lane("err", esc(header))
         if excs:
-            self.errors[route] = core_view(
-                excs
-            )  # SIMULATED adapter NOTE (see module doc)
-            if self.header:
-                self.lane("err", esc(self.header))
+            self.errors[route] = core_view(excs)  # SIMULATED adapter NOTE
         else:
             for ln in lines:
-                self.lane("warn", esc(ln))
-        self.header = None
+                if ln.strip():
+                    self.lane("out" if kind == "py-out" else "warn", esc(ln))
 
     def close_php(self):
         if self.php_chain:
@@ -468,7 +516,7 @@ class Stream:
         if line.startswith("blastit view: "):
             msg = line.removeprefix("blastit view: ")
             m = re.match(r"stream \d+ failed: (\w+)$", msg)
-            if m:  # today's view sends only the class; the adapter's NOTE carries message and stack
+            if m:
                 self.errors[route] = {
                     "title": m.group(1) + " (no message: the view sends none today)",
                     "yf": None,
@@ -478,11 +526,16 @@ class Stream:
                 }
                 return
             self.flush_trace(route)
-            self.row(ev["ts"], c(DIM, G["info"]), c(DIM, f"view {route}: {msg}"))
+            self.row(
+                ev["ts"], c(DIM, G["info"]), c(DIM, f"view {route}: {msg}"), wrap=True
+            )
             return
         if line.lstrip().startswith("vite ") and "starting" in line:
             self.row(
-                ev["ts"], c(DIM, G["info"]), c(DIM, f"view {route}: vite starting")
+                ev["ts"],
+                c(DIM, G["info"]),
+                c(DIM, f"view {route}: vite starting"),
+                wrap=True,
             )
             return
         starts = line.startswith(
@@ -561,9 +614,13 @@ class Stream:
                 head["link"] = "cause"
             self.lane("err", esc(line.split(' {"exception"')[0]))
             self.flush_block()
-            self.tree(core_view(list(reversed(causes)) + [head]), under_row=False)
+            self.tree(
+                core_view(list(reversed(causes)) + [head]), route, under_row=False
+            )
             return
         cls, text, obj = classify(stream, line)
+        if ev.get("log_level"):  # the adapter's structured level (design rule 2)
+            cls = level_class(ev["log_level"])
         if cls == "err" and obj is None and not line.startswith("PHP "):
             self.header = line
             return
@@ -576,7 +633,7 @@ class Stream:
             excs = parse_node(str(stack).splitlines())
             if excs:
                 self.flush_block()
-                self.tree(core_view(excs), under_row=False)
+                self.tree(core_view(excs), route, under_row=False)
 
     def request(self, ev):
         self.flush_trace(ev.get("route"))
@@ -599,14 +656,16 @@ class Stream:
             if st < 500
             else c(B + RED, str(st))
         )
-        view = self.errors.pop(ev.get("route"), None) if st >= 500 else None
+        view = self.errors.pop(
+            ev.get("route"), None
+        )  # used by THIS row only, or discarded
         self.row(
             ev["ts"],
             glyph,
             f"{code} {c(B, ev['method'] + ' ' + esc(ev['path']))} {c(DIM, G['arrow'])} {ev.get('route') or '-'}  {c(DIM, '%.1fms' % ev['duration_ms'])}",
         )
-        if view:
-            self.tree(view)
+        if view and st >= 500:
+            self.tree(view, ev["method"] + " " + ev["path"])  # repeats counted per request path
 
     def exited(self, ev):
         self.flush_trace(ev.get("route"))
@@ -624,8 +683,6 @@ class Stream:
         self.row(
             ev["ts"], c(GRN, G["ready"]), f"{c(B, 'ready')}  {ev.get('routes')} view(s)"
         )
-
-
 def join_parts(events):
     out, buf = [], {}
     for ev in events:

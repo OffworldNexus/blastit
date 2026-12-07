@@ -10,7 +10,7 @@ ERR ERROR:app:Exception on /checkout [GET]
                at price_of  ./app.py:11  ← your code
                caused by KeyError: 'price' · ./app.py:9
                … 4 library frames
-│ same lines as before (2×)
+ERR same lines as before (2×)
 ┗▶ 15:36:49 ✗ 500 GET /checkout → shop  15.4ms
             ╰─ ValueError: price is missing · same as before (2×)
 out listing 3 products

@@ -14,7 +14,7 @@
 `> 16:00:46 !! 500 GET /orders -> shop  285.9ms
             `- django.db.utils.OperationalError: no such table: orders_missing
                at orders  ./shop/views.py:33  <- your code
-               caused by sqlite3.OperationalError: no such table: orders_missing
+               wraps sqlite3.OperationalError (same message)
                ... 8 library frames
 | listing 3 products
 ! WARNING shop: served 3 products

@@ -11,9 +11,12 @@
                caused by TypeError: cart has no price · ./handler.mjs:4
                … 1 library frame
    15:40:23 ✗ 500 GET /checkout → shop  2.0ms
-            ╰─ Error: price is missing · same as before (2×)
+            ╰─ Error: price is missing
+               at priceOf  ./handler.mjs:7  ← your code
+               caused by TypeError: cart has no price · ./handler.mjs:4
+               … 1 library frame
    15:40:24 ✗ 500 GET /checkout → shop  1.8ms
-            ╰─ Error: price is missing · same as before (3×)
+            ╰─ Error: price is missing · same as before (2×)
 │ listing 3 products
 │ served 3 products
 ┗▶ 15:40:25 ✓ 200 GET /products → shop  1.9ms

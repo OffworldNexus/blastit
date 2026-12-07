@@ -1,11 +1,8 @@
    15:42:57 ● ready  1 view(s)
    15:42:58 · view site: vite starting
-   15:43:02 · view site: vite dev server in the view (entrypoint vite): Vite ans
-wers every request
-│ 404 GET /ok
-│ 404 GET /ok
-│ 404 GET /ok
-│ 404 GET /ok
+   15:43:02 · view site: vite dev server in the view (entrypoint vite): Vite
+              answers every request
+│ 404 GET /ok  (4×)
 │ listing 3 products
 │ served 3 products
 ┗▶ 15:43:07 ✓ 200 GET /products → site  84.3ms
