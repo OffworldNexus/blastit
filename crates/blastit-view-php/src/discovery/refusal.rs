@@ -36,7 +36,8 @@ fn refusal_version(refusal: &PhpRefusal) -> Option<PhpVersion> {
         | PhpRefusal::NoVersion { .. } => None,
         PhpRefusal::NotElf { version, .. }
         | PhpRefusal::ThreadSafe { version, .. }
-        | PhpRefusal::NotLibphp { version, .. } => *version,
+        | PhpRefusal::NotLibphp { version, .. }
+        | PhpRefusal::UnresolvedGlobals { version, .. } => *version,
         PhpRefusal::NoPhpVersion { named, .. } => *named,
         PhpRefusal::UnsupportedVersion { version } => Some(*version),
         PhpRefusal::VersionConflict {
@@ -107,6 +108,15 @@ pub enum PhpRefusal {
     },
     /// The object exports neither Zend global, so it is not a `libphp`.
     NotLibphp {
+        /// The candidate.
+        path: PathBuf,
+        /// The version its name states, when it states one.
+        version: Option<PhpVersion>,
+    },
+    /// The object names `executor_globals` but the loader does not resolve it to a
+    /// definition here: an import, or a definition at an address the loader does not map.
+    /// Such an object is not an NTS `libphp`.
+    UnresolvedGlobals {
         /// The candidate.
         path: PathBuf,
         /// The version its name states, when it states one.
@@ -230,6 +240,16 @@ pub fn php_refusal_message(route: &str, entry: &str, refusal: &PhpRefusal) -> St
             ),
             *version,
         ),
+        PhpRefusal::UnresolvedGlobals { path, version } => present_refusal(
+            &prefix,
+            &format!(
+                "{} names `executor_globals` but the loader cannot bind it to a definition in \
+                 the object (it is only imported, or its definition sits at an address the \
+                 process never maps), so it is not an NTS `libphp`",
+                path.display()
+            ),
+            *version,
+        ),
         PhpRefusal::NoPhpVersion { path, named } => {
             let name = named.map_or_else(String::new, |version| {
                 format!(
@@ -238,10 +258,10 @@ pub fn php_refusal_message(route: &str, entry: &str, refusal: &PhpRefusal) -> St
                 )
             });
             format!(
-                "{prefix}{} is an NTS libphp whose `.dynsym` exports no `php_version` — the \
-                 symbol the embedded worker resolves before `php_module_startup` — so the worker \
-                 cannot determine its minor at load time and no shim can be chosen for it{name}; \
-                 {packages}, or {PHP_OVERRIDE}",
+                "{prefix}{} is an NTS libphp in which the loader cannot bind `php_version` to a \
+                 definition (the symbol the embedded worker reads before `php_module_startup` to \
+                 learn its minor), so no shim can be chosen for it{name}; {packages}, or \
+                 {PHP_OVERRIDE}",
                 path.display()
             )
         }

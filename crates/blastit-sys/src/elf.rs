@@ -13,7 +13,8 @@
 //! resolves**. A `PT_DYNAMIC` names the tables (`DT_SYMTAB`, `DT_STRTAB`, `DT_STRSZ`
 //! and the hash table), each address is mapped through the `PT_LOAD` that holds it
 //! (the `placement` module), and the symbols come from those tables (the `dynsym`
-//! module). The section header table is never read for a symbol or a search path:
+//! module). [`Elf::resolve`] answers the loader's own question, which definition a
+//! name gives (the `lookup` module): it walks the hash chain of that name's bucket. The section header table is never read for a symbol or a search path:
 //! `strip` removes it and a linker writes it for debuggers, so a spoofed table can
 //! advertise a clean `.dynsym` while the loader resolves the one the dynamic segment
 //! names. A stripped object is read in full. Its section table, when present, is
@@ -50,58 +51,23 @@
 //! assert!(Elf::parse(text).is_err(), "a text file is refused, not panicked on");
 //! ```
 
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 
+mod consts;
 mod dynamic;
 mod dynsym;
+mod error;
+mod lookup;
 mod placement;
 
-/// The four bytes every ELF object starts with.
-const MAGIC: &[u8; 4] = b"\x7fELF";
+pub use consts::{
+    MAX_DYNAMIC_STRING_BYTES, MAX_DYNAMIC_STRING_TOTAL_BYTES, MAX_TABLE_BYTES, SHN_ABS, SHN_UNDEF,
+    STB_GLOBAL, STB_GNU_UNIQUE, STB_LOCAL, STB_WEAK, STT_COMMON, STT_FILE, STT_FUNC, STT_GNU_IFUNC,
+    STT_NOTYPE, STT_OBJECT, STT_SECTION, STT_TLS, STV_HIDDEN, STV_INTERNAL,
+};
+pub use error::ElfError;
 
-/// The size of `e_ident`: the part of the header both classes spell identically.
-const IDENT_LEN: usize = 16;
-
-/// `EI_CLASS`: a 32-bit object.
-const ELFCLASS32: u8 = 1;
-
-/// `EI_CLASS`: a 64-bit object.
-const ELFCLASS64: u8 = 2;
-
-/// `EI_DATA`: little-endian. The only byte order this build reads.
-const ELFDATA2LSB: u8 = 1;
-
-/// `STT_FUNC`: a symbol whose value is code.
-pub const STT_FUNC: u8 = 2;
-
-/// `SHN_UNDEF`: the symbol is imported, not defined by this object.
-pub const SHN_UNDEF: u16 = 0;
-
-/// The largest table any walk in blastit reads into memory: a dynamic array, a
-/// symbol table or its string table, or a hash table.
-///
-/// A `libphp`/`libpython` symbol table is tens of kilobytes; this is the bound that
-/// keeps a hostile file from being an allocation.
-pub const MAX_TABLE_BYTES: u64 = 64 * 1024 * 1024;
-
-/// The longest name a dynamic entry may point at (`DT_RPATH`, `DT_RUNPATH`,
-/// `DT_NEEDED`, `DT_SONAME`).
-///
-/// A dynamic walk never reads a whole string table: it reads the one NUL-terminated
-/// name each entry points at, at most this many bytes of it. A search-path element
-/// is a directory name and `PATH_MAX` is 4096, so a name with no NUL inside that
-/// window is refused, never read on.
-pub const MAX_DYNAMIC_STRING_BYTES: u64 = 4096;
-
-/// The most bytes one dynamic walk may read from its string table, summed over every
-/// entry it matches.
-///
-/// Each matching entry costs a seek and a read of up to
-/// [`MAX_DYNAMIC_STRING_BYTES`], and a 1 MiB dynamic array holds about 65 000
-/// `DT_RUNPATH` entries: without a total the walk would pay for all of them. A real
-/// object carries a handful of search paths, so the budget admits sixteen full
-/// windows and refuses the seventeenth.
-pub const MAX_DYNAMIC_STRING_TOTAL_BYTES: u64 = 64 * 1024;
+use consts::{ELFCLASS32, ELFCLASS64, ELFDATA2LSB, IDENT_LEN, MAGIC};
 
 /// Which width of ELF header, program header and symbol a walk is reading.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,189 +122,6 @@ impl Class {
             Self::Elf64 => 24,
         }
     }
-}
-
-/// Why an object could not be read.
-///
-/// Every case is an object this build refuses to inspect, so every case is an `Err`
-/// at the caller's boundary; none of them is ever a panic and none of them is ever
-/// read as "no such symbol" or "no such segment".
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum ElfError {
-    /// The first four bytes are not `\x7fELF`, or there are fewer than four.
-    #[error("no ELF magic")]
-    NoMagic,
-
-    /// The magic is there, but `e_ident` is cut short.
-    #[error("it is shorter than an ELF identification")]
-    IdentTooShort,
-
-    /// `e_ident[EI_CLASS]` is neither 1 (32-bit) nor 2 (64-bit). The byte stays in
-    /// the error for a caller that wants it; the sentence both callers print leaves
-    /// it out, because a number a broken file carried is not actionable.
-    #[error("not an ELF file: unknown class")]
-    UnknownClass(u8),
-
-    /// `e_ident[EI_DATA]` says big-endian.
-    #[error("a big-endian ELF object: only little-endian objects are embedded")]
-    BigEndian,
-
-    /// The file ends before the header does.
-    #[error("the header is truncated")]
-    HeaderTruncated,
-
-    /// `e_phentsize` is not the size of one program header of this class. glibc
-    /// refuses any other size, so the table is refused rather than read at a stride
-    /// the loader would not use.
-    #[error("a program header table whose entries are not program headers")]
-    ProgramEntriesWrongSize,
-
-    /// `e_phentsize * e_phnum` does not fit a `u64`.
-    #[error("the program header table is too large")]
-    ProgramTableTooLarge,
-
-    /// `e_phoff + e_phentsize * e_phnum` is past the end of the file.
-    #[error("the program header table is past the end of the file")]
-    ProgramTablePastEnd,
-
-    /// The bytes read at a program header do not hold every field.
-    #[error("a program header is truncated")]
-    ProgramHeaderTruncated,
-
-    /// The object has more than one `PT_DYNAMIC`: the loader reads one of them and
-    /// this build cannot tell which, so it reads neither.
-    #[error("it has more than one dynamic segment")]
-    MultipleDynamic,
-
-    /// No `PT_LOAD` maps an address the loader reads from.
-    #[error("an address the loader reads from is not mapped by any segment")]
-    UnmappedAddress,
-
-    /// More than one `PT_LOAD` maps an address the loader reads from.
-    #[error("an address the loader reads from is mapped by more than one segment")]
-    AmbiguousAddress,
-
-    /// Dynamic data the loader reads lies outside the file-backed part of its
-    /// `PT_LOAD`, in the zero-filled memory the file does not hold.
-    #[error("dynamic data lies outside the file-backed part of its segment")]
-    OutsideLoadSegment,
-
-    /// Two `PT_LOAD` segments share a page. The loader maps each on whole pages in
-    /// order, so the later one replaces the earlier one's bytes in that page.
-    #[error("two loadable segments share a page, so the loader maps one over the other")]
-    OverlappingLoad,
-
-    /// A `PT_LOAD`'s `p_vaddr` and `p_offset` disagree within a page, which the loader
-    /// refuses.
-    #[error("a loadable segment's address and file offset are not congruent within a page")]
-    UnalignedLoad,
-
-    /// The dynamic array has no `DT_NULL` inside its `PT_DYNAMIC`.
-    #[error("its dynamic array has no DT_NULL terminator")]
-    UnterminatedDynamic,
-
-    /// The object has no `PT_DYNAMIC` segment: it is static, so the loader resolves no
-    /// symbol and has no search path.
-    #[error("it has no dynamic segment")]
-    NoDynamic,
-
-    /// `e_shentsize` is smaller than a section header.
-    #[error("a section header table whose entries are too small")]
-    SectionEntriesTooSmall,
-
-    /// `e_shentsize * e_shnum` does not fit a `u64`.
-    #[error("the section header table is too large")]
-    SectionTableTooLarge,
-
-    /// `e_shoff + e_shentsize * e_shnum` is past the end of the file.
-    #[error("the section header table is past the end of the file")]
-    SectionTablePastEnd,
-
-    /// A table the walk reads (a dynamic array, a symbol or hash table, a string
-    /// table) is larger than the caller's own limit.
-    #[error("a {size}-byte table is larger than this build will inspect")]
-    SectionTooLarge {
-        /// The size the object states.
-        size: u64,
-    },
-
-    /// A read of `offset + len` overflowed or ran past the end of the file.
-    #[error("a table or name runs past the end of the file")]
-    SectionPastEnd,
-
-    /// A table's length does not fit this build's `usize`.
-    #[error("a table is larger than this build can address")]
-    SectionTooLargeToAddress,
-
-    /// The dynamic array names no `DT_STRTAB`.
-    #[error("it names no string table")]
-    NoDynamicStringTable,
-
-    /// The dynamic array names two `DT_STRTAB` entries.
-    #[error("its dynamic array names more than one string table")]
-    DuplicateStringTable,
-
-    /// The dynamic array names no `DT_SYMTAB`, so the loader has no symbol table.
-    #[error("its dynamic array names no symbol table")]
-    NoSymbolTable,
-
-    /// The dynamic array names two `DT_SYMTAB` entries.
-    #[error("its dynamic array names more than one symbol table")]
-    DuplicateSymbolTable,
-
-    /// The dynamic array names no `DT_STRSZ`, so the loader has no bound for its
-    /// string table.
-    #[error("its dynamic array names no string table size")]
-    NoStringTableSize,
-
-    /// The dynamic array names two `DT_STRSZ` entries.
-    #[error("its dynamic array names more than one string table size")]
-    DuplicateStringTableSize,
-
-    /// The dynamic array names neither `DT_GNU_HASH` nor `DT_HASH`, so the loader
-    /// cannot say how many symbols there are.
-    #[error("its dynamic array names no symbol hash table")]
-    NoSymbolHash,
-
-    /// The dynamic array names two `DT_GNU_HASH` or two `DT_HASH` entries.
-    #[error("its dynamic array names more than one symbol hash table of a kind")]
-    DuplicateSymbolHash,
-
-    /// The hash table's header, buckets or chain run past the bytes the walk may read,
-    /// or a chain never reaches its end inside them.
-    #[error("its symbol hash table is truncated")]
-    HashTableTruncated,
-
-    /// A SysV `.hash` chain leads back to a symbol it already passed: the loader's walk
-    /// for that bucket never reaches `STN_UNDEF`.
-    #[error("its symbol hash chain is cyclic")]
-    CyclicHashChain,
-
-    /// The symbol table and the string table overlap, so one set of bytes would be
-    /// read as both.
-    #[error("its symbol table and string table overlap")]
-    OverlappingDynamicTables,
-
-    /// A symbol's name offset is not a NUL-terminated name inside `DT_STRSZ`: the
-    /// walk cannot say which name the loader would compare, so the object is refused.
-    #[error("a symbol's name is not inside its string table")]
-    SymbolNameOutOfRange,
-
-    /// The symbol names the walk has read have spent the caller's limit: many symbols
-    /// name long strings, and the walk refuses rather than copy them all.
-    #[error("the symbol names are larger than this build will inspect")]
-    SymbolNamesTooLarge,
-
-    /// A dynamic entry's `d_tag` value does not name a string this build can read, or
-    /// the names the walk has read so far have spent its
-    /// [`MAX_DYNAMIC_STRING_TOTAL_BYTES`].
-    #[error("a dynamic string entry is not a string this build can read")]
-    DynamicString,
-
-    /// `seek`/`read` on the file the caller opened failed.
-    #[error("the file could not be read ({0})")]
-    Io(#[from] io::Error),
 }
 
 /// An ELF object that is open behind `reader`, with its headers checked.
