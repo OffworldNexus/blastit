@@ -4187,3 +4187,81 @@ fn sigterm_stops_a_production_boot_that_is_still_loading() {
     );
     assert_port_closed(port, "a stopped load");
 }
+
+// ------------------------------- a queued request for a busy Node view, production (Node)
+// `TESTING_PLAN.md` §4: a production boot keeps the queue timeout for a ready view that is
+// busy. Only a `blastit dev` boot with a Node view relaxes it to the load limit
+// (`busy_queue_limit`); this leg pins that production does not, on the real binary as root.
+
+/// The busy-view Blastfile: one Node entry that answers every path.
+#[cfg(all(feature = "python", feature = "node"))]
+const BUSY_BLASTFILE: &str =
+    "app \"busy\"\n\nentrypoint node \"busy.mjs\"\n\nview site \"/*\" {}\n";
+
+/// `GET path` on the production boot at `port`, from a thread of its own. A deployment's
+/// streams cannot be shared across threads, so the thread carries the port and writes the
+/// request `Running::get` writes: the deployment's own `Host`, on a fresh connection.
+#[cfg(all(feature = "python", feature = "node"))]
+fn get_on_thread(port: u16, path: &str) -> views::Response {
+    let wire = views::frame("blastit.test", "GET", path, &[], views::Body::Empty);
+    views::round_trip(port, &wire, views::REQUEST_TIMEOUT)
+        .unwrap_or_else(|| panic!("no answer for GET {path} on port {port}"))
+}
+
+/// A request queued behind a production Node view's only worker is refused `503 queue
+/// timeout` at `BLASTIT_QUEUE_TIMEOUT`, while the request the view holds is answered.
+/// Root only (`make e2e-root`).
+#[cfg(all(feature = "python", feature = "node"))]
+#[test]
+#[ignore = "needs uid 0: run `make e2e-root`"]
+fn a_production_queued_request_for_a_busy_node_view_is_refused_at_the_queue_timeout() {
+    require_root(
+        "a_production_queued_request_for_a_busy_node_view_is_refused_at_the_queue_timeout",
+    );
+    for (candidate, _) in node_boot::node_candidates() {
+        let deployment = deployment::Deployment::start_node_named(
+            "busy",
+            DEPLOY_UID_BASE,
+            BUSY_BLASTFILE,
+            &[
+                ("package.json", WS_PACKAGE),
+                ("package-lock.json", WS_LOCK),
+                ("busy.mjs", node_boot::BUSY_HANDLER),
+            ],
+            &[
+                ("BLASTIT_QUEUE_TIMEOUT", "1s"),
+                ("BLASTIT_VIEW_MAX_WORKERS", "1"),
+            ],
+            (&candidate, deployment::NodeNamed::Copy),
+        );
+        let staged = deployment
+            .staged_node()
+            .expect("a Node boot stages its node");
+        let line = node_boot::probe_node(&staged, "the staged copy").version;
+        let port = deployment.port;
+        let (slow, fast) = std::thread::scope(|scope| {
+            let held = scope.spawn(move || get_on_thread(port, "/slow"));
+            std::thread::sleep(Duration::from_millis(500));
+            let queued = deployment.get("/fast");
+            (held.join().expect("the held request thread"), queued)
+        });
+        assert_eq!(
+            slow.status,
+            200,
+            "{line}: the request the view holds answers 200:\n{}",
+            boot_text(&deployment)
+        );
+        assert_eq!(
+            fast.status,
+            503,
+            "{line}: production refuses the queued request at the queue timeout, got {} {:?}:\n{}",
+            fast.status,
+            fast.body,
+            boot_text(&deployment)
+        );
+        assert_eq!(
+            fast.body, "queue timeout\n",
+            "{line}: the refusal names the queue timeout"
+        );
+    }
+}

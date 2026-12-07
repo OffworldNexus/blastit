@@ -8,17 +8,26 @@ impl Scheduler {
     /// How long a queued request may wait before it is answered `503`, or `None`
     /// when it may wait for ever.
     ///
-    /// `BLASTIT_QUEUE_TIMEOUT` bounds the wait for a worker. A request whose route
-    /// has no ready view, but has one still starting (a `SPAWN` in flight, or a
+    /// `BLASTIT_QUEUE_TIMEOUT` bounds the wait for a worker. A request whose route is
+    /// busy ([`Scheduler::route_busy`]: a ready view, and none admits a request now)
+    /// waits for that view for `busy_queue_limit()`: the load limit of a `blastit dev`
+    /// Node view, as its dispatched request does, else `BLASTIT_QUEUE_TIMEOUT`. A request
+    /// queued for the global budget behind an idle ready view keeps `BLASTIT_QUEUE_TIMEOUT`.
+    /// A request whose route has no ready view, but has one still starting (a `SPAWN` in flight, or a
     /// forked worker not yet `READY`), is waiting for the app's own start-up
     /// rather than for capacity, so it is bounded by the larger of
     /// `BLASTIT_QUEUE_TIMEOUT` and `BLASTIT_REQUEST_TIMEOUT` instead — or, under
     /// [`FirstViewBound::Unbounded`] (`blastit dev`), not at all.
     pub(super) fn queue_limit(&self, stream_id: u32) -> Option<Duration> {
-        let cold_start = self
-            .requests
-            .get(&stream_id)
-            .and_then(|request| request.route)
+        // A request already seen waiting on a busy route keeps that limit (`busy_queued`)
+        // after the route frees: expiry runs before dispatch in each pump, and a view that
+        // has just answered must not turn the wait it was granted into an immediate `503`.
+        let request = self.requests.get(&stream_id);
+        let route = request.and_then(|request| request.route);
+        if request.is_some_and(|request| request.busy_queued) || self.route_busy(route) {
+            return Some(self.busy_queue_limit());
+        }
+        let cold_start = route
             .and_then(|route| self.pools.get(&route))
             .is_some_and(|pool| {
                 !pool.views.values().any(|view| view.ready)
@@ -38,10 +47,56 @@ impl Scheduler {
         }
     }
 
+    /// Whether `route` is busy: it has a ready view, and no ready view admits a request
+    /// now. That is the test dispatch makes ([`Scheduler::has_dispatchable`]), so a view
+    /// at its worker cap, or refusing work, is busy, while an idle ready view that only
+    /// the global budget keeps from dispatching is not.
+    pub(super) fn route_busy(&self, route: Option<usize>) -> bool {
+        route.is_some_and(|route| {
+            self.pools
+                .get(&route)
+                .is_some_and(|pool| pool.views.values().any(|view| view.ready))
+                && !self.has_dispatchable(route)
+        })
+    }
+
+    /// Marks every queued request whose route is busy, so that its reload hand-back
+    /// keeps the busy limit (`Request::busy_queued`).
+    fn mark_busy_queued(&mut self) {
+        let busy: Vec<u32> = self
+            .queue
+            .ids()
+            .into_iter()
+            .filter(|stream_id| {
+                let route = self
+                    .requests
+                    .get(stream_id)
+                    .and_then(|request| request.route);
+                self.route_busy(route)
+            })
+            .collect();
+        for stream_id in busy {
+            if let Some(request) = self.requests.get_mut(&stream_id) {
+                request.busy_queued = true;
+            }
+        }
+    }
+
+    /// The wait of a queued request for a busy route: `cfg.busy_queue_limit` under
+    /// [`FirstViewBound::Unbounded`] (`blastit dev` with a Node view), else
+    /// `BLASTIT_QUEUE_TIMEOUT`, as production always has it.
+    pub(super) fn busy_queue_limit(&self) -> Duration {
+        match (self.cfg.first_view_bound, self.cfg.busy_queue_limit) {
+            (FirstViewBound::Unbounded, Some(limit)) => limit,
+            _ => self.cfg.queue_timeout,
+        }
+    }
+
     /// Rejects queued requests whose wait exceeded their [`Scheduler::queue_limit`].
     pub(super) fn expire_queue(&mut self) -> Result<(), SchedulerError> {
         let now = Instant::now();
         let timeout = self.cfg.queue_timeout;
+        self.mark_busy_queued();
         let expired: Vec<(u32, Duration)> = self
             .queue
             .ids()
