@@ -14,7 +14,7 @@ exit `2` leaves stdout empty.
 
 Every event carries `ts`, `level`, `event` and `component`, plus `route` and
 `request_id` when they apply. `BLASTIT_LOG_LEVEL` sets the minimum level
-printed. Lines are cut at 2048 bytes, and the cut fields are listed in
+printed. The banner and phase lines are `info` rows, so a higher level hides them too. Lines are cut at 2048 bytes, and the cut fields are listed in
 `truncated`; a long app line becomes several `app.output` events carrying `part`
 and `parts`.
 

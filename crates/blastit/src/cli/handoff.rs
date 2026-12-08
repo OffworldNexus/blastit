@@ -157,7 +157,7 @@ pub(super) fn attempt(command: Command, argv: &[OsString], handoff: &Handoff) ->
         // Never returns on success. A file that cannot be started is the same
         // class of failure as a check that failed, with the same policy.
         crate::coverage::flush();
-        let err = retry_exec(|| exec_verified(&verified, argv));
+        let err = retry_exec(|| exec_verified(&verified, argv, &handoff.environment));
         let reason = err.to_string();
         if candidate.explicit {
             return Some(refuse(name, &verified.path, &reason));

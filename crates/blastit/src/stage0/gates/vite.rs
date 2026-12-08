@@ -137,19 +137,21 @@ const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 /// Whether the `package.json` at `manifest` is a real file, JSON, with a `workspaces` member that
 /// is not `null`. An unreadable, oversized or unparseable file declares none.
 fn declares_workspaces(manifest: &Path) -> bool {
-    if !is_real_file(manifest) {
-        return false;
-    }
+    is_real_file(manifest)
+        && read_package_json(manifest)
+            .and_then(|value| value.get("workspaces").cloned())
+            .is_some_and(|workspaces| !workspaces.is_null())
+}
+
+/// The JSON of the `package.json` at `path`, read through a link if there is one, at most
+/// [`MAX_MANIFEST_BYTES`] of it (`#656`: the version gate reads the install's file the same way).
+/// `None` when it cannot be read, is oversized, or does not parse.
+pub(super) fn read_package_json(path: &Path) -> Option<serde_json::Value> {
     let mut text = String::new();
-    let read = std::fs::File::open(manifest)
-        .and_then(|file| file.take(MAX_MANIFEST_BYTES).read_to_string(&mut text));
-    if read.is_err() {
-        return false;
-    }
-    serde_json::from_str::<serde_json::Value>(&text)
-        .ok()
-        .and_then(|value| value.get("workspaces").cloned())
-        .is_some_and(|workspaces| !workspaces.is_null())
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_MANIFEST_BYTES).read_to_string(&mut text))
+        .ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 /// The `vite.config.*` file a project root holds, if any, in Vite's own lookup order.

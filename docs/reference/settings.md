@@ -49,7 +49,7 @@ The health path takes no worker slot: traffic cannot starve a health check.
 | Setting | Default | What it does |
 |---|---|---|
 | `BLASTIT_LOG_FORMAT` | `json` | `json` (one event per line) or `pretty` (coloured, for humans); `blastit dev` and `blastit check` default to `pretty`. The boot's first lines wait for it, and a boot whose settings do not parse prints them as JSON |
-| `BLASTIT_LOG_LEVEL` | `info` | the minimum level printed |
+| `BLASTIT_LOG_LEVEL` | `info` | the minimum level printed. The banner and phase lines are `info` rows, so a higher level hides them too |
 
 In server mode stdout is the only output, one event per line. The one exception
 is `blastit check --json`: exactly one JSON document on stdout, everything else

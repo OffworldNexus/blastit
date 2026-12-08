@@ -4,12 +4,15 @@
 //!
 //! These call the pure [`route`]; it starts no server and writes nothing.
 
-use std::ffi::OsString;
+use std::ffi::{CString, OsString};
 use std::os::unix::ffi::OsStringExt;
 
 use clap::CommandFactory;
 
 use super::args::Cli;
+use super::environment::Snapshot;
+use super::exec;
+use super::handoff::DONE;
 use super::reexec::Reexec;
 use super::route::{Route, route};
 
@@ -199,6 +202,31 @@ fn assert_sound(argv: &[OsString]) {
         }
         Route::Print(_) | Route::Public(_) | Route::Internal(_) => {}
     }
+}
+
+/// The new image's environment is the snapshot byte for byte, a stale
+/// `BLASTIT_HANDOFF_DONE` dropped, and exactly one `BLASTIT_HANDOFF_DONE=1` at the end.
+/// The snapshot is passed in, so no process environment is read or changed here.
+#[test]
+fn the_handed_environment_is_the_snapshot_with_one_done_marker() {
+    let snapshot = Snapshot::new(vec![
+        (OsString::from("PATH"), OsString::from("/usr/bin")),
+        (OsString::from("RAW"), OsString::from_vec(vec![0xff, b'a'])),
+        (OsString::from(DONE), OsString::from("0")),
+    ]);
+    let entries = exec::environment(&snapshot);
+    let bytes: Vec<&[u8]> = entries.iter().map(CString::as_bytes).collect();
+    let marker = format!("{DONE}=");
+    let done_once = format!("{DONE}=1");
+    assert!(bytes.contains(&&b"PATH=/usr/bin"[..]), "{bytes:?}");
+    assert!(bytes.contains(&&b"RAW=\xffa"[..]), "{bytes:?}");
+    let markers = bytes
+        .iter()
+        .filter(|entry| entry.starts_with(marker.as_bytes()))
+        .count();
+    assert_eq!(markers, 1, "{bytes:?}");
+    assert_eq!(bytes.last(), Some(&done_once.as_bytes()), "{bytes:?}");
+    assert_eq!(bytes.len(), 3, "{bytes:?}");
 }
 
 /// The arguments of a line, as the operating system hands them over.

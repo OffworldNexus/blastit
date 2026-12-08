@@ -17,6 +17,11 @@ use crate::logs::{Emitter, Pipe, lossy};
 impl<'a> Supervisor<'a> {
     /// Runs until the process is asked to stop, then exits (§8).
     pub fn run(&mut self) -> ! {
+        // A replacement whose app did not import (#544) starts in the error state: the save is
+        // reported as a refused one before the first poll, so no request is answered from a view.
+        if let Some(sentence) = self.broken_boot.take() {
+            self.refuse_save(&sentence);
+        }
         loop {
             self.poll_once();
             self.reap_children();

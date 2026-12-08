@@ -3,18 +3,18 @@
 //! capabilities, so a misspelled name is named for what it is (`A-11`); and the
 //! handoff's switches and paths (`cli/handoff.rs`, §4).
 //!
-//! They are read here, at the composition root, and nowhere below it. Stage 0's
+//! They come from the snapshot the composition root took, and nowhere else in `cli`.
+//! Stage 0's
 //! configuration (`config/env.rs`) stays the boot's own read.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
-use blastit_term::blocks::Refusal;
+use blastit_term::blocks::{Refusal, plain};
 
 use super::args::port_value;
 use super::handoff::{DONE, NO_HANDOFF};
 use super::preset;
-use super::refuse::plain;
 use crate::config::Preset;
 
 /// The port `blastit dev` binds when neither `--port` nor `PORT` names one.
@@ -25,6 +25,37 @@ const VIRTUAL_ENV: &str = "VIRTUAL_ENV";
 
 /// The one variable that names a path to the handoff (`BLASTIT_BIN`).
 const EXPLICIT: &str = "BLASTIT_BIN";
+
+/// The process environment, read once at the root: every entry in the order the
+/// kernel gave it, each key and value kept as bytes, so a value that is not UTF-8
+/// reaches the replacement image unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Snapshot(Vec<(OsString, OsString)>);
+
+impl Snapshot {
+    /// Reads the process environment.
+    pub(super) fn read() -> Self {
+        Self::new(std::env::vars_os().collect())
+    }
+
+    /// A snapshot of `entries`, in order.
+    pub(super) fn new(entries: Vec<(OsString, OsString)>) -> Self {
+        Self(entries)
+    }
+
+    /// Every entry, in order.
+    pub(super) fn entries(&self) -> &[(OsString, OsString)] {
+        &self.0
+    }
+
+    /// The value of `name`: the first entry that has it, as `getenv` answers.
+    pub(super) fn get(&self, name: &str) -> Option<&OsStr> {
+        self.0
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_os_str())
+    }
+}
 
 /// What the handoff reads from the process, read once at the root.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,50 +69,59 @@ pub(super) struct Handoff {
     pub(super) explicit: Option<PathBuf>,
     /// The working directory, or `None` when it cannot be named.
     pub(super) cwd: Option<PathBuf>,
+    /// The environment the replacement image is started with (§4 step 6).
+    pub(super) environment: Snapshot,
 }
 
 impl Handoff {
-    /// Reads the handoff's variables and the working directory, once.
-    pub(super) fn read() -> Self {
-        let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    /// Reads the handoff's variables from `environment`, and the working directory.
+    pub(super) fn read(environment: Snapshot) -> Self {
+        let set = |name: &str| environment.get(name).filter(|value| !value.is_empty());
         let done = set(DONE).is_some();
-        let disabled =
-            std::env::var_os(NO_HANDOFF).is_some_and(|value| !value.is_empty() && value != "0");
+        let disabled = environment
+            .get(NO_HANDOFF)
+            .is_some_and(|value| !value.is_empty() && value != "0");
+        let venv = set(VIRTUAL_ENV).map(PathBuf::from);
+        let explicit = set(EXPLICIT).map(PathBuf::from);
         Self {
             off: done || disabled,
-            venv: set(VIRTUAL_ENV).map(PathBuf::from),
-            explicit: set(EXPLICIT).map(PathBuf::from),
+            venv,
+            explicit,
             cwd: std::env::current_dir().ok(),
+            environment,
         }
     }
 }
 
-/// The port `blastit dev` binds: `PORT` when it is set, else `8080`.
+/// The port `blastit dev` binds: `PORT` from the root's snapshot when it is set,
+/// else `8080`.
 ///
 /// # Errors
 ///
 /// A refusal naming `PORT` when its value is not a port.
-pub(super) fn dev_port() -> Result<u16, Refusal> {
-    match std::env::var("PORT") {
-        Ok(value) => port_value(&value)
-            .map_err(|reason| plain(&format!("PORT: {reason}"), None, Some("blastit dev --help"))),
-        Err(std::env::VarError::NotPresent) => Ok(DEFAULT_DEV_PORT),
-        Err(std::env::VarError::NotUnicode(_)) => Err(plain(
+pub(super) fn dev_port(snapshot: &Snapshot) -> Result<u16, Refusal> {
+    let Some(value) = snapshot.get("PORT") else {
+        return Ok(DEFAULT_DEV_PORT);
+    };
+    let Some(value) = value.to_str() else {
+        return Err(plain(
             "PORT: the value is not valid UTF-8",
             None,
             Some("blastit dev --help"),
-        )),
-    }
+        ));
+    };
+    port_value(value)
+        .map_err(|reason| plain(&format!("PORT: {reason}"), None, Some("blastit dev --help")))
 }
 
-/// The refusal for a `BLASTIT_PRESET` that names no preset, when no `--preset` was
-/// given. `None` when there is nothing to refuse.
-pub(super) fn preset_refusal(flag: Option<&str>) -> Option<Refusal> {
+/// The refusal for a `BLASTIT_PRESET` (from the root's snapshot) that names no preset,
+/// when no `--preset` was given. `None` when there is nothing to refuse.
+pub(super) fn preset_refusal(flag: Option<&str>, snapshot: &Snapshot) -> Option<Refusal> {
     if flag.is_some() {
         return None;
     }
-    let value: OsString = std::env::var_os("BLASTIT_PRESET")?;
-    let Ok(value) = value.into_string() else {
+    let value = snapshot.get("BLASTIT_PRESET")?;
+    let Some(value) = value.to_str() else {
         return Some(plain(
             "BLASTIT_PRESET: the value is not valid UTF-8",
             None,

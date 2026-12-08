@@ -455,10 +455,10 @@ impl ReportTable {
     /// application root of each PHP slot, which are exactly the paths a PHP
     /// worker would report one request later.
     ///
-    /// `pre_fork` is `false`: a PHP file is not in any view's heap, so a change
-    /// to it is the all-views transaction, never the cycle. A path that does
-    /// not stat right now is skipped — a boot never invents a file.
-    pub fn track_boot_files(&mut self, paths: &[PathBuf], class: Class) {
+    /// `pre_fork`: `false` for a PHP file (no view's heap holds it, so it is the all-views
+    /// transaction), `true` for a Python app module of a broken replacement (#544), which the
+    /// cycle imports again. A path that does not stat is skipped: a boot never invents a file.
+    pub fn track_boot_files(&mut self, paths: &[PathBuf], class: Class, pre_fork: bool) {
         for path in paths {
             let Ok(metadata) = std::fs::metadata(path) else {
                 continue;
@@ -469,7 +469,7 @@ impl ReportTable {
             }
             self.union.entry(path.clone()).or_insert(Entry {
                 class,
-                pre_fork: false,
+                pre_fork,
                 is_dir,
             });
         }

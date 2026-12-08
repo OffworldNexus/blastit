@@ -12,8 +12,8 @@
 //! usage); the internal grammar is `reexec::Reexec`, which only the process tree
 //! writes. `route` decides which one a line is, and every refusal is one
 //! [`blastit_term`] value written through [`Out`]. Nothing here reads the
-//! environment or a file on the command line's behalf, except the two variables
-//! `environment` names (`PORT`, `BLASTIT_PRESET`).
+//! environment or a file on the command line's behalf: the one read of the
+//! environment is the root's snapshot (`environment::Snapshot`).
 //!
 //! # The modules
 //!
@@ -37,9 +37,10 @@ use std::ffi::OsString;
 use std::net::IpAddr;
 use std::path::PathBuf;
 
-use blastit_term::blocks::Refusal;
+use blastit_term::blocks::{Refusal, plain};
 use blastit_term::out::{Out, Product, Sink};
 
+use crate::config::Overrides;
 use crate::host::Host;
 use crate::logs::Colour;
 use crate::stage0;
@@ -47,7 +48,7 @@ use crate::stage1;
 use crate::term;
 
 use args::{Cli, DevArgs, Public};
-use environment::Handoff;
+use environment::{Handoff, Snapshot};
 use reexec::Reexec;
 use route::{Route, USAGE_EXIT};
 use run::{run_check, run_dev, run_fmt};
@@ -128,11 +129,14 @@ pub struct FmtOptions {
 ///
 /// Returns the process exit status. Stage 0 and stage 1 never return at all.
 pub fn main(host: Host, argv: Vec<OsString>) -> u8 {
-    // The composition root reads the presentation facts once (R19); nothing below
-    // asks the terminal or the environment again.
-    let streams = term::read();
+    // The composition root reads the presentation facts once (R19), then decides the
+    // streams once the line's `--color` is known; nothing below asks again.
+    let presentation = term::read();
+    let streams = term::streams(&presentation, route::colour_choice(&argv));
     let colour = term::colour(&streams);
-    let handoff = environment::Handoff::read();
+    // One snapshot of the process environment, read here and nowhere else: the
+    // handoff answers from it, and an `execve` replacement is started with it.
+    let handoff = environment::Handoff::read(environment::Snapshot::read());
     let route = route::route(&argv);
     let product = match &route {
         Route::Public(cli) if json_check(cli) => Product::Json,
@@ -154,7 +158,7 @@ pub fn main(host: Host, argv: Vec<OsString>) -> u8 {
         }
         Route::Refuse { refusal, exit } => refuse(&out, refusal, exit),
         Route::Public(cli) => public(cli, &argv, &host, colour, &out, &handoff),
-        Route::Internal(args) => internal(args, &host, colour, &out),
+        Route::Internal(args) => internal(args, &host, colour, &out, &handoff.environment),
     }
 }
 
@@ -167,17 +171,21 @@ fn public(
     out: &Out,
     handoff: &Handoff,
 ) -> u8 {
+    // `-q`/`-v` are read here, once, and handed down: nothing below reads the flags again.
+    let overrides = cli.global.overrides();
     let preset = cli.preset;
     match cli.command {
         None => {
-            if let Some(refusal) = environment::preset_refusal(preset.as_deref()) {
+            if let Some(refusal) =
+                environment::preset_refusal(preset.as_deref(), &handoff.environment)
+            {
                 return refuse(out, refusal, USAGE_EXIT);
             }
-            stage0::run(host, preset.as_deref(), colour)
+            stage0::run(host, preset.as_deref(), colour, overrides)
         }
-        Some(Public::Dev(args)) => match dev_options(&args) {
+        Some(Public::Dev(args)) => match dev_options(&args, &handoff.environment) {
             Ok(options) => after_handoff(Command::Dev, argv, handoff, || {
-                run_dev(host, &options, colour)
+                run_dev(host, &options, colour, overrides)
             }),
             Err(refusal) => refuse(out, refusal, USAGE_EXIT),
         },
@@ -189,7 +197,7 @@ fn public(
                 pytest_args: args.test_args,
             };
             after_handoff(Command::Check, argv, handoff, || {
-                run_check(host, &options, colour)
+                run_check(host, &options, colour, overrides)
             })
         }
         Some(Public::Fmt(args)) => {
@@ -206,10 +214,10 @@ fn public(
 }
 
 /// The `dev` options of a parsed line: `PORT` fills in a missing `--port`.
-fn dev_options(args: &DevArgs) -> Result<DevOptions, Refusal> {
+fn dev_options(args: &DevArgs, snapshot: &Snapshot) -> Result<DevOptions, Refusal> {
     let port = match args.port {
         Some(port) => port,
-        None => environment::dev_port()?,
+        None => environment::dev_port(snapshot)?,
     };
     Ok(DevOptions {
         port,
@@ -221,17 +229,23 @@ fn dev_options(args: &DevArgs) -> Result<DevOptions, Refusal> {
 }
 
 /// An internal command line: the image the process tree started.
-fn internal(args: Reexec, host: &Host, colour: Colour, out: &Out) -> u8 {
-    if let Some(refusal) = environment::preset_refusal(None) {
+fn internal(args: Reexec, host: &Host, colour: Colour, out: &Out, snapshot: &Snapshot) -> u8 {
+    if let Some(refusal) = environment::preset_refusal(None, snapshot) {
         return refuse(out, refusal, USAGE_EXIT);
     }
-    dispatch(args, host, colour)
+    dispatch(args, host, colour, out)
 }
 
 /// Writes one refusal to stderr, and returns its exit status.
 fn refuse(out: &Out, refusal: Refusal, exit: u8) -> u8 {
     out.stderr(&refusal.render(out.stderr_caps()));
     exit
+}
+
+/// Writes one internal refusal: one sentence and no fix. The internal grammar never
+/// names its own flags as a fix (`cli-ux.md` §4.4), so there is nothing else to say.
+fn internal_refusal(out: &Out, what: &str) -> u8 {
+    refuse(out, plain(what, None, None), FAILURE)
 }
 
 /// Whether the line is `blastit check --json`, which owns stdout for its document.
@@ -292,25 +306,27 @@ fn run_lsp() -> u8 {
 }
 
 /// Runs the role the internal arguments name.
-fn dispatch(args: Reexec, host: &Host, colour: Colour) -> u8 {
+fn dispatch(args: Reexec, host: &Host, colour: Colour, out: &Out) -> u8 {
     if let Some(role) = args.role.as_deref() {
         return match role {
             "dbproxy" => {
                 let (Some(secrets_fd), Some(events_fd), Some(ready_fd)) =
                     (args.secrets_fd, args.events_fd, args.ready_fd)
                 else {
-                    eprintln!(
-                        "blastit: the database proxy is started by blastit, and was started without its pipes"
+                    return internal_refusal(
+                        out,
+                        "the database proxy is started by blastit, and was started without its pipes",
                     );
-                    return FAILURE;
                 };
                 // D6: this process is this file `execve`d again, and a binary
                 // with file capabilities is granted them *by the execve*. dbproxy
                 // holds the real credentials (§2.2): it may not hold a capability.
                 // `hold_none` is the check, not the drop.
                 if let Err(err) = blastit_sys::caps::hold_none() {
-                    eprintln!("blastit: dbproxy: {err}");
-                    return FAILURE;
+                    return internal_refusal(
+                        out,
+                        &format!("the database proxy could not drop its capabilities: {err}"),
+                    );
                 }
                 // Absent means on: `BLASTIT_SECCOMP` defaults to on (§8.2).
                 let seccomp = args.seccomp.unwrap_or(true);
@@ -323,28 +339,25 @@ fn dispatch(args: Reexec, host: &Host, colour: Colour) -> u8 {
                 let (Some(config_fd), Some(lib), Some(shim)) =
                     (args.config_fd, args.py_lib_fd, args.py_shim_fd)
                 else {
-                    eprintln!(
-                        "blastit: the load probe is started by blastit, and was started without its descriptors"
+                    return internal_refusal(
+                        out,
+                        "the load probe is started by blastit, and was started without its descriptors",
                     );
-                    return FAILURE;
                 };
-                stage1::run_load_probe(config_fd, lib, shim)
+                stage1::run_load_probe(config_fd, lib, shim, out)
             }
-            other => {
-                eprintln!("blastit: unknown role `{other}`");
-                FAILURE
-            }
+            other => internal_refusal(out, &format!("there is no role `{other}`")),
         };
     }
 
     match args.stage {
-        None | Some(0) => stage0::run(host, None, colour),
+        None | Some(0) => stage0::run(host, None, colour, Overrides::default()),
         Some(1) => {
             let Some(config_fd) = args.config_fd else {
-                eprintln!(
-                    "blastit: this stage is started by blastit, and was started without its configuration"
+                return internal_refusal(
+                    out,
+                    "this stage is started by blastit, and was started without its configuration",
                 );
-                return FAILURE;
             };
             stage1::run(
                 stage1::Options {
@@ -370,9 +383,6 @@ fn dispatch(args: Reexec, host: &Host, colour: Colour) -> u8 {
                 colour,
             )
         }
-        Some(other) => {
-            eprintln!("blastit: unknown stage `{other}`");
-            FAILURE
-        }
+        Some(other) => internal_refusal(out, &format!("there is no stage `{other}`")),
     }
 }

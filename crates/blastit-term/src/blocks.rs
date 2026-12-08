@@ -46,6 +46,16 @@ impl Refusal {
     }
 }
 
+/// A refusal with the given words: `what`, an optional `why`, and an optional fix that
+/// is a command, shown as it is. Every CLI refusal is built through this one function.
+pub fn plain(what: &str, why: Option<&str>, fix: Option<&str>) -> Refusal {
+    Refusal {
+        what: Text::new(what),
+        why: why.map(Text::new),
+        fix: fix.map(|command| Fix::Command(Text::verbatim(command))),
+    }
+}
+
 /// A problem the command carried on past, rendered as `warning:`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Warning {
@@ -212,4 +222,22 @@ fn trim_edges(parts: &mut Vec<(Role, &str)>) {
         last.1 = last.1.trim_end_matches(' ');
     }
     parts.retain(|(_, text)| !text.is_empty());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A plain refusal keeps its fix as a command, and its words collapse their runs
+    /// of whitespace like every block's.
+    #[test]
+    fn plain_keeps_the_fix_as_a_command_and_collapses_the_what() {
+        let refusal = plain("there is   no role", None, Some("blastit --help"));
+        assert_eq!(refusal.what.as_str(), "there is no role");
+        assert_eq!(refusal.why, None);
+        assert_eq!(
+            refusal.fix,
+            Some(Fix::Command(Text::verbatim("blastit --help")))
+        );
+    }
 }
