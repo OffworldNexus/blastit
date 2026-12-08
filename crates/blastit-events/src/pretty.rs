@@ -101,10 +101,19 @@ fn summary(event: &Event, color: bool) -> String {
         ),
         EventKind::ProcessExited(info) => {
             let ending = match info.exit {
-                ExitKind::Status(status) => format!("status={status}"),
-                ExitKind::Signal(signal) => format!("signal={signal}"),
+                Some(ExitKind::Status(status)) => format!("  status={status}"),
+                Some(ExitKind::Signal(signal)) => format!("  signal={signal}"),
+                None => String::new(),
             };
-            format!("{}  pid={} uid={}  {ending}", route(), info.pid, info.uid)
+            let reason = info.retired.as_ref().map_or_else(String::new, |reason| {
+                format!("  reason={}", escape_inline(reason.as_str()))
+            });
+            format!(
+                "{}  pid={} uid={}{ending}{reason}",
+                route(),
+                info.pid,
+                info.uid
+            )
         }
         EventKind::ProcessRetired(info) => format!(
             "{}  pid={} uid={}  reason={}",

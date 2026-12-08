@@ -83,12 +83,20 @@ pub(super) fn encode_into_with(out: &mut Vec<u8>, event: &Event, truncated: &[&'
         EventKind::ProcessExited(info) => {
             push_u64_member(out, "pid", u64::from(info.pid));
             push_u64_member(out, "uid", u64::from(info.uid));
-            // Exactly one of `status` and `signal` (§8.1).
-            let (field, code) = match info.exit {
-                ExitKind::Status(status) => ("status", status),
-                ExitKind::Signal(signal) => ("signal", signal),
-            };
-            push_i64_member(out, field, i64::from(code));
+            // `status` or `signal`, as the process ended on its own (§8.1). Neither
+            // when only init's own `SIGKILL` ended a view it retired.
+            match info.exit {
+                Some(ExitKind::Status(status)) => {
+                    push_i64_member(out, "status", i64::from(status));
+                }
+                Some(ExitKind::Signal(signal)) => {
+                    push_i64_member(out, "signal", i64::from(signal));
+                }
+                None => {}
+            }
+            if let Some(reason) = &info.retired {
+                push_str_member(out, "reason", reason.as_str());
+            }
         }
 
         EventKind::ProcessRetired(info) => {

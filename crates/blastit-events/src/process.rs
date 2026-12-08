@@ -23,6 +23,20 @@ pub enum RetireReason {
 }
 
 impl RetireReason {
+    /// The reason a JSON name stands for. A name outside the set is kept as
+    /// [`RetireReason::Other`], so an unknown reason still decodes.
+    pub fn parse(name: &str) -> Self {
+        match name {
+            "idle" => Self::Idle,
+            "max_requests" => Self::MaxRequests,
+            "stuck_threads" => Self::StuckThreads,
+            "memory_pressure" => Self::MemoryPressure,
+            "lru_cap" => Self::LruCap,
+            "reload" => Self::Reload,
+            other => Self::Other(other.to_string()),
+        }
+    }
+
     /// The name used in the JSON stream.
     pub fn as_str(&self) -> &str {
         match self {
@@ -40,8 +54,9 @@ impl RetireReason {
 /// How a view process ended.
 ///
 /// A wait status is either an exit code or a signal, never both, so the model
-/// has one enum instead of two options. `process.exited` writes exactly one of
-/// the `status` and `signal` fields from it.
+/// has one enum instead of two options. `process.exited` writes one of the
+/// `status` and `signal` fields from it, or neither when init's own `SIGKILL`
+/// ended a view it retired (then [`ProcessExited::exit`] is `None`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ExitKind {
     /// The process exited by itself with this code.
@@ -100,17 +115,45 @@ impl ProcessSpawned {
 }
 
 /// A view process ended (§8.1 `process.exited`).
+///
+/// A view init retired first (`process.retired` came before it) carries the retire
+/// `reason`. The `SIGKILL` init sent it is no ending, so `exit` is `None` when that
+/// kill was the only one; a view that left by itself keeps its status.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessExited {
     pub(crate) pid: u32,
     pub(crate) uid: u32,
-    pub(crate) exit: ExitKind,
+    pub(crate) exit: Option<ExitKind>,
+    pub(crate) retired: Option<RetireReason>,
 }
 
 impl ProcessExited {
     /// An exit record for `pid`, which ended with `exit`.
     pub fn new(pid: u32, uid: u32, exit: ExitKind) -> Self {
-        Self { pid, uid, exit }
+        Self {
+            pid,
+            uid,
+            exit: Some(exit),
+            retired: None,
+        }
+    }
+
+    /// The exit record of a view init retired for `reason`. `exit` is how the view
+    /// ended on its own, or `None` when only the `SIGKILL` init sent it ended it.
+    pub fn retired(pid: u32, uid: u32, exit: Option<ExitKind>, reason: RetireReason) -> Self {
+        Self {
+            pid,
+            uid,
+            exit,
+            retired: Some(reason),
+        }
+    }
+
+    /// Whether the ending is a crash, so `process.exited` is a warning: the
+    /// [`ExitKind::is_crash`] of its exit. No exit (init's own `SIGKILL` on a retired
+    /// view) is not a crash.
+    pub fn is_crash(&self) -> bool {
+        self.exit.is_some_and(ExitKind::is_crash)
     }
 
     /// The process that ended.
@@ -123,8 +166,9 @@ impl ProcessExited {
         self.uid
     }
 
-    /// How it ended: an exit code or a signal.
-    pub fn exit(&self) -> ExitKind {
+    /// How it ended on its own: an exit code or a signal. `None` when only the
+    /// `SIGKILL` init sent a retired view ended it.
+    pub fn exit(&self) -> Option<ExitKind> {
         self.exit
     }
 }

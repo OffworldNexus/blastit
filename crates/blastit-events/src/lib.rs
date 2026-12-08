@@ -191,7 +191,7 @@ impl EventKind {
                 Stream::Stderr => Level::Warn,
             },
             Self::ProcessExited(info) => {
-                if info.exit.is_crash() {
+                if info.is_crash() {
                     Level::Warn
                 } else {
                     Level::Info
