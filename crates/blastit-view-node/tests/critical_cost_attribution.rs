@@ -121,6 +121,18 @@ fn spin_beside_quiet(launched: &mut Launched) -> Result<(), String> {
         ));
     }
     let truth = cost::spun(spinner)?;
+    let excess = i128::from(spinner.cost) - i128::from(truth); // COSTDIAG (remove)
+    println!(
+        "COSTDIAG spin truth={truth} charged={} excess={excess}",
+        spinner.cost
+    ); // COSTDIAG (remove)
+    let quiet_max = replies
+        .iter()
+        .skip(1)
+        .map(|reply| reply.cost)
+        .max()
+        .unwrap_or(0); // COSTDIAG (remove)
+    println!("COSTDIAG quiet max={quiet_max}"); // COSTDIAG (remove)
     if truth < 50_000_000 {
         return Err(format!(
             "the spin measured {truth} ns, under 50 ms: the case proves nothing"
@@ -163,6 +175,11 @@ fn check_continuations(launched: &mut Launched) -> Result<(), String> {
             return Err(format!("{path} answered {}", reply.status));
         }
         let truth = cost::spun(&reply)?;
+        let excess = i128::from(reply.cost) - i128::from(truth); // COSTDIAG (remove)
+        println!(
+            "COSTDIAG cont:{path} truth={truth} charged={} excess={excess}",
+            reply.cost
+        ); // COSTDIAG (remove)
         if truth < 35_000_000 {
             return Err(format!(
                 "{path} spun {truth} ns, under 35 ms: the case proves nothing"
