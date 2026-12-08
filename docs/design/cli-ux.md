@@ -13,7 +13,7 @@ widths, ANSI, terminals, `NO_COLOR` and layout**. Commands build typed values
 to it. One value produces both the human text and the `--json` document, so the two
 cannot drift.
 
-The user-facing conventions are in [`dx-cli-conventions.md`](dx-cli-conventions.md).
+The user-facing conventions are in [`cli-conventions.md`](../reference/cli-conventions.md).
 Slice S2 publishes them as `docs/reference/cli-conventions.md` once the behaviour
 they describe ships. This document covers the internals and the migration.
 

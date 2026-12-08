@@ -25,6 +25,8 @@ Colour is decided **per stream**: a stream that is not a terminal, a non-empty
 `NO_COLOR`, or `TERM=dumb` gets plain text, so `blastit --help >help.txt` writes
 none while the refusal it prints on stderr keeps its own.
 
+Output, colour, errors and exit codes: [Conventions](cli-conventions.md).
+
 `--color auto|always|never` (default `auto`) may stand before or after the command, and
 `always` or `never` overrides `NO_COLOR`, `TERM=dumb` and `CLICOLOR_FORCE`. `always`
 colours refusals and event rows even into a pipe; the help page and `--json` output stay

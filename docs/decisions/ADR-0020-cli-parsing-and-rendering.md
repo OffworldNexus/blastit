@@ -4,7 +4,7 @@
 - **Date:** 2026-12-07
 - **Node:** #610. It unblocks #609 (help and parser) and #608 (log sources, the check sentence), and gives #614 its exception display model.
 - **Owner:** architect
-- **Design:** `docs/design/cli-ux.md`, `docs/design/dx-cli-conventions.md`. **Research:** `docs/research/cli-libraries.md`.
+- **Design:** `docs/design/cli-ux.md`, [`cli-conventions.md`](../reference/cli-conventions.md) (published). **Research:** `docs/research/cli-libraries.md`.
 
 ## Context
 

@@ -68,6 +68,7 @@ nav = [
   { "Reference" = [
     { "Command line" = [
       "reference/cli.md",
+      { "Conventions" = "reference/cli-conventions.md" },
       { "dev and fmt" = "reference/cli-dev-fmt.md" },
       { "check" = "reference/cli-check.md" },
       { "lsp and blastit-lsp" = "reference/cli-lsp.md" },
