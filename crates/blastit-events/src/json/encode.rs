@@ -181,6 +181,13 @@ pub(super) fn encode_into_with(out: &mut Vec<u8>, event: &Event, truncated: &[&'
         EventKind::Reload(info) => {
             push_u64_member(out, "directories", u64::from(info.directories()));
         }
+        EventKind::InitRefused(info) => {
+            push_str_member(out, "message", &info.message);
+            // Omitted, never `null`, when the refusal had no OS error behind it.
+            if let Some(os_error) = info.os_error {
+                push_i64_member(out, "os_error", i64::from(os_error));
+            }
+        }
     }
 
     if !truncated.is_empty() {

@@ -75,14 +75,11 @@
 
 #[allow(unsafe_code)]
 pub mod abi;
-#[allow(unsafe_code)]
-pub mod lint;
 pub mod loader;
 pub mod request;
 pub mod toolchain;
 
-pub use lint::{LINT_MESSAGE_MAX, LintError, LintOutcome};
-pub use loader::{FileSink, LoadError, Loaded, SharedObject, Sink};
+pub use loader::{EntryCheck, FileSink, LoadError, Loaded, SharedObject, Sink};
 pub use request::{Egress, IniPolicy, ReservedVar, ServerVar, ServerVars};
 pub use toolchain::{
     CONFIG_NAMES, Env, Minor, NEWEST_MINOR, SUPPORTED_MINORS, supported_minors_sentence,

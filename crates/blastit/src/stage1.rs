@@ -33,7 +33,7 @@
 use std::os::fd::RawFd;
 use std::path::PathBuf;
 
-use blastit_events::{Component, Event, EventKind, Lifecycle};
+use blastit_events::{Component, Event, EventKind, InitRefused, Lifecycle};
 
 use crate::config::Config;
 use crate::logs::Emitter;
@@ -130,4 +130,29 @@ fn fail(emitter: &Emitter, dev: Option<&crate::dev_learn::Dev>, message: &str) -
         dev.cleanup();
     }
     crate::logs::fail(emitter, message)
+}
+
+/// [`fail`] for a refusal of blastit's own boot (`#650`): a port another process holds, an
+/// `entrypoint node` file that is not there. It is `init.refused`, not `app.output`, because no
+/// app printed it, and `os_error` is the OS error it failed on, as data. A terminal still gets
+/// the sentence as prose ([`crate::logs::refuse_text`]).
+fn fail_refused(
+    emitter: &Emitter,
+    dev: Option<&crate::dev_learn::Dev>,
+    message: &str,
+    os_error: Option<i32>,
+) -> ! {
+    if let Some(dev) = dev {
+        dev.cleanup();
+    }
+    if emitter.refuses_in_text() {
+        crate::logs::refuse_text(message);
+    }
+    emitter.emit(&Event::now(
+        Component::Init,
+        EventKind::InitRefused(InitRefused::new(message, os_error)),
+    ));
+    crate::coverage::flush();
+    // SAFETY: `_exit` never returns and runs no handler, as `logs::fail` does: init may hold the GIL.
+    unsafe { libc::_exit(1) }
 }

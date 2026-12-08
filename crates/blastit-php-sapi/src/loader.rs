@@ -46,8 +46,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::abi::{
-    AbiVersionFn, ConfigV1, FileSinkInstallFn, IniOpenedPathFn, LintFn, MinorFn, OUTCOME_BAILOUT,
-    OUTCOME_OK, RequestFn, RequestV1, ResultV1, SinkV1, WorkerInitFn, WorkerShutdownFn,
+    AbiVersionFn, CompileCheckFn, ConfigV1, FileSinkInstallFn, IniOpenedPathFn, MinorFn,
+    OUTCOME_BAILOUT, OUTCOME_OK, RequestFn, RequestV1, ResultV1, SinkV1, WorkerInitFn,
+    WorkerShutdownFn,
 };
 use crate::toolchain::{Minor, SUPPORTED_MINORS, supported_minors_sentence};
 
@@ -342,7 +343,7 @@ pub struct Loaded {
     /// `libphp`'s handle. Never closed once a module startup has run.
     libphp: *mut c_void,
     /// The shim's handle; closed only when the load itself failed after it.
-    pub(crate) shim: *mut c_void,
+    shim: *mut c_void,
     /// What `php_version()` reported, e.g. `"8.4.27"`.
     host_version: String,
     /// The shim's minor, already checked against [`Loaded::host_version`].
@@ -352,7 +353,7 @@ pub struct Loaded {
     worker_shutdown: WorkerShutdownFn,
     request: RequestFn,
     /// Set by [`Loaded::worker_init`]. A request before it is a caller bug.
-    pub(crate) initialized: bool,
+    initialized: bool,
     /// The file sink this process's shim was handed, or `None`
     /// when nothing is installed.
     ///
@@ -387,6 +388,22 @@ unsafe impl Send for Loaded {}
 /// than a `bool` whose meaning a caller has to remember.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Installed(());
+
+/// What the engine said about an entry file, without running it.
+///
+/// [`Loaded::check_entry`] answers this. `Broken` is the only refusal: the engine
+/// could not compile the file, and its own message went to the caller's sink.
+/// `Unchecked` is a shim that predates the check, which is "nothing was learned",
+/// not a failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryCheck {
+    /// The engine compiled the file; nothing in it was run.
+    Compiles,
+    /// The engine refused the file: a parse or compile error.
+    Broken,
+    /// This shim exports no `blastit_php_compile_check`, so nothing was compiled.
+    Unchecked,
+}
 
 /// Why a file sink was not installed — the two cases one `bool` cannot tell apart.
 ///
@@ -697,6 +714,59 @@ impl Loaded {
         self.file_sink.as_deref()
     }
 
+    /// Compiles `entry` without running it, and reports what the engine said.
+    ///
+    /// Only meaningful after [`Loaded::worker_init`]: the engine must be started.
+    /// The engine's parse or compile messages are delivered to `sink` (the same
+    /// callbacks a request's errors use), and nothing else reaches it.
+    ///
+    /// # Errors
+    ///
+    /// [`LoadError::Request`] when the shim refuses the call itself (not started,
+    /// a nested call, a bad argument); [`LoadError::Nul`] when `entry` holds a NUL.
+    pub fn check_entry(&self, entry: &Path, sink: &mut dyn Sink) -> Result<EntryCheck, LoadError> {
+        let Some(check) = self.compile_check_symbol() else {
+            return Ok(EntryCheck::Unchecked);
+        };
+        let entry = c_path(entry, "the entry path")?;
+        // The same thin-pointer cell `request` uses: `SinkV1::ctx` is a `void *`.
+        let mut cell = SinkCtx {
+            sink: core::ptr::from_mut(sink),
+        };
+        let vtable = SinkV1 {
+            ctx: core::ptr::from_mut(&mut cell).cast::<c_void>(),
+            body: Some(sink_body),
+            head: Some(sink_head),
+            log: Some(sink_log),
+        };
+        // SAFETY: `entry` is NUL-terminated and outlives the call; `vtable` points
+        // at the live `cell`, which is borrowed only for this call.
+        let code = unsafe { check(entry.as_ptr(), core::ptr::from_ref(&vtable)) };
+        match code {
+            0 => Ok(EntryCheck::Compiles),
+            1 => Ok(EntryCheck::Broken),
+            code => Err(LoadError::Request { code }),
+        }
+    }
+
+    /// Resolves `blastit_php_compile_check` on **this** shim's handle, if it is
+    /// exported. Optional, like the file sink: `None` is a shim from before it.
+    fn compile_check_symbol(&self) -> Option<CompileCheckFn> {
+        if self.shim.is_null() {
+            return None;
+        }
+        // SAFETY: `self.shim` is a live `dlopen` handle until `Drop`, and the name
+        // is a `c"…"` literal.
+        let symbol = unsafe { dlsym(self.shim, c"blastit_php_compile_check".as_ptr()) };
+        if symbol.is_null() {
+            let _ = dl_error();
+            return None;
+        }
+        // SAFETY: the pointer comes from the shim's own `dlsym`, and its signature
+        // is the one `abi::CompileCheckFn` mirrors from the header.
+        Some(unsafe { core::mem::transmute::<*mut c_void, CompileCheckFn>(symbol) })
+    }
+
     /// Resolves `blastit_php_file_sink_install` on **this** shim's handle.
     ///
     /// `None` is the documented absence — a shim from before the addition — and
@@ -738,24 +808,6 @@ impl Loaded {
             let _ = unsafe { install(core::ptr::null_mut(), None) };
         }
         drop(sink);
-    }
-
-    /// Resolves `blastit_php_lint` on **this** shim's handle, `None` for a shim that
-    /// predates it (the compile check itself is `lint.rs`).
-    pub(crate) fn lint_symbol(&self) -> Option<LintFn> {
-        if self.shim.is_null() {
-            return None;
-        }
-        // SAFETY: `self.shim` is a live `dlopen` handle until `Drop`, and the name is a
-        // `c"…"` literal.
-        let symbol = unsafe { dlsym(self.shim, c"blastit_php_lint".as_ptr()) };
-        if symbol.is_null() {
-            let _ = dl_error();
-            return None;
-        }
-        // SAFETY: the pointer comes from the shim's own `dlsym`, and its signature is
-        // the one `abi::LintFn` mirrors from the header.
-        Some(unsafe { core::mem::transmute::<*mut c_void, LintFn>(symbol) })
     }
 
     /// Runs `php_module_startup` with this worker's INI lockdown.

@@ -18,6 +18,7 @@ use blastit_sys::pin::open_pinned;
 use crate::bootstrap;
 use crate::error::NodeError;
 use crate::pin::{Pin, WriteRule};
+use crate::surface::Surface;
 
 /// The lowest `node` major a view may run on (ADR-0018 point 4). The tested lines
 /// are 22, 24 and 26; an older `node` is refused before a view is spawned.
@@ -137,6 +138,9 @@ pub struct NodeRuntime {
     /// This boot's effective uid, read once when the runtime was prepared: the owner
     /// rule admits root and this uid, and no route's uid (`blastit_sys::pin`).
     init_uid: u32,
+    /// The surface the bootstrap is told it runs on (`--surface=`). [`Surface::Production`]
+    /// until the composition root sets it ([`NodeRuntime::with_surface`]).
+    surface: Surface,
 }
 
 /// The entry's identity as a save records it, before the save is known to load (#643).
@@ -288,7 +292,23 @@ impl NodeRuntime {
             vite_install,
             privileges,
             init_uid,
+            surface: Surface::Production,
         })
+    }
+
+    /// Sets the surface this boot runs on. The composition root decides it: `blastit dev`
+    /// is [`Surface::Dev`], and every other boot keeps the production default this
+    /// constructor starts from, so a call that is missed fails closed.
+    #[must_use]
+    pub fn with_surface(mut self, surface: Surface) -> Self {
+        self.surface = surface;
+        self
+    }
+
+    /// The surface this boot runs on.
+    #[must_use]
+    pub const fn surface(&self) -> Surface {
+        self.surface
     }
 
     /// Records the entry's identity again, for a `blastit dev` reload that restarts

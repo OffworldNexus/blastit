@@ -202,17 +202,19 @@ int32_t blastit_php_file_sink_install(void *ctx,
                                       int32_t (*included)(void *, const char *, size_t));
 
 /**
- * Optional, additive: a compile-only check of one file (#643). PHP compiles
- * `path` and never runs it, so nothing the file would do at top level happens.
+ * Optional, additive: compile `entry` without running it.
  *
- * Returns 0 when it compiles; 1 when it does not, with PHP's own message in
- * `message` (truncated to `message_cap - 1` bytes, NUL-terminated) and the line
- * it names in `*line` (0 when it names none); -1 for a caller bug (the worker is
- * not initialised, or an argument is NULL); -2 when no request could start. A
- * shim without the symbol cannot answer, and the caller reports that as "no
- * answer", never as a refusal of the file.
+ * `php_request_startup` prepares the engine, then the file is compiled and
+ * discarded: no `php_execute_script`, so no top-level statement and no include
+ * runs. A parse or compile error is delivered through `sink->log`, the engine's
+ * own words naming the file and the line. The sink must stay valid for the call.
+ *
+ * Returns 0 when the entry compiles, 1 when the engine refuses it, and -1 for a
+ * caller error (no `blastit_php_worker_init`, a nested call, a `NULL` argument).
+ * A shim without this symbol predates the check; a caller treats that as "not
+ * checked", never as a refusal.
  */
-int32_t blastit_php_lint(const char *path, char *message, size_t message_cap, int64_t *line);
+int32_t blastit_php_compile_check(const char *entry, const blastit_php_sink_v1 *sink);
 
 #ifdef __cplusplus
 }

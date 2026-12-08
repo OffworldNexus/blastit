@@ -49,7 +49,7 @@ mod search;
 mod version;
 
 pub use self::boot::{Deployment, PhpBoot, PhpRuntime, php_boot_in};
-pub use self::refusal::{PhpRefusal, php_probe_refusal, php_refusal_message};
+pub use self::refusal::{PhpRefusal, php_entry_refusal, php_probe_refusal, php_refusal_message};
 pub use self::resolve::discover_php;
 pub use self::search::{LibphpProbe, PhpSearch, PhpShimScope};
 pub use self::version::{PhpVersion, shim_name, target_tuple};

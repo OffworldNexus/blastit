@@ -429,7 +429,7 @@ fn a_broken_save_answers_the_refusal_page_until_a_save_that_loads(
     broken: &str,
     fixed: &str,
     marker: &str,
-    error_words: &str,
+    error_words: &[&str],
 ) {
     await_body(boot, OLD);
     let old_pid = pid_of(boot);
@@ -449,11 +449,13 @@ fn a_broken_save_answers_the_refusal_page_until_a_save_that_loads(
         page.body,
         boot.transcript()
     );
-    assert!(
-        page.body.contains(error_words),
-        "the page carries the entry's own error (`{error_words}`):\n{}",
-        page.body
-    );
+    for words in error_words {
+        assert!(
+            page.body.contains(words),
+            "the page carries the entry's own error (`{words}`):\n{}",
+            page.body
+        );
+    }
     assert!(
         page.body.contains(SAVE_A_FIX),
         "the page says what to do:\n{}",
@@ -532,7 +534,7 @@ fn a_broken_save_answers_the_refusal_page_until_a_save_that_loads(
 /// Runs one broken Node save (`broken`, whose `MARKER` is this case's secret) on every
 /// Node under test, one boot at a time. Each boot is a fresh project of the working app.
 #[cfg(feature = "node")]
-fn node_case(tag: &str, broken: &str, error_words: &str) {
+fn node_case(tag: &str, broken: &str, error_words: &[&str]) {
     let _serial = serial();
     let marker = format!("SECRET-MARKER-{tag}");
     let broken = broken.replace("MARKER", &marker);
@@ -556,12 +558,12 @@ fn node_case(tag: &str, broken: &str, error_words: &str) {
     }
 }
 
-/// A Node save with a syntax error answers the refusal page, which carries the `SyntaxError`,
-/// until a save that loads.
+/// A Node save with a syntax error answers the refusal page, which carries the `SyntaxError`
+/// and the line `node --check` names, until a save that loads.
 #[cfg(feature = "node")]
 #[test]
 fn node_syntax_error_answers_the_refusal_page_until_a_save_that_loads() {
-    node_case("node-syntax", NODE_SYNTAX, "SyntaxError");
+    node_case("node-syntax", NODE_SYNTAX, &["SyntaxError", "(server.mjs:"]);
 }
 
 /// A Node save importing a missing module answers the refusal page, which carries Node's
@@ -569,15 +571,15 @@ fn node_syntax_error_answers_the_refusal_page_until_a_save_that_loads() {
 #[cfg(feature = "node")]
 #[test]
 fn node_missing_module_answers_the_refusal_page_until_a_save_that_loads() {
-    node_case("node-missing", NODE_MISSING, "Cannot find");
+    node_case("node-missing", NODE_MISSING, &["Cannot find"]);
 }
 
 /// A Node save that throws at top level answers the refusal page, which carries the error
-/// class and message the entry threw, until a save that loads.
+/// class and message the entry threw and its `file:line`, until a save that loads.
 #[cfg(feature = "node")]
 #[test]
 fn node_top_level_throw_answers_the_refusal_page_until_a_save_that_loads() {
-    node_case("node-throw", NODE_THROW, "Error: boom");
+    node_case("node-throw", NODE_THROW, &["Error: boom (server.mjs:2)"]);
 }
 
 /// A Node save whose entry never finishes loading is refused at the probe's limit: the

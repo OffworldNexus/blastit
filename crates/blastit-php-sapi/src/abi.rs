@@ -155,18 +155,6 @@ pub type RequestFn =
 pub type FileIncludedFn =
     unsafe extern "C" fn(ctx: *mut c_void, path: *const c_char, len: usize) -> i32;
 
-/// `int32_t blastit_php_lint(const char *path, char *message, size_t message_cap,
-/// int64_t *line)`.
-///
-/// **Optional and additive**: a shim from before the addition exports no
-/// `blastit_php_lint`, and the caller reports the check as having no answer.
-pub type LintFn = unsafe extern "C" fn(
-    path: *const c_char,
-    message: *mut c_char,
-    message_cap: usize,
-    line: *mut i64,
-) -> i32;
-
 /// `int32_t blastit_php_file_sink_install(void *ctx, included)`.
 ///
 /// **Optional and additive**: a shim that does not export it reports no files,
@@ -177,6 +165,14 @@ pub type LintFn = unsafe extern "C" fn(
 /// sees it.
 pub type FileSinkInstallFn =
     unsafe extern "C" fn(ctx: *mut c_void, included: Option<FileIncludedFn>) -> i32;
+
+/// `int32_t blastit_php_compile_check(const char *entry, const sink *)`.
+///
+/// **Optional and additive**, like [`FileSinkInstallFn`]: a shim without it
+/// predates the check, and the loader reports that as "not checked" rather than
+/// as a refusal. The return is `0` (compiles), `1` (the engine refuses it) or
+/// `-1` (a caller error).
+pub type CompileCheckFn = unsafe extern "C" fn(entry: *const c_char, sink: *const SinkV1) -> i32;
 
 // The C side asserts the same numbers with `_Static_assert`; a change to either
 // file that moves a field fails one build or the other, never a request.

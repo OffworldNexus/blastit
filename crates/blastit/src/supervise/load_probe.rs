@@ -297,7 +297,7 @@ impl Supervisor<'_> {
         #[cfg(feature = "node")]
         let verdict = match verdict {
             Verdict::Refused(sentence) if node => {
-                Verdict::Refused(self.named_node_refusal(&sentence))
+                Verdict::Refused(self.named_node_refusal(&sentence, limit))
             }
             verdict => verdict,
         };

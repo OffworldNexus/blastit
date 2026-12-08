@@ -27,7 +27,7 @@ use super::spawn::{
     SchedulerFork, component_limits, fork_scheduler, pair_ok, pipe_ok, read_memory,
     scheduler_config, view_child_plans,
 };
-use super::{Adoption, Options, fail};
+use super::{Adoption, Options, fail, fail_refused};
 use fork::{Launch, adopted_http, fork_http_child, handed_dbproxy};
 #[cfg(not(feature = "python"))]
 use no_interpreter::serve_without_interpreter;
@@ -241,7 +241,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
     let node = match crate::node_view::bind(&config, &manifest, routes.len(), &plans, dev.as_ref())
     {
         Ok(node) => node,
-        Err(message) => fail(&emitter, dev.as_ref(), &message),
+        Err(refusal) => fail_refused(&emitter, dev.as_ref(), &refusal.message, refusal.os_error),
     };
     // `ADR-0018` point 5: one contained view proves the entry reaches `READY`
     // (it exports `handler` or `default`) before the listener binds.
@@ -284,7 +284,12 @@ pub fn run(options: Options, colour: Colour) -> ! {
             };
             match bind_tcp(bind, config.backlog) {
                 Ok(listener) => Some(listener),
-                Err(err) => fail(&emitter, dev.as_ref(), &format!("binding {bind}: {err}")),
+                Err(err) => fail_refused(
+                    &emitter,
+                    dev.as_ref(),
+                    &format!("binding {bind}: {err}"),
+                    err.raw_os_error(),
+                ),
             }
         }
     };

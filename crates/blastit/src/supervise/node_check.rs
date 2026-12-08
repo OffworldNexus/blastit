@@ -12,6 +12,7 @@
 //! The holding of saves and cycles is shared with the PHP compile check (`app_check.rs`);
 //! this file is what a Node save adds to it.
 
+use blastit_view::spawn::ForkProtocol;
 use blastit_view_node::{EntryRecord, ProbeWatch};
 
 use super::Supervisor;
@@ -163,11 +164,18 @@ impl Supervisor<'_> {
     }
 
     /// A refusal of a Node check, named by its entry the way a boot refusal is
-    /// (`Node entry "<path>": …`), so the file is named once in the warning.
-    pub(super) fn named_node_refusal(&self, sentence: &str) -> String {
-        match self.node.as_ref() {
-            Some(boot) => boot.named_refusal(sentence),
-            None => sentence.to_string(),
-        }
+    /// (`Node entry "<path>": …`), so the file is named once in the warning. A syntax error
+    /// gets its line as a dev boot's does (`node --check`, bounded by `within`, #645).
+    pub(super) fn named_node_refusal(&self, sentence: &str, within: Duration) -> String {
+        let Some(boot) = self.node.as_ref() else {
+            return sentence.to_string();
+        };
+        let protocol = if self.hooks.is_some() {
+            ForkProtocol::InterpreterLive
+        } else {
+            ForkProtocol::NoInterpreter
+        };
+        let forker = |protocol| crate::forking::fork_for(protocol, self.hooks);
+        boot.named_refusal(sentence, within, &forker, protocol)
     }
 }

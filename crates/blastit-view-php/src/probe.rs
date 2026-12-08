@@ -4,10 +4,12 @@
 //! A boot's `entrypoint php` is proved **before** anything listens: the child
 //! loads the exact descriptors the workers will load — the pair stage 0
 //! inspected, re-opened by [`boot_bindings`](crate::pinning::boot_bindings) —
-//! runs `blastit_php_worker_init` and `blastit_php_worker_shutdown`, and reports
+//! runs `blastit_php_worker_init`, compiles the pinned entry without running it
+//! (`blastit_php_compile_check`), runs `blastit_php_worker_shutdown`, and reports
 //! the `php_version()` it loaded plus the `php.ini` PHP actually opened. A pair
-//! that cannot start is the boot's refusal (`exit 1`, §4.1's sentence) instead
-//! of a worker's first request.
+//! that cannot start, or an entry the engine cannot compile, is the boot's
+//! refusal (`exit 1` or `ENTRY_REFUSED`, §4.1's sentence) instead of a worker's
+//! first request.
 //!
 //! The child is contained exactly as its worker will be, plus the process group
 //! the timeout needs: [`blastit_sys::child::enter`] runs its `setpgid(0, 0)`
@@ -18,16 +20,16 @@
 //! `libphp` symbol.
 
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use blastit_php_sapi::SharedObject;
 use blastit_sys::child::{ChildIo, ChildPlan, child_exit, wait_readable};
 use blastit_sys::{ExitStatus, Fork, Pid, Rlimits, end_probe, has_exited, not_loaded_refusal};
 use blastit_view::spawn::{ForkProtocol, Forker};
 
-use crate::discovery::{PhpRuntime, php_probe_refusal};
+use crate::contained::{LoadFailure, compile_entry, run_contained};
+use crate::discovery::{PhpRuntime, php_entry_refusal, php_probe_refusal};
 use crate::pinning::{PhpBinding, PhpSlot};
-use crate::spawn::set_view_environment;
 
 /// Everything a boot's `entrypoint php` probe needs (`ADR-0010` §3).
 ///
@@ -63,6 +65,10 @@ pub type PhpProbeReport = (String, Option<String>);
 /// The most of a probe child's stderr a refusal quotes: PHP's own startup log
 /// can be long, and this becomes one log line (≤ 2048 bytes, §1.1).
 const PROBE_MESSAGE_MAX: usize = 512;
+
+/// The exit status of a probe child whose entry the engine will not compile. Its
+/// stderr is the engine's own message, and the parent words the refusal around it.
+const ENTRY_REFUSED: i32 = 3;
 
 /// `ADR-0010` §3: one contained probe child per `entrypoint php`, forked
 /// **before** `bind_tcp`, that loads the pair stage 0 inspected and runs
@@ -174,13 +180,20 @@ fn probe_route(
             let declared = binding
                 .entry
                 .strip_prefix(&binding.document_root)
-                .unwrap_or(&binding.entry);
-            Err(php_probe_refusal(
-                &values.route,
-                &declared.display().to_string(),
-                &problem,
-                probe.libphp.map(|record| record.version),
-            ))
+                .unwrap_or(&binding.entry)
+                .display()
+                .to_string();
+            Err(match problem {
+                ProbeProblem::Failed(problem) => php_probe_refusal(
+                    &values.route,
+                    &declared,
+                    &problem,
+                    probe.libphp.map(|record| record.version),
+                ),
+                ProbeProblem::EntryBroken(engine) => {
+                    php_entry_refusal(&values.route, &declared, &engine)
+                }
+            })
         },
         |()| {
             // The child is gone, so it holds no writer: this reads to end of
@@ -240,7 +253,19 @@ fn probe_child(
         mask: None,
     };
     match run_contained(plan, binding, |loaded| {
-        Ok((loaded.php_version().to_owned(), loaded.ini_opened_path()))
+        // The version is the loaded library's own `php_version()`, the full
+        // `"8.4.27"` the line reports; the `php.ini` is the file
+        // `php_init_config()` opened, `None` when it opened none.
+        let version = loaded.php_version().to_owned();
+        let ini = loaded.ini_opened_path();
+        // A file the engine cannot compile is this boot's refusal, before anything
+        // listens. Compiling runs no application code, so it is safe here. The
+        // pinned inode, not the path: the boot holds the entry's descriptor
+        // (`entry_fd`), and the engine compiles the same bytes through it; its
+        // messages name the entry's own path.
+        let pinned = format!("/proc/self/fd/{}", binding.entry_fd.as_raw_fd());
+        compile_entry(loaded, Path::new(&pinned), &binding.entry)?;
+        Ok((version, ini))
     }) {
         Ok((version, ini)) => {
             // The one report this child sends back, after the module started and
@@ -256,41 +281,20 @@ fn probe_child(
             }
             child_exit("", 0)
         }
-        Err(message) => fail(&message),
+        Err(LoadFailure::Failed(message)) => fail(&message),
+        // The tail, capped at the message bound: a long path pushes the head out,
+        // and `on line N` at the end is the part the fix needs.
+        Err(LoadFailure::Entry(text)) => child_exit(tail(&text, PROBE_MESSAGE_MAX), ENTRY_REFUSED),
     }
 }
 
-/// The sequence every `libphp` child of a boot runs after its fork (`ADR-0010` §3), shared by
-/// the boot probe and a save's compile check so both are contained alike: the child's `enter`
-/// (its group, identity, filter and mask, all in `plan`), `HOME`/`TMPDIR`, then the pinned pair
-/// loaded and started, `work` on the running module, and the module shut down again.
-///
-/// [`blastit_php_sapi::Loaded::load`] is the ABI check and the minor check, so a pair that
-/// disagrees never reaches `worker_init`; `worker_init` is what proves the module and the INI
-/// lockdown start on this host. `work` runs between `worker_init` and `worker_shutdown`, the
-/// only window in which PHP's own globals (the `php.ini` it opened) are meaningful.
-///
-/// An `Err` is the child's refusal, and the caller exits with it.
-pub(crate) fn run_contained<T>(
-    plan: ChildPlan,
-    binding: &PhpBinding,
-    work: impl FnOnce(&mut blastit_php_sapi::Loaded) -> Result<T, String>,
-) -> Result<T, String> {
-    blastit_sys::child::enter(plan)?;
-    set_view_environment(&binding.view_tmp).map_err(|err| format!("HOME/TMPDIR: {err}"))?;
-    let mut loaded = blastit_php_sapi::Loaded::load(
-        SharedObject::Fd(binding.libphp.as_raw_fd()),
-        SharedObject::Fd(binding.shim.as_raw_fd()),
-    )
-    .map_err(|err| err.to_string())?;
-    loaded
-        .worker_init(&binding.ini, &binding.view_tmp)
-        .map_err(|err| err.to_string())?;
-    let answer = work(&mut loaded);
-    loaded.worker_shutdown();
-    answer
+/// Why a probe that did not prove its pair failed, as the parent words it.
+enum ProbeProblem {
+    /// The child's own sentence: the pair did not load, or the probe hung.
+    Failed(String),
+    /// The engine's own message for an entry it refuses, one line.
+    EntryBroken(String),
 }
-
 /// The parent's half of the child's own `setpgid(0, 0)`, for the fork's race.
 ///
 /// `EACCES`/`ESRCH` mean the child already did it or has exited, which is the
@@ -317,7 +321,7 @@ fn rustix_pid(pid: Pid) -> Option<rustix::process::Pid> {
 /// only success. Every other outcome — a non-zero exit, a signal, a child that
 /// spins or never returns — is a boot refusal, and the limit ends the probe with
 /// [`end_probe`] (its group, then the leader, reaped) before answering.
-fn await_probe(pid: Pid, message: &OwnedFd, limit: Duration) -> Result<(), String> {
+fn await_probe(pid: Pid, message: &OwnedFd, limit: Duration) -> Result<(), ProbeProblem> {
     let deadline = Instant::now() + limit;
     let mut text = Vec::new();
     loop {
@@ -326,28 +330,40 @@ fn await_probe(pid: Pid, message: &OwnedFd, limit: Duration) -> Result<(), Strin
             // forked, where `BLASTIT_SECCOMP=0` allowed one) is ended with the leader,
             // which is reaped for its status. Only then does the pipe reach end of file.
             let Some(status) = end_probe(pid, Duration::ZERO) else {
-                return Err(format!(
+                return Err(ProbeProblem::Failed(format!(
                     "the probe child (pid {pid}) ended and could not be collected"
-                ));
+                )));
             };
             drain_to_end(message, &mut text);
             return match status {
                 ExitStatus::Code(0) => Ok(()),
-                other => Err(format!(
+                ExitStatus::Code(ENTRY_REFUSED) => {
+                    // The engine's own words, which name the file and the line. A
+                    // child that printed nothing still gets a sentence.
+                    let engine = collapsed(&text);
+                    Err(ProbeProblem::EntryBroken(if engine.is_empty() {
+                        "PHP could not compile the file".to_owned()
+                    } else {
+                        engine
+                    }))
+                }
+                other => Err(ProbeProblem::Failed(format!(
                     "the probe child (pid {pid}) {other}{}",
                     detail(&text)
-                )),
+                ))),
             };
         }
         let now = Instant::now();
         if now >= deadline {
             end_probe(pid, Duration::ZERO);
-            return Err(not_loaded_refusal("PHP app", limit));
+            return Err(ProbeProblem::Failed(not_loaded_refusal("PHP app", limit)));
         }
         let wait = (deadline - now).min(Duration::from_millis(20));
-        if wait_readable(message.as_fd(), wait)
-            .map_err(|err| format!("the probe child (pid {pid}) diagnostic pipe: {err}"))?
-        {
+        if wait_readable(message.as_fd(), wait).map_err(|err| {
+            ProbeProblem::Failed(format!(
+                "the probe child (pid {pid}) diagnostic pipe: {err}"
+            ))
+        })? {
             read_available(message, &mut text);
         }
     }
@@ -383,11 +399,30 @@ fn keep_probe_text(text: &mut Vec<u8>, bytes: &[u8]) {
     }
 }
 
-/// The child's stderr as one clause: whitespace collapsed (PHP prints several
-/// lines), empty when it said nothing.
+/// The child's stderr on one line: whitespace collapsed (PHP prints several lines),
+/// empty when it said nothing.
+fn collapsed(text: &[u8]) -> String {
+    String::from_utf8_lossy(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The last `max` bytes of `text`, moved forward to a character boundary.
+fn tail(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let mut start = text.len() - max;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    text.get(start..).unwrap_or(text)
+}
+
+/// The child's stderr as one clause, after the exit status it ended with.
 fn detail(text: &[u8]) -> String {
-    let text = String::from_utf8_lossy(text);
-    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = collapsed(text);
     if words.is_empty() {
         String::new()
     } else {

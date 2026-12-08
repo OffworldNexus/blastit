@@ -14,19 +14,22 @@
 //!
 //! The child is contained as the boot probe is ([`crate::probe`]): its own process
 //! group (the supervisor ends it with `end_probe`), `PDEATHSIG`, the route's limits,
-//! its identity, and the `EmbeddedView` filter. Its exit says what it found: `0`
-//! compiles; [`REFUSED`] with one `blastit-lint` line on stderr, refused.
+//! its identity, and the `EmbeddedView` filter. The compile is the boot probe's own
+//! (`blastit_php_compile_check`, `crate::contained`), on the saved file's path. Its exit says
+//! what it found: `0` compiles; [`REFUSED`] with one `blastit-lint` line on stderr, refused.
 
 use std::os::fd::{AsFd, OwnedFd};
+use std::path::Path;
 
-use blastit_php_sapi::LintOutcome;
+use blastit_php_sapi::EntryCheck;
 use blastit_sys::child::{ChildIo, ChildPlan, child_exit};
 use blastit_sys::{ExitStatus, Fork, Pid, Rlimits, SignalMask};
 use blastit_view::spawn::{ForkProtocol, Forker};
 use rustix::io::Errno;
 
+use crate::contained::{LoadFailure, compile_entry, run_contained};
 use crate::pinning::PhpBinding;
-use crate::probe::{join_group, run_contained};
+use crate::probe::join_group;
 
 /// The child's exit status when the entry does not compile: its one line is on stderr.
 pub const REFUSED: i32 = 3;
@@ -135,19 +138,43 @@ fn lint_child(binding: &PhpBinding, child: ChildIo, mask: SignalMask) -> ! {
         pgroup: true,
         mask: Some(mask),
     };
+    // The saved file by its path, not the boot's pinned inode: an editor's save replaces the
+    // inode the boot pinned. The engine's messages name it as the manifest writes it.
+    let declared = Path::new(&binding.declared_entry);
     let answer = run_contained(plan, binding, |loaded| {
-        loaded
-            .lint(&binding.entry)
-            .map_err(|err| format!("the entry check gave no answer: {err}"))
+        compile_entry(loaded, &binding.entry, declared)
     });
     match answer {
-        Ok(LintOutcome::Compiles) => child_exit("", 0),
-        Ok(LintOutcome::Refused { line, message }) => {
-            let text = format!("{LINT_PREFIX}{line} {}", one_line(&message));
-            child_exit(&text, REFUSED)
+        Ok(EntryCheck::Compiles) => child_exit("", 0),
+        Ok(EntryCheck::Unchecked | EntryCheck::Broken) => {
+            child_exit("this PHP shim predates the compile check", 1)
         }
-        Err(message) => child_exit(&message, 1),
+        Err(LoadFailure::Entry(engine)) => {
+            let (line, message) = engine_parts(&engine, &binding.declared_entry);
+            child_exit(&format!("{LINT_PREFIX}{line} {message}"), REFUSED)
+        }
+        Err(LoadFailure::Failed(message)) => child_exit(&message, 1),
     }
+}
+
+/// PHP's message and the line it names, from the engine's own words
+/// (`PHP Parse error:  syntax error, … in index.php on line 3`): the `PHP ` prefix, the
+/// ` in <entry>` and the ` on line N` are dropped from the message, which the sentence puts
+/// back as its own ` on line N`. A message that names no line keeps its words, with line `0`.
+fn engine_parts(engine: &str, declared: &str) -> (i64, String) {
+    let text = one_line(engine);
+    let text = text.strip_prefix("PHP ").unwrap_or(&text);
+    let Some((head, tail)) = text.rsplit_once(" on line ") else {
+        return (0, text.to_owned());
+    };
+    let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
+    let Ok(line) = digits.parse::<i64>() else {
+        return (0, text.to_owned());
+    };
+    let head = head
+        .strip_suffix(&format!(" in {declared}"))
+        .unwrap_or(head);
+    (line, head.to_owned())
 }
 
 /// The verdict a child that ended with `status` and wrote `captured` gives.

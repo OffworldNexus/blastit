@@ -230,6 +230,9 @@ impl<'a> NodeExec<'a> {
             format!("--shim-fd={}", runtime.shim_fd().as_raw_fd()),
             format!("--mode={}", mode.flag()),
             format!("--frame-max={frame_max}"),
+            // The surface the composition root decided (`blastit dev` or not): a flag, never the
+            // environment. The bootstrap quotes an entry's own error only under `dev`.
+            format!("--surface={}", runtime.surface().flag()),
         ];
         words.extend(
             runtime

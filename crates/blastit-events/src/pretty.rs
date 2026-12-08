@@ -170,6 +170,8 @@ fn summary(event: &Event, color: bool) -> String {
             info.files.len()
         ),
         EventKind::DevReloadUnavailable(info) => reload_disabled_summary(info),
+        // The sentence alone: the OS error is data, and the human line is the sentence.
+        EventKind::InitRefused(info) => escape_inline(&info.message),
         // §4.7's boot line: `1 directory` / `N directories`, in the summary
         // column like every other event.
         EventKind::Reload(info) => format!(
