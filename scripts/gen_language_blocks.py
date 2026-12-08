@@ -60,8 +60,7 @@ ADDS = {
 
 #: The one row-less package, first in the table.
 CORE_ROW = (
-    "| `blastit` | server, `blastit-lsp`, pure-Python CLI, `/usr/bin` links | "
-    "measured `libc6 (>= …)`, plus `libgcc-s1` only when a shipped ELF needs it | — |"
+    "| `blastit` | server, `blastit-lsp`, pure-Python CLI, `/usr/bin` links | none |"
 )
 
 #: The shell variable a language's version is read into, and its probe line.
@@ -233,8 +232,8 @@ def _manager_snippet(manager: str, setup: str, rows: list[languages.Language]) -
 
 def render_table(rows: list[languages.Language]) -> str:
     lines = [
-        "| Package | What it adds | `Depends` | `Recommends` (deb / rpm) |",
-        "|---|---|---|---|",
+        "| Package | What it adds | Recommends (deb / rpm) |",
+        "|---|---|---|",
         CORE_ROW,
     ]
     for row in rows:
@@ -246,7 +245,6 @@ def render_table(rows: list[languages.Language]) -> str:
             )
         lines.append(
             f"| `{row.package}` | {adds.format(version=row.version)} | "
-            f"`blastit (= <version>)`, measured `libc6` | "
             f"`{row.deb_runtime}` / `{row.rpm_runtime}` |"
         )
     return "\n".join(lines)

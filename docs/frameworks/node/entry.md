@@ -26,7 +26,8 @@ view hello GET "/*" {
 
 ```console
 $ blastit dev
-$ curl -i http://127.0.0.1:8080/      # in a second terminal
+# in a second terminal
+$ curl -i http://127.0.0.1:8080/
 ```
 
 ## The contract

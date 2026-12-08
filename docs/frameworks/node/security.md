@@ -14,14 +14,14 @@ flowchart LR
 
 ## What must be owned by whom
 
-| Path | Required owner | Required mode | The refusal's fix |
-|---|---|---|---|
-| `node` binary (the file it resolves to) | root or init's uid | `0755`, or `0775` with root's group; no other-write, no other group's write, no access ACL | `chmod go-w`, `chmod g-w` or `setfacl -b` |
-| a symbolic link on the path | root or init's uid, judged by the link's own owner | any (a link is `777`) | `chown -h root <link>` |
-| a folder on the path | root or init's uid | not group- or other-writable | `chown root <folder>`, `chmod go-w <folder>` |
-| the shim `libblastit_node-<arch>-<libc>.node` | root or init's uid | not group- or other-writable | `chmod go-w <shim>` |
-| the entry, such as `dist/server/handler.mjs` | root or init's uid | not group- or other-writable | `chmod go-w <entry>` |
-| the Blastfile's directory | root or init's uid | not group- or other-writable | `chown root <dir>`, `chmod go-w <dir>` |
+| Path | Must be | The refusal's fix |
+|---|---|---|
+| `node` binary (the file it resolves to) | owned by root or init's uid; `0755`, or `0775` with root's group; no other-write, no other group's write, no access ACL | `chmod go-w`, `chmod g-w` or `setfacl -b` |
+| a symbolic link on the path | owned by root or init's uid, judged by the link's own owner; any mode (a link is `777`) | `chown -h root <link>` |
+| a folder on the path | owned by root or init's uid; not group- or other-writable | `chown root <folder>`, `chmod go-w <folder>` |
+| the shim `libblastit_node-<arch>-<libc>.node` | owned by root or init's uid; not group- or other-writable | `chmod go-w <shim>` |
+| the entry, such as `dist/server/handler.mjs` | owned by root or init's uid; not group- or other-writable | `chmod go-w <entry>` |
+| the Blastfile's directory | owned by root or init's uid; not group- or other-writable | `chown root <dir>`, `chmod go-w <dir>` |
 
 ## The node binary
 

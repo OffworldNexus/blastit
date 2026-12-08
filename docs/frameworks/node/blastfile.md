@@ -34,11 +34,11 @@ view page GET "/*" {
 
 Export `DATABASE_URL` before you run `blastit dev`: blastit reads the process environment only.
 
-| Block | Matches | Body | Grant |
-|---|---|---|---|
-| `static "/"` | files under `dist/client` | none | none |
-| `view api` | `POST /api/*` | `body json` | insert into `orders` |
-| `view page` | any other `GET` | none; a request with a body gets `413` | select from `products` |
+| Block | Matches | Body and grant |
+|---|---|---|
+| `static "/"` | files under `dist/client` | no body, no grant |
+| `view api` | `POST /api/*` | `body json`; insert into `orders` |
+| `view page` | any other `GET` | none; a request with a body gets `413`; select from `products` |
 
 A statement a view is not granted fails with `42501`.
 
@@ -53,10 +53,12 @@ A statement a view is not granted fails with `42501`.
 React Router has no such export, so you keep a three-line `server/handler.mjs` that imports your build. Name it with `entrypoint node`, or with the override in [Vite projects](../vite/blastfile.md):
 
 ```js title="server/handler.mjs"
-import { createRequestListener } from "@react-router/node";
+import { createRequestListener }
+  from "@react-router/node";
 import * as build from "../build/server/index.js";
 
-export const handler = createRequestListener({ build });
+export const handler =
+  createRequestListener({ build });
 ```
 
 ## The boot probe

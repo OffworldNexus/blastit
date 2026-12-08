@@ -13,7 +13,8 @@ const wss = new WebSocketServer({ noServer: true });
 
 export function upgrade(req, socket, head) {
   wss.handleUpgrade(req, socket, head, (ws) =>
-    ws.on("message", (data, bin) => ws.send(data, { binary: bin })),
+    ws.on("message", (data, bin) =>
+      ws.send(data, { binary: bin })),
   );
 }
 ```
@@ -25,7 +26,8 @@ import { createServer } from "node:http";
 import { createNodeWebSocket } from "@hono/node-ws";
 
 const server = createServer();
-const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
+const { injectWebSocket, upgradeWebSocket } =
+  createNodeWebSocket({ app });
 injectWebSocket(server);
 
 export function upgrade(req, socket, head) {

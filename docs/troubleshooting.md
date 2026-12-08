@@ -73,8 +73,7 @@ Symptom → fix. Read the [`boot` and `sql.denied` events](reference/log-events.
 | `413` on an upload | the view has no `body` (declare `body json`, `form`, `none` or `raw unvalidated`), or the body is over `BLASTIT_MAX_BODY_BYTES` (`100 MiB` default): size the limit for the largest body × concurrent uploads |
 | `503` (`Retry-After: 5`) on an upload | over 256 MiB of chunked bodies are in flight in this `blastit` process (not configurable): retry later. A `Content-Length` body to a `body raw` view is not counted |
 | `408`, or no status at all | `408`: the body missed the 600 s body timeout (not configurable). No status: the body was silent for `BLASTIT_KEEPALIVE_TIMEOUT` (`75s`), and the connection is closed |
-| `404`, and `"route": null` | no view matched: a quoted pattern matches the whole `PATH_INFO` |
-| `404`, and the path looks right | an earlier view matched first; `rule` is the winner |
+| `404` | `"route": null`: no view matched, so a quoted pattern must match the whole `PATH_INFO`. With the path right, an earlier view matched first; `rule` is the winner |
 | `503` | the queue was full, or the wait timed out (`BLASTIT_QUEUE_SIZE`, `BLASTIT_QUEUE_TIMEOUT`); or a `blastit dev` save restarted the server while the request waited (body `draining`): retry |
 | `504` | `BLASTIT_REQUEST_TIMEOUT`; the slot is held until the thread exits |
 | `502` | a view process died or was recycled; the next request spawns one |
@@ -119,11 +118,13 @@ Symptom → fix. Read the [`boot` and `sql.denied` events](reference/log-events.
 
 | Symptom | Fix |
 |---|---|
-| the extension cannot find the server | set `lsp.blastit-lsp.binary.path` to the file, not its folder ([shapes](reference/cli.md#blastit-lsp)); `which blastit-lsp` (`where.exe blastit-lsp` on Windows) reads your shell's `PATH`, which may not be the one Zed captured at launch, so restart Zed after changing it; a Linux `blastit` at that path needs `"arguments": ["lsp"]` |
-| it says there is no `blastit-lsp` for your OS and architecture, or the download fails | no asset for that pair ([the five](reference/cli.md#blastit-lsp)): use a supported machine, or, from a source checkout, run `cargo build -p blastit-lsp --release --locked`, then point `binary.path` at `target/release/blastit-lsp` (needs `cargo`, `clang`, `libclang`; `LIBCLANG_PATH` on Windows); offline, unpack an asset by hand and point at it |
+| the extension cannot find the server | set `lsp.blastit-lsp.binary.path` to the file, not its folder ([shapes](reference/cli-lsp.md#blastit-lsp)); `which blastit-lsp` (`where.exe blastit-lsp` on Windows) reads your shell's `PATH`, which may not be the one Zed captured at launch, so restart Zed after changing it; a Linux `blastit` at that path needs `"arguments": ["lsp"]` |
+| it says there is no `blastit-lsp` for your OS and architecture, or the download fails | no asset for that pair ([the five](reference/cli-lsp.md#blastit-lsp)): use a supported machine, or build from a source checkout (see the note below the table); offline, unpack an asset by hand and point at it |
+
+??? note "From a source checkout"
+
+    Build the server with `cargo build -p blastit-lsp --release --locked`, then point `binary.path` at `target/release/blastit-lsp`. Prerequisites: `cargo`, `clang` and `libclang`. On Windows, also set `LIBCLANG_PATH` to the folder that holds `libclang.dll`.
 
 ## Where next
 
-* [Deployments](deploy/index.md) — the privilege and capability path a refusal points at.
-* [Security model](security.md) — what a view compromise gets, and what it cannot.
-* [CI/CD](ci.md) — the findings `blastit check` prints and the `fix:` that closes each one.
+* [Deployments](deploy/index.md) — the privilege path a refusal points at · [Security model](security.md) — what a view compromise gets · [CI/CD](ci.md) — the findings `blastit check` prints and the `fix:` that closes each one.

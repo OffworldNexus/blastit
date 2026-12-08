@@ -76,19 +76,19 @@ supported-but-unavailable, and core `blastit` still serves static mounts, `check
 ## One package per language version
 
 <!-- BEGIN generated:languages:table -->
-| Package | What it adds | `Depends` | `Recommends` (deb / rpm) |
-|---|---|---|---|
-| `blastit` | server, `blastit-lsp`, pure-Python CLI, `/usr/bin` links | measured `libc6 (>= …)`, plus `libgcc-s1` only when a shipped ELF needs it | — |
-| `blastit-python-3.13` | the WSGI shim for CPython 3.13 | `blastit (= <version>)`, measured `libc6` | `python3.13` / `python3.13` |
-| `blastit-python-3.14` | the WSGI shim for CPython 3.14 | `blastit (= <version>)`, measured `libc6` | `python3.14` / `python3.14` |
-| `blastit-python-3.15` | the WSGI shim for CPython 3.15 | `blastit (= <version>)`, measured `libc6` | `python3.15` / `python3.15` |
-| `blastit-php-8.3` | the PHP shim for NTS `libphp` 8.3 | `blastit (= <version>)`, measured `libc6` | `libphp8.3-embed` / `php-embedded` |
-| `blastit-php-8.4` | the PHP shim for NTS `libphp` 8.4 | `blastit (= <version>)`, measured `libc6` | `libphp8.4-embed` / `php-embedded` |
-| `blastit-php-8.5` | the PHP shim for NTS `libphp` 8.5 | `blastit (= <version>)`, measured `libc6` | `libphp8.5-embed` / `php-embedded` |
-| `blastit-php-8.6` | the PHP shim for NTS `libphp` 8.6 | `blastit (= <version>)`, measured `libc6` | `libphp8.6-embed` / `php-embedded` |
+| Package | What it adds | Recommends (deb / rpm) |
+|---|---|---|
+| `blastit` | server, `blastit-lsp`, pure-Python CLI, `/usr/bin` links | none |
+| `blastit-python-3.13` | the WSGI shim for CPython 3.13 | `python3.13` / `python3.13` |
+| `blastit-python-3.14` | the WSGI shim for CPython 3.14 | `python3.14` / `python3.14` |
+| `blastit-python-3.15` | the WSGI shim for CPython 3.15 | `python3.15` / `python3.15` |
+| `blastit-php-8.3` | the PHP shim for NTS `libphp` 8.3 | `libphp8.3-embed` / `php-embedded` |
+| `blastit-php-8.4` | the PHP shim for NTS `libphp` 8.4 | `libphp8.4-embed` / `php-embedded` |
+| `blastit-php-8.5` | the PHP shim for NTS `libphp` 8.5 | `libphp8.5-embed` / `php-embedded` |
+| `blastit-php-8.6` | the PHP shim for NTS `libphp` 8.6 | `libphp8.6-embed` / `php-embedded` |
 <!-- END generated:languages:table -->
 
-Published for **amd64 and arm64** only, with the same names on each: core `blastit` needs no shim, and each shim depends on `blastit (= <version>)` — the release it was built against, resolved by apt/dnf and never typed by hand. Each shim only *recommends* its distro runtime, so `apt-get install blastit-php-8.4` still pulls `libphp8.4-embed`; a pyenv build needs the shim by name.
+Published for **amd64 and arm64** only, with the same names on each: core `blastit` needs no shim, and each shim depends on `blastit (= <version>)`, the release it was built against, and on the measured `libc6` (core `blastit` adds `libgcc-s1` only when a shipped ELF needs it); apt/dnf resolve these, never a typed version. Each shim only *recommends* its distro runtime, so `apt-get install blastit-php-8.4` still pulls `libphp8.4-embed`; a pyenv build needs the shim by name.
 
 !!! note "a newer minor than the distro ships"
 
@@ -112,7 +112,7 @@ The installer's own steps are readable: `sh -s -- --help` on the same URL prints
 
 !!! note "Node views need blastit 0.2.2 or later"
 
-    A Node view needs blastit 0.2.2 or later and **Node 22 or later** on the host (22, 24 and 26 are supported). From that release the `blastit-node` package (apt and dnf), the release archive and the PyPI wheels carry the shim `libblastit_node-<arch>-<libc>.node` beside `blastit`. The installer adds `blastit-node` when the package manager offers Node 22 or later.
+    A Node view needs blastit 0.2.2 or later and **Node 22 or later** on the host (tested on 22, 24 and 26). From that release the `blastit-node` package (apt and dnf), the release archive and the PyPI wheels carry the shim `libblastit_node-<arch>-<libc>.node` beside `blastit`. The installer adds `blastit-node` when the package manager offers Node 22 or later.
 
 !!! warning "Debian and Ubuntu: check the Node version"
 

@@ -92,7 +92,7 @@ flowchart LR
           - run: blastit check
     ```
 
-Both Node jobs run `npm ci` (a handler with no build needs none; the Vite job builds), then `fmt --check`, then start the app with `blastit dev` and request it. The NodeSource step comes first, because the installer adds the shim only when the package manager offers Node 22 or later ([install](install.md#node-views)). What `check` does on a Node file is in the [command reference](reference/cli.md#blastit-check).
+Both Node jobs run `npm ci` (a handler with no build needs none; the Vite job builds), then `fmt --check`, then start the app with `blastit dev` and request it. The NodeSource step comes first, because the installer adds the shim only when the package manager offers Node 22 or later ([install](install.md#node-views)). What `check` does on a Node file is in the [command reference](reference/cli-check.md#blastit-check).
 
 ## What it fails on
 

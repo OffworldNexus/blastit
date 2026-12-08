@@ -5,7 +5,8 @@
 //! no `setfacl` binary is needed. Only the root leg of `e2e_prod_refusals` reaches
 //! the group-root branch of the rule (a file an unprivileged caller owns cannot have
 //! gid 0); here the attribute itself is proved on a real file. A filesystem without
-//! ACL support prints its skip reason and passes: it has no ACL to be fooled by.
+//! ACL support fails the test and names the fix: the attribute cannot be set, so the
+//! rule is not proved on that host.
 
 use std::fs::{self, File};
 use std::io;
@@ -72,7 +73,7 @@ fn a_file_without_an_access_acl_is_not_judged_by_one() -> io::Result<()> {
 
 /// A named user entry is an access ACL on the file it is set on. Its group class
 /// then reads as writable (the mask), which is the shape the root-group rule must see
-/// through. Skipped where the filesystem has no ACLs.
+/// through. Panics, naming the fix, where the filesystem has no ACLs.
 #[test]
 fn a_named_user_entry_is_an_access_acl_on_the_file_it_is_set_on() -> io::Result<()> {
     let dir = scratch("named");
@@ -80,13 +81,12 @@ fn a_named_user_entry_is_an_access_acl_on_the_file_it_is_set_on() -> io::Result<
     let file = File::open(&path)?;
     match fsetxattr(&file, ACCESS_ACL, &access_acl(4_321), XattrFlags::empty()) {
         Ok(()) => {}
-        Err(errno) if errno == Errno::NOTSUP => {
-            eprintln!(
-                "skip: the filesystem under {} has no ACL support",
-                dir.path().display()
-            );
-            return Ok(());
-        }
+        Err(errno) if errno == Errno::NOTSUP => panic!(
+            "the filesystem under {} has no ACL support, so the access-ACL rule cannot be \
+             tested on it: mount the temp directory with ACL support (e.g. point \
+             CARGO_TARGET_DIR at an ext4/xfs/tmpfs directory; this scratch lives in target/tmp)",
+            dir.path().display()
+        ),
         Err(errno) => return Err(io::Error::from(errno)),
     }
     assert!(has_access_acl(&file)?, "the named entry is an access ACL");
