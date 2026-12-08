@@ -75,7 +75,7 @@ The static interface has the same rows, in a list:
 
     Python's `check` observes real requests and closes the gaps itself. For PHP it is one
     `blastit dev --learn` pass that writes the views and their exact `query` lines: send every
-    route, stop with ++ctrl+c++, then read `git diff` ([the workflow](php/index.md#learn-the-grants)).
+    route, stop with ++ctrl+c++, then read `git diff` ([the workflow](php/index.md#dev-reloads-and-grants)).
 
 ## Where next
 

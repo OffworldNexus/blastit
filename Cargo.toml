@@ -18,5 +18,14 @@ unsafe_op_in_unsafe_fn = "deny"
 unwrap_used = "warn"
 expect_used = "warn"
 
+[workspace.dependencies]
+# Pinned once for the crates that take them (ADR-0020). `clap` is the argument parser of
+# `blastit` alone and enables no help, usage or colour rendering of its own; `strsim`
+# ranks the did-you-mean fallback in `blastit`'s refusals.
+unicode-width = "0.2"
+vt100 = "0.16"
+clap = { version = "4.6", default-features = false, features = ["std", "derive", "error-context", "suggestions"] }
+strsim = "0.11"
+
 [profile.release]
 lto = "thin"

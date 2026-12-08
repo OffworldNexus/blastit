@@ -20,16 +20,16 @@
 //! `libphp` symbol.
 
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use blastit_php_sapi::{EntryCheck, SharedObject, Sink};
 use blastit_sys::child::{ChildIo, ChildPlan, child_exit, wait_readable};
 use blastit_sys::{ExitStatus, Fork, Pid, Rlimits, end_probe, has_exited, not_loaded_refusal};
 use blastit_view::spawn::{ForkProtocol, Forker};
 
+use crate::contained::{LoadFailure, compile_entry, run_contained};
 use crate::discovery::{PhpRuntime, php_entry_refusal, php_probe_refusal};
 use crate::pinning::{PhpBinding, PhpSlot};
-use crate::spawn::set_view_environment;
 
 /// Everything a boot's `entrypoint php` probe needs (`ADR-0010` §3).
 ///
@@ -252,13 +252,21 @@ fn probe_child(
         // anything the boot set up, and it has no signal contract of its own.
         mask: None,
     };
-    if let Err(message) = blastit_sys::child::enter(plan) {
-        fail(&message);
-    }
-    if let Err(err) = set_view_environment(&binding.view_tmp) {
-        fail(&format!("HOME/TMPDIR: {err}"));
-    }
-    match load_and_shut_down(binding) {
+    match run_contained(plan, binding, |loaded| {
+        // The version is the loaded library's own `php_version()`, the full
+        // `"8.4.27"` the line reports; the `php.ini` is the file
+        // `php_init_config()` opened, `None` when it opened none.
+        let version = loaded.php_version().to_owned();
+        let ini = loaded.ini_opened_path();
+        // A file the engine cannot compile is this boot's refusal, before anything
+        // listens. Compiling runs no application code, so it is safe here. The
+        // pinned inode, not the path: the boot holds the entry's descriptor
+        // (`entry_fd`), and the engine compiles the same bytes through it; its
+        // messages name the entry's own path.
+        let pinned = format!("/proc/self/fd/{}", binding.entry_fd.as_raw_fd());
+        compile_entry(loaded, Path::new(&pinned), &binding.entry)?;
+        Ok((version, ini))
+    }) {
         Ok((version, ini)) => {
             // The one report this child sends back, after the module started and
             // before it exits: the version it loaded and the `php.ini` PHP
@@ -280,58 +288,6 @@ fn probe_child(
     }
 }
 
-/// Loads the pinned pair, starts the module, and shuts it down again: the whole
-/// of what `ADR-0010` §3 asks a probe to prove.
-///
-/// [`blastit_php_sapi::Loaded::load`] is the ABI check
-/// (`blastit_php_abi_version() == 1`) and the minor check
-/// (`blastit_php_minor()` against the host's `php_version()`), so a pair that
-/// disagrees never reaches `worker_init`; `worker_init` is what proves the
-/// module and the INI lockdown actually start on this host.
-///
-/// The `php.ini` is read between `worker_init` and `worker_shutdown`, which is
-/// the only window in which PHP's own global is meaningful: it is the file
-/// `php_init_config()` opened, and `None` when it opened none. The
-/// version is the loaded library's own `php_version()`, the full `"8.4.27"` the
-/// line reports.
-fn load_and_shut_down(binding: &PhpBinding) -> Result<(String, Option<String>), LoadFailure> {
-    let mut loaded = blastit_php_sapi::Loaded::load(
-        SharedObject::Fd(binding.libphp.as_raw_fd()),
-        SharedObject::Fd(binding.shim.as_raw_fd()),
-    )
-    .map_err(|err| LoadFailure::Failed(err.to_string()))?;
-    loaded
-        .worker_init(&binding.ini, &binding.view_tmp)
-        .map_err(|err| LoadFailure::Failed(err.to_string()))?;
-    let version = loaded.php_version().to_owned();
-    let ini = loaded.ini_opened_path();
-    // A file the engine cannot compile is this boot's refusal, before anything
-    // listens. Compiling runs no application code, so it is safe here.
-    // The pinned inode, not the path: the boot holds the entry's descriptor
-    // (`entry_fd`), and the engine compiles the same bytes through it. The engine
-    // names that descriptor path in its messages, so they are rewritten to the
-    // entry's own path when they are read back.
-    let mut messages = EngineMessages::default();
-    let pinned = format!("/proc/self/fd/{}", binding.entry_fd.as_raw_fd());
-    let checked = loaded.check_entry(std::path::Path::new(&pinned), &mut messages);
-    loaded.worker_shutdown();
-    match checked {
-        Ok(EntryCheck::Broken) => Err(LoadFailure::Entry(messages.joined(&pinned, &binding.entry))),
-        Ok(EntryCheck::Compiles | EntryCheck::Unchecked) => Ok((version, ini)),
-        Err(err) => Err(LoadFailure::Failed(format!(
-            "the entry could not be checked: {err}"
-        ))),
-    }
-}
-
-/// Why the probe child's own load failed, before the entry was judged.
-enum LoadFailure {
-    /// The pair did not load or start: the child's own sentence.
-    Failed(String),
-    /// The engine refused the entry: its messages, one line.
-    Entry(String),
-}
-
 /// Why a probe that did not prove its pair failed, as the parent words it.
 enum ProbeProblem {
     /// The child's own sentence: the pair did not load, or the probe hung.
@@ -339,42 +295,11 @@ enum ProbeProblem {
     /// The engine's own message for an entry it refuses, one line.
     EntryBroken(String),
 }
-
-/// The engine's own messages for one entry, from the shim's log callback.
-#[derive(Default)]
-struct EngineMessages(Vec<String>);
-
-impl EngineMessages {
-    /// Every message on one line, in the order the engine reported them, with the
-    /// pinned descriptor's path named as the entry's own path.
-    fn joined(&self, pinned: &str, entry: &std::path::Path) -> String {
-        self.0
-            .join(" ")
-            .replace(pinned, &entry.display().to_string())
-    }
-}
-
-impl Sink for EngineMessages {
-    // The entry check writes no output and no headers; a head or a body is the
-    // engine doing something a compile never does, so it aborts.
-    fn head(&mut self, _status: i32, _name: Option<&[u8]>, _value: &[u8]) -> bool {
-        false
-    }
-
-    fn body(&mut self, _data: &[u8]) -> bool {
-        false
-    }
-
-    fn log(&mut self, _level: i32, line: &str) {
-        self.0.push(line.to_owned());
-    }
-}
-
 /// The parent's half of the child's own `setpgid(0, 0)`, for the fork's race.
 ///
 /// `EACCES`/`ESRCH` mean the child already did it or has exited, which is the
 /// answer this asked for, so the error is discarded on purpose.
-fn join_group(pid: Pid) {
+pub(crate) fn join_group(pid: Pid) {
     if let Some(raw) = rustix_pid(pid) {
         let _ = rustix::process::setpgid(Some(raw), Some(raw));
     }

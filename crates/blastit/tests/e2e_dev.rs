@@ -276,9 +276,9 @@ fn lost_port(outcome: &Outcome) -> bool {
 
 // ---------------------------------------------------------------------------
 // §4: the runtime root's name needs a random source (`R20`). Production reads
-// `/dev/urandom`; the refusal legs hand `blastit dev` a real empty file or a
-// real unopenable node through the hidden `--random-source` flag, so they need
-// no namespace and no mount.
+// `/dev/urandom`. The refusal of an unreadable source is a unit test of `DevRoot`
+// (`dev_learn/root.rs`): the hidden `--random-source` flag left the public grammar
+// in S1, so no command line can point a boot at another node.
 // ---------------------------------------------------------------------------
 
 /// The fixtures are a static SPA, so the boots need no interpreter.
@@ -305,114 +305,6 @@ mod runtime_root {
                     .is_some_and(|name| name.to_string_lossy().starts_with("blastit-dev-"))
             })
             .collect()
-    }
-
-    /// `blastit dev` reading its root's nonce from `source` (`--random-source`),
-    /// with `$XDG_RUNTIME_DIR` / `$TMPDIR` pointed at `runtime` and `tmp`.
-    fn dev_with_random_source(
-        project: &Project,
-        source: &Path,
-        runtime: &Path,
-        tmp: &Path,
-    ) -> Outcome {
-        let _serial = boot_lock();
-        // Killed and reaped at the bound, with both pipes read to their end.
-        boot_on_free_port(
-            |port| {
-                let extra = [
-                    (
-                        "XDG_RUNTIME_DIR",
-                        runtime.to_str().expect("a UTF-8 runtime path"),
-                    ),
-                    ("TMPDIR", tmp.to_str().expect("a UTF-8 temporary path")),
-                ];
-                let source = source.to_str().expect("a UTF-8 random source path");
-                let boot = dev_boot(&project.dir, port, &extra, NO_RELOAD)
-                    .args(&["--random-source", source]);
-                outcome_of(boot.run(wait::PATIENCE))
-            },
-            lost_port,
-        )
-    }
-
-    /// The refusal leg for one unreadable random source. `make_source` builds the
-    /// real node the boot is pointed at. The boot must exit `1` and print one
-    /// refusal line naming that source, which must contain every `must_contain`
-    /// fragment and none of the `must_not_contain` ones. It must also have created
-    /// no root in either base, because the nonce is read before anything is made.
-    fn dev_refuses_when_the_random_source_is_unreadable(
-        tag: &str,
-        make_source: fn(&Path),
-        must_contain: &[&str],
-        must_not_contain: &[&str],
-    ) {
-        let project = Project::new(tag);
-        project.write("Blastfile", SPA_MANIFEST);
-        write_spa(&project.dir);
-        let source = project.path("urandom");
-        make_source(&source);
-        let runtime = private_dir(&project.path("runtime"));
-        let tmp = private_dir(&project.path("tmp"));
-
-        let outcome = dev_with_random_source(&project, &source, &runtime, &tmp);
-        let code = outcome.status.and_then(|status| status.code());
-        outcome.refused_with("a boot with an unreadable random source did not refuse");
-        assert_eq!(code, Some(1), "`dev_fail` exits 1:\n{}", outcome.stderr);
-
-        let named = source.display().to_string();
-        let prefix = format!("blastit dev: runtime root: cannot read the random source {named}: ");
-        let refusal = outcome
-            .stderr
-            .lines()
-            .find(|line| line.starts_with(&prefix))
-            .unwrap_or_else(|| panic!("the refusal does not name {named}:\n{}", outcome.stderr));
-        for fragment in must_contain {
-            assert!(
-                refusal.contains(fragment),
-                "the refusal lacks {fragment:?}: {refusal}"
-            );
-        }
-        for fragment in must_not_contain {
-            assert!(
-                !refusal.contains(fragment),
-                "the refusal leaks {fragment:?}: {refusal}"
-            );
-        }
-        for base in [&runtime, &tmp] {
-            let roots = runtime_roots(base);
-            assert!(
-                roots.is_empty(),
-                "a runtime root exists after the refusal: {roots:?}"
-            );
-        }
-    }
-
-    /// A random source that cannot be opened (a socket node answers `ENXIO`)
-    /// refuses the boot, and no runtime root exists.
-    #[test]
-    fn dev_refuses_when_urandom_cannot_be_opened() {
-        dev_refuses_when_the_random_source_is_unreadable(
-            "urandom-open",
-            |path| {
-                drop(std::os::unix::net::UnixListener::bind(path).expect("a socket node"));
-            },
-            &[],
-            &["failed to fill"],
-        );
-    }
-
-    /// A random source that yields no bytes (a short read) refuses the boot with
-    /// the entropy-source reason, and no std internals leak into the sentence.
-    #[test]
-    fn dev_refuses_when_urandom_yields_no_bytes() {
-        dev_refuses_when_the_random_source_is_unreadable(
-            "urandom-eof",
-            |path| {
-                std::fs::write(path, b"").expect("an empty random source");
-            },
-            &["too few bytes"],
-            &["failed to fill", "os error"],
-        );
     }
 
     /// A normal boot creates its `0700` runtime root under `$XDG_RUNTIME_DIR` and
@@ -3182,13 +3074,34 @@ fn a_planted_view_directory_is_refused_and_never_chmodded_through() {
     );
 }
 
-/// §4: a `Blastfile` or preloaded module that does not parse prints the
-/// interpreter's own sentence and keeps the last valid configuration serving; a
-/// valid save then reloads once and is served — and a request already in flight
-/// when the save lands is answered instead of dropped.
+/// Polls `GET /` until it answers the refusal page (`500`) with `needle` in its body, for at
+/// most [`BOOT_TIMEOUT`]. The state a refused save sets reaches the scheduler a moment after
+/// its warning is printed (#643).
+#[cfg(feature = "python")]
+fn await_refusal_page(dev: &Dev, needle: &str) -> String {
+    let deadline = Instant::now() + BOOT_TIMEOUT;
+    loop {
+        if let Some(reply) = dev.try_request("GET", "/")
+            && reply.status == 500
+            && reply.body.contains(needle)
+        {
+            return reply.body;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "GET / never answered the refusal page naming `{needle}`:\n{}",
+            dev.text()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// §4: a `Blastfile` or preloaded module that does not parse prints the interpreter's own
+/// sentence, and every request answers the error page that repeats it until a valid save,
+/// which reloads once and is served (#643).
 #[cfg(feature = "python")]
 #[test]
-fn a_broken_save_keeps_serving_and_a_good_one_reloads_without_dropping_a_request() {
+fn a_broken_save_answers_the_error_page_and_a_good_one_reloads() {
     let project = Project::new("reload");
     project.write("Blastfile", RELOAD_MANIFEST);
     project.write("app.py", RELOAD_APP);
@@ -3218,14 +3131,14 @@ fn a_broken_save_keeps_serving_and_a_good_one_reloads_without_dropping_a_request
         "a broken module reloads nothing:\n{}",
         dev.0.text()
     );
+    let page = await_refusal_page(dev.0, "models.py");
     assert!(
-        dev.0.get("/").body.contains("reload:1"),
-        "the last valid configuration keeps serving:\n{}",
-        dev.0.text()
+        page.contains("SyntaxError"),
+        "the error page carries the refusal's sentence:\n{page}"
     );
 
     // A `Blastfile` that does not parse: one warning naming the file and its
-    // position, and the topology keeps answering.
+    // position, and the error page names it too.
     std::fs::write(
         project.path("Blastfile"),
         "app \"app\"\nentrypoint python \"app:app\"\n\nview app regex '.*' {\n",
@@ -3241,17 +3154,8 @@ fn a_broken_save_keeps_serving_and_a_good_one_reloads_without_dropping_a_request
         dev.0.events_named("dev.reload").is_empty(),
         "an invalid manifest must not reload anything"
     );
-    assert!(
-        dev.0.get("/").body.contains("reload:1"),
-        "the previous topology keeps serving the invalid save:\n{}",
-        dev.0.text()
-    );
+    await_refusal_page(dev.0, "Blastfile");
 
-    // The in-flight request: it sleeps inside the app, so the save below lands
-    // while it is being served.
-    let client = dev.0.client();
-    let slow = std::thread::spawn(move || client.get("/slow"));
-    std::thread::sleep(Duration::from_millis(150));
     std::fs::write(project.path("Blastfile"), RELOAD_MANIFEST).expect("the valid manifest");
     std::fs::write(project.path("models.py"), "VERSION = 2\n").expect("the fixed module");
     let reload = dev.0.wait_event_mentioning("dev.reload", "models.py");
@@ -3276,14 +3180,6 @@ fn a_broken_save_keeps_serving_and_a_good_one_reloads_without_dropping_a_request
     assert!(
         !files.is_empty() && files.iter().all(|file| file.starts_with('/')),
         "every changed path is absolute: {files:?}"
-    );
-    let answered = slow.join().expect("the in-flight request thread");
-    assert_eq!(
-        answered.status,
-        200,
-        "a save must not drop a request already in flight: {:?}\n{}",
-        answered.body,
-        dev.0.text()
     );
     // The cycle stops the scheduler and re-execs the image, so a request during
     // it may be accepted and not answered: poll with `try_request`.

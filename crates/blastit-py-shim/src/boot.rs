@@ -21,7 +21,7 @@
 
 use std::ffi::CStr;
 use std::os::fd::FromRawFd;
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 
@@ -83,25 +83,30 @@ fn boot(py: Python<'_>, req: &Preload) -> Result<(Box<Zygote>, Answer), String> 
         None => None,
     };
     let (tracker, socket) = install_tracker(py, req)?;
+    let root = req.root.as_deref();
     let app = match req.app.as_deref() {
-        Some(spec) => {
-            import_callable(py, spec).map_err(|err| format!("BLASTIT_APP ({spec}): {err}"))?
-        }
+        Some(spec) => import_callable(py, spec)
+            .map_err(|err| describe(py, &format!("BLASTIT_APP ({spec})"), &err, root))?,
         // An all-static site has no app to import: every answer comes from the
         // scheduler, so there is nothing to preload and no heap to inherit.
         None => py.None(),
     };
     for module in &req.preload {
         if let Err(err) = py.import(module.as_str()) {
-            return Err(format!("BLASTIT_PRELOAD ({module}): {err}"));
+            return Err(describe(
+                py,
+                &format!("BLASTIT_PRELOAD ({module})"),
+                &err,
+                root,
+            ));
         }
     }
     if let Some(warmup) = req.warmup.as_deref() {
         let callable = import_callable(py, warmup)
-            .map_err(|err| format!("BLASTIT_WARMUP ({warmup}): {err}"))?;
+            .map_err(|err| describe(py, &format!("BLASTIT_WARMUP ({warmup})"), &err, root))?;
         callable
             .call0(py)
-            .map_err(|err| format!("BLASTIT_WARMUP ({warmup}): {err}"))?;
+            .map_err(|err| describe(py, &format!("BLASTIT_WARMUP ({warmup})"), &err, root))?;
     }
     report_boot(py, tracker.as_ref(), socket);
     py.run(CLOSE_AND_COLLECT, None, None).map_err(|err| {
@@ -130,6 +135,66 @@ fn boot(py: Python<'_>, req: &Preload) -> Result<(Box<Zygote>, Answer), String> 
             .map_or_else(Vec::new, |paths| paths.sys_path.clone()),
     };
     Ok((Box::new(Zygote { app }), answer))
+}
+
+/// The most of a step's sentence, in characters: one line a refusal can carry.
+const SENTENCE_MAX: usize = 400;
+
+/// `step` and the failure `err`, as one line: the innermost traceback frame of `err` under the
+/// project `root` is named after the message, as `(<file>, line N)`, so a refusal says where
+/// the app raised. Frames outside `root` and in `site-packages` are skipped, and a traceback
+/// with no such frame names only the message.
+fn describe(py: Python<'_>, step: &str, err: &PyErr, root: Option<&[u8]>) -> String {
+    let frame = root.and_then(|root| {
+        innermost_frame_under(
+            py,
+            err,
+            std::path::Path::new(std::ffi::OsStr::from_bytes(root)),
+        )
+    });
+    let message = match frame {
+        Some((file, line)) => format!("{err} ({file}, line {line})"),
+        None => err.to_string(),
+    };
+    let line = format!("{step}: {message}")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    match line.char_indices().nth(SENTENCE_MAX) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line,
+    }
+}
+
+/// The innermost frame of `err`'s traceback whose file lies under `root`, as `(file, line)`.
+fn innermost_frame_under(
+    py: Python<'_>,
+    err: &PyErr,
+    root: &std::path::Path,
+) -> Option<(String, i64)> {
+    let mut found = None;
+    let mut node = err.traceback(py).map(|traceback| traceback.into_any());
+    while let Some(current) = node {
+        let file = current
+            .getattr("tb_frame")
+            .and_then(|frame| frame.getattr("f_code"))
+            .and_then(|code| code.getattr("co_filename"))
+            .and_then(|name| name.extract::<String>());
+        let line = current
+            .getattr("tb_lineno")
+            .and_then(|line| line.extract::<i64>());
+        if let (Ok(file), Ok(line)) = (file, line)
+            && std::path::Path::new(&file).starts_with(root)
+            && !file.contains("/site-packages/")
+        {
+            found = Some((file, line));
+        }
+        node = current
+            .getattr("tb_next")
+            .ok()
+            .filter(|next| !next.is_none());
+    }
+    found
 }
 
 /// Arms the dev-only loaded-file tracker and takes ownership of the report
