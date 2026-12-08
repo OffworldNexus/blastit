@@ -9,9 +9,8 @@
 #![allow(clippy::expect_used)]
 
 use crate::{
-    decode_json, encode_json, encode_pretty, Component, Event, EventKind, InitRefused, Outcome,
-    ProcessExited, ProcessUnowned, RequestInfo, RetireReason, Runtime, UnownedAction,
-    WebSocketOpen,
+    Component, Event, EventKind, InitRefused, Outcome, ProcessExited, ProcessUnowned, RequestInfo,
+    RetireReason, Runtime, UnownedAction, WebSocketOpen, decode_json, encode_json, encode_pretty,
 };
 
 fn unowned(action: UnownedAction) -> Event {
