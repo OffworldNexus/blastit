@@ -61,6 +61,14 @@ impl Glyphs {
             Self::Ascii => "...",
         }
     }
+
+    /// The mark between two items on one line, such as `0 done · 1 refused`.
+    pub fn separator(self) -> &'static str {
+        match self {
+            Self::Unicode => " · ",
+            Self::Ascii => " - ",
+        }
+    }
 }
 
 /// What one stream may show. It is `Copy`, and it is decided once per stream.

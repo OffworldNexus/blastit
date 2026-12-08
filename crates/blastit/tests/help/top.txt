@@ -1,0 +1,28 @@
+blastit: run each route of a web app in a sandbox with only its rights
+
+Each route runs with only the rights its Blastfile declares. With no command,
+blastit serves the app in production.
+
+Usage: blastit [OPTIONS] [COMMAND]
+
+Commands:
+  dev           run the app on this machine, no sudo, with live reload
+  check, test   prove the Blastfile matches what the app really does
+  fmt           rewrite a Blastfile in its canonical layout
+  lsp           language server for editors, on stdin and stdout
+  completions   print shell completions for bash, zsh or fish
+  help          show the help of a command
+  (none)        serve in production: needs root or capabilities, fails closed
+
+Options:
+  --preset NAME   production defaults for a platform: digitalocean-paas,
+                  compose-traefik (also BLASTIT_PRESET)
+  --color WHEN    auto, always or never (default auto)
+  -q, --quiet     only problems and results
+  -v, --verbose   also debug events
+  -h, --help      show this help
+  -V, --version   print the version
+
+Exit codes: 0 done - 1 refused or failed - 2 usage or configuration error
+
+See also: blastit help dev, https://offworldnexus.github.io/blastit/

@@ -1,0 +1,23 @@
+blastit check: prove the Blastfile matches what the app really does
+
+Runs the app's tests where the runtime has a test runner, then fails if a
+request reached no view, a query was not granted, or a grant or view was never
+used.
+
+Usage: blastit check [OPTIONS] [-- TEST_ARGS...]
+       blastit test [OPTIONS] [-- TEST_ARGS...] (the same command)
+
+Options:
+  --json         one JSON report on stdout; everything else goes to stderr
+  --learn        write what the run needed into the Blastfile
+  --dry-run      with --learn: show the change and write nothing
+  -h, --help     show this help
+  -- TEST_ARGS   passed to the app's test runner (pytest for Python)
+
+Examples:
+  blastit check          run the tests and verify the Blastfile
+  blastit check --json   the same, as one document for CI and agents
+
+Exit codes: 0 clean - 1 findings - 2 could not start - 3 the tests failed
+
+See also: blastit dev --help, https://offworldnexus.github.io/blastit/ci/

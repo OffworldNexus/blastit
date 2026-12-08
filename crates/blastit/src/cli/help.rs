@@ -1,16 +1,26 @@
-//! The help pages of the public commands (`cli-ux.md` §5.2).
-//!
-//! These are the texts `--help`, `-h` and `help` have always printed. They are
-//! plain text, written through `Out` as a `Code` block, so they carry no colour and
-//! no padding of their own. S2 replaces them with generated pages, and deletes these
-//! constants then.
+//! The help pages of the public commands (`cli-ux.md` §1.2, §5.2). Every page is a
+//! [`HelpPage`] of `blastit-term`, built here from the clap model of [`Cli`] and the
+//! [`CommandDoc`] that sits next to each grammar. The caller renders it with the
+//! capabilities of stdout. A flag, its meaning and its place in the usage come from the
+//! definition clap parses with, so a page cannot name a flag the parser does not take,
+//! and no internal flag can appear: `Reexec` is not in this model.
 
-use crate::config::{MANIFEST_ENV, preset_help};
+use blastit_term::help::HelpPage;
+use clap::builder::StyledStr;
+use clap::{Arg, ArgAction, Command, CommandFactory};
 
-/// The command a help page is about.
+use super::args::{
+    CHECK_DOC, COMPLETIONS_DOC, Cli, CommandDoc, DEV_DOC, FMT_DOC, HELP_DOC, LSP_DOC, TOP_DOC,
+};
+use crate::config::preset_names;
+
+/// The meaning of the production row, the command a container runs with no arguments.
+const NONE_MEANING: &str = "serve in production: needs root or capabilities, fails closed";
+
+/// The page a command word asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Topic {
-    /// Production: the bare `blastit`, with the presets.
+    /// The top-level page: `blastit --help`, `blastit -h` and `blastit help`.
     Production,
     /// `blastit dev`.
     Dev,
@@ -22,10 +32,12 @@ pub(super) enum Topic {
     Lsp,
     /// `blastit completions`.
     Completions,
+    /// `blastit help`.
+    Help,
 }
 
 impl Topic {
-    /// The topic a command word names, as typed. `serve` is no command this build has.
+    /// The topic a command word names, as typed. `test` is `check`.
     pub(super) fn named(word: &str) -> Option<Self> {
         match word {
             "blastit" => Some(Self::Production),
@@ -34,105 +46,209 @@ impl Topic {
             "fmt" => Some(Self::Fmt),
             "lsp" => Some(Self::Lsp),
             "completions" => Some(Self::Completions),
+            "help" => Some(Self::Help),
             _ => None,
         }
     }
 
-    /// The help page, without a trailing newline.
-    pub(super) fn text(self) -> String {
+    /// The subcommand the page describes. `None` is the top-level page.
+    fn command(self) -> Option<&'static str> {
         match self {
-            Self::Production => format!(
-                "usage:\n{USAGE}\n\npresets (`--preset NAME`, or `BLASTIT_PRESET=NAME`; \
-                 every BLASTIT_* variable that is set wins over one):\n{}",
-                preset_help()
-            ),
-            Self::Dev => DEV_USAGE.to_string(),
-            Self::Check => CHECK_USAGE.to_string(),
-            Self::Fmt => FMT_USAGE.replace("{env}", MANIFEST_ENV),
-            Self::Lsp => LSP_USAGE.to_string(),
-            Self::Completions => COMPLETIONS_USAGE.to_string(),
+            Self::Production => None,
+            Self::Dev => Some("dev"),
+            Self::Check => Some("check"),
+            Self::Fmt => Some("fmt"),
+            Self::Lsp => Some("lsp"),
+            Self::Completions => Some("completions"),
+            Self::Help => Some("help"),
+        }
+    }
+
+    /// The examples, exit codes and "see also" of the page.
+    fn doc(self) -> &'static CommandDoc {
+        match self {
+            Self::Production => &TOP_DOC,
+            Self::Dev => &DEV_DOC,
+            Self::Check => &CHECK_DOC,
+            Self::Fmt => &FMT_DOC,
+            Self::Lsp => &LSP_DOC,
+            Self::Completions => &COMPLETIONS_DOC,
+            Self::Help => &HELP_DOC,
         }
     }
 }
 
-/// The commands and their arguments, under the production header.
-///
-/// The re-exec grammar stage 0 uses for stage 1 and `--role=dbproxy` is deliberately
-/// absent: it is plumbing between two images of this program (`A-8`).
-const USAGE: &str = "  blastit [--preset NAME]                    production: stage 0, the real environment\n  blastit dev     [--port N] [--host ADDR] [--learn] [--no-reload]\n                                             unprivileged single-UID simulation (no sudo)\n  blastit check   [--json] [--learn [--dry-run]] [-- ARGS...]\n                                             audit a pytest suite (alias: test)\n  blastit fmt     [--check] [PATH]           rewrite a Blastfile in the canonical layout\n  blastit lsp                                speak LSP on stdin/stdout (editors)\n  blastit completions bash|zsh|fish          print a shell completion script\n  blastit help [dev|check|fmt|lsp|completions] print one command's help\n\n  -q, --quiet     only problems and results: no banner, no `info` rows, app output included; warnings and errors still print (default: `info`)\n  -v, --verbose   add `debug` events (default level: `info`)\n  -h, --help      print this help\n  -V, --version   print the version\n\n-q and -v may stand before or after the command. They have no effect on fmt, lsp, help or completions.";
+/// The page of `topic`, from the command model. The caller renders it.
+pub(super) fn page(topic: Topic) -> HelpPage {
+    let root = Cli::command();
+    let subcommand = topic
+        .command()
+        .and_then(|name| root.find_subcommand(name).map(|command| (name, command)));
+    match subcommand {
+        Some((name, command)) => build(command, &format!("blastit {name}"), topic.doc()),
+        None => build(&root, "blastit", Topic::Production.doc()),
+    }
+}
 
-/// `blastit dev --help`.
-const DEV_USAGE: &str = "\
-usage: blastit dev [--port N] [--host ADDR] [--learn] [--no-reload]
+/// The page of one command: its purpose, description, usage, rows and documentation.
+/// The top-level command is the one that has subcommands, and it lists them.
+fn build(command: &Command, name: &str, doc: &CommandDoc) -> HelpPage {
+    let top = command.has_subcommands();
+    let mut page = HelpPage::new(name, &text_of(command.get_about()));
+    for paragraph in description(command) {
+        page.describe(&paragraph);
+    }
+    for line in usage_lines(command, name, top) {
+        page.usage(&line);
+    }
+    if top {
+        for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
+            page.command(&command_cell(sub), &text_of(sub.get_about()));
+        }
+        page.command("(none)", NONE_MEANING);
+    }
+    for arg in command.get_arguments().filter(|arg| option_shown(arg, top)) {
+        page.option(&spelling(arg), &meaning(arg));
+    }
+    for (line, comment) in doc.examples {
+        page.example(line, comment);
+    }
+    for code in doc.exit_codes {
+        page.exit_code(code);
+    }
+    for item in doc.see_also {
+        page.see_also(item);
+    }
+    page
+}
 
-  --port N      port to bind, 1..=65535 (default 8080, or PORT when set)
-  --host ADDR   IP address to bind (default 127.0.0.1); a non-loopback
-                address needs BLASTIT_DEV_EXPOSE=1
-  --learn       observe requests and SQL and propose manifest additions
-  --no-reload   turn live reload off: nothing is watched, and no
-                `dev.reload.unavailable` warning is printed
-  -h, --help    print this help
+/// Whether an argument is listed: not hidden, and on the top-level page or not global.
+/// The global flags are listed once, on the top-level page.
+fn option_shown(arg: &Arg, top: bool) -> bool {
+    !arg.is_hide_set() && (top || !arg.is_global_set())
+}
 
-`blastit dev` runs the real five-role tree as the current uid: no sudo, no
-capabilities, not a sandbox. Use `blastit` for production.";
+/// The usage line of `command`, then one line per alias of it (`cli-ux.md` §5.2).
+fn usage_lines(command: &Command, name: &str, top: bool) -> Vec<String> {
+    let tail = usage_tail(command, top);
+    let mut lines = vec![format!("{name} {tail}").trim_end().to_string()];
+    for alias in command.get_visible_aliases() {
+        let line = format!("blastit {alias} {tail}   (the same command)");
+        lines.push(line.trim_end().to_string());
+    }
+    lines
+}
 
-/// `blastit check --help`.
-const CHECK_USAGE: &str = "\
-usage: blastit check [--json] [--learn [--dry-run]] [-- ARGS...]
-       blastit test  ...                    exact alias of `check`
+/// What follows the command word on a usage line: `[OPTIONS]`, then the positional
+/// arguments, then `[COMMAND]` on the top-level page.
+fn usage_tail(command: &Command, top: bool) -> String {
+    let mut parts = Vec::new();
+    if command
+        .get_arguments()
+        .any(|arg| !arg.is_positional() && option_shown(arg, top))
+    {
+        parts.push("[OPTIONS]".to_string());
+    }
+    parts.extend(
+        command
+            .get_arguments()
+            .filter(|arg| arg.is_positional() && !arg.is_hide_set())
+            .map(positional_token),
+    );
+    if top {
+        parts.push("[COMMAND]".to_string());
+    }
+    parts.join(" ")
+}
 
-  --json        write at most one JSON document to stdout; everything else,
-                including pytest output, goes to stderr
-  --learn       observe requests and SQL and propose manifest additions
-  --dry-run     with --learn, report the proposal without writing it
-  -- ARGS...    passed to `pytest -q` verbatim
-  -h, --help    print this help
+/// A positional argument on a usage line: `<NAME>` when required, `[NAME]` when not,
+/// with `-- ` before the arguments that follow `--`, and `...` for a list.
+fn positional_token(arg: &Arg) -> String {
+    let dots = if matches!(arg.get_action(), ArgAction::Append) {
+        "..."
+    } else {
+        ""
+    };
+    let dashes = if arg.is_last_set() { "-- " } else { "" };
+    let inner = format!("{dashes}{}{dots}", value_of(arg));
+    if arg.is_required_set() {
+        format!("<{inner}>")
+    } else {
+        format!("[{inner}]")
+    }
+}
 
-Exit codes: 0 clean, 1 completeness findings, 2 CLI/config error, 3 pytest
-failed (including exit 5, no tests collected).";
+/// The name a value is shown by: the argument's value name.
+fn value_of(arg: &Arg) -> String {
+    arg.get_value_names()
+        .and_then(|names| names.first())
+        .map_or_else(|| "VALUE".to_string(), |name| name.to_string())
+}
 
-/// `blastit fmt --help`. `{env}` is filled in from [`MANIFEST_ENV`].
-const FMT_USAGE: &str = "\
-usage: blastit fmt [--check] [PATH]
+/// The spelling of an option in the options table, such as `-h, --help` or
+/// `--port N`, or of a positional argument, such as `-- TEST_ARGS`.
+fn spelling(arg: &Arg) -> String {
+    if arg.is_positional() {
+        let value = value_of(arg);
+        return if arg.is_last_set() {
+            format!("-- {value}")
+        } else {
+            value
+        };
+    }
+    let mut out = String::new();
+    if let Some(short) = arg.get_short() {
+        out.push('-');
+        out.push(short);
+    }
+    if let Some(long) = arg.get_long() {
+        out.push_str(if out.is_empty() { "" } else { ", " });
+        out.push_str("--");
+        out.push_str(long);
+    }
+    if arg.get_action().takes_values() {
+        out.push(' ');
+        out.push_str(&value_of(arg));
+    }
+    out
+}
 
-  --check       change nothing; name every file that is not in canonical
-                layout and exit 1
-  PATH          the file to format (default ./Blastfile, or {env})
-  -h, --help    print this help
+/// The meaning of an option: its help, with the production presets named on
+/// `--preset`, which the build knows and the help cannot.
+fn meaning(arg: &Arg) -> String {
+    if arg.get_long() == Some("preset") {
+        return format!(
+            "production defaults for a platform: {} (also BLASTIT_PRESET)",
+            preset_names().join(", ")
+        );
+    }
+    text_of(arg.get_help())
+}
 
-`blastit fmt` rewrites the file in the canonical layout: one directive per line,
-four spaces per level, one blank line between sections. Comments are kept, and
-without --check the rewrite is atomic and keeps the file's mode.
+/// The paragraphs of a command's description: its long help, without the first
+/// paragraph, which is its purpose.
+fn description(command: &Command) -> Vec<String> {
+    let about = text_of(command.get_about());
+    let about = about.trim_end_matches('.');
+    text_of(command.get_long_about())
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|paragraph| !paragraph.is_empty() && paragraph.trim_end_matches('.') != about)
+        .map(str::to_string)
+        .collect()
+}
 
-Exit codes: 0 clean or rewritten, 1 --check found a file that is not canonical,
-2 the file could not be read, parsed or written.";
+/// The left cell of a command row: its name, then its visible aliases.
+fn command_cell(sub: &Command) -> String {
+    let mut cell = sub.get_name().to_string();
+    for alias in sub.get_visible_aliases() {
+        cell.push_str(", ");
+        cell.push_str(alias);
+    }
+    cell
+}
 
-/// `blastit lsp --help`.
-const LSP_USAGE: &str = "\
-usage: blastit lsp
-
-Reads LSP messages on stdin and answers on stdout, for an editor to spawn:
-`blastit lsp` takes no argument and no file, reads no `BLASTIT_*` variable,
-opens no path and holds no privilege. Diagnostics, formatting and hover go to
-the editor, not to a terminal, so there is nothing else to print.
-
-  -h, --help    print this help
-
-Exit codes: 0 after the client said `shutdown`, 1 if it disappeared without
-one, 2 a command-line error.";
-
-/// `blastit completions --help`. The script is written to stdout, with no colour.
-const COMPLETIONS_USAGE: &str = "\
-usage: blastit completions bash|zsh|fish
-
-  bash|zsh|fish   the shell the script is for, written to stdout
-  -h, --help      print this help
-
-Load the script in the shell you use:
-  source <(blastit completions bash)     bash: put it in ~/.bashrc
-  blastit completions fish | source      fish: put it in config.fish
-  mkdir -p ~/.zfunc && blastit completions zsh > ~/.zfunc/_blastit
-                                         zsh: add `fpath=(~/.zfunc $fpath)`
-                                         before `compinit` in ~/.zshrc
-
-Exit codes: 0 printed, 2 a missing or unknown shell.";
+/// The plain text of a styled help string, empty when there is none.
+fn text_of(styled: Option<&StyledStr>) -> String {
+    styled.map(ToString::to_string).unwrap_or_default()
+}

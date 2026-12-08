@@ -245,7 +245,7 @@ fn a_missing_or_unknown_shell_is_refused_with_the_shells_named() {
 }
 
 /// `blastit completions --help` and `blastit help completions` print the page of the
-/// command: its usage line first, and exit `0`.
+/// command: its title first, then its usage, and exit `0`.
 #[test]
 fn the_completions_help_page_names_its_usage() {
     let scratch = Scratch::private(&std::env::temp_dir(), "e2e", "help");
@@ -253,7 +253,13 @@ fn the_completions_help_page_names_its_usage() {
         let output = run(&scratch, arguments);
         assert_eq!(output.status.code(), Some(0), "{arguments:?}: {output:?}");
         assert!(
-            output.stdout.starts_with(b"usage: blastit completions "),
+            output.stdout.starts_with(
+                b"blastit completions: print shell completions for bash, zsh or fish\n"
+            ),
+            "{arguments:?}: {output:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("Usage: blastit completions "),
             "{arguments:?}: {output:?}"
         );
     }

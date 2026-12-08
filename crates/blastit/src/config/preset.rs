@@ -148,15 +148,6 @@ pub fn preset_unknown(name: &str, source: &str) -> ConfigError {
     )
 }
 
-/// The known presets, one per line and indented, for the usage text (E1).
-pub fn preset_help() -> String {
-    PRESETS
-        .iter()
-        .map(|preset| format!("  {}: {}", preset.name(), preset.summary()))
-        .collect::<Vec<String>>()
-        .join("\n")
-}
-
 /// Whether a [`Config`] may take its preset from `BLASTIT_PRESET` (E1,
 /// `ADR-0005`).
 ///

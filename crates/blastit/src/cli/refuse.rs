@@ -349,6 +349,20 @@ fn scope(command: Option<&str>) -> String {
     command.map_or_else(|| "blastit".to_string(), |name| format!("blastit {name}"))
 }
 
+/// The refusal for a `help` word that names no command: the help of the nearest command
+/// when one is similar enough, and the top-level help otherwise.
+pub(super) fn unknown_topic(word: &str, root: &Command) -> Refusal {
+    let fix = closest(word, command_names(root)).map_or_else(
+        || "blastit --help".to_string(),
+        |name| format!("blastit help {name}"),
+    );
+    plain(
+        &format!("blastit has no command `{word}`"),
+        None,
+        Some(&fix),
+    )
+}
+
 /// The `fix:` that names the help of the command. `help` has no help of its own,
 /// so a line that is about `help` gets the top-level help. The internal grammar has
 /// none.

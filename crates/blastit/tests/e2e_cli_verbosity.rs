@@ -267,7 +267,7 @@ fn the_flags_stand_before_or_after_the_command() {
     let help = run_cli("place-help", &["help", "dev", "-v"]);
     assert_eq!(help.status.code(), Some(0), "{help:?}");
     assert!(
-        text(&help.stdout).contains("usage: blastit dev"),
+        text(&help.stdout).contains("Usage: blastit dev"),
         "{help:?}"
     );
 }
@@ -280,15 +280,15 @@ fn the_help_names_both_flags_in_one_line_each() {
     assert_eq!(help.status.code(), Some(0), "{help:?}");
     let stdout = text(&help.stdout);
     assert!(
-        stdout.contains("  -q, --quiet     only problems and results: no banner, no `info` rows, app output included; warnings and errors still print (default: `info`)\n"),
+        stdout
+            .lines()
+            .any(|line| line.contains("-q, --quiet") && line.ends_with("only problems and results")),
         "{stdout}"
     );
     assert!(
-        stdout.contains("  -v, --verbose   add `debug` events (default level: `info`)\n"),
-        "{stdout}"
-    );
-    assert!(
-        stdout.contains("-q and -v may stand before or after the command. They have no effect on fmt, lsp, help or completions.\n"),
+        stdout
+            .lines()
+            .any(|line| line.contains("-v, --verbose") && line.ends_with("also debug events")),
         "{stdout}"
     );
 }

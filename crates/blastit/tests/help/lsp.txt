@@ -1,0 +1,18 @@
+blastit lsp: language server for editors, on stdin and stdout
+
+Reads LSP messages on stdin and answers on stdout, for an editor to spawn. It
+takes no argument and no file, reads no BLASTIT_* variable and holds no
+privilege.
+
+Usage: blastit lsp [OPTIONS]
+
+Options:
+  -h, --help   show this help
+
+Examples:
+  blastit lsp          started by the editor, on stdin and stdout
+  blastit lsp --help   this page
+
+Exit codes: 0 after shutdown - 1 the client vanished - 2 usage error
+
+See also: blastit dev --help, https://offworldnexus.github.io/blastit/

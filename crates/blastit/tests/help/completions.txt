@@ -1,0 +1,18 @@
+blastit completions: print shell completions for bash, zsh or fish
+
+The script is written to stdout, with no colour.
+
+Usage: blastit completions [OPTIONS] [SHELL]
+
+Options:
+  SHELL        the shell the script is for: bash, zsh or fish
+  -h, --help   show this help
+
+Examples:
+  source <(blastit completions bash)            bash: add it to ~/.bashrc
+  blastit completions fish | source             fish: add it to config.fish
+  blastit completions zsh > ~/.zfunc/_blastit   zsh: on $fpath, before compinit
+
+Exit codes: 0 script printed - 2 missing or unknown shell
+
+See also: blastit --help, https://offworldnexus.github.io/blastit/

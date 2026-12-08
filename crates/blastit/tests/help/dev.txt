@@ -1,0 +1,22 @@
+blastit dev: run the app on this machine, no sudo, with live reload
+
+Runs the real process tree as your user: no sudo and no capabilities, and not a
+sandbox. Use bare `blastit` for production.
+
+Usage: blastit dev [OPTIONS]
+
+Options:
+  --port N      port to bind, 1 to 65535 (default 8080, or PORT when set)
+  --host ADDR   IP address to bind (default 127.0.0.1); a non-loopback address
+                needs BLASTIT_DEV_EXPOSE=1
+  --learn       observe requests and SQL and propose manifest additions
+  --no-reload   turn live reload off: nothing is watched
+  -h, --help    show this help
+
+Examples:
+  blastit dev               run the app on this machine, with live reload
+  blastit dev --port 3000   the same, on port 3000
+
+Exit codes: 0 stopped - 1 could not start - 2 usage or configuration error
+
+See also: blastit check --help, https://offworldnexus.github.io/blastit/

@@ -45,7 +45,7 @@ pub(crate) use manifest_io::{
     MANIFEST_ENV, display_path, manifest_path, missing_manifest, read_manifest,
 };
 pub use manifest_io::{mount_point, seccomp_requested, view_dir};
-pub use preset::{Preset, PresetChoice, PresetPolicy, preset_help, preset_names, preset_unknown};
+pub use preset::{Preset, PresetChoice, PresetPolicy, preset_names, preset_unknown};
 pub use settings::{Config, MIN_DEBT_TTL};
 pub use types::{
     ConfigError, Immortalize, LogFormat, Mode, NodeHandoff, Privilege, PythonHandoff, SpawnMode,

@@ -141,7 +141,7 @@ fn every_rule_answers_with_its_exact_words_and_exit_status() {
         Case {
             argv: &["help", "dev"],
             code: 0,
-            stdout: "usage: blastit dev [--port N]",
+            stdout: "blastit dev: run the app on this machine, no sudo, with live reload\n",
             stderr: "",
         },
         Case {

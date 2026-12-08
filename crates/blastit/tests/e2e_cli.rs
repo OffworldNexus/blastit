@@ -135,10 +135,10 @@ fn help_lists_the_commands_and_presets_but_never_the_internal_flags() {
     );
     let usage = String::from_utf8_lossy(&output.stdout).into_owned();
     for expected in [
-        "blastit dev",
-        "blastit check",
-        "blastit [--preset NAME]",
-        "--version",
+        "Usage: blastit [OPTIONS] [COMMAND]",
+        "Commands:",
+        "check, test",
+        "-V, --version",
     ] {
         assert!(usage.contains(expected), "{expected} is missing: {usage}");
     }
@@ -407,15 +407,15 @@ fn colour_is_decided_per_stream_and_the_two_variables_turn_it_off() {
     });
     let cli = Cli::new("colour");
 
-    // The help page is plain text on every stream: it never carries colour, so a
-    // terminal gets the same bytes as a pipe.
+    // The help page is coloured on a terminal, and only there: the pipe and the
+    // redirect below get the plain bytes (`cli-ux.md` §5.4, R4).
     let help = shell_command(&["--help"]);
-    let plain = run_in_pty(&script, &cli.dir, &help, &[("TERM", "xterm-256color")]);
-    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+    let coloured = run_in_pty(&script, &cli.dir, &help, &[("TERM", "xterm-256color")]);
+    assert_eq!(coloured.status.code(), Some(0), "{coloured:?}");
     assert!(
-        !String::from_utf8_lossy(&plain.stdout).contains('\u{1b}'),
-        "the help page is plain text: {}",
-        String::from_utf8_lossy(&plain.stdout)
+        String::from_utf8_lossy(&coloured.stdout).contains('\u{1b}'),
+        "the help page is coloured on a terminal: {}",
+        String::from_utf8_lossy(&coloured.stdout)
     );
 
     // The refusal is what carries colour on a terminal. Each variable alone is
@@ -449,7 +449,7 @@ fn colour_is_decided_per_stream_and_the_two_variables_turn_it_off() {
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let written = fs::read_to_string(&help_file).expect("the redirected help was written");
-    assert!(written.contains("usage:"), "{written}");
+    assert!(written.contains("Usage:"), "{written}");
     assert!(
         !written.contains('\u{1b}'),
         "stdout's answer is its own, not stderr's: {written}"

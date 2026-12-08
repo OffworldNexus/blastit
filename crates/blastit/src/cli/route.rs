@@ -26,9 +26,12 @@ pub(super) const INTERNAL_EXIT: u8 = 1;
 
 /// What a command line asks for.
 pub(super) enum Route {
-    /// Stdout, then exit `0`: help, the version or a completion script. The text ends in a
+    /// Stdout, then exit `0`: the version or a completion script. The text ends in a
     /// newline, and is written as it is.
     Print(String),
+    /// Stdout, then exit `0`: a help page. The root renders it, since only the root knows
+    /// the capabilities of stdout.
+    Help(Topic),
     /// A public command, parsed and validated.
     Public(Cli),
     /// An internal image, parsed and validated.
@@ -90,7 +93,7 @@ fn public(argv: &[OsString], help_asked: bool) -> Route {
     match Cli::try_parse_from(words(argv)) {
         Ok(cli) => admit(cli, argv),
         // `--help` wins wherever it stands, even beside a mistake (`A-8`).
-        Err(_) if help_asked => print(topic_on_line(argv)),
+        Err(_) if help_asked => Route::Help(topic_on_line(argv)),
         Err(error) => refused(
             refuse::refusal(&error, argv, &Cli::command(), Grammar::Public),
             USAGE_EXIT,
@@ -105,7 +108,7 @@ fn internal(argv: &[OsString], help_asked: bool) -> Route {
             Ok(()) => Route::Internal(reexec),
             Err(what) => refused(refuse::plain(&what, None, None), INTERNAL_EXIT),
         },
-        Err(_) if help_asked => print(Topic::Production),
+        Err(_) if help_asked => Route::Help(Topic::Production),
         Err(error) => refused(
             refuse::refusal(&error, argv, &Reexec::command(), Grammar::Internal),
             INTERNAL_EXIT,
@@ -119,7 +122,7 @@ fn admit(cli: Cli, argv: &[OsString]) -> Route {
         return help_word(args.command.as_deref());
     }
     if help_flag(&cli) {
-        return print(selected(&cli));
+        return Route::Help(selected(&cli));
     }
     // clap may take a repeated flag without complaint, which is a mistake all the same.
     if let Some(refusal) = refuse::repeated_refusal(argv, &Cli::command()) {
@@ -231,17 +234,10 @@ fn check_rules(args: &CheckArgs) -> Option<Refusal> {
 /// `blastit help [COMMAND]`: the page, or a refusal for a word that is no command.
 fn help_word(command: Option<&str>) -> Route {
     match command {
-        None => print(Topic::Production),
+        None => Route::Help(Topic::Production),
         Some(name) => match Topic::named(name) {
-            Some(topic) => print(topic),
-            None => refused(
-                refuse::plain(
-                    &format!("blastit has no command `{name}`"),
-                    None,
-                    Some("blastit --help"),
-                ),
-                USAGE_EXIT,
-            ),
+            Some(topic) => Route::Help(topic),
+            None => refused(refuse::unknown_topic(name, &Cli::command()), USAGE_EXIT),
         },
     }
 }
@@ -274,12 +270,13 @@ fn help_flag(cli: &Cli) -> bool {
 /// The topic a parsed line asks help for: its command, or production.
 fn selected(cli: &Cli) -> Topic {
     match &cli.command {
-        None | Some(Public::Help(_)) => Topic::Production,
+        None => Topic::Production,
         Some(Public::Dev(_)) => Topic::Dev,
         Some(Public::Check(_)) => Topic::Check,
         Some(Public::Fmt(_)) => Topic::Fmt,
         Some(Public::Lsp(_)) => Topic::Lsp,
         Some(Public::Completions(_)) => Topic::Completions,
+        Some(Public::Help(_)) => Topic::Help,
     }
 }
 
@@ -330,11 +327,6 @@ fn words(argv: &[OsString]) -> Vec<OsString> {
     std::iter::once(OsString::from("blastit"))
         .chain(argv.iter().cloned())
         .collect()
-}
-
-/// The stdout text of a topic: its help page, with a newline at the end.
-fn print(topic: Topic) -> Route {
-    print_text(&topic.text())
 }
 
 /// The stdout text for `text`, with a newline at the end.

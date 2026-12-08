@@ -200,7 +200,7 @@ fn assert_sound(argv: &[OsString]) {
         Route::Refuse { exit, .. } => {
             assert!(matches!(exit, 1 | 2), "{argv:?}: refused with exit {exit}");
         }
-        Route::Print(_) | Route::Public(_) | Route::Internal(_) => {}
+        Route::Print(_) | Route::Help(_) | Route::Public(_) | Route::Internal(_) => {}
     }
 }
 

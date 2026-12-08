@@ -1,0 +1,20 @@
+blastit fmt: rewrite a Blastfile in its canonical layout
+
+One directive per line, four spaces per level, one blank line between sections.
+Comments are kept. Without --check the rewrite is atomic and keeps the file's
+mode.
+
+Usage: blastit fmt [OPTIONS] [PATH]
+
+Options:
+  --check      change nothing; name each file that is not canonical and exit 1
+  PATH         the file to format (default ./Blastfile, or BLASTIT_MANIFEST)
+  -h, --help   show this help
+
+Examples:
+  blastit fmt           rewrite ./Blastfile in the canonical layout
+  blastit fmt --check   list the files that are not canonical, change nothing
+
+Exit codes: 0 done - 1 not canonical (--check) - 2 unreadable or unparsable
+
+See also: blastit check --help, https://offworldnexus.github.io/blastit/

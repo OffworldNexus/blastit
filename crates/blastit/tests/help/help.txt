@@ -1,0 +1,16 @@
+blastit help: show the help of a command
+
+Prints the page of the command, the same page as `blastit COMMAND --help`.
+
+Usage: blastit help [COMMAND]
+
+Options:
+  COMMAND   the command to explain: dev, check, fmt, lsp, completions or help
+
+Examples:
+  blastit help         the top-level page
+  blastit help check   the same page as blastit check --help
+
+Exit codes: 0 shown - 2 no such command
+
+See also: blastit --help

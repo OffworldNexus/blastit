@@ -158,6 +158,12 @@ pub fn main(host: Host, argv: Vec<OsString>) -> u8 {
             }
             SUCCESS
         }
+        Route::Help(topic) => {
+            if let Some(human) = out.human() {
+                out.stdout(&human, &help::page(topic).render(out.stdout_caps()));
+            }
+            SUCCESS
+        }
         Route::Refuse { refusal, exit } => refuse(&out, refusal, exit),
         Route::Public(cli) => public(cli, &argv, &host, colour, &out, &handoff),
         Route::Internal(args) => internal(args, &host, colour, &out, &handoff.environment),
