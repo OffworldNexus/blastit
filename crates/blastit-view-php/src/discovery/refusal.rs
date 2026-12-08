@@ -70,6 +70,23 @@ pub fn php_probe_refusal(
     )
 }
 
+/// The sentence an `entrypoint php` boot fails with when the engine will not
+/// compile its entry (`ADR-0010` §3).
+///
+/// The route and the entry as written are the prefix [`php_probe_refusal`] uses,
+/// so the two sentences read alike. `engine` is the engine's own message, which
+/// names the file and, when the engine gives one, the line; the fix names the
+/// line in that case and the file otherwise. No packaging hint: a syntax error is
+/// not a missing library.
+pub fn php_entry_refusal(route: &str, entry: &str, engine: &str) -> String {
+    let fix = if engine.contains(" on line ") {
+        "fix the error at that line"
+    } else {
+        "fix the error in that file"
+    };
+    format!("route {route:?}: entrypoint php {entry:?}: {engine}; {fix}, then start blastit again")
+}
+
 /// Why the `entrypoint php` gate refused, before the sentence names the route.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PhpRefusal {

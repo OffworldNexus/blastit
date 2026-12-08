@@ -73,7 +73,7 @@ pub use process::{
     ExitKind, ProcessCap, ProcessExited, ProcessRetired, ProcessSpawned, ProcessUnowned,
     RetireReason, UnownedAction,
 };
-pub use refusal::{HttpRejected, PgRefuseReason, PgRefused, RejectReason};
+pub use refusal::{HttpRejected, InitRefused, PgRefuseReason, PgRefused, RejectReason};
 pub use request::{Outcome, RequestInfo};
 pub use runtime::{PhpRuntime, Runtime};
 pub use source::{Component, Stream};
@@ -137,6 +137,9 @@ pub enum EventKind {
     /// `blastit dev` started live reload and marked this many directories
     /// (§4.7 `reload`).
     Reload(ReloadBoot),
+    /// Blastit refused its own boot before anything served: a port another process holds,
+    /// an `entrypoint node` file that is not there (`init.refused`, `error`, `#650`).
+    InitRefused(InitRefused),
 }
 
 impl EventKind {
@@ -163,6 +166,7 @@ impl EventKind {
             Self::DevReloadUnavailable(_) => "dev.reload.unavailable",
             Self::ReloadCheck(_) => "reload.check",
             Self::Reload(_) => "reload",
+            Self::InitRefused(_) => "init.refused",
         }
     }
 
@@ -181,6 +185,7 @@ impl EventKind {
             | Self::PgRefused(_)
             | Self::ManifestWarning(_)
             | Self::DevReloadUnavailable(_) => Level::Warn,
+            Self::InitRefused(_) => Level::Error,
             Self::AppOutput(output) => match output.stream {
                 Stream::Stdout => Level::Info,
                 Stream::Stderr => Level::Warn,

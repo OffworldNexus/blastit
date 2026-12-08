@@ -1,0 +1,189 @@
+name: Vite matrix
+
+# The Vite major matrix (`#613`): Vite 6, 7 and 8 on the vanilla, react, vue and
+# svelte templates under `blastit dev`, and the vanilla app's own legs (`make
+# vite-matrix`). Two jobs live in this file. `ci.yml`'s `vite-subset` is the third
+# run: one app per major on Node 24, on every pull request.
+#
+# - `full` runs every template on Node 22, 24 and 26, on the scheduled run and on
+#   pull requests into `develop` whose head is a `release/*` branch. On any other
+#   pull request its jobs are skipped.
+# - `canary` runs the six `v8_` legs against `vite@latest`, then against the newest
+#   pre-release of the same major, on Node 24. It runs on the schedule and on demand
+#   only, never on a pull request, so it never blocks one. A red canary leg opens a
+#   `kind:bug` issue, one per version, or comments on the open one for that version,
+#   when the report step succeeds. A green leg does nothing: a human closes the issue.
+#
+# Each run asserts its own test count (`test result: ok. N passed`), so a filter that
+# matches nothing is a red step and not a silent green. Each leg pins `BLASTIT_NODE` to
+# the Node setup-node put on `PATH`.
+#
+# Runners are pinned, never `*-latest`. See `docs/knowledge/LESSONS.md`.
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+  pull_request:
+    branches: [develop]
+
+concurrency:
+  group: vite-matrix-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
+
+permissions:
+  contents: read
+
+env:
+  # Tool floor for the interpreter `PYO3_PYTHON` names; as in `ci.yml`.
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  full:
+    name: 'Vite ${{ matrix.major }} on Node ${{ matrix.node }}'
+    # A pull request runs the matrix only when it is a release PR. Schedules and
+    # dispatches always run it.
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        major: [6, 7, 8]
+        node: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        id: python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: echo "PYO3_PYTHON=${{ steps.python.outputs.python-path }}" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v10.3.2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      # The legs run the Node this leg's setup-node put on `PATH`, not another one
+      # `nodes_under_test` would find (`BLASTIT_NODE` is read first).
+      - name: Pin the Node under test to this leg's Node
+        run: |
+          set -euo pipefail
+          node_bin=$(command -v node)
+          echo "BLASTIT_NODE=$node_bin" >> "$GITHUB_ENV"
+          "$node_bin" --version
+      # `make vite-matrix` depends on `node-shim`, which builds the Node view's addon.
+      - name: 'Run every Vite ${{ matrix.major }} leg on Node ${{ matrix.node }}'
+        env:
+          MAJOR: ${{ matrix.major }}
+        run: |
+          set -o pipefail
+          make vite-matrix VITE_MATRIX_FILTER="v${MAJOR}_" 2>&1 | tee "$RUNNER_TEMP/vite-matrix.log"
+          # Six tests per major: the four templates' serves, save-during-load, production build.
+          grep -Eq '^test result: ok\. 6 passed' "$RUNNER_TEMP/vite-matrix.log" || {
+            echo "::error::Vite ${MAJOR}: expected 6 passing tests; the filter matched fewer or none"
+            exit 1
+          }
+      - name: Upload the kept test scratch (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: vite-matrix-evidence-v${{ matrix.major }}-node${{ matrix.node }}
+          path: |
+            ${{ runner.temp }}/vite-matrix.log
+            /dev/shm/e2e-[0-9]*
+            /tmp/e2e-[0-9]*
+            target/tmp/*-[0-9]*
+            !**/node_modules/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+  canary:
+    name: 'canary: vite@${{ matrix.channel }} against the v8 app legs (Node 24)'
+    # Never on a pull request: a new Vite release must not block an unrelated change.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      # Only the report step writes, and only to open or comment on a `kind:bug` issue.
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [latest, prerelease]
+    steps:
+      # No git credential is needed after checkout: the report step uses `GH_TOKEN`
+      # for `gh`, and nothing here pushes.
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        id: python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: echo "PYO3_PYTHON=${{ steps.python.outputs.python-path }}" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v10.3.2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Pin the Node under test to this leg's Node
+        run: |
+          set -euo pipefail
+          node_bin=$(command -v node)
+          echo "BLASTIT_NODE=$node_bin" >> "$GITHUB_ENV"
+          "$node_bin" --version
+      # An empty version (no pre-release newer than `latest`) is a notice, not a red
+      # run: the later steps check for it.
+      - name: Resolve the Vite version this channel names
+        id: resolve
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          set -euo pipefail
+          version=$(uv run --no-project scripts/vite_canary.py resolve "$CHANNEL")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "vite@$CHANNEL resolves to: ${version:-(nothing to test)}"
+      - name: 'Run the v8 app legs against that Vite (log kept for the report)'
+        id: canary_run
+        if: steps.resolve.outputs.version != ''
+        env:
+          BLASTIT_VITE_CANARY: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -o pipefail
+          make vite-matrix VITE_MATRIX_FILTER=v8_ 2>&1 | tee "$RUNNER_TEMP/vite-canary.log"
+          # Six tests on v8, as in `full`: a filter that matches fewer is a red canary.
+          grep -Eq '^test result: ok\. 6 passed' "$RUNNER_TEMP/vite-canary.log" || {
+            echo "::error::Vite 8 canary: expected 6 passing tests; the filter matched fewer or none"
+            exit 1
+          }
+      # `steps.canary_run.outcome` is the leg's own verdict: a red `make node-shim`
+      # or a failed checkout is not a Vite finding and opens nothing.
+      - name: Report a red canary (kind:bug issue, not blocking)
+        if: failure() && steps.canary_run.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHANNEL: ${{ matrix.channel }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          uv run --no-project scripts/vite_canary.py report \
+            --channel "$CHANNEL" --version "$VERSION" \
+            --log "$RUNNER_TEMP/vite-canary.log" --run-url "$RUN_URL"
+      - name: Upload the kept test scratch (failure only)
+        if: failure() && steps.canary_run.outcome == 'failure'
+        uses: actions/upload-artifact@v6
+        with:
+          name: vite-canary-evidence-${{ matrix.channel }}
+          path: |
+            ${{ runner.temp }}/vite-canary.log
+            /dev/shm/e2e-[0-9]*
+            /tmp/e2e-[0-9]*
+            target/tmp/*-[0-9]*
+            !**/node_modules/**
+          if-no-files-found: ignore
+          retention-days: 14
