@@ -3,7 +3,8 @@
 Production serves a server module: the file your `entrypoint node` names, or the server file a Vite build writes. `blastit` never builds it. Before anything listens, it checks Node 22 or later, root ownership, the shim beside `blastit`, a module that is present and fresh, and a probe view that reaches `READY`.
 
 ```console
-$ npm ci && npm run build        # as you, no root: lockfile install, then the build output
+$ npm ci && npm run build
+# as you, no root: lockfile install, then the build output
 ```
 
 The build command follows your lockfile. [Vite in production](../vite/production.md#the-build-follows-your-lockfile) has the table and the stale-build sentence.
@@ -27,7 +28,7 @@ flowchart LR
     probe -- yes --> serve(["serve"])
 ```
 
-A failed check exits `1` at boot. `blastit check` exits `2` on a stale or missing build, as [the CLI reference](../../reference/cli.md#blastit-check) describes.
+A failed check exits `1` at boot. `blastit check` exits `2` on a stale or missing build, as [the CLI reference](../../reference/cli-check.md#blastit-check) describes.
 
 For a server module, the last step forks one contained view before the listener binds and waits for its `READY`. An entry with no usable export never reaches `READY`, so the boot is refused there rather than on the first request. The probe's timing and its refusal sentences are in [What blastit checks](entry.md#what-blastit-checks-before-it-serves).
 
@@ -52,15 +53,18 @@ A server module needs one file, `libblastit_node-<arch>-<libc>.node`, for exampl
 Copy the built output and `node_modules`, then make every pinned path owned by root in a `RUN` step before any `USER` line. A pinned path must be owned by root or by init's uid, and the shim gets the same rule: owned by root and not group- or other-writable. A `USER` line placed earlier would stop the `chown` from working.
 
 ```dockerfile
-# The image's Node 22+ lives in /usr/bin or /usr/local/bin.
-COPY blastit libblastit_node-x86_64-gnu.node /usr/local/bin/
+# Node 22+ lives in /usr/bin or /usr/local/bin.
+COPY blastit libblastit_node-x86_64-gnu.node \
+  /usr/local/bin/
 WORKDIR /app
 COPY node_modules/ ./node_modules/
 COPY dist/ ./dist/
 COPY Blastfile package.json package-lock.json ./
 RUN chown -R root:root /app && chmod -R go-w /app \
- && chown root:root /usr/local/bin/blastit /usr/local/bin/libblastit_node-x86_64-gnu.node \
- && chmod go-w /usr/local/bin/blastit /usr/local/bin/libblastit_node-x86_64-gnu.node
+ && chown root:root /usr/local/bin/blastit \
+    /usr/local/bin/libblastit_node-x86_64-gnu.node \
+ && chmod go-w /usr/local/bin/blastit \
+    /usr/local/bin/libblastit_node-x86_64-gnu.node
 CMD ["blastit"]
 ```
 

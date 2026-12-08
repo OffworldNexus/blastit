@@ -12,7 +12,8 @@ A Node view runs a server file you write. `entrypoint node "<file>"` names a mod
 **1. Install blastit and check Node.** Node 22 or later must be on `PATH` ([install](../../install.md#node-views)). Run the installer, then add `~/.local/bin` to `PATH` (bash/zsh; in fish, `fish_add_path ~/.local/bin`):
 
 ```console
-$ curl -fsSL https://offworldnexus.github.io/blastit/install.sh | sh
+$ curl -fsSL \
+  https://offworldnexus.github.io/blastit/install.sh | sh
 $ export PATH="$HOME/.local/bin:$PATH"
 $ blastit --version
 $ node --version
@@ -76,7 +77,7 @@ The view never parses HTTP. `http` does that under its own uid, and the view rec
 | `export function upgrade(req, socket, head)` | Yes, for `ws` and `@hono/node-ws` ([websockets](websockets.md)) |
 | An app that calls `listen()` | Served through the route as `handler` or `default`; a port the app opens itself is not a route, and `listen()` fails ([details](blastfile.md#an-app-that-calls-listen)) |
 | A Vite project with no server file of your own | Yes, in [Vite & SvelteKit](../vite/index.md). `entrypoint vite` names it, and production serves its build |
-| `blastit check` | Runs the Node gate, then exits `2` with one sentence and no suite ([CLI](../../reference/cli.md#blastit-check)) |
+| `blastit check` | Runs the Node gate, then exits `2` with one sentence and no suite ([CLI](../../reference/cli-check.md#blastit-check)) |
 
 ## blastit dev
 

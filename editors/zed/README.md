@@ -26,7 +26,7 @@ without `"arguments": ["lsp"]`: the bare binary is the production server and fai
 closed. If none can run — no build for your OS and architecture, no network — Zed
 says so in one line, and `binary.path` is the way past it. Unpacking an archive,
 the Windows path and the `"arguments": ["lsp"]` shape are on the
-[CLI page](../../docs/reference/cli.md#blastit-lsp).
+[CLI page](../../docs/reference/cli-lsp.md#blastit-lsp).
 
 `format_on_save` defaults to `off` for languages Zed does not special-case, so
 add one line to your project's `.zed/settings.json` (this repository ships it):

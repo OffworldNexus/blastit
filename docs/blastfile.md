@@ -109,7 +109,7 @@ $ blastit check           # exits 3, "no tests ran", until a test exists
 $ blastit fmt --check      # the gate for a PHP front controller: parses and is canonical
 ```
 
-For PHP, `check` parses the file and audits every `root`, then exits `2` without a pytest suite, so the HTTP smoke run in [CI/CD](ci.md) is what proves a PHP app answers. A Node file runs the Node gate and no suite ([command reference](reference/cli.md#blastit-check)). An all-static file audits its roots only. Exit `0` clean, `1` findings, `2` could not start, `3` suite failed; `--json` adds one finding per problem and the `fix:` node it edits ([the reference](reference/blastfile.md#blastit-check)).
+For PHP, `check` parses the file and audits every `root`, then exits `2` without a pytest suite, so the HTTP smoke run in [CI/CD](ci.md) is what proves a PHP app answers. A Node file runs the Node gate and no suite ([command reference](reference/cli-check.md#blastit-check)). An all-static file audits its roots only. Exit `0` clean, `1` findings, `2` could not start, `3` suite failed; `--json` adds one finding per problem and the `fix:` node it edits ([the reference](reference/blastfile.md#blastit-check)).
 
 ## Where next
 

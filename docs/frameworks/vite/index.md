@@ -14,7 +14,8 @@ A Vite project runs as one Node view, next to your Python, PHP and static views.
 **1. Scaffold a Vite app.** No `sudo` is needed:
 
 ```console
-$ npm create vite@latest my-app -- --template react
+$ npm create vite@latest my-app \
+  -- --template react
 $ cd my-app && npm install
 ```
 
