@@ -91,7 +91,7 @@ blastit-view = { version = "0.2.1", path = "../blastit-view", default-features =
 # §1.1/§1.2): this crate links no `pyo3` and no `libpython`, and the frozen ABI
 # it speaks is `blastit-py-sapi`'s.
 libc = "0.2.191"
-rustix = { version = "1.1.5", features = ["event", "fs", "process", "net", "pipe", "stdio"] }
+rustix = { version = "1.1.5", features = ["event", "fs", "process", "net", "pipe", "stdio", "termios"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
@@ -100,3 +100,6 @@ tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "net", "time"
 [dev-dependencies]
 # The fixture directory helpers and the `Scratch` guard (ADR-0019); dev-only.
 blastit-testkit = { path = "../blastit-testkit" }
+# Pseudo-terminals for the colour and width tests (`tests/common/pty.rs`): the pty
+# pair, its size and the slave's name, all safe rustix calls. Test builds only.
+rustix = { version = "1.1.5", features = ["fs", "pty", "termios"] }

@@ -81,6 +81,51 @@ function fatal(message) {
   process.exit(1);
 }
 
+// The prefix of a Vite refusal's line, and the most the detail after it may hold: the whole line
+// the probe reads, `blastit view: ` (written by `fatal`) and this prefix, is at most 1024 characters
+// with the detail's own cut ellipsis (#648).
+const VITE_REFUSAL = 'vite did not start: ';
+const REFUSAL_CLIP = 1024 - 'blastit view: '.length - VITE_REFUSAL.length - 1;
+// The header over a failed build's errors (esbuild and rolldown alike), the location an esbuild
+// error line starts with, and the box rolldown draws its error's location in: `╭─[ file:line:col ]`.
+const BUILD_FAILED = /^Build failed with \d+ errors?:/;
+const ERROR_LOCATION = /^\S.*?:\d+:\d+: /;
+const FRAME_LOCATION = /╭─\[\s*(.+?):(\d+):(\d+)\s*\]/;
+
+// The refusal of a Vite that does not start, as one line (#648). A config that does not load fails
+// in esbuild, under `Build failed with N error(s):`: the first error's location (file, line, column)
+// and its message are kept; its code frame, the stack and any further error are dropped. In
+// production the detail stays out, as `failedBy` keeps it out: only the error's class is named.
+function viteStartRefusal(err) {
+  if (!devSurface) return `${VITE_REFUSAL}${err?.name ?? 'error'}`;
+  const lines = String(err?.message ?? err).split('\n');
+  const header = lines.findIndex((line) => BUILD_FAILED.test(line));
+  const first = header < 0 ? '' : firstError(lines.slice(header + 1));
+  const detail = first === '' ? lines[0] : first;
+  return `${VITE_REFUSAL}${clip(oneLine(detail), REFUSAL_CLIP)}`;
+}
+
+// The first error of a failed build, as `file:line:col: message` (#648). Its message is the lines
+// after the header up to the first blank line, indented line (a code frame) or box-drawn line. esbuild
+// puts the location on the message's first line (`file:line:col: ERROR: …`); rolldown (Vite 8) puts
+// it on its frame line, which the lines after the header are searched for. Empty when there is no
+// message.
+function firstError(lines) {
+  const message = [];
+  for (const line of lines) {
+    if (line.trim() === '') {
+      if (message.length > 0) break;
+      continue;
+    }
+    if (/^\s|[│╵]/.test(line) || (message.length > 0 && ERROR_LOCATION.test(line))) break;
+    message.push(line);
+  }
+  if (message.length === 0 || ERROR_LOCATION.test(message[0])) return message.join(' ');
+  const frame = lines.map((line) => FRAME_LOCATION.exec(line)).find((match) => match !== null);
+  if (frame === undefined) return message.join(' ');
+  return `${projectFile(frame[1]) ?? frame[1]}:${frame[2]}:${frame[3]}: ${message.join(' ')}`;
+}
+
 // The napi shim, loaded from the descriptor the child judged before the exec (ADR-0018
 // point 4). `process.dlopen` names that inode, where `require` would name a path, and it
 // yields the exports `require` does. A load that fails is one line, not a stack.
@@ -164,7 +209,7 @@ if (flags.mode === 'vite') {
   try {
     vite = await startVite(root, viteInstall, viteConfig);
   } catch (err) {
-    fatal(`vite did not start: ${String(err?.message ?? err).split('\n')[0]}`);
+    fatal(viteStartRefusal(err));
   }
 }
 // The no-entry answers and the dev failure sentences (`entryless.mjs`), once Vite runs.
@@ -232,7 +277,7 @@ function entryFailure(err) {
   const where = sourceOf(err);
   const text = `${cls}${first === '' ? '' : `: ${first}`}${where === null ? '' : ` (${where})`}`;
   const fix = err?.code === 'ERR_MODULE_NOT_FOUND' ? '; install it in the project' : '';
-  return clip(text.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' '), 300) + fix;
+  return clip(oneLine(text), 300) + fix;
 }
 
 // The project-relative `file:line` of the first stack frame inside the project, or null. A syntax error
@@ -263,9 +308,16 @@ function projectFile(location) {
   return relative(root, path).split(sep).join('/');
 }
 
-// `text`, cut to `max` characters with an ellipsis when it is longer.
+// `text`, cut to `max` characters with an ellipsis when it is longer. Characters are code points,
+// so a cut never splits a surrogate pair: the slice holds `max + 1` code points whenever `text` does.
 function clip(text, max) {
-  return text.length > max ? `${text.slice(0, max)}…` : text;
+  const head = [...text.slice(0, 2 * max + 2)];
+  return head.length > max ? `${head.slice(0, max).join('')}…` : text;
+}
+
+// `text` as one line: control characters become spaces.
+function oneLine(text) {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
 }
 
 const entry = vite === null ? await importEntry() : null;
@@ -456,9 +508,11 @@ async function startVite(root, install, configFile) {
   const folder = install ?? root;
   if (!isAbsolute(folder)) fatal('--vite-install must be the absolute folder Vite is installed in');
   const manifest = JSON.parse(readFileSync(join(folder, 'node_modules/vite/package.json'), 'utf8'));
-  // A major outside SUPPORTED_VITE_MAJORS is refused by name, too old or too new (#613).
+  // A major outside SUPPORTED_VITE_MAJORS is refused by name, too old or too new (#613). The boot
+  // refuses it first, before `ready` (#656, `gates/vite_version.rs`); this is the same sentence for
+  // a Vite that changed after the boot, when the view restarts.
   if (!SUPPORTED_VITE_MAJORS.includes(Number(String(manifest.version).split('.')[0]))) {
-    fatal(`vite ${manifest.version} is installed; blastit dev supports vite ${SUPPORTED_TEXT}: switch the project to one of them`);
+    fatal(`vite ${manifest.version} is installed in ${folder}/node_modules; blastit dev supports vite ${SUPPORTED_TEXT}: install one of them in ${folder} with your package manager (for example npm install vite@${SUPPORTED_VITE_MAJORS.at(-1)} there), then start blastit dev again`);
   }
   viteVersion = manifest.version;
   const target = importTarget(manifest.exports?.['.']) ?? manifest.module ?? manifest.main;
@@ -936,7 +990,9 @@ function onRequest(frame) {
   res.on('finish', () =>
     settle(frame.id, () => {
       sendFrame(frame.id, encodeRespEnd(frame.id));
-      endStream(frame.id, OUTCOME.completed);
+      // A `500` answered for a failed handler is complete on the wire, but the handler did not
+      // return from it, so the response ends `errored` (#647).
+      endStream(frame.id, res.failedBeforeHead === true ? OUTCOME.errored : OUTCOME.completed);
     }),
   );
   res.on('close', () =>
@@ -1005,7 +1061,8 @@ async function serveFetch(req, res, app) {
 // A failure before the head went out is a 500. In production it has no detail: the
 // error text is never sent to the client. In dev (Vite mode) the 500 names what failed,
 // and the text stays in the terminal: `origin` says whether the entry (or its handler)
-// failed, or Vite's own transform. One after the head can only break the response off:
+// failed, or Vite's own transform. A failure before the head is answered with a complete `500`
+// and ends `DONE errored`, not `completed`, because the handler did not return (#647). One after the head can only break the response off:
 // RESP_ABORT, then DONE errored. Only the error's class name reaches stderr in production;
 // in dev the first line of its message reaches stderr too.
 function failStream(id, err, origin = 'app') {
@@ -1015,6 +1072,7 @@ function failStream(id, err, origin = 'app') {
   const { res } = stream;
   if (!res.headersSent) {
     res.statusCode = 500;
+    res.failedBeforeHead = true;
     if (vite === null) {
       res.end('handler failed');
     } else {

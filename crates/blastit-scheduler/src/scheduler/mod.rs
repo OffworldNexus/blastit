@@ -45,11 +45,14 @@
 //!   [`RetireReason::Other`] (§8.1's reasons are init's: idle, max_requests,
 //!   stuck_threads, memory_pressure, lru_cap, reload).
 //! * A `RESP_ABORT` from a view is reported with the `view_died` outcome, and
-//!   so is a `DONE { Errored }`: §8.1's outcome list is closed and has no "the
-//!   app failed", so a response that died under the view is labelled like a
-//!   process that did. A `5xx` a view **completed** is neither: it is `ok` when
-//!   the handler returned, and `bailed` when a contained `exit()`/`die()`/fatal
-//!   answered it and never returned, retiring that worker.
+//!   so is a `DONE { Errored }` that arrives before its response is complete:
+//!   §8.1's outcome list is closed and has no "the app failed", so a response
+//!   that died under the view is labelled like a process that did. A `5xx` a
+//!   view **completed** is neither: it is `ok` when the handler returned, and
+//!   `bailed` when the handler did not — a contained `exit()`/`die()`/fatal
+//!   that answered it and retires that worker (`DONE { Bailed }`), or a handler
+//!   that threw and was answered `500` (`DONE { Errored }`, #647), which keeps
+//!   its worker and is billed no crash.
 //! * A `DRAIN` rejects new requests with `503`/`queue_full` (the closest of the
 //!   seven outcomes, which §8.1 closes), and answers every request it can no
 //!   longer serve the same way: a queued one with no worker left to take it,
@@ -149,8 +152,10 @@
 //! itself (`502`/`504`/`503`) keeps the dispatch→completion charge, because no
 //! view answered it. `view_died` is the event table's "the view process died
 //! mid-request", and the list is closed, so it is also the label for a response
-//! that died under a live view (a `RESP_ABORT`, a `DONE { Errored }`) and for a
-//! stream failed on both sides; a `5xx` a view completed is never it. The event
+//! that died under a live view (a `RESP_ABORT`, or a `DONE { Errored }` before
+//! the response is complete) and for a stream failed on both sides; a `5xx` a
+//! view completed is never it: it is `bailed` when the handler did not return.
+//! The event
 //! keeps both numbers as `cost_ns` (what was charged) and `cpu_ns` (what the
 //! worker reported, `null` when it had no thread clock to read), and it is
 //! still emitted when the scheduler learns the request ended — at `RESP_END`

@@ -24,6 +24,19 @@ Colour is decided **per stream**: a stream that is not a terminal, a non-empty
 `NO_COLOR`, or `TERM=dumb` gets plain text, so `blastit --help >help.txt` writes
 none while the refusal it prints on stderr keeps its own.
 
+`--color auto|always|never` (default `auto`) may stand before or after the command, and
+`always` or `never` overrides `NO_COLOR`, `TERM=dumb` and `CLICOLOR_FORCE`. `always`
+colours refusals and event rows even into a pipe; the help page and `--json` output stay
+plain whatever the flag says.
+
+```console
+$ blastit --color never dev
+```
+
+`-q` and `-v` may stand before or after the command, as `--color` does, and giving both
+is refused. They have no effect on `fmt`, `lsp` or `help`: `fmt` writes its own output,
+`lsp` speaks the protocol on stdout, and `help` prints a page.
+
 ## Per command
 
 * [dev and fmt](cli-dev-fmt.md) · [check](cli-check.md) · [lsp and blastit-lsp](cli-lsp.md)
@@ -41,6 +54,8 @@ $ blastit --help
 | *(none)* | runs the server, configuration from the environment |
 | `--preset NAME`, `--preset=NAME` | one platform's defaults; a set `BLASTIT_*` or `PORT` still wins |
 | `--help`, `-h` | prints the usage and the preset list |
+| `-q`, `--quiet` | only problems and results: no banner, no `info` rows, app output included; warnings and errors still print (default: `info`) |
+| `-v`, `--verbose` | add `debug` events (default level: `info`) |
 | `-V`, `--version` | prints one line, `blastit <version>`, and answers only when the command line carries nothing else; `--help` and `--version` always answer from the global `blastit` |
 
 There is no `--port` here: the listener is a [setting](settings.md) (`PORT` or

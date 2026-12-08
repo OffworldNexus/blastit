@@ -63,7 +63,7 @@ pub(super) fn node(
     }
 }
 
-/// Records the sentence a runtime kept for this boot (#679): the one place `start_error` is
+/// Records the sentence a runtime kept for this boot (#679): the one place `broken_boot` is
 /// written. The first runtime to keep one wins, so a later runtime's `None` (it started cleanly)
 /// or its own sentence never replaces an earlier kept sentence.
 pub(in crate::stage1) fn keep(slot: &mut Option<String>, kept: Option<String>) {

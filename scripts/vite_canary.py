@@ -15,13 +15,15 @@ Usage (stdlib only):
 
     scripts/vite_canary.py resolve latest          # the `latest` dist-tag
     scripts/vite_canary.py resolve prerelease      # the newest pre-release of that major
+    scripts/vite_canary.py resolve next-major      # the newest pre-release of the next major
     scripts/vite_canary.py report --channel latest --version 8.4.2 \\
         --log vite-canary.log --run-url <url> [--dry-run]
 
-`resolve` prints one version on stdout. A `prerelease` that is not newer than `latest`
-prints nothing, and a `::notice::` on stderr says so. The pre-release must be of the
-same major as `latest`: Blastit refuses a Vite major it does not support, so a canary
-on one would only report that refusal. `report` needs `gh` and `GH_TOKEN`; `--dry-run`
+`resolve` prints one version on stdout. A channel with no pre-release to test prints
+nothing, and a `::notice::` on stderr says so; the workflow then skips the leg. `prerelease`
+stays on `latest`'s major. `next-major` is the one channel on the next major: Blastit refuses
+that major at `blastit dev`'s startup, so a red `next-major` leg is that refusal, and the
+decision is whether to support the major. `report` needs `gh` and `GH_TOKEN`; `--dry-run`
 prints the title and body and calls nothing.
 """
 
@@ -37,7 +39,9 @@ from pathlib import Path
 from typing import Any
 
 EXIT_FAILURE = 1
-CHANNELS = ("latest", "prerelease")
+CHANNELS = ("latest", "prerelease", "next-major")
+# The major a channel tests, counted from `latest`'s: the same major, or the next one.
+MAJOR_OFFSET = {"prerelease": 0, "next-major": 1}
 PACKAGE = "vite"
 TITLE_PREFIX = "Vite canary red: vite@"
 ISSUE_LABELS = ("kind:bug", "status:triage", "area:core")
@@ -49,7 +53,12 @@ TAIL_LINES = 60
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 FAILED = re.compile(r"^test (\S+) \.\.\. FAILED$", re.MULTILINE)
 STDOUT_BLOCK = re.compile(r"^---- (\S+) stdout ----$")
-REFUSAL = re.compile(r"vite (\S+) is installed; blastit dev supports")
+# The startup refusal's line, from `vite` to its end: a Vite outside the majors, or one with no
+# readable version (`gates/vite_version.rs`). Group 1 is the sentence as blastit printed it.
+REFUSAL = re.compile(
+    r"^.*?(vite (?:\S+ is installed in|in) [^;\n]+; blastit dev supports[^\n]*)$",
+    re.MULTILINE,
+)
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?")
 
 
@@ -74,8 +83,11 @@ def _prerelease_key(prerelease: str) -> tuple[tuple[int, int, str], ...]:
     )
 
 
-def newest_prerelease(versions: list[str], latest: str) -> str | None:
-    """The highest pre-release of `latest`'s major that is newer than `latest`."""
+def newest_prerelease(versions: list[str], latest: str, offset: int = 0) -> str | None:
+    """The highest pre-release of `latest`'s major plus `offset`, newer than `latest`.
+
+    An `offset` of 1 never fails the "newer than latest" test: a higher major is newer.
+    """
     parts = _split(latest)
     if parts is None:
         raise CanaryError(f"the latest dist-tag is not a semver version: {latest!r}")
@@ -83,7 +95,7 @@ def newest_prerelease(versions: list[str], latest: str) -> str | None:
     candidates = []
     for version in versions:
         found = _split(version)
-        if found is None or found[3] is None or found[0] != major:
+        if found is None or found[3] is None or found[0] != major + offset:
             continue
         core = found[:3]
         if core <= (major, minor, patch):
@@ -125,12 +137,15 @@ def resolve(channel: str) -> str | None:
     listed = [versions] if isinstance(versions, str) else versions
     if not isinstance(listed, list):
         raise CanaryError(f"npm view {PACKAGE} versions is not a list: {versions!r}")
-    newest = newest_prerelease([v for v in listed if isinstance(v, str)], latest)
+    offset = MAJOR_OFFSET[channel]
+    newest = newest_prerelease(
+        [v for v in listed if isinstance(v, str)], latest, offset
+    )
     if newest is None:
+        target = _split(latest)[0] + offset  # `latest` was checked above
         sys.stderr.write(
-            "::notice::no newer pre-release of vite: latest is "
-            f"{latest}, and no pre-release of its major is newer, so the "
-            "prerelease canary has nothing to test\n"
+            f"::notice::no pre-release of vite major {target} is newer than latest "
+            f"{latest}, so the {channel} canary has nothing to test\n"
         )
     return newest
 
@@ -175,14 +190,16 @@ def _first_failure(text: str) -> str | None:
 
 
 def _cause(text: str) -> str | None:
-    """Named first on the issue when Blastit refused the Vite major it found."""
+    """Named first on the issue when Blastit refused the Vite it found at startup.
+
+    The refusal's own line is quoted, so the issue says what blastit printed.
+    """
     match = REFUSAL.search(text)
     if match is None:
         return None
     return (
-        f"Cause: Vite {match.group(1)} is outside the supported majors (6, 7, 8): "
-        "blastit refused it, which is the support policy working; decide whether "
-        "to support this major."
+        "Cause: blastit refused this Vite at startup, which is the support policy "
+        f'working; the refusal reads "{match.group(1)}". Decide whether to support it.'
     )
 
 

@@ -411,6 +411,28 @@ impl ChanIo<'_> {
         };
     }
 
+    /// Cuts the response off: `RESP_ABORT` with `reason`, for a response whose
+    /// head went out and that cannot finish. The scheduler reports it `view_died`
+    /// with the status the head carried. A cancelled client has nothing to
+    /// receive the cut, so nothing is sent for it.
+    ///
+    /// # Errors
+    ///
+    /// The frame could not be encoded or written.
+    pub(super) fn abort(&mut self, reason: &str) -> io::Result<()> {
+        if self.cancelled {
+            return Ok(());
+        }
+        self.writer
+            .write_frame(
+                &Frame::RespAbort {
+                    reason: reason.to_owned(),
+                },
+                self.id,
+            )
+            .map_err(|err| self.fail(err.into()))
+    }
+
     /// Push everything written so far onto the channel.
     ///
     /// Called once, at the end of a request, so the response a runtime reports

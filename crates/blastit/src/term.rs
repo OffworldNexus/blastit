@@ -1,13 +1,16 @@
 //! Terminal presentation, decided once per process image (§8.1, `A-4`, R19).
 //!
 //! Every image asks the same questions about its two descriptors — is stdout a
-//! terminal, is stderr — and reads the variables an operator uses to forbid or
-//! force colour, the locale and `COLUMNS`. Those answers become [`Facts`], plain
-//! data, and `blastit-term` decides what each stream may show. This is the one
-//! place those reads happen: [`Colour`] carries the decision to the emitter, the
-//! help and the refusals, and nothing downstream asks again.
+//! terminal, how wide is stderr — and reads the variables an operator uses to forbid
+//! or force colour, the locale and `COLUMNS`. Those answers become [`Facts`], plain
+//! data, and `blastit-term` decides what each stream may show. This is the one place
+//! those reads happen. The `--color` flag is part of the command line, so the reading
+//! ([`read`]) and the decision ([`streams`]) are two steps: the facts are read once,
+//! and the streams are decided once the flag is known. [`colour`] carries the decision
+//! to the emitter, the help and the refusals, and nothing downstream asks again.
 
 use std::io::IsTerminal;
+use std::os::fd::AsFd;
 
 use blastit_term::caps::{Caps, ColorChoice, Facts, caps};
 
@@ -24,6 +27,22 @@ pub struct Streams {
     pub json_log: bool,
 }
 
+/// What the root reads once (R19): the variables, and what each descriptor is.
+pub struct Presentation {
+    environment: Environment,
+    stdout: Terminal,
+    stderr: Terminal,
+}
+
+/// What one descriptor is: a terminal or not, and the width it reports.
+#[derive(Debug, Clone, Copy)]
+struct Terminal {
+    /// The descriptor is a terminal (`IsTerminal`).
+    tty: bool,
+    /// The width `TIOCGWINSZ` reports; `None` when it reports zero or fails.
+    winsize: Option<usize>,
+}
+
 /// The variables that decide presentation, read once.
 struct Environment {
     no_color: Option<String>,
@@ -34,17 +53,26 @@ struct Environment {
     json_log: bool,
 }
 
-/// The capabilities of both streams, from the process's own descriptors and
-/// environment.
+/// Reads the environment, and what stdout and stderr are, once.
 ///
-/// `IsTerminal` is safe, and it is asked per descriptor: a redirect changes one
+/// `IsTerminal` and `TIOCGWINSZ` are asked per descriptor: a redirect changes one
 /// stream and not the other, so `blastit >out.txt` still has a terminal for its
 /// refusals.
-pub fn read() -> Streams {
-    let environment = Environment::read();
+pub fn read() -> Presentation {
+    Presentation {
+        environment: Environment::read(),
+        stdout: Terminal::of(std::io::stdout()),
+        stderr: Terminal::of(std::io::stderr()),
+    }
+}
+
+/// The capabilities of both streams, given the `--color` value the command line
+/// carried (`Auto` when it carried none).
+pub fn streams(presentation: &Presentation, choice: ColorChoice) -> Streams {
+    let environment = &presentation.environment;
     Streams {
-        stdout: caps(&environment.facts(std::io::stdout().is_terminal())),
-        stderr: caps(&environment.facts(std::io::stderr().is_terminal())),
+        stdout: caps(&environment.facts(&presentation.stdout, choice)),
+        stderr: caps(&environment.facts(&presentation.stderr, choice)),
         json_log: environment.json_log,
     }
 }
@@ -56,6 +84,19 @@ pub fn colour(streams: &Streams) -> Colour {
         stdout: streams.stdout.colour,
         stderr: streams.stderr.colour,
         json_log: streams.json_log,
+    }
+}
+
+impl Terminal {
+    /// What `stream` is, and its `TIOCGWINSZ` width.
+    fn of(stream: impl IsTerminal + AsFd) -> Self {
+        Self {
+            tty: stream.is_terminal(),
+            winsize: rustix::termios::tcgetwinsize(&stream)
+                .ok()
+                .map(|size| usize::from(size.ws_col))
+                .filter(|width| *width > 0),
+        }
     }
 }
 
@@ -78,11 +119,10 @@ impl Environment {
         }
     }
 
-    /// The facts of one stream. `TIOCGWINSZ` is not read yet (S2 needs it), so a
-    /// terminal's width comes from `COLUMNS` alone.
-    fn facts(&self, tty: bool) -> Facts {
+    /// The facts of one stream: what it is, and the flag the line carried.
+    fn facts(&self, terminal: &Terminal, choice: ColorChoice) -> Facts {
         Facts {
-            tty,
+            tty: terminal.tty,
             no_color: self
                 .no_color
                 .as_deref()
@@ -94,8 +134,8 @@ impl Environment {
             term: self.term.clone(),
             utf8_locale: self.utf8_locale,
             columns: self.columns,
-            winsize: None,
-            choice: ColorChoice::Auto,
+            winsize: terminal.winsize,
+            choice,
         }
     }
 }

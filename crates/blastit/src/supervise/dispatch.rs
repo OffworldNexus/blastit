@@ -17,10 +17,10 @@ use crate::logs::{Emitter, Pipe, lossy};
 impl<'a> Supervisor<'a> {
     /// Runs until the process is asked to stop, then exits (§8).
     pub fn run(&mut self) -> ! {
-        // #679: an app that could not start on its first boot is refused exactly as a broken save
-        // is (#675): the one warning, and the scheduler answers the error page until a save loads.
-        // `ready` was already emitted, because the server is up.
-        if let Some(sentence) = self.start_error.take().filter(|_| self.dev.is_some()) {
+        // A kept broken app (#679, #544) starts in the error state: the save is reported as a
+        // refused one before the first poll, so no request is answered from a view. `ready` was
+        // already emitted, because the server is up.
+        if let Some(sentence) = self.broken_boot.take() {
             self.refuse_save(&sentence);
         }
         loop {
@@ -211,11 +211,9 @@ impl<'a> Supervisor<'a> {
                 }
                 // The all-views transaction, or the cycle when the changed file
                 // is one every view's heap already holds (§4.5, §4.6). The cycle
-                // runs in every build that can re-exec (`reload_source`).
-                Effect::Reload(fire)
-                    if (fire.needs_cycle() || self.needs_fresh_image())
-                        && self.reload_source.is_some() =>
-                {
+                // runs in every build that can re-exec (`reload_source`). A kept
+                // broken app's files are pre-fork (#544), so their save is a cycle.
+                Effect::Reload(fire) if fire.needs_cycle() && self.reload_source.is_some() => {
                     self.begin_cycle(&fire.files, fire.reason);
                 }
                 Effect::Reload(fire) => self.reload_all(&fire),

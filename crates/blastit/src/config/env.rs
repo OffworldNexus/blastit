@@ -27,6 +27,17 @@ enum BootMode {
     Check,
 }
 
+/// What the command line says on top of the environment (`cli-ux.md` §4.5).
+///
+/// The root builds it from `-q`/`-v` and passes it in. It is applied after
+/// `BLASTIT_LOG_LEVEL`, so the flag wins in both directions, and it is never written
+/// back into the environment: a child process sees exactly what the user set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Overrides {
+    /// The minimum level the command line asks for: `warn` for `-q`, `debug` for `-v`.
+    pub log_level: Option<Level>,
+}
+
 impl Config {
     /// Production `blastit`: the process environment's configuration, with the
     /// production log default (`json`) and `BLASTIT_PRESET` honoured (`R10`).
@@ -36,8 +47,8 @@ impl Config {
     /// [`ConfigError`] for a variable that does not parse, a manifest name this
     /// build does not know, a `BLASTIT_SECCOMP=0` that a preset forbids, and a
     /// `BLASTIT_TRUST_FORWARDED` that is set at all.
-    pub fn from_env(preset: Option<&str>) -> Result<Self, ConfigError> {
-        Self::from_boot(preset, BootMode::Production)
+    pub fn from_env(preset: Option<&str>, overrides: Overrides) -> Result<Self, ConfigError> {
+        Self::from_boot(preset, BootMode::Production, overrides)
     }
 
     /// `blastit dev`: the configuration for the unprivileged single-UID
@@ -52,8 +63,8 @@ impl Config {
     ///
     /// The [`ConfigError`]s [`Config::from_env`] reports, except for
     /// `BLASTIT_PRESET`.
-    pub fn for_dev() -> Result<Self, ConfigError> {
-        Self::from_boot(None, BootMode::Dev)
+    pub fn for_dev(overrides: Overrides) -> Result<Self, ConfigError> {
+        Self::from_boot(None, BootMode::Dev, overrides)
     }
 
     /// `blastit check` and its exact alias `blastit test` (`R3`).
@@ -67,14 +78,18 @@ impl Config {
     ///
     /// The [`ConfigError`]s [`Config::from_env`] reports, except for
     /// `BLASTIT_PRESET`.
-    pub fn for_check() -> Result<Self, ConfigError> {
-        Self::from_boot(None, BootMode::Check)
+    pub fn for_check(overrides: Overrides) -> Result<Self, ConfigError> {
+        Self::from_boot(None, BootMode::Check, overrides)
     }
 
     // Each field is read from its own variable and may fail on its own, so a
     // single struct literal would have to nest every error path inside it.
     #[allow(clippy::field_reassign_with_default)]
-    fn from_boot(preset: Option<&str>, mode: BootMode) -> Result<Self, ConfigError> {
+    fn from_boot(
+        preset: Option<&str>,
+        mode: BootMode,
+        overrides: Overrides,
+    ) -> Result<Self, ConfigError> {
         refuse_retired_trust_forwarded()?;
         let (default_log_format, policy) = match mode {
             BootMode::Production => (LogFormat::Json, PresetPolicy::Env),
@@ -171,6 +186,11 @@ impl Config {
             config.log_level = value
                 .parse::<Level>()
                 .map_err(|error| invalid("BLASTIT_LOG_LEVEL", error.to_string()))?;
+        }
+        // `-q`/`-v` (`cli-ux.md` §4.5): applied after the variable, so the flag wins in
+        // both directions. Only this in-memory value changes; the environment does not.
+        if let Some(level) = overrides.log_level {
+            config.log_level = level;
         }
         config.uid_base = defaulted(
             settings.get("BLASTIT_UID_BASE")?,

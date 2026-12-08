@@ -562,7 +562,7 @@ fn call(
         outcome: -1,
         status: -1,
         contained: -1,
-        reserved: 0,
+        fatal: 0,
         cpu_ns: 0,
         body_bytes: 0,
     };

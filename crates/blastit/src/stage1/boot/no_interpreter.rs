@@ -3,7 +3,7 @@
 
 use crate::logs::Emitter;
 use crate::stage1::serve::{
-    announce_ready, boot_and_seed_reload, gate_start_error, supervisor_parts,
+    announce_ready, boot_and_seed_reload, gate_broken_boot, supervisor_parts,
 };
 use crate::supervise::Supervisor;
 
@@ -32,7 +32,7 @@ pub(super) fn serve_without_interpreter(emitter: &Emitter, mut serving: Serving)
     // needs no interpreter, so this build reloads saves the same way. The no-op
     // `between` is the one difference — there is no `preload` import here.
     let (reload, ()) = boot_and_seed_reload(emitter, &serving, |_| ());
-    gate_start_error(emitter, &mut serving, reload.is_some());
+    gate_broken_boot(emitter, &mut serving, &reload);
     announce_ready(emitter, &serving);
     let mut supervisor = Supervisor::new(supervisor_parts(serving, reload), emitter);
     supervisor.run()

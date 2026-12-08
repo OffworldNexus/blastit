@@ -16,11 +16,12 @@ impl Scheduler {
     /// ([`a_done_may_relabel_a_completed_5xx`]).
     ///
     /// This frame is also the only one that says whether the handler
-    /// **returned** or **bailed**, so a `5xx` a view answered is labelled and
+    /// **returned** or did not, so a `5xx` a view answered is labelled and
     /// charged here rather than at its `RESP_END` (see [`Scheduler::view_end`]).
     /// `view_died` stays what the events crate says it is — the view process
-    /// died mid-request — and a `5xx` a view **completed** is never that,
-    /// whether its handler returned (`ok`) or bailed (`bailed`).
+    /// died mid-request — and a `5xx` a view **completed** is never that: it is
+    /// `ok` when its handler returned, and `bailed` when it did not (it bailed
+    /// out, or it threw and was answered `500`, `DONE { Errored }`).
     pub(super) fn view_done(
         &mut self,
         key: ViewKey,
@@ -97,7 +98,7 @@ impl Scheduler {
                         request.bailed = bailed;
                         if !request.cancelled {
                             request.outcome =
-                                completed_outcome(view_answered, request.status, bailed);
+                                completed_outcome(view_answered, request.status, outcome);
                         }
                     }
                     self.mark_finished(stream_id);
@@ -117,15 +118,25 @@ impl Scheduler {
             }
         } else if let Some(request) = self.requests.get_mut(&stream_id) {
             // A completed `5xx` was held back for this frame: whether the
-            // handler returned (the app's own failure, an answer) or bailed
-            // (the `R19` crash) is a fact only `DONE` carries.
-            if a_done_may_relabel_a_completed_5xx(
-                request.view_answered,
-                request.cancelled,
-                request.status,
-            ) {
-                request.bailed = bailed;
-                request.outcome = completed_outcome(request.view_answered, request.status, bailed);
+            // handler returned (the app's own failure, an answer), bailed (the
+            // `R19` crash) or threw (`DONE { Errored }`, `bailed` without the
+            // crash) is a fact only `DONE` carries. Only `Bailed` sets the
+            // crash flag: a thrown handler keeps its worker and its bill.
+            //
+            // A response `RESP_ABORT` already cut is `view_died` whatever its
+            // status: the `DONE` after the cut says how the handler ended, not how
+            // the client was answered, so it never relabels that. The `bailed` flag is
+            // still the `DONE`'s to set, cut or not: a `5xx` cut after its head and
+            // then bailed out of is the `R19` crash, and `release` bills it from that.
+            request.bailed = bailed;
+            if request.outcome != Outcome::ViewDied
+                && a_done_may_relabel_a_completed_5xx(
+                    request.view_answered,
+                    request.cancelled,
+                    request.status,
+                )
+            {
+                request.outcome = completed_outcome(request.view_answered, request.status, outcome);
             }
         }
         // `release` is what charges the request and emits its event, so a `5xx`
@@ -314,8 +325,14 @@ impl Scheduler {
             self.dropped += 1;
             return Ok(());
         };
-        let head_sent = match self.requests.get(&stream_id) {
-            Some(request) if !request.complete => request.head_sent,
+        let (head_sent, deferred) = match self.requests.get(&stream_id) {
+            Some(request) if !request.complete => (
+                request.head_sent,
+                // A `5xx` the view answered is charged where its `DONE` labels it, as
+                // `view_end` defers it: a `DONE { Bailed }` after this cut is `R19`'s
+                // crash, and its bill needs the `bailed` flag that only `DONE` carries.
+                request.view_answered && request.status >= 500 && !request.cancelled,
+            ),
             _ => return Ok(()),
         };
         if head_sent {
@@ -333,8 +350,14 @@ impl Scheduler {
             request.outcome = Outcome::ViewDied;
         }
         self.mark_finished(stream_id);
-        // A `502` the scheduler wrote for a view that aborted: the span is
-        // final, so its event carries the charge.
+        if deferred {
+            // The request stays dispatched until its `DONE` (`view_done`), or the
+            // view's exit (`view_gone`), releases it: `release` charges and emits it
+            // then, once, with the `bailed` flag that frame carries.
+            return Ok(());
+        }
+        // A `502` the scheduler wrote for a view that aborted, or a cut the view
+        // answered without a `5xx`: the span is final, so its event carries the charge.
         self.charge(stream_id);
         self.emit_request(stream_id);
         Ok(())

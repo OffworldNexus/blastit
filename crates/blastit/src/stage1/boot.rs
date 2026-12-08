@@ -238,13 +238,13 @@ pub fn run(options: Options, colour: Colour) -> ! {
     // #679: an app that cannot start on its first boot is kept for the supervisor to serve, not
     // refused, under `blastit dev` with reload on (`first_boot.rs`). `Serving` carries it on.
     #[cfg_attr(not(any(feature = "php", feature = "node")), allow(unused_mut))]
-    let mut start_error: Option<String> = None;
+    let mut broken_boot: Option<String> = None;
     #[cfg(feature = "php")]
     if let Err(refusal) =
         php::probe_php(&emitter, &config, dev.as_ref(), &pins, probe_timeout, hooks)
     {
         first_boot::keep(
-            &mut start_error,
+            &mut broken_boot,
             first_boot::php(
                 &emitter,
                 dev.as_ref(),
@@ -276,7 +276,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
         })
     {
         first_boot::keep(
-            &mut start_error,
+            &mut broken_boot,
             first_boot::node(
                 &emitter,
                 dev.as_ref(),
@@ -450,7 +450,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
         egress,
         plans,
         memory,
-        start_error,
+        broken_boot,
         ctl: ctl_end,
         signals,
         mask,

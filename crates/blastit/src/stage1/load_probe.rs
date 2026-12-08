@@ -14,6 +14,8 @@
 use std::os::fd::RawFd;
 
 use blastit_events::Level;
+use blastit_term::blocks::plain;
+use blastit_term::out::Out;
 
 use crate::config::LogFormat;
 use crate::logs::{Colour, Emitter};
@@ -24,11 +26,17 @@ use super::load::{self, Inputs};
 
 /// Loads the application named by the configuration document on `config_fd`, through
 /// the pinned `lib` and `shim` descriptors, and exits with the outcome. Never returns.
-pub fn run(config_fd: RawFd, lib: RawFd, shim: RawFd) -> ! {
+/// A refusal of the probe itself is written through `out`.
+pub fn run(config_fd: RawFd, lib: RawFd, shim: RawFd, out: &Out) -> ! {
     // The probe loads with `dev: true`, which skips the visibility gate. That gate
     // exists for the root boot, so a probe never runs as root.
     if rustix::process::geteuid().as_raw() == 0 {
-        eprintln!("blastit: the load probe runs only for `blastit dev`, never as root");
+        let refusal = plain(
+            "the load probe refused to run as root: it runs only for `blastit dev`",
+            None,
+            None,
+        );
+        out.stderr(&refusal.render(out.stderr_caps()));
         exit(1)
     }
     // Its stdout is `/dev/null`, so this emitter writes nothing a reader sees.
@@ -38,7 +46,7 @@ pub fn run(config_fd: RawFd, lib: RawFd, shim: RawFd) -> ! {
         Ok(Some(pair)) => pair,
         Ok(None) => exit(1),
         Err(message) => {
-            eprintln!("{message}");
+            out.stderr(&plain(&message, None, None).render(out.stderr_caps()));
             exit(1)
         }
     };

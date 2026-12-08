@@ -8,9 +8,10 @@
 use std::ffi::OsString;
 
 use blastit_term::blocks::{Code, Refusal};
-use clap::{CommandFactory, Parser};
+use blastit_term::caps::ColorChoice;
+use clap::{CommandFactory, Parser, ValueEnum};
 
-use super::args::{CheckArgs, Cli, Public};
+use super::args::{CheckArgs, Cli, ColorArg, Public};
 use super::help::Topic;
 use super::reexec::Reexec;
 use super::refuse::{self, Grammar};
@@ -42,6 +43,44 @@ pub(super) fn route(argv: &[OsString]) -> Route {
     } else {
         internal(argv, help_asked)
     }
+}
+
+/// The `--color` value of a command line, before any output exists: the flag of a line
+/// that parses, and the flag found in a line that does not, so a refusal of some other
+/// word still honours `--color`. A bad value reads as `auto`.
+pub(super) fn colour_choice(argv: &[OsString]) -> ColorChoice {
+    match Cli::try_parse_from(words(argv)) {
+        Ok(cli) => cli.global.color.map_or(ColorChoice::Auto, |color| color.0),
+        Err(_) => partial_colour_choice(argv),
+    }
+}
+
+/// The `--color` value of a line clap cannot parse. clap stops at its first error, so
+/// a flag after that error is not reached: the words before any `--` are scanned for
+/// `--color VALUE` and `--color=VALUE` instead, and the last one wins, as in clap. The
+/// value is read by clap's own value list.
+fn partial_colour_choice(argv: &[OsString]) -> ColorChoice {
+    let mut choice = ColorChoice::Auto;
+    // The raw argv is indexed, so `argv[index + 1]` is the word after the flag, and a
+    // word that is not UTF-8 is skipped where it stands.
+    for (index, word) in argv.iter().enumerate() {
+        let Some(word) = word.to_str() else { continue };
+        if word == "--" {
+            break;
+        }
+        let value = match word {
+            "--color" => argv
+                .get(index + 1)
+                .and_then(|next| next.to_str())
+                .unwrap_or(""),
+            other => match other.strip_prefix("--color=") {
+                Some(value) => value,
+                None => continue,
+            },
+        };
+        choice = ColorArg::from_str(value, false).map_or(ColorChoice::Auto, |color| color.0);
+    }
+    choice
 }
 
 /// The public grammar: parse, then the rules that span arguments.
@@ -84,6 +123,9 @@ fn admit(cli: Cli, argv: &[OsString]) -> Route {
     if let Some(refusal) = refuse::repeated_refusal(argv, &Cli::command()) {
         return refused(refusal, USAGE_EXIT);
     }
+    if let Some(refusal) = verbosity_refusal(&cli, argv) {
+        return refused(refusal, USAGE_EXIT);
+    }
     if cli.version {
         if argv.len() == 1 {
             return print_text(&format!("blastit {}", env!("CARGO_PKG_VERSION")));
@@ -98,6 +140,21 @@ fn admit(cli: Cli, argv: &[OsString]) -> Route {
         Some(refusal) => refused(refusal, USAGE_EXIT),
         None => Route::Public(cli),
     }
+}
+
+/// `-q` and `-v` say opposite things, so a line that has both is refused. The fix is the
+/// line without `-q`, the flag the person is told to drop (`cli-ux.md` §4.5).
+fn verbosity_refusal(cli: &Cli, argv: &[OsString]) -> Option<Refusal> {
+    if !(cli.global.quiet && cli.global.verbose) {
+        return None;
+    }
+    let fix =
+        refuse::without_flag(argv, "--quiet", 'q').unwrap_or_else(|| "blastit --help".to_string());
+    Some(refuse::plain(
+        "`-q` and `-v` cannot be used together",
+        None,
+        Some(&fix),
+    ))
 }
 
 /// The rules that span arguments of a public line.

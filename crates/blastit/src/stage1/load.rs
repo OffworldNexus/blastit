@@ -216,23 +216,6 @@ fn app_module(config: &Config) -> Option<&str> {
         .map(|(module, _)| module)
 }
 
-/// The files the application's module may be, under the working directory (§5.3): `app:` is
-/// `app.py` or `app/__init__.py`. A first boot whose import failed reports none of them, so the
-/// watcher is seeded with them and the save that fixes the file is seen (#679). A path that does
-/// not exist is skipped by the watcher, so the list is never invented.
-#[cfg(feature = "python")]
-pub(super) fn entry_files(config: &Config) -> Vec<PathBuf> {
-    let (Some(cwd), Some(module)) = (config.cwd.as_deref(), app_module(config)) else {
-        return Vec::new();
-    };
-    let root = PathBuf::from(std::ffi::OsString::from_vec(cwd.to_vec()));
-    let relative = module.replace('.', "/");
-    vec![
-        root.join(format!("{relative}.py")),
-        root.join(&relative).join("__init__.py"),
-    ]
-}
-
 /// `init_paths`, decoded.
 #[cfg(feature = "python")]
 fn init_paths(
