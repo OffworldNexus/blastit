@@ -33,7 +33,13 @@ Focused non-E2E tests exist **only** for self-contained language, protocol, and 
 - **Single-pass `--learn` and `--dry-run`:** Exercise an application once under `blastit dev --learn` (or preview changes via `--learn --dry-run`) to record missing views and parameterized SQL grants into the `Blastfile` while preserving comments, ignoring vulnerability-scanner probes (`/.env`, `/.git`, `..`), and never recording raw SQL literal values.
 - **Loopback safety by default:** Bind only to loopback unless external exposure is explicitly requested and acknowledged (`--host` with `BLASTIT_DEV_EXPOSE=1`), warning prominently when exposed.
 - **A Python app that never finishes loading:** When my app takes longer than the load limit to import (an endless loop, a service that never answers), `blastit` stops and tells me which app, how long it waited and which setting raises the limit. It does not hang, and it exits when I press Ctrl-C or send it a stop signal while it is still loading.
-- **Editing an app into a loop while `blastit dev` runs:** If I save a change that makes my app fail to load or never finish loading, `blastit dev` keeps running, keeps serving the last working version, and prints what is wrong. I fix the file and save again.
+- **Editing an app into a broken state while `blastit dev` runs:** If I save a change that makes my app fail to load, `blastit dev` keeps running, and every page I open shows a short error that says which file, which line and what is wrong ("settings.py has a syntax error at line 12, so the app cannot start"), and also prints it in the terminal. When I save a fix, the app serves again. If `blastit dev` listens on an address other than my own machine, the page says only that something is wrong, without detail.
+- **One readable error per failure:** When the app raises, crashes, times out or fails to load, the log shows it once, as one entry. The entry names the error, the file and line in the developer's own code first, the request it broke, and whether the app still serves. A repeat is one line with a count.
+- **The same error looks the same in every language:** Python, PHP and Node apps that fail the same way produce the same kind of entry with the same facts. That includes a bare Node throw, Django with debug off, PHP `exit(1)`, and a first-boot import error.
+- **A broken app shows what is wrong:** In dev, when a save breaks the app, or the app cannot start, the developer's browser gets an error page that says what is wrong in plain words (for example: settings.py has a syntax error at line 12, so the app cannot start), instead of the last working version silently serving and leaving the developer wondering why the new behaviour is not there. Saving a fix serves the app again.
+- **A failed response is never reported as a success:** When a response fails after it started, the log says so, even though the browser already received a success status.
+- **The current error stays in sight:** While the log scrolls, the latest unresolved error stays visible in the terminal, and is marked resolved once the route answers again.
+- **Errors in the browser, only on the developer's machine:** A page that fails shows what went wrong while developing locally. It never does so when the server is reachable from other machines.
 
 **Node apps — Local**
 
@@ -45,6 +51,9 @@ Focused non-E2E tests exist **only** for self-contained language, protocol, and 
 - **Clear refusal without Node:** If no supported Node version (22, 24 or 26) is available, startup stops and names the setting that points Blastit at one.
 - **Learning grants from a run:** A developer lets Blastit record the routes and queries a dev session uses, then reviews the proposed grants before accepting them.
 - **An app that cannot start does not hang the browser:** If an app never finishes starting under `blastit dev` (a top-level `await` that never settles, a dev server that never comes up), the first request is answered `503` with a `Retry-After` within the request timeout, instead of waiting for ever. A slow start that is still making progress is not a failure: in development the app is compiled just in time, so the first request can legitimately take a long time and is served normally once the app is ready, even when it takes longer than the queue timeout. The bound applies to an app that never becomes ready.
+- **Vite 6, 7 or 8 just works:** A developer whose project uses Vite 6, 7 or 8 runs one command and sees their page; editing a component updates the open page without losing its state.
+- **An unsupported Vite is named:** A developer whose project uses a Vite older than 6 or newer than 8 is told in one sentence which Vite versions work and what to do, instead of getting a blank page.
+- **A changed Vite feature is named:** A developer whose Vite release has changed in a way Blastit cannot follow is told which Vite feature is missing, instead of getting a blank page.
 
 ---
 
@@ -54,6 +63,7 @@ Focused non-E2E tests exist **only** for self-contained language, protocol, and 
 - **Actionable human and `--json` diagnostics:** Report missing grants, dead grants, unrouted requests, unexercised views, and missing body policies with identical accuracy in human terminal output and machine-readable `--json` output for CI pipelines and coding agents.
 - **Controlled route bootstrapping (`blastit check --learn`):** Propose newly discovered views and their observed grants from a test run without silently widening permissions on existing views.
 - **Idempotent `Blastfile` formatting (`blastit fmt`):** Format a `Blastfile` canonically while preserving comments, and fail `blastit fmt --check` in CI with a clear diff whenever the file is unformatted.
+- **Errors from the test run are listed:** `blastit check` lists the application errors its run produced, in both human and machine-readable output, without failing a run that passes.
 
 **Node apps — CI**
 
@@ -71,6 +81,7 @@ Focused non-E2E tests exist **only** for self-contained language, protocol, and 
 - **Root and rootless deployment presets:** Run in production either as container root (`--preset digitalocean-paas`) or as an unprivileged service user with minimal file capabilities (`--preset compose-traefik`) behind a reverse proxy or load balancer, honoring trusted forwarded client headers, enforcing fair queuing so slow views cannot starve fast ones, and draining active requests cleanly on shutdown.
 - **Per-view zero-trust containment:** Isolate every view in its own OS user identity with zero real database credentials in memory or environment, blocking undeclared outbound network connections and shell execution, and preventing any compromised view from reaching another view's database permissions.
 - **Fail-closed startup and runtime integrity:** Refuse to start or serve in production whenever security invariants are not met — including missing OS isolation privileges, group/world-writable binaries or parent directories, tampered application entry files, unknown presets, or `body raw` routes not explicitly marked `unvalidated`.
+- **Errors are logged, never shown:** In production, the same error entry goes to the log with every detail. The client gets a plain error, never a trace.
 
 **Node apps — Deploy**
 
@@ -109,3 +120,24 @@ Focused non-E2E tests exist **only** for self-contained language, protocol, and 
 - **SQL grant matching & parameterization:** Verify table, column, and function allowlists, `$?` / `IN ($?, ...)` / multi-row `VALUES` template matching, prepared statements, session-setup queries, and strict rejection of SQL injection, multi-statement batches, unparameterized literals, and ungranted columns.
 - **HTTP/1.1 framing & body enforcement:** Verify request framing, `body` policies (`none`, `json`, `form`, `raw unvalidated`), payload size limits, client disconnects, and rejection of `Content-Length` / `Transfer-Encoding` request smuggling and protocol upgrades.
 - **Language server (`blastit-lsp`) & Zed extension:** Verify live `Blastfile` diagnostics, `$?` / `...` hover documentation, format-on-save, and the SQL literal-to-`$?` quick-fix action across `blastit-lsp` (Linux, macOS, and Windows) and the Zed editor extension.
+- **Terminal rendering:** tables, help pages, refusals, exceptions and log rows at 40, 80 and 120 columns, with and without colour, in Unicode and plain text, verified through a real terminal emulator; hostile text (escape sequences, direction overrides, wide characters) can neither move the cursor nor break alignment.
+- **Command-line parsing:** every argument shape, including malformed and non-text ones, ends in help, a run or a refusal, never a crash.
+- **Error reports from application processes:** Size and rate limits are enforced. Malformed, forged or flooding reports are dropped without effect on other routes.
+
+---
+
+## 8. Command line
+
+- **Help that teaches:** `blastit --help` lists each command with one line saying what it does. Each command's help starts with its purpose, then gives usage, options with their meaning, two examples and the exit codes. It is readable in an 80-column terminal, shows no internal option, and names no runtime where none applies.
+- **Typos answered with the fix:** A mistyped command, flag or preset stops with exit 2 and a short message naming what was wrong and the corrected command to run, without a wall of usage; a production setting typed as a flag is pointed at the setting.
+- **Every problem says what, why and how to fix it:** Each refusal or warning starts with an `error:` or `warning:` line saying what happened, followed by indented `why:` and `fix:` lines. Files are named relative to the project, and the `fix:` line is a command or an edit the developer can copy.
+- **Colour only where it helps:** Output is coloured on a terminal by default (`--color auto`). It is plain when piped or redirected, with `NO_COLOR`, on a dumb terminal, or with `--color never`. `--color always` or `CLICOLOR_FORCE` forces colour. Colour uses only the terminal's basic 16 colours: errors bold red, warnings bold yellow, success green, links and commands cyan, file names and values bold, secondary text dimmed, and everything else the default colour. No background colour is ever set, and the colours stay readable on light and dark themes. Nothing is said by colour alone.
+- **Machine output stays clean:** With `--json`, standard output holds exactly one document, and everything else goes to standard error.
+- **Readable at any width:** Tables fit narrow terminals by shortening long cells, never addresses or commands. Log lines stay whole for searching.
+- **Who said it:** Log lines distinguish what the app printed from Blastit's own messages, each at a level that matches its meaning.
+- **Exceptions in one piece:** When the app raises an exception, the log shows it once, as one block: class, message and the app's own file:line frames first, with library frames folded. A repeat is one line with its count. Production logs the same trace and never sends it to the client.
+- **Quiet and verbose:** `-q` or `--quiet` shows only problems and results, and `-v` or `--verbose` adds debug detail.
+- **Waiting is visible:** Before any wait over about a second, one line says what is being waited for. On a terminal that line updates in place when the wait ends. Nothing animates.
+- **Stopping cleanly:** Ctrl-C or a stop signal on `blastit dev` or `blastit` finishes in-flight requests and prints one summary line; a second one stops at once. On `blastit check` it stops the run and says nothing was verified.
+- **One exit-code table:** Every command exits 0 on success, 1 when the answer is no or it could not run, 2 on a usage or configuration mistake, and 3 when `blastit check`'s tests failed, as its help says.
+- **Shell completions:** `blastit completions bash`, `blastit completions zsh` or `blastit completions fish` completes commands, flags and preset names, never an internal option.

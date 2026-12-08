@@ -3,7 +3,8 @@
 Production `blastit` serves what your build already wrote, and never builds it. It never runs Vite either: it reads `package.json` and the lockfile beside the Blastfile, then checks that the output exists and is fresh before anything listens.
 
 ```console
-$ npm ci && npm run build        # as you, no root: lockfile install, then the build output
+$ npm ci && npm run build
+# as you, no root: lockfile install, then the build output
 ```
 
 !!! warning "Production runs as root"

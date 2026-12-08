@@ -27,8 +27,7 @@ at all ([frameworks](../frameworks/index.md)).
 ## Node apps
 
 A Node app ships a prebuilt handler: your build writes `dist/server/handler.mjs` before the image is
-made, and production never builds it. The image needs Node 22 or later (22, 24 and 26 are the
-supported lines), with `node` owned by root in `/usr/local/bin` or `/usr/bin`. [Node in
+made, and production never builds it. The image needs Node 22 or later (tested on 22, 24 and 26), with `node` owned by root in `/usr/local/bin` or `/usr/bin`. [Node in
 production](../frameworks/node/production.md) gives the boot order. [Node views and ownership
 rules](../frameworks/node/security.md) lists what root must own and each refusal, and [Anywhere
 else](anything-else.md#node-view) has the image steps.

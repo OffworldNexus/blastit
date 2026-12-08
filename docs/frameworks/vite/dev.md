@@ -22,7 +22,7 @@ An `entrypoint vite` line makes its refusals name the path: a Vite the search do
 With no `entrypoint` line, Vite answers every request: `index.html` transformed with the HMR client, the modules, and the files of `public/`. A path with no extension that asks for a page (`Accept` with `text/html` or `*/*`) gets that `index.html`, so deep links work. The Blastfile form is in [The Blastfile for Vite](blastfile.md#without-an-entrypoint), and Vite's install may sit at a workspace root above the app ([Vite in a monorepo](monorepo.md)).
 
 ```mermaid
-flowchart LR
+flowchart TD
     browser(["browser"]) -->|"GET, modules, assets"| http["blastit http"]
     http --> view["node view: Vite"]
     view -->|"index.html or a module"| page["transformed by Vite"]
