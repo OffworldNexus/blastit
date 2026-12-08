@@ -206,9 +206,9 @@ pub struct Parts<'a> {
     pub boot_pairs: BTreeSet<(String, String)>,
     /// The `--learn` descriptor numbers, for the adoption document.
     pub learn_fds: Option<(RawFd, Option<RawFd>)>,
-    /// The load failure of a `dev` replacement whose app did not import (#544). The supervisor
-    /// starts in the error state with it, so the save is reported and the session keeps running.
-    /// `None` on every other boot.
+    /// The app's own import failure, kept under `blastit dev` with reload on (#679, #544): on
+    /// a first image or a replacement. [`Supervisor::run`] serves the error page for it before
+    /// it polls. `None` on every other boot.
     pub broken_boot: Option<String>,
 }
 
@@ -306,7 +306,8 @@ pub struct Supervisor<'a> {
     /// held `SPAWN` while it is set, since that fork would be the broken app. Set and cleared
     /// with the scheduler's error state (`dev_error.rs`).
     dev_broken: bool,
-    /// The load failure this replacement starts with (#544), taken once by [`Supervisor::run`].
+    /// The app's own import failure this image starts with (#679, #544), taken once by
+    /// [`Supervisor::run`]. `None` after that, and on every boot that did not fail.
     broken_boot: Option<String>,
 }
 

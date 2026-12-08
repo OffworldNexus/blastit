@@ -21,7 +21,7 @@ Symptom → fix. Read the [`boot` and `sql.denied` events](reference/log-events.
 | `BLASTIT_FOO: …` | a variable that does not parse; the message names it |
 | the log stops after `stage0` | the configuration did not parse, so stage 1 never ran |
 | `config`, but no `preload` | the `Blastfile`, a store's variable or the db sockets: the message names it |
-| `No module named 'app'` | not importable from Blastit's directory: start next to `app.py`, or install the project |
+| `No module named 'app'` | not importable from Blastit's directory: start next to `app.py`, or install the project. Under `blastit dev` with live reload on, the same line arrives as the warning and the error page, and creating `app.py` serves the app |
 | an unknown keyword, a bad regex, a duplicate view | the `Blastfile`; the one-line message names the token |
 | `body raw … without the acknowledgement` | the production boot refuses an unacknowledged `raw` view before it binds a listener: write `body raw unvalidated` ([view directives](reference/blastfile.md#view-directives)) |
 | a store's variable is missing | its `$IDENT` names one the environment lacks |
@@ -68,8 +68,7 @@ Symptom → fix. Read the [`boot` and `sql.denied` events](reference/log-events.
 |---|---|
 | no `ready` event | the boot stopped before serving; read the last event |
 | the health check fails | `PORT` (default `8080`) or `BLASTIT_HEALTH_PATH` changed |
-| nothing answers from another machine | `blastit dev` binds loopback: add `--host 0.0.0.0` **and** `BLASTIT_DEV_EXPOSE=1` |
-| `--host` is refused | set `BLASTIT_DEV_EXPOSE=1` as the second acknowledgement; the boot line then names the address and your uid |
+| nothing answers from another machine, or `--host` is refused | `blastit dev` binds loopback: add `--host 0.0.0.0` **and** `BLASTIT_DEV_EXPOSE=1` as the second acknowledgement; the boot line then names the address and your uid |
 | `413` on an upload | the view has no `body` (declare `body json`, `form`, `none` or `raw unvalidated`), or the body is over `BLASTIT_MAX_BODY_BYTES` (`100 MiB` default): size the limit for the largest body × concurrent uploads |
 | `503` (`Retry-After: 5`) on an upload | over 256 MiB of chunked bodies are in flight in this `blastit` process (not configurable): retry later. A `Content-Length` body to a `body raw` view is not counted |
 | `408`, or no status at all | `408`: the body missed the 600 s body timeout (not configurable). No status: the body was silent for `BLASTIT_KEEPALIVE_TIMEOUT` (`75s`), and the connection is closed |

@@ -31,7 +31,7 @@ mod ports;
 #[allow(dead_code)]
 mod views;
 
-use node_boot::{Boot, dev_refusal, lab, node_env, nodes_under_test};
+use node_boot::{Boot, dev_refusal_no_reload, lab, node_env, nodes_under_test};
 
 /// The limit the denied cases set through the lab budgets: short, so each refusal
 /// takes seconds.
@@ -108,7 +108,7 @@ fn refused(project: &Project) -> Output {
     let limit = LIMIT_MS.to_string();
     let budgets = lab::Forwarded::from_pairs(&[(lab::PROBE_TIMEOUT_MS, limit.as_str())]);
     let env = node_env(&node(), &[]);
-    dev_refusal(&project.dir, &budgets, &env, WITHIN)
+    dev_refusal_no_reload(&project.dir, &budgets, &env, WITHIN)
 }
 
 /// The refusal says the clock limit ended the probe, and names the setting.

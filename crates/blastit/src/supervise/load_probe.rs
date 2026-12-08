@@ -139,9 +139,9 @@ enum Verdict {
 
 impl Supervisor<'_> {
     /// Whether a probe can be spawned in this boot: a reload that re-execs and the interpreter
-    /// descriptors. The probe is its own child, so this image's runtime is not needed: a
-    /// replacement whose app did not import still checks the next save (#544). Asked before the
-    /// app files are stamped, so a boot that cannot probe stamps nothing and spawns nothing.
+    /// descriptors. The probe is its own child, so this image's runtime is not needed: a kept
+    /// broken app (#679, #544) still checks the next save. Asked before the app files are
+    /// stamped, so a boot that cannot probe stamps nothing and spawns nothing.
     #[cfg(feature = "python")]
     pub(super) fn probe_possible(&self) -> bool {
         self.reload_source.is_some()

@@ -345,7 +345,7 @@ const NODE_BLASTFILE: &str =
 const NODE_ENTRY_FILE: &str = "server.mjs";
 
 /// The last line of the refusal page: what the developer does next (#643).
-const SAVE_A_FIX: &str = "save a fix to serve the app again";
+const SAVE_A_FIX: &str = "save a fix to serve the app";
 
 /// The working Node entry: `/pid` names the view, every other path answers `BODY`.
 #[cfg(feature = "node")]

@@ -139,7 +139,11 @@ fn a_module_with_neither_handler_nor_default_refuses_the_boot_before_binding() {
         let (output, port, timed_out) = boot_on_free_port(
             |port| {
                 let (output, timed_out) = run_bounded(
-                    command(&dir, &node, &["dev", "--port", &port.to_string()]),
+                    command(
+                        &dir,
+                        &node,
+                        &["dev", "--no-reload", "--port", &port.to_string()],
+                    ),
                     REFUSAL_BOUND,
                 );
                 (output, port, timed_out)
@@ -189,7 +193,11 @@ fn a_loud_top_level_write_does_not_stall_the_refusal() {
             |port| {
                 let started = Instant::now();
                 let (output, timed_out) = run_bounded(
-                    command(&dir, &node, &["dev", "--port", &port.to_string()]),
+                    command(
+                        &dir,
+                        &node,
+                        &["dev", "--no-reload", "--port", &port.to_string()],
+                    ),
                     REFUSAL_BOUND,
                 );
                 (output, port, timed_out, started.elapsed())

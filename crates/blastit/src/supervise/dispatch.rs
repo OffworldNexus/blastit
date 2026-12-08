@@ -17,8 +17,9 @@ use crate::logs::{Emitter, Pipe, lossy};
 impl<'a> Supervisor<'a> {
     /// Runs until the process is asked to stop, then exits (§8).
     pub fn run(&mut self) -> ! {
-        // A replacement whose app did not import (#544) starts in the error state: the save is
-        // reported as a refused one before the first poll, so no request is answered from a view.
+        // A kept broken app (#679, #544) starts in the error state: the save is reported as a
+        // refused one before the first poll, so no request is answered from a view. `ready` was
+        // already emitted, because the server is up.
         if let Some(sentence) = self.broken_boot.take() {
             self.refuse_save(&sentence);
         }
@@ -210,7 +211,8 @@ impl<'a> Supervisor<'a> {
                 }
                 // The all-views transaction, or the cycle when the changed file
                 // is one every view's heap already holds (§4.5, §4.6). The cycle
-                // runs in every build that can re-exec (`reload_source`).
+                // runs in every build that can re-exec (`reload_source`). A kept
+                // broken app's files are pre-fork (#544), so their save is a cycle.
                 Effect::Reload(fire) if fire.needs_cycle() && self.reload_source.is_some() => {
                     self.begin_cycle(&fire.files, fire.reason);
                 }

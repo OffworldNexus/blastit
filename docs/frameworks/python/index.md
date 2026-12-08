@@ -45,11 +45,11 @@ workers fork — name the URLconf or the app module, never `settings`.
 Grants nest inside the `view` that may run them, and views are tried in the order written, so
 a specific pattern goes above a catch-all.
 
-If the app's import raises, the boot is refused before the port opens: `blastit` prints
-one line, `BLASTIT_APP (shop.wsgi:application): <the interpreter's own error>`, and exits `1`,
-so nothing serves and the first request never sees the error. An app still loading when
-`BLASTIT_PROBE_TIMEOUT_MS` passes is stopped and the boot refused the same way, exit `1`, with
-this message:
+If the app's import raises, the boot is refused before the port opens in production and under
+`blastit dev --no-reload`: `blastit` prints one line, `BLASTIT_APP (shop.wsgi:application): <the
+interpreter's own error>`, and exits `1`, so nothing serves. With live reload on, `blastit dev`
+keeps running. An app still loading when `BLASTIT_PROBE_TIMEOUT_MS` passes is refused at boot in
+every mode, exit `1`, because the interpreter cannot answer a page from inside the import. The message:
 
 ```text
 the Python app did not finish loading within 120000 ms (set by BLASTIT_PROBE_TIMEOUT_MS, in
@@ -57,17 +57,16 @@ milliseconds; 120000 by default), so it was stopped; raise BLASTIT_PROBE_TIMEOUT
 app needs longer to start
 ```
 
-The limit is in milliseconds, `120000` by default, the same one `entrypoint php` and
-`entrypoint node` use. A slow load that finishes in time is served.
+The same limit `entrypoint php` and `entrypoint node` use; a slow load that finishes in time is served.
 
 !!! note "Under `blastit dev`"
 
-    A save that makes the app raise or never finish loading does not stop the session.
-    `blastit dev` prints the refusal once as a warning, and until a save that loads, every
-    request for a view answers `500` with a small page that repeats the refusal and says "save
-    a fix to serve the app again". The refusal names the innermost frame of your own code,
-    `(<file>, line N)`, when the error was raised there. The next save that loads is served.
-    Each save's check starts with one `reload.check` line.
+    With live reload on, an import that raises at first boot does not stop the session, and
+    neither does a save that makes the app raise or never finish loading. `blastit dev` warns
+    once, and until a save loads, each request for a view answers `500` with a page headed "The
+    app did not load", which repeats the refusal and says "save a fix to serve the app". The
+    refusal names your innermost frame, `(<file>, line N)`, when there is one. The next save that
+    loads is served (creating a missing module counts); each check logs one `reload.check` line.
 
     For an ordinary save the check runs while the views keep serving the last version that
     loaded, and nothing queues. Only a save made while an earlier reload is still draining is

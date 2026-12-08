@@ -2,7 +2,9 @@
 //! only ones it can serve.
 
 use crate::logs::Emitter;
-use crate::stage1::serve::{announce_ready, boot_and_seed_reload, supervisor_parts};
+use crate::stage1::serve::{
+    announce_ready, boot_and_seed_reload, gate_broken_boot, supervisor_parts,
+};
 use crate::supervise::Supervisor;
 
 use super::Serving;
@@ -24,12 +26,13 @@ use super::Serving;
 ///
 /// A `SPAWN` for a slot this build cannot fork is still a protocol violation,
 /// and [`Supervisor`] fails the boot on it rather than ignoring it.
-pub(super) fn serve_without_interpreter(emitter: &Emitter, serving: Serving) -> ! {
+pub(super) fn serve_without_interpreter(emitter: &Emitter, mut serving: Serving) -> ! {
     // The same construction, PHP boot-file seeding, marking pass, boot line and
     // §4.6 step 7 `reconcile` a WSGI `dev` boot runs: a PHP worker
     // needs no interpreter, so this build reloads saves the same way. The no-op
     // `between` is the one difference — there is no `preload` import here.
     let (reload, ()) = boot_and_seed_reload(emitter, &serving, |_| ());
+    gate_broken_boot(emitter, &mut serving, &reload);
     announce_ready(emitter, &serving);
     let mut supervisor = Supervisor::new(supervisor_parts(serving, reload), emitter);
     supervisor.run()

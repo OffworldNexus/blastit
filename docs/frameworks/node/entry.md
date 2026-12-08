@@ -40,7 +40,7 @@ $ curl -i http://127.0.0.1:8080/
 | `listen()` | Never call it. The view has no network listener, and without `egress any` it cannot open a socket, so the call fails ([the Blastfile](blastfile.md#an-app-that-calls-listen)). |
 | Request body | A view with no `body` clause answers a request with a body `413`. `body raw unvalidated` hands the raw bytes to your handler, which is what a handler that parses its own input needs. `body json` and `body form` answer `400` to anything that is not valid JSON or a form, before the handler runs. Production refuses `body raw` until you add `unvalidated`. |
 
-A `handler` of the wrong shape refuses the boot even when `default` is right, because the check stops at the first name it finds.
+In production, a `handler` of the wrong shape refuses the boot even when `default` is right, because the check stops at the first name it finds.
 
 ## What blastit checks before it serves
 
@@ -52,14 +52,14 @@ flowchart TB
     h -- yes --> hs{"(req, res) or fetch object?"}
     h -- no --> d{"default exported?"}
     d -- yes --> ds{"(req, res) or fetch object?"}
-    d -- no --> stop(["exit 1: names the file and the exports found"])
+    d -- no --> stop(["exit 1 in production or --no-reload; the error page under dev"])
     hs -- yes --> ok(["READY: serves the handler"])
     hs -- no --> stop
     ds -- yes --> ok
     ds -- no --> stop
 ```
 
-An entry with no usable export never reports ready, so the boot exits `1` before anything listens. The refusal is one of three sentences, each prefixed `Node entry "<path>": `:
+An entry with no usable export never reports ready. In production, and under `blastit dev --no-reload`, the boot exits `1` before anything listens. Under `blastit dev` with live reload on, the same sentence is one warning and the server keeps running ([blastit dev](index.md#blastit-dev)). The refusal is one of three sentences, each prefixed `Node entry "<path>": `:
 
 - `"handler" is not a (req, res) function or an object with fetch`: a `handler` or `default` export has the wrong shape, and the refusal names the key.
 - `exports nothing; add export function handler(req, res) or export default { fetch }`: the module has no exports.

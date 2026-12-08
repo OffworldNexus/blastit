@@ -200,11 +200,36 @@ pub fn dev_refusal(
     env: &[(&str, String)],
     within: Duration,
 ) -> std::process::Output {
+    dev_refusal_with(&[], project, budgets, env, within)
+}
+
+/// [`dev_refusal`] with `--no-reload`: an app's own first-boot failure is refused at boot, as it was
+/// before live reload kept such a boot up (#679). A case that pins that refusal states it here.
+#[cfg(feature = "node")]
+pub fn dev_refusal_no_reload(
+    project: &Path,
+    budgets: &lab::Forwarded,
+    env: &[(&str, String)],
+    within: Duration,
+) -> std::process::Output {
+    dev_refusal_with(&["--no-reload"], project, budgets, env, within)
+}
+
+/// The run [`dev_refusal`] and [`dev_refusal_no_reload`] share: `dev` with `flags` before the port.
+#[cfg(feature = "node")]
+fn dev_refusal_with(
+    flags: &[&str],
+    project: &Path,
+    budgets: &lab::Forwarded,
+    env: &[(&str, String)],
+    within: Duration,
+) -> std::process::Output {
     crate::ports::boot_on_free_port(
         |port| {
             let mut command = Command::new(BINARY);
             command
                 .arg("dev")
+                .args(flags)
                 .arg("--port")
                 .arg(port.to_string())
                 .current_dir(project)

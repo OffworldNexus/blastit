@@ -42,6 +42,10 @@ pub(in crate::stage1) struct Serving {
     /// preload event, which only a build with an interpreter emits.
     #[cfg_attr(not(feature = "python"), allow(dead_code))]
     pub(in crate::stage1) memory: Option<mem_usage::Usage>,
+    /// The app's own import failure, kept for the supervisor to serve as the error page (#679,
+    /// #544): only under `blastit dev` with reload on, on a first image or a replacement. `None`
+    /// on every other boot.
+    pub(in crate::stage1) broken_boot: Option<String>,
     /// init's end of `ctl.chan`.
     pub(in crate::stage1) ctl: OwnedFd,
     /// The signalfd init listens on.

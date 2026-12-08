@@ -17,7 +17,8 @@ use blastit_scheduler::{RouteInfo, SchedulerConfig};
 use blastit_sys::SignalMask;
 use blastit_view::spawn::{ForkProtocol, Forker, SpawnContext};
 use blastit_view_node::{
-    BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn, Surface, ViteBoot,
+    BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn, ReadyRefusal, Surface,
+    ViteBoot,
 };
 
 mod save_check;
@@ -116,6 +117,16 @@ pub(crate) struct BootProbe<'a> {
     pub(crate) limit: Duration,
 }
 
+/// Why the boot probe refused the Node entry (#679): the app's own failure, which `dev` with
+/// reload on serves as the error page, or the boot's machinery, which refuses the boot.
+#[derive(Debug)]
+pub(crate) enum ProbeRefusal {
+    /// The entry did not load: its syntax, an import, its top-level code or its exports.
+    App(String),
+    /// The probe itself could not run: a fork, the signal mask or the probe's channel.
+    Boot(String),
+}
+
 impl NodeBoot {
     /// Whether view slot `slot` is a Node view. `entrypoint node` names the whole
     /// file, so every route from `first_slot` on is one (`--learn`'s fallback slot,
@@ -201,7 +212,7 @@ impl NodeBoot {
     /// # Errors
     ///
     /// The refusal sentence, naming the entry.
-    pub(crate) fn probe_boot(&self, boot: BootProbe<'_>) -> Result<(), String> {
+    pub(crate) fn probe_boot(&self, boot: BootProbe<'_>) -> Result<(), ProbeRefusal> {
         let BootProbe {
             config,
             routes,
@@ -212,7 +223,7 @@ impl NodeBoot {
             limit,
         } = boot;
         let index = self.first_slot;
-        let refuse = |reason: &dyn std::fmt::Display| self.refusal(reason);
+        let refuse = |reason: &dyn std::fmt::Display| ProbeRefusal::Boot(self.refusal(reason));
         let info = routes
             .get(index)
             .ok_or_else(|| refuse(&"this boot has no view slot for it"))?;
@@ -245,27 +256,37 @@ impl NodeBoot {
     /// # Errors
     ///
     /// The refusal sentence, naming the entry.
-    pub(crate) fn probe(&self, slot: NodeSlot<'_>, within: Duration) -> Result<(), String> {
+    pub(crate) fn probe(&self, slot: NodeSlot<'_>, within: Duration) -> Result<(), ProbeRefusal> {
         if self.mode == NodeMode::Vite {
             return Ok(());
         }
-        let refuse = |reason: &dyn std::fmt::Display| self.refusal(reason);
         let slot_route = slot.info.name.clone();
         let forked = self
             .fork_view(slot, ForkFor::Probe)
-            .map_err(|err| refuse(&err))?;
+            .map_err(|err| ProbeRefusal::Boot(self.refusal(&err)))?;
         // A dev syntax error gets its line from `node --check`, a fresh child forked through the same
         // forker and protocol the probe uses, bounded by this same clock limit (#645).
-        blastit_view_node::await_ready(forked, &slot_route, within).map_err(|reason| {
-            let forker = |protocol: ForkProtocol| crate::forking::fork_for(protocol, None);
-            refuse(&self.runtime.locate_syntax_error(
-                reason,
-                &self.project,
-                within,
-                &forker,
-                ForkProtocol::NoInterpreter,
-            ))
+        blastit_view_node::probe_ready(forked, &slot_route, within).map_err(|refusal| match refusal
+        {
+            ReadyRefusal::Entry(reason) => {
+                let forker = |protocol: ForkProtocol| crate::forking::fork_for(protocol, None);
+                ProbeRefusal::App(self.refusal(&self.runtime.locate_syntax_error(
+                    reason,
+                    &self.project,
+                    within,
+                    &forker,
+                    ForkProtocol::NoInterpreter,
+                )))
+            }
+            ReadyRefusal::Probe(reason) => ProbeRefusal::Boot(self.refusal(&reason)),
         })
+    }
+
+    /// The entry file this boot pins, which the live-reload watcher must hold from the boot
+    /// (#679): a first boot whose entry cannot load never reports it as loaded, so no view
+    /// would have marked the file that the fixing save writes.
+    pub(crate) fn entry_file(&self) -> Option<PathBuf> {
+        self.runtime.entry_path().map(Path::to_path_buf)
     }
 
     /// Re-records the entry for a dev reload that restarts the views (see

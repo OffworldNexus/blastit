@@ -1,12 +1,11 @@
 #![cfg_attr(not(feature = "python"), allow(unused_imports))]
 
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
 use blastit_events::{Component, Level, Stream};
-use blastit_manifest::{Manifest, RoutingTable, UidLayout};
-use blastit_sys::{Signal, SignalFd, bind_tcp};
+use blastit_manifest::{Manifest, UidLayout};
+use blastit_sys::{Signal, SignalFd};
 
 use crate::child::ChildIo;
 use crate::config::LogFormat;
@@ -19,21 +18,24 @@ use crate::supervise::ComponentPipes;
 #[cfg(feature = "python")]
 use super::adopt::adopt_py_fds;
 use super::adopt::{BootConfig, read_config};
-use super::adopt::{dev_root_from_cmdline, stage1_program};
-use super::serve::learn_routing_table;
+#[cfg(feature = "node")]
+use super::fail_refused;
 #[cfg(feature = "python")]
 use super::serve::serve;
 use super::spawn::{
     SchedulerFork, component_limits, fork_scheduler, pair_ok, pipe_ok, read_memory,
     scheduler_config, view_child_plans,
 };
-use super::{Adoption, Options, fail, fail_refused};
+use super::{Adoption, Options, fail};
 use fork::{Launch, adopted_http, fork_http_child, handed_dbproxy};
 #[cfg(not(feature = "python"))]
 use no_interpreter::serve_without_interpreter;
 
 mod dev_boot;
+#[cfg(any(feature = "php", feature = "node", feature = "python"))]
+pub(super) mod first_boot;
 mod fork;
+mod listen;
 #[cfg(not(feature = "python"))]
 mod no_interpreter;
 #[cfg(feature = "php")]
@@ -233,8 +235,24 @@ pub fn run(options: Options, colour: Colour) -> ! {
         &plans,
         dev.as_ref(),
     );
+    // #679: an app that cannot start on its first boot is kept for the supervisor to serve, not
+    // refused, under `blastit dev` with reload on (`first_boot.rs`). `Serving` carries it on.
+    #[cfg_attr(not(any(feature = "php", feature = "node")), allow(unused_mut))]
+    let mut broken_boot: Option<String> = None;
     #[cfg(feature = "php")]
-    php::probe_php(&emitter, &config, dev.as_ref(), &pins, probe_timeout, hooks);
+    if let Err(refusal) =
+        php::probe_php(&emitter, &config, dev.as_ref(), &pins, probe_timeout, hooks)
+    {
+        first_boot::keep(
+            &mut broken_boot,
+            first_boot::php(
+                &emitter,
+                dev.as_ref(),
+                dev.is_some() && options.dev_reload,
+                refusal,
+            ),
+        );
+    }
     // `ADR-0018` §4: pin `node`, the shim, the bootstrap and the entry before any
     // Node view can be forked. A refusal is one sentence, before the listener binds.
     #[cfg(feature = "node")]
@@ -247,7 +265,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
     // (it exports `handler` or `default`) before the listener binds.
     #[cfg(feature = "node")]
     if let Some(node) = node.as_ref()
-        && let Err(message) = node.probe_boot(crate::node_view::BootProbe {
+        && let Err(refusal) = node.probe_boot(crate::node_view::BootProbe {
             config: &config,
             routes: &routes,
             egress: &egress,
@@ -257,42 +275,18 @@ pub fn run(options: Options, colour: Colour) -> ! {
             limit: probe_timeout,
         })
     {
-        fail(&emitter, dev.as_ref(), &message);
+        first_boot::keep(
+            &mut broken_boot,
+            first_boot::node(
+                &emitter,
+                dev.as_ref(),
+                dev.is_some() && options.dev_reload,
+                refusal,
+            ),
+        );
     }
-    let table = if dev.is_some() && learn {
-        match learn_routing_table(&manifest) {
-            Ok(table) => table,
-            Err(errors) => fail(&emitter, dev.as_ref(), &errors),
-        }
-    } else {
-        match RoutingTable::new(&manifest) {
-            Ok(table) => table,
-            Err(errors) => fail(&emitter, dev.as_ref(), &errors.to_string()),
-        }
-    };
-
-    // `blastit dev` binds the address the operator asked for; production binds
-    // every interface and is protected by the deployment around it (`R22`).
-    // A reload's replacement image binds nothing: `http` already owns `:8080`
-    // and adopted connections keep their byte stream (§4.6 step 7).
-    let listener = match &adopted {
-        Some(_) => None,
-        None => {
-            let bind = match &dev {
-                Some(dev) => SocketAddr::from((dev.host(), config.port)),
-                None => SocketAddr::from(([0, 0, 0, 0], config.port)),
-            };
-            match bind_tcp(bind, config.backlog) {
-                Ok(listener) => Some(listener),
-                Err(err) => fail_refused(
-                    &emitter,
-                    dev.as_ref(),
-                    &format!("binding {bind}: {err}"),
-                    err.raw_os_error(),
-                ),
-            }
-        }
-    };
+    let table = listen::routing_table(&emitter, dev.as_ref(), learn, &manifest);
+    let listener = listen::bind_listener(&emitter, dev.as_ref(), &config, adopted.is_some());
 
     // Channels (§3): ctl.chan is this image's own in both halves; `http.chan`
     // and the component pipes are created only by the half that forks `http`.
@@ -433,23 +427,14 @@ pub fn run(options: Options, colour: Colour) -> ! {
     // `None` and can never cycle: production, `check` and `--no-reload`. A build
     // without an interpreter cycles the same way (`serve_without_interpreter`
     // hands this value on unchanged).
-    let reload_source = match (dev.as_ref(), options.dev_reload) {
-        (Some(dev), true) => {
-            match stage1_program(restart.as_deref())
-                .and_then(|program| dev_root_from_cmdline().map(|dev_root| (program, dev_root)))
-            {
-                Ok((program, dev_root)) => Some(crate::supervise::ReloadSource {
-                    config: config_bytes,
-                    program,
-                    dev_root,
-                    dev_host: dev.host().to_string(),
-                    load_limit: probe_timeout,
-                }),
-                Err(message) => fail(&emitter, Some(dev), &message),
-            }
-        }
-        _ => None,
-    };
+    let reload_source = dev_boot::reload_source(
+        &emitter,
+        dev.as_ref(),
+        options.dev_reload,
+        restart.as_deref(),
+        config_bytes,
+        probe_timeout,
+    );
 
     // Everything from here on needs an interpreter, and the forks above were the
     // last thing that had to happen while init is single-threaded (§2.1).
@@ -465,6 +450,7 @@ pub fn run(options: Options, colour: Colour) -> ! {
         egress,
         plans,
         memory,
+        broken_boot,
         ctl: ctl_end,
         signals,
         mask,

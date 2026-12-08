@@ -113,6 +113,12 @@ impl<'a> Supervisor<'a> {
             self.hold_spawn(route);
             return;
         }
+        // The last save that was checked did not load (#643, #679): a view forked now would be
+        // the broken app, so the `SPAWN` is held, and `held.rs` answers it while the app is broken.
+        if self.dev_broken {
+            self.hold_spawn(route);
+            return;
+        }
         // Init has signalled every child (`shutdown.rs`): a view forked now escapes
         // that sweep, so the `SPAWN` is refused rather than forked. A closed
         // `ctl.chan` is refused too: the `SPAWNED` a fork owes has no channel.

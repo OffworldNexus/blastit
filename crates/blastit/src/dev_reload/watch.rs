@@ -167,12 +167,14 @@ pub struct Policy {
     changed: BTreeSet<PathBuf>,
     last_fire: Option<Instant>,
     /// Directories this policy has already asked the watcher to mark.
-    requested: BTreeSet<PathBuf>,
+    pub(super) requested: BTreeSet<PathBuf>,
     overflow: bool,
     dead: bool,
     marking_stopped: bool,
     /// `MAX_MARKS` latched by [`Policy::pending_dirs`], until [`Policy::take_cap_hit`] reads it.
     cap_hit: bool,
+    /// Whether a `.py` created in a marked directory is a tracked change (#679, `fix_watch.rs`).
+    pub(super) new_modules: bool,
 }
 
 impl Policy {
@@ -192,6 +194,7 @@ impl Policy {
             dead: false,
             marking_stopped: false,
             cap_hit: false,
+            new_modules: false,
         }
     }
 
@@ -338,6 +341,12 @@ impl Policy {
                 continue;
             }
             if self.reports.union().contains_key(&joined) {
+                self.note_change(&joined, now);
+            } else if self.is_new_module(event, &joined) {
+                // The fix that creates a module nothing imported is the save the app waits for:
+                // pre-fork, so the cycle imports the fixed app again (#544).
+                self.reports
+                    .track_boot_files(std::slice::from_ref(&joined), Class::Loaded, true);
                 self.note_change(&joined, now);
             }
         }

@@ -67,9 +67,13 @@ pub fn run(config_fd: RawFd, lib: RawFd, shim: RawFd, out: &Out) -> ! {
             eprintln!("{LOADED}");
             exit(0)
         }
-        Err(sentence) => {
+        Err(refusal) => {
             // One line, so the supervisor can take the sentence as the last line.
-            let line = sentence.split_whitespace().collect::<Vec<_>>().join(" ");
+            let line = refusal
+                .sentence()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
             eprintln!("{line}");
             exit(REFUSED)
         }

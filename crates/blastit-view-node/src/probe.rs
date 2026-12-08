@@ -35,13 +35,14 @@
 
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use blastit_sys::{ExitStatus, Pid, end_probe, not_loaded_refusal};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::io::Errno;
 
+use crate::refusal::{ReadyRefusal, channel_refusal, refusal, refused_at_close, save_refusal};
 use crate::spawn::ForkedNodeView;
 
 /// The most of the view's stderr the probe keeps: the bootstrap's sentence is the
@@ -51,15 +52,6 @@ const STDERR_KEEP: usize = 2048;
 /// How long a view that closed its channel may still finish exiting on its own, so
 /// the refusal quotes its real status rather than the `SIGKILL` that ends the group.
 const EXIT_GRACE: Duration = Duration::from_secs(2);
-
-/// The most of one quoted line a boot refusal keeps.
-const LINE_MAX: usize = 400;
-
-/// The most of the error line a save's refusal keeps (#643).
-const ERROR_MAX: usize = 300;
-
-/// What the bootstrap prefixes every line it writes to stderr with.
-const BOOTSTRAP_PREFIX: &str = "blastit view: ";
 
 /// How long a stderr pipe may stay quiet after the view ended before the probe
 /// stops reading it: a process the view spawned can hold the write end open.
@@ -71,6 +63,15 @@ const TAIL_BUDGET: Duration = Duration::from_millis(250);
 /// The most reads one poll makes of a view's pipes, so a view that writes faster
 /// than the supervisor polls cannot hold the loop.
 const PUMP_STEPS: usize = 64;
+
+/// Waits up to `within` for the view's `READY`, then ends the view; the refusal is one sentence.
+///
+/// # Errors
+///
+/// The reason the view never reported `READY`, as [`probe_ready`] gives it.
+pub fn await_ready(view: ForkedNodeView, route: &str, within: Duration) -> Result<(), String> {
+    probe_ready(view, route, within).map_err(|refusal| refusal.to_string())
+}
 
 /// Waits up to `within` for the view's `READY`, then ends the view.
 ///
@@ -84,8 +85,15 @@ const PUMP_STEPS: usize = 64;
 /// # Errors
 ///
 /// The reason the view never reported `READY`: its exit status and the sentence
-/// the bootstrap wrote, or that it outlived `within`.
-pub fn await_ready(view: ForkedNodeView, route: &str, within: Duration) -> Result<(), String> {
+/// the bootstrap wrote, or that it outlived `within` (an [`ReadyRefusal::Entry`]). A view that
+/// ended with its own exit code is the app's; a view killed by a signal or with no status, a
+/// view that never reached `node`, and a channel that could not be read are the probe's own
+/// failure ([`ReadyRefusal::Probe`]).
+pub fn probe_ready(
+    view: ForkedNodeView,
+    route: &str,
+    within: Duration,
+) -> Result<(), ReadyRefusal> {
     let mut watch = ProbeWatch::start(view, route);
     let pid = watch.pid;
     let deadline = Instant::now() + within;
@@ -93,7 +101,7 @@ pub fn await_ready(view: ForkedNodeView, route: &str, within: Duration) -> Resul
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             end_probe(pid, Duration::ZERO);
-            return Err(not_loaded_refusal("Node app", within));
+            return Err(ReadyRefusal::Entry(not_loaded_refusal("Node app", within)));
         }
         match watch.look(left) {
             Seen::Busy | Seen::Quiet => {}
@@ -104,11 +112,11 @@ pub fn await_ready(view: ForkedNodeView, route: &str, within: Duration) -> Resul
             Seen::Closed => {
                 drain_after_end(&mut watch.pipes);
                 let status = end_probe(pid, EXIT_GRACE);
-                return Err(refusal(route, status, &watch.pipes.tail));
+                return Err(refused_at_close(route, status, &watch.pipes.tail));
             }
             Seen::Failed(reason) => {
                 end_probe(pid, Duration::ZERO);
-                return Err(channel_refusal(&reason));
+                return Err(ReadyRefusal::Probe(channel_refusal(&reason)));
             }
         }
     }
@@ -359,213 +367,5 @@ fn drain_after_end(pipes: &mut Pipes) {
             Ok([_, _, true]) => pump(&mut pipes.stderr, &mut buf, Some(&mut pipes.tail)),
             _ => break,
         }
-    }
-}
-
-/// The refusal for a view that closed its channel before `READY`: the sentence
-/// the bootstrap wrote, or the one the child sequence wrote for `route` before the
-/// exec (`view <route>: exec node: …`), else the exit status.
-fn refusal(route: &str, status: Option<ExitStatus>, stderr: &[u8]) -> String {
-    let text = String::from_utf8_lossy(stderr);
-    let child_prefix = format!("view {route}: ");
-    let sentence = text
-        .lines()
-        .filter_map(|line| {
-            line.strip_prefix(BOOTSTRAP_PREFIX)
-                .or_else(|| line.strip_prefix(child_prefix.as_str()))
-        })
-        .map(|line| clip(line.trim(), LINE_MAX))
-        .find(|line| !line.is_empty());
-    if let Some(sentence) = sentence {
-        return sentence;
-    }
-    let how = status.map_or_else(
-        || "ended".to_owned(),
-        |status| format!("stopped ({status})"),
-    );
-    format!(
-        "the view {how} before it reported READY while loading the entry; its own error is \
-         not copied here, so run `node <entry file>` from the project to see what it prints"
-    )
-}
-
-/// The refusal a save's check gives (#643). The bootstrap's own line is the one source when
-/// it wrote one: under `blastit dev` it is `<class>: <message> (<file>:<line>)`, already
-/// project-relative and bounded. Without it (Node failed before the bootstrap could catch the
-/// error), the line is built the same way from Node's own report: its last error line, with
-/// the project root dropped, and the `file:line` header of an entry under `root`. Node's
-/// source frame and its stack are never copied. With neither, the boot refusal's wording stands.
-fn save_refusal(route: &str, status: Option<ExitStatus>, stderr: &[u8], root: &Path) -> String {
-    let text = String::from_utf8_lossy(stderr);
-    let child_prefix = format!("view {route}: ");
-    let bootstrap = text
-        .lines()
-        .filter_map(|line| {
-            line.strip_prefix(BOOTSTRAP_PREFIX)
-                .or_else(|| line.strip_prefix(child_prefix.as_str()))
-        })
-        .map(|line| clip(line.trim(), LINE_MAX))
-        .find(|line| !line.is_empty());
-    if let Some(bootstrap) = bootstrap {
-        return bootstrap;
-    }
-    let inside = format!("{}/", root.display());
-    // Node prints the error after the source frame, so the last error line is the one it raised.
-    let Some(error) = text
-        .lines()
-        .map(str::trim)
-        .rfind(|line| is_error_line(line))
-        .map(|line| clip(&line.replace(&inside, ""), ERROR_MAX))
-    else {
-        return refusal(route, status, stderr);
-    };
-    match text
-        .lines()
-        .find_map(|line| entry_header(line.trim(), root))
-    {
-        Some(header) => format!("{error} ({header})"),
-        None => error,
-    }
-}
-
-/// `line` as Node names a source position, `file:line` or `file:///…:line`, when the file is
-/// under `root` and has no `..` in it. The path is returned relative to `root`.
-fn entry_header(line: &str, root: &Path) -> Option<String> {
-    let line = line.strip_prefix("file://").unwrap_or(line);
-    let (path, number) = line.rsplit_once(':')?;
-    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let path = Path::new(path);
-    if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
-        return None;
-    }
-    let relative = path.strip_prefix(root).ok()?;
-    Some(format!("{}:{number}", relative.display()))
-}
-
-/// Whether `line` is an error line in Node's own form: `Kind: message` or `Kind [CODE]:
-/// message`, where `Kind` is `SyntaxError`, `TypeError`, … or a plain `Error`. A source line
-/// such as `Error('x')` or `Error.captureStackTrace(this)` is not one.
-fn is_error_line(line: &str) -> bool {
-    const KINDS: [&str; 7] = [
-        "SyntaxError",
-        "TypeError",
-        "ReferenceError",
-        "RangeError",
-        "EvalError",
-        "URIError",
-        "Error",
-    ];
-    KINDS.iter().any(|kind| {
-        let Some(rest) = line.strip_prefix(kind) else {
-            return false;
-        };
-        let after_code = match rest.strip_prefix(" [") {
-            Some(code_and_rest) => match code_and_rest.split_once(']') {
-                Some((code, tail))
-                    if !code.is_empty()
-                        && code
-                            .bytes()
-                            .all(|byte| byte.is_ascii_uppercase() || byte == b'_') =>
-                {
-                    tail
-                }
-                _ => return false,
-            },
-            None => rest,
-        };
-        after_code.starts_with(':')
-    })
-}
-
-/// The refusal for a channel that could not be read at all.
-fn channel_refusal(reason: &str) -> String {
-    format!("the view's channel could not be read: {reason}")
-}
-
-fn clip(line: &str, max: usize) -> String {
-    match line.char_indices().nth(max) {
-        Some((end, _)) => format!("{}…", &line[..end]),
-        None => line.to_owned(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const ROOT: &str = "/home/app";
-
-    /// The save refusal `stderr` gives, for a view on `site` under [`ROOT`].
-    fn save(stderr: &str) -> String {
-        save_refusal("site", None, stderr.as_bytes(), Path::new(ROOT))
-    }
-
-    #[test]
-    fn a_save_refusal_names_the_entry_and_its_error_and_never_the_source() {
-        let stderr = "file:///home/app/server.mjs:3\n  throw new Error('boom');\n  ^\n\n\
-                      Error: boom\n    at file:///home/app/server.mjs:3:9\n\nNode.js v22.0.0\n";
-        assert_eq!(save(stderr), "Error: boom (server.mjs:3)");
-    }
-
-    #[test]
-    fn a_source_line_that_reads_like_an_error_call_is_never_copied() {
-        let stderr = "/home/app/server.mjs:4\n    Error.captureStackTrace(this);\n    ^\n\n\
-                      Error('x') was not thrown\nError: boom\n";
-        let sentence = save(stderr);
-        assert_eq!(sentence, "Error: boom (server.mjs:4)");
-        assert!(!sentence.contains("captureStackTrace") && !sentence.contains("was not thrown"));
-    }
-
-    #[test]
-    fn a_header_outside_the_project_root_or_through_dotdot_is_not_copied() {
-        let outside = save("/etc/passwd:5\nError: boom\n");
-        assert_eq!(outside, "Error: boom");
-        let traversal = save("/home/app/../etc/server.mjs:2\nError: boom\n");
-        assert_eq!(traversal, "Error: boom");
-        let sibling = save("/home/application/server.mjs:2\nError: boom\n");
-        assert_eq!(sibling, "Error: boom");
-    }
-
-    #[test]
-    fn a_node_module_error_keeps_its_code_and_message_without_the_project_root() {
-        let stderr = "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/home/app/no.mjs' \
-                      imported from /home/app/server.mjs\n";
-        assert_eq!(
-            save(stderr),
-            "Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'no.mjs' imported from server.mjs"
-        );
-    }
-
-    #[test]
-    fn a_bootstrap_line_that_quotes_the_error_is_the_one_copy() {
-        let sentence = save("blastit view: Error: boom\nError: boom\n");
-        assert_eq!(sentence, "Error: boom");
-    }
-
-    #[test]
-    fn the_dev_bootstrap_line_is_the_save_refusal_and_nothing_node_printed_is_added() {
-        let stderr = "file:///home/app/server.mjs:2\n  throw new Error('boom');\n\n\
-                      blastit view: the entry did not load: Error: boom (server.mjs:2)\n\
-                      Error: boom\n    at file:///home/app/server.mjs:2:7\n";
-        assert_eq!(
-            save(stderr),
-            "the entry did not load: Error: boom (server.mjs:2)"
-        );
-    }
-
-    #[test]
-    fn an_error_line_is_clipped_to_its_bound() {
-        let long = format!("Error: {}\n", "x".repeat(ERROR_MAX * 2));
-        let sentence = save(&long);
-        assert_eq!(sentence.chars().count(), ERROR_MAX + 1);
-        assert!(sentence.ends_with('…'));
-    }
-
-    #[test]
-    fn with_nothing_to_quote_the_boot_wording_stands() {
-        let sentence = save("warning: something else\n");
-        assert!(sentence.contains("its own error is not copied here"));
     }
 }

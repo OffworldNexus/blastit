@@ -12,11 +12,13 @@ use crate::logs::Emitter;
 use crate::supervise::{Parts, Supervisor};
 
 use super::boot::Serving;
-use super::emit_ready;
 #[cfg(feature = "python")]
-use super::load::{self, Inputs, Loaded};
+use super::boot::first_boot;
+#[cfg(feature = "python")]
+use super::load::{self, Inputs, LoadRefusal, Loaded};
 #[cfg(feature = "python")]
 use super::load_watch::LoadWatch;
+use super::{emit_ready, fail};
 #[cfg(feature = "python")]
 use blastit_sys::Pid;
 
@@ -92,6 +94,19 @@ pub(super) fn boot_and_seed_reload<T>(
         active
             .policy()
             .track_boot_files(&tracked, Class::Loaded, false);
+    }
+    // #679: a Node entry that cannot load on its first boot is never reported as loaded, so the
+    // watcher holds the file from the boot, as it holds a PHP entry: the save that fixes it is seen.
+    #[cfg(feature = "node")]
+    if let Some(active) = reload.as_mut()
+        && let Some(entry) = serving
+            .node
+            .as_ref()
+            .and_then(crate::node_view::NodeBoot::entry_file)
+    {
+        active
+            .policy()
+            .track_boot_files(&[entry], crate::dev_reload::Class::Loaded, false);
     }
     let kept = between(reload.as_mut());
     settle_reload(&mut reload, serving, emitter);
@@ -235,7 +250,7 @@ fn named_sources(config: &crate::config::Config, sentence: &str) -> Vec<std::pat
 /// `dlopen`s it **after** the `http`/scheduler forks, so no half-initialised
 /// interpreter is inherited.
 #[cfg(feature = "python")]
-pub(super) fn serve(emitter: &Emitter, serving: Serving) -> ! {
+pub(super) fn serve(emitter: &Emitter, mut serving: Serving) -> ! {
     // The watcher exists **before** the first import, so the `preload` phase's
     // modules and file opens are watched too (§4.1 boot order), and the marking
     // pass runs once the load has reported what it opened.
@@ -244,7 +259,7 @@ pub(super) fn serve(emitter: &Emitter, serving: Serving) -> ! {
         // import — stage 0 pinned no interpreter at all (`Config::python` is
         // `None`), so this image loads nothing and forks no WSGI view.
         if serving.config.python.is_none() {
-            return Ok::<Option<Loaded>, String>(None);
+            return Ok::<Option<Loaded>, LoadRefusal>(None);
         }
         // The `preload` phase reports on source `0xffff`; its paths are
         // `pre_fork`, so a change to one takes the reload cycle (§4.4). This
@@ -299,60 +314,53 @@ pub(super) fn serve(emitter: &Emitter, serving: Serving) -> ! {
         // needs no interpreter at all.
         let result = match &serving.py_fds {
             Some(pair) => load::embed(&inputs, pair).map(Some),
-            None => Err(
+            None => Err(LoadRefusal::Boot(
                 "this boot has no pinned Python runtime to serve with (a blastit bug — \
                  report the boot log above)"
                     .to_string(),
-            ),
+            )),
         };
         // The shim adopted the report socket (or nothing did): either way this
         // process must not close a descriptor the shim now writes through.
         if let Some(socket) = preload {
             std::mem::forget(socket);
         }
-        // #544: a failed import reports nothing (the shim reports only a good preload), so the
-        // app's own module files, and the file the failure names, are the one way a later save
-        // to them is seen. They are pre-fork: the cycle, not the all-views transaction, is what
-        // imports the fixed app again.
-        if let Err(message) = &result
-            && !serving.announce
+        // #544/#679: a failed import reports nothing (the shim reports only a good preload), so the
+        // app's own module files and the files the failure names are the one way a later save to
+        // them is seen. They are pre-fork: the cycle, not the all-views transaction, imports the
+        // fixed app again. A `.py` the fix creates is a change too: no report or seed holds it.
+        if let Err(LoadRefusal::App(message)) = &result
             && let Some(active) = reload
         {
             let mut files = module_files(&serving.config);
             files.extend(named_sources(&serving.config, message));
-            active
-                .policy()
-                .track_boot_files(&files, Class::Loaded, true);
+            let policy = active.policy();
+            policy.track_boot_files(&files, Class::Loaded, true);
+            policy.watch_new_python_modules();
         }
         result
     });
-    // #544: a dev replacement that cannot import the app its save left on disk does not end
-    // the session. That save was never checked before the drain, so the replacement keeps the
-    // failure and the supervisor answers the error page for it (`dispatch.rs`) until a save
-    // that loads. Without a watcher nothing could see the fixing save, so that boot fails as
-    // before. The first image (`announce`) still refuses at boot, before `ready`.
-    let (loaded, broken_boot): (Option<Loaded>, Option<String>) = match loaded {
-        Ok(loaded) => (loaded, None),
-        Err(message)
-            if serving.dev.is_some()
-                && !serving.announce
-                && serving.reload_source.is_some()
-                && reload.is_some() =>
-        {
-            (None, Some(message))
+    // #679/#544: an app whose import failed on a `dev` boot with reload on is kept, not refused
+    // (`first_boot.rs`): no interpreter is served, and the supervisor answers the error page for
+    // it until a save that loads (`dispatch.rs`). Every other refusal fails the boot here.
+    let loaded: Option<Loaded> = match loaded {
+        Ok(loaded) => loaded,
+        Err(refusal) => {
+            let serves = serving.dev.is_some() && serving.dev_reload;
+            let kept = first_boot::python(emitter, serving.dev.as_ref(), serves, refusal);
+            first_boot::keep(&mut serving.broken_boot, kept);
+            None
         }
-        Err(message) => super::fail(emitter, serving.dev.as_ref(), &message),
     };
+    gate_broken_boot(emitter, &mut serving, &reload);
     announce_ready(emitter, &serving);
     // The handle borrows the loader, and the supervisor borrows both: declared
     // in this order so the supervisor drops first. A boot with no pinned
-    // runtime (static-only, PHP-only, a broken replacement) has neither.
+    // runtime (static-only, PHP-only, a kept broken app) has neither.
     let runtime = loaded
         .as_ref()
         .map(|loaded| loaded.python.runtime(loaded.zygote));
-    let mut parts = supervisor_parts(serving, reload, runtime);
-    parts.broken_boot = broken_boot;
-    let mut supervisor = Supervisor::new(parts, emitter);
+    let mut supervisor = Supervisor::new(supervisor_parts(serving, reload, runtime), emitter);
     supervisor.run()
 }
 
@@ -397,8 +405,7 @@ pub(super) fn supervisor_parts<'a>(
         #[cfg(not(feature = "python"))]
         _runtime: std::marker::PhantomData,
         py_fds,
-        // Set by `serve` for a replacement whose app did not import; the other boots have none.
-        broken_boot: None,
+        broken_boot: serving.broken_boot,
         ctl: serving.ctl,
         signals: serving.signals,
         mask: serving.mask,
@@ -411,6 +418,19 @@ pub(super) fn supervisor_parts<'a>(
         policy: serving.policy,
         learn_fds: serving.learn_fds,
         boot_pairs: serving.boot_pairs,
+    }
+}
+
+/// The one gate a kept broken app passes, whichever image keeps it (#679, #544), before `ready`
+/// is announced. The error page recovers only on a save that a live watcher sees and that the
+/// cycle checks, so a kept failure with no watcher or no re-exec source fails the boot here,
+/// with its sentence, as it did before #679. Shared by the WSGI path ([`serve`]) and the
+/// no-interpreter path.
+pub(super) fn gate_broken_boot(emitter: &Emitter, serving: &mut Serving, reload: &Option<Reload>) {
+    let watching = reload.is_some() && serving.reload_source.is_some();
+    match serving.broken_boot.take() {
+        Some(sentence) if !watching => fail(emitter, serving.dev.as_ref(), &sentence),
+        kept => serving.broken_boot = kept,
     }
 }
 

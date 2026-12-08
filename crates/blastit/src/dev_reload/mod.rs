@@ -38,6 +38,7 @@
 
 mod cause;
 mod config;
+mod fix_watch;
 mod hot;
 mod reload;
 mod report;
