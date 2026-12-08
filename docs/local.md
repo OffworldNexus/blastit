@@ -114,7 +114,7 @@ A statement a view is not granted fails with PostgreSQL's `42501`, and the log n
 ## Editors { #editors }
 
 Zed ≥ 0.205 installs the **Blastfile** extension from a clone, because the registry does not list it: `git clone https://github.com/OffworldNexus/blastit`
-and `zed: install dev extension` on `editors/zed`. The extension finds [`blastit-lsp`](reference/cli.md#blastit-lsp)
+and `zed: install dev extension` on `editors/zed`. The extension finds [`blastit-lsp`](reference/cli-lsp.md#blastit-lsp)
 itself: settings, then `PATH`, then the release binary. It offers Quick Fix **Parameterize SQL for Blastfile ($?)**
 on any `query` literal. Paste the denied statement, replace its `…` with `$?`, and let the fix rewrite the
 remaining `$1`s. Set `"format_on_save": "on"` under `languages.Blastfile` in your Zed settings.
