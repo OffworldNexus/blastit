@@ -86,3 +86,10 @@ harness = false
 name = "critical_cost_wire"
 path = "tests/critical_cost_wire.rs"
 harness = false
+
+# What a Node boot's refusal may say of the application's own error: production names none of
+# it, `blastit dev` names the failed import's class, file and line (`#645`, ADR-0018 point 5).
+[[test]]
+name = "critical_node_boot_refusal"
+path = "tests/critical_node_boot_refusal.rs"
+harness = false

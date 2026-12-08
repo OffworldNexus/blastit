@@ -8,10 +8,10 @@ Vite runs only in `blastit dev`, and only when both conditions hold:
 
 | Condition | Where it is checked |
 |---|---|
-| Vite 6 or later is installed | `node_modules/vite/package.json`, searched up to the workspace root ([monorepo](monorepo.md)) |
+| A supported Vite is installed ([requirements](index.md#requirements)) | `node_modules/vite/package.json`, searched up to the workspace root ([monorepo](monorepo.md)) |
 | A Vite config or an `index.html` sits beside the `Blastfile` | `vite.config.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`, or `index.html` |
 
-An older Vite stops the boot. The message names the version you have, for example `vite 5.4.0 is installed; blastit dev needs vite 6 or later`.
+The view refuses a Vite it does not support when it starts, on the first request: that request answers `502`, and the terminal names the refusal. [Requirements](index.md#requirements) gives the supported majors, and [troubleshooting](troubleshooting.md#dev-with-vite) lists each sentence.
 
 An `entrypoint vite` line makes its refusals name the path: a Vite the search does not find, or a config that does not exist, stops the boot with exit `1`. [Troubleshooting](troubleshooting.md#entrypoint-vite-refusals) lists each sentence.
 

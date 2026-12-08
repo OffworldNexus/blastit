@@ -49,7 +49,7 @@ mod vite_hmr;
 mod ws_wire;
 
 use node_boot::{APPS, Boot, Leg, Served, for_each_leg};
-use vite_hmr::{await_served, connected_hmr_socket, edit_until_reported};
+use vite_hmr::{DEADLINE, await_served, connected_hmr_socket, edit_until_reported};
 
 /// One framework's app, the page it renders, and the edit its leg makes.
 struct Framework {
@@ -242,7 +242,7 @@ fn reports_an_edit(boot: &Boot, framework: &Framework, line: &str) {
         |n| framework.replacement.replace("{n}", &n.to_string()),
         line,
     );
-    await_served(boot, "/", &marker, line);
+    await_served(boot, "/", &marker, line, DEADLINE);
 }
 
 /// A project file's original bytes, written back when the guard drops.

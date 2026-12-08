@@ -7,6 +7,10 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** a port another process holds, and an `entrypoint node` file that is not there, are blastit's own refusals: they are an `init.refused` event (`component` `init`, with the OS error as `os_error`), not `app.output`. The missing-entry sentence, `entrypoint node "…": entry …: No such file or directory (os error 2)`, changed too: it is now an `init.refused` event, not `app.output`. Under `blastit dev` with Vite, a missing entry file is newly refused; before, the boot served and said nothing (#650). See [`docs/reference/log-events.md`](docs/reference/log-events.md).
+- **Fixed:** `blastit dev` refuses a Node entry that fails on first boot with its error class and the first line of its message, plus the file and line when Node reports them (#645). Production refusals are unchanged.
+- **Fixed:** an `entrypoint php` file that does not parse is refused at boot, before `ready`, with PHP's message naming the file and line (#644). A missing `require` or a top-level `throw` still reaches `ready` and fails the request.
+- **Changed:** the Node view refuses a Vite outside 6, 7 and 8 on its first start and names the supported set, and refuses a Vite lacking an internal it relies on by name ([requirements](docs/frameworks/vite/index.md#requirements)) (#613).
 - **Fixed:** `blastit dev` finds a Vite hoisted to the workspace root of an npm, pnpm, yarn or bun monorepo (looked for up to the workspace root only, dev only) (#578).
 - **Fixed:** a websocket is logged `101` only once `blastit` has written the `101` to the client. An upgrade whose `101` never reached the client is logged with status `0` and no `101`, and its view is closed `1011` (#584).
 - **Added:** a new `websocket` log event is emitted when a socket opens (`method`, `path`, `route`, `request_id`; pretty line `WS / → site  open`), so an open websocket is visible while it is open; its `request` line still comes once, at close (the pretty method column reads `WS`, while the JSON event's `method` stays the upgrade's own). See [`docs/reference/log-events.md`](docs/reference/log-events.md) (#584, #606).
@@ -107,6 +111,9 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 - **Fixed:** a Vite project with no server file answered `500 handler failed` on `/` (#520). Vite's transformed `index.html` now answers, SPA deep links included, and a path nothing answers is a plain `404` naming what is missing; in `blastit dev` a `500` now says what failed.
 - **Changed:** Vite is detected when `node_modules/vite` is present with a `vite.config.*` or an `index.html`, so the official vanilla scaffolds, which have no config, are recognised (#520).
 - **Docs:** the README, home, getting-started, frameworks, reference and deploy pages now cover Node and Vite; the Node page is split into seven pages under `docs/frameworks/node/`.
+- **Security:** the `libpython` and `libphp` symbol gates now agree with the dynamic loader on which definition a name resolves to: a name counts only when the hash table's own bucket chain reaches it (`DT_GNU_HASH`, including its Bloom filter, or `DT_HASH`), its value is mapped, its type, binding and version are ones a lookup returns, and a library that only imports `executor_globals` is not an NTS `libphp`; `php_version` is read from the definition the loader would pick. A table that lists a required name the loader cannot reach is refused with a sentence saying so (#445).
+- **Fixed:** the ELF reading tests that use a real object on the host (`/bin/ls`, node, `libphp`, `libpython`, `readelf`) fail naming what to install when the object is missing, instead of passing without running (#446).
+- **Fixed:** `blastit` finishes the response it was already sending when it is told to stop: `SIGTERM` during an in-flight request no longer ends the connection with no bytes (the http front end flushes for up to 1.5 s once the scheduler has drained, and `blastit dev` no longer waits for a SIGKILL).
 >
 ## 0.2.1 (2026-11-22)
 

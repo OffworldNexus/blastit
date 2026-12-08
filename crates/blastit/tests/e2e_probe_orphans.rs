@@ -220,8 +220,9 @@ throw new Error('entry failed at load: boom-516');\n\
 export const handler = (req, res) => res.end('ok');\n";
 
 /// A load failure with a live grandchild: the channel closes at once, so the refusal
-/// reports the view's exit (its own text is not copied into a refusal, by design), the
-/// clock limit does not fire, and both the view and the `sleep` are gone.
+/// reports the failed load at once (under `blastit dev` it names the error's class,
+/// message and place, `#645`), the clock limit does not fire, and both the view and
+/// the `sleep` are gone.
 #[test]
 fn a_probe_whose_entry_throws_with_a_live_grandchild_is_refused_at_once() {
     let project = project("throws", THROWS);
@@ -229,8 +230,10 @@ fn a_probe_whose_entry_throws_with_a_live_grandchild_is_refused_at_once() {
     let text = text(&output);
     assert_eq!(output.status.code(), Some(1), "{text}");
     assert!(
-        text.contains("the view stopped (exit code 1) before it reported READY"),
-        "the refusal reports the view's exit: {text}"
+        text.contains(
+            "the entry did not load: Error: entry failed at load: boom-516 (handler.mjs:5)"
+        ),
+        "the refusal names the failed load: {text}"
     );
     assert!(
         !text.contains("did not finish loading"),

@@ -66,11 +66,28 @@ const CREDENTIAL: &str = "credential-7f3a9c-do-not-serve";
 const BIG: usize = 2 * 1024 * 1024;
 /// A stand-in `vite` that records its own import. The bootstrap must import it in
 /// `vite` mode and never in `serve` mode.
-const FAKE_VITE: &str = r#"import { writeFileSync } from 'node:fs';
+const FAKE_VITE: &str = r#"import { EventEmitter } from 'node:events';
+import { writeFileSync } from 'node:fs';
 writeFileSync(new URL('../../vite-imported', import.meta.url), 'imported\n');
-export async function createServer() {
-  const pluginContainer = { buildStart: async () => {} };
-  return { middlewares: (req, res, next) => next(), ssrLoadModule: async () => ({}), environments: { client: { pluginContainer } } };
+// The internals `view.mjs` checks before READY (`verifyViteInternals`), each in the shape a real
+// Vite has, so the view passes every check and reaches its socket (the test's stop point).
+export class DevEnvironment {
+  listen() {}
+}
+export async function createServer(options) {
+  const moduleGraph = { idToModuleMap: new Map(), getModulesByFile: () => [], invalidateModule() {} };
+  const client = Object.assign(new DevEnvironment(), {
+    moduleGraph,
+    pluginContainer: { buildStart: async () => {} },
+  });
+  return {
+    config: { server: { hmr: { server: options.server.hmr.server } } },
+    environments: { client },
+    middlewares: (req, res, next) => next(),
+    transformIndexHtml: async (url, html) => html,
+    ssrLoadModule: async () => ({}),
+    watcher: { listeners: () => [] },
+  };
 }
 "#;
 
@@ -398,7 +415,8 @@ fn serve_mode_never_imports_vite_and_vite_mode_does() {
         let marker = dir.join("vite-imported");
         let _ = fs::remove_file(&marker);
         // `--view-fd=999` is not open in the child, so the bootstrap stops at its
-        // socket, after every import it makes before READY.
+        // socket, after every import and every Vite-internal check it makes before READY
+        // (`FAKE_VITE` has each internal, so the checks pass).
         // The bootstrap takes its shim as a descriptor (`--shim-fd`), as the spawn passes it:
         // the shell opens the shim on descriptor 9, which `node` inherits across its exec.
         let mut child = Command::new("/bin/sh")

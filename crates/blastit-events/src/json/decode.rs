@@ -98,6 +98,10 @@ fn decode_kind(name: &str, object: &Map<String, Value>) -> Option<EventKind> {
                 None => EventKind::SqlDenied(denial),
             }
         }
+        "init.refused" => EventKind::InitRefused(crate::InitRefused::new(
+            text(object, "message")?,
+            optional_i32(object, "os_error")?,
+        )),
         "pg.refused" => EventKind::PgRefused(PgRefused::new(
             text(object, "proxy")?,
             parse_pg_refuse_reason(text(object, "reason")?),

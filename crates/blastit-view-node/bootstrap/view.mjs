@@ -29,7 +29,7 @@ import { EventEmitter, once } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import { existsSync, readdirSync, readFileSync, readSync, writeSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Upgrades } from './upgrade.mjs';
 import { Accounting } from './accounting.mjs';
 import { Entryless } from './entryless.mjs';
@@ -46,6 +46,18 @@ const OUTCOME = { completed: 0, aborted: 1, errored: 2 };
 const SCHEME_HEADER = 'x-blastit-scheme';
 // Hop-by-hop and framing headers a fetch Request must not carry from the facade.
 const DROPPED = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'host', 'content-length', 'te', 'trailer', 'proxy-connection']);
+// The Vite majors `blastit dev` supports (#613). A prerelease of one counts: 8.5.0-beta.1 is major 8.
+// Any other major is refused at boot, and that refusal names this list.
+const SUPPORTED_VITE_MAJORS = [6, 7, 8];
+// "6, 7 and 8": the list written out for the sentences that name it.
+const SUPPORTED_TEXT = listed(SUPPORTED_VITE_MAJORS, 'and');
+// "6, 7 or 8": the same list, for the sentence that names a missing internal.
+const SUPPORTED_OR = listed(SUPPORTED_VITE_MAJORS, 'or');
+
+function listed(values, conjunction) {
+  const last = values[values.length - 1];
+  return values.length < 2 ? String(last) : `${values.slice(0, -1).join(', ')} ${conjunction} ${last}`;
+}
 
 function fatal(message) {
   // The line goes straight to fd 2, not through `process.stderr`: a stream write the
@@ -134,6 +146,9 @@ const viteConfig = flags['vite-config'];
 // Whether the Blastfile declares the Vite form (`entrypoint vite`, #543), which words the boot line:
 // the spawn sends `--vite-declared=1` only then, and the entry-less shortcut (#520) sends nothing.
 const viteDeclared = flags['vite-declared'] === '1';
+// Whether this boot is `blastit dev` (`--surface=dev`, decided by the composition root). Any other
+// value, or none, is production: a refusal then names nothing the entry's own code wrote.
+const devSurface = flags.surface === 'dev';
 // A Vite boot that does not start is the view's one line and an exit, like every other refusal
 // here: a malformed package.json or a failed createServer is not an unhandled rejection.
 // The project files Vite's load hook named, waiting for their report: a file is reported
@@ -143,6 +158,8 @@ const viteDeclared = flags['vite-declared'] === '1';
 const loadedPending = new Set();
 let reporting = false;
 let vite = null;
+// The Vite version startVite found, named by the refusals that check its internals (#613).
+let viteVersion = null;
 if (flags.mode === 'vite') {
   try {
     vite = await startVite(root, viteInstall, viteConfig);
@@ -187,7 +204,71 @@ let noticesDead = false;
 // request: an HMR client sends no request, so a save it waits on is read here.
 if (report !== null && vite !== null) watchNotices();
 const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
-const entry = vite === null ? await import(pathToFileURL(flags.entry).href) : null;
+// The entry's import (ADR-0018 point 5). Under `blastit dev` a failed import is the developer's own
+// code, so the refusal says what failed (entryFailure). In production the import is left as it was:
+// its failure stays Node's own uncaught error, which no refusal copies (#398).
+async function importEntry() {
+  const url = pathToFileURL(flags.entry).href;
+  if (!devSurface) return import(url);
+  try {
+    return await import(url);
+  } catch (err) {
+    fatal(`the entry did not load: ${entryFailure(err)}`);
+  }
+}
+
+// What a dev refusal says of a failed entry import: `<class>: <first line of its message> (<file>:<line>)`.
+// The class is Node's own spelling (`Error [ERR_MODULE_NOT_FOUND]`). The location is project-relative and
+// comes from the first stack frame inside the project, when the error has one. A missing package has no
+// frame in the project and its message already names the importing file, so no location is added. A
+// syntax error has none on Node 22 to 26: the boot adds its line itself (`node --check`, in Rust), so no
+// location is written here and one can never be doubled. A missing package also gets the fix as static
+// text. One line, control characters as spaces, bounded.
+function entryFailure(err) {
+  const name = typeof err?.name === 'string' ? err.name : 'Error';
+  const cls = typeof err?.code === 'string' && err.code.startsWith('ERR_') ? `${name} [${err.code}]` : name;
+  const full = typeof err === 'string' ? err : String(err?.message ?? '');
+  const first = full.split('\n')[0].split(`${root}${sep}`).join('');
+  const where = sourceOf(err);
+  const text = `${cls}${first === '' ? '' : `: ${first}`}${where === null ? '' : ` (${where})`}`;
+  const fix = err?.code === 'ERR_MODULE_NOT_FOUND' ? '; install it in the project' : '';
+  return clip(text.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' '), 300) + fix;
+}
+
+// The project-relative `file:line` of the first stack frame inside the project, or null. A syntax error
+// names none (its stack holds only Node's own frames), so it is never located here.
+function sourceOf(err) {
+  if (err?.name === 'SyntaxError') return null;
+  const stack = typeof err?.stack === 'string' ? err.stack : '';
+  // `at … (file:///…/handler.mjs:3:7)`.
+  for (const frame of stack.matchAll(/(file:\/\/[^\s()]+):(\d+):\d+/g)) {
+    const file = projectFile(frame[1]);
+    if (file !== null) return `${file}:${frame[2]}`;
+  }
+  return null;
+}
+
+// `location` (a file URL or a path) as a project-relative `/` path, when it is a file inside the
+// project and not one of its dependencies; null otherwise.
+function projectFile(location) {
+  let path;
+  try {
+    path = location.startsWith('file:') ? fileURLToPath(location) : location;
+  } catch {
+    return null;
+  }
+  if (!isAbsolute(path) || !path.startsWith(`${root}${sep}`) || path.includes(`${sep}node_modules${sep}`)) {
+    return null;
+  }
+  return relative(root, path).split(sep).join('/');
+}
+
+// `text`, cut to `max` characters with an ellipsis when it is longer.
+function clip(text, max) {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+const entry = vite === null ? await importEntry() : null;
 
 const streams = new Map(); // stream id -> { req, res }
 const codec = new Codec(frameMax);
@@ -353,7 +434,7 @@ function endStream(id, outcome) {
 
 // ---- HTTP -----------------------------------------------------------------
 
-// Vite is the project's own: its `vite` (6 or later) from the install folder `--vite-install`
+// Vite is the project's own: its `vite` (one of SUPPORTED_VITE_MAJORS) from the install folder `--vite-install`
 // names (#578): the project's `node_modules`, or the workspace root's when a monorepo hoists it.
 // This is the one module this view opens by name besides the entry: `node_modules/vite` under
 // that folder is read and imported, under `Shared` in `blastit dev` only, and only with Vite
@@ -375,9 +456,11 @@ async function startVite(root, install, configFile) {
   const folder = install ?? root;
   if (!isAbsolute(folder)) fatal('--vite-install must be the absolute folder Vite is installed in');
   const manifest = JSON.parse(readFileSync(join(folder, 'node_modules/vite/package.json'), 'utf8'));
-  if (!(Number(String(manifest.version).split('.')[0]) >= 6)) {
-    fatal(`vite ${manifest.version} is installed; blastit dev needs vite 6 or later`);
+  // A major outside SUPPORTED_VITE_MAJORS is refused by name, too old or too new (#613).
+  if (!SUPPORTED_VITE_MAJORS.includes(Number(String(manifest.version).split('.')[0]))) {
+    fatal(`vite ${manifest.version} is installed; blastit dev supports vite ${SUPPORTED_TEXT}: switch the project to one of them`);
   }
+  viteVersion = manifest.version;
   const target = importTarget(manifest.exports?.['.']) ?? manifest.module ?? manifest.main;
   if (typeof target !== 'string') fatal('vite has no ESM entry');
   const { createServer, DevEnvironment } = await import(
@@ -400,23 +483,89 @@ async function startVite(root, install, configFile) {
       fs: { strict: true, deny: ['.env*'] },
     },
   });
+  verifyViteInternals(server, DevEnvironment, manifest.version);
   // Vite starts its plugins when it listens, and this server never does, so the
   // start it would run runs here, before the first request: `buildStart`, then the
   // `listen(server)` of each environment that is Vite's own `DevEnvironment` (its HMR
   // channel, the dependency optimizer, the warm-up). A plugin's environment may bind a
-  // socket in its own `listen`, so it is never started (#283). Vite 6 to 8 all define
-  // `DevEnvironment.prototype.listen`; if the class is missing, no environment starts.
-  const container = server.environments?.client?.pluginContainer ?? server.pluginContainer;
-  await container.buildStart({});
+  // socket in its own `listen`, so it is never started (#283).
+  await server.environments.client.pluginContainer.buildStart({});
   await Promise.all(
-    Object.values(server.environments ?? {})
-      .filter(
-        (environment) =>
-          DevEnvironment !== undefined && environment.listen === DevEnvironment.prototype.listen,
-      )
+    Object.values(server.environments)
+      .filter((environment) => environment.listen === DevEnvironment.prototype.listen)
       .map((environment) => environment.listen(server)),
   );
   return server;
+}
+
+// ---- Vite internals this view relies on (#613) ----------------------------------------
+// Each internal is listed once, with where this view uses it. Each was checked on a real
+// `createServer` with this view's options, in a scratch project, on the exact versions
+// named: vite 6.4.6, 7.3.8 and 8.4.1. A Vite that lacks one is refused at boot by name.
+//   DevEnvironment.prototype.listen  startVite: each environment of Vite's own class starts
+//                                    with listen(server) (its HMR channel, the warm-up).
+//   environments.client              startVite (buildStart), graphFiles, invalidateFile.
+//   moduleGraph.idToModuleMap        graphFiles: the modules of each environment (.values()).
+//   moduleGraph.getModulesByFile     invalidateFile: the modules a changed file maps to.
+//   moduleGraph.invalidateModule     invalidateFile: drops each module the change reaches.
+//   module.file                      graphFiles, invalidateFile: a string, or null if virtual.
+//   module.importers                 invalidateFile: a Set of the modules that import one.
+//                                    The graph is empty at boot, so module.file and
+//                                    module.importers are checked by `checkModuleShape` on the
+//                                    first module a request loads, once, after that request.
+//   watcher.listeners                invalidateFile: Vite's change listeners (`watch: null`
+//                                    runs no watcher, so this view runs them).
+//   middlewares                      onRequest: every request enters vite.middlewares.
+//   transformIndexHtml               onRequest's entry-less page transform (Entryless.create).
+//   ssrLoadModule                    loadViteModule: the entry, loaded through Vite's graph.
+//   pluginContainer.buildStart       startVite: the plugins' start, before the first request.
+//   config.server.hmr.server         the hmr.server emitter startVite passes: Vite's HMR
+//                                    socket listens on it, and the upgrade facade feeds it.
+//   config                           coldFiles, at boot, reads config.configFile (absent when
+//                                    there is no config file: skipped), config.configFileDependencies
+//                                    (absent: none) and config.envDir (absent: the root). Only
+//                                    `config` itself is checked; those three members are optional.
+// A miss exits the view with one line naming the internal and the Vite version (`lacks`).
+function lacks(version, name) {
+  fatal(`vite ${version} lacks ${name}, which blastit dev relies on: install an official vite ${SUPPORTED_OR} release in the project`);
+}
+
+function verifyViteInternals(server, DevEnvironment, version) {
+  const missing = (name) => lacks(version, name);
+  const isFn = (value) => typeof value === 'function';
+  const isObject = (value) => value !== null && typeof value === 'object';
+  if (!isFn(DevEnvironment?.prototype?.listen)) missing('DevEnvironment.prototype.listen');
+  const environments = server.environments;
+  if (!isObject(environments?.client)) missing('environments.client');
+  for (const environment of Object.values(environments)) {
+    const graph = environment.moduleGraph;
+    if (!isObject(graph) || !isFn(graph.idToModuleMap?.values)) missing('moduleGraph.idToModuleMap');
+    if (!isFn(graph.getModulesByFile)) missing('moduleGraph.getModulesByFile');
+    if (!isFn(graph.invalidateModule)) missing('moduleGraph.invalidateModule');
+  }
+  if (!isFn(environments.client.pluginContainer?.buildStart)) missing('pluginContainer.buildStart');
+  if (!isFn(server.watcher?.listeners)) missing('watcher.listeners');
+  if (!isFn(server.middlewares)) missing('middlewares');
+  if (!isFn(server.transformIndexHtml)) missing('transformIndexHtml');
+  if (!isFn(server.ssrLoadModule)) missing('ssrLoadModule');
+  if (!isObject(server.config)) missing('config');
+  if (!isFn(server.config.server?.hmr?.server?.on)) missing('config.server.hmr.server');
+}
+
+// `module.file` and `module.importers` are checked on the first module a request loads: the
+// graph is empty at boot, so this runs once, after the request that first puts a module there
+// (`afterRequest`). The response is already written by then, so a miss exits the view by name.
+let moduleShapeChecked = false;
+function checkModuleShape() {
+  if (moduleShapeChecked || vite === null) return;
+  for (const environment of Object.values(vite.environments)) {
+    for (const mod of environment.moduleGraph.idToModuleMap.values()) {
+      moduleShapeChecked = true;
+      if (!(typeof mod.file === 'string' || mod.file === null)) lacks(viteVersion, 'module.file');
+      if (!(mod.importers instanceof Set)) lacks(viteVersion, 'module.importers');
+      return;
+    }
+  }
 }
 
 // The `import` target of a package.json `exports` value, through its conditions.
@@ -636,6 +785,7 @@ function flushLoaded() {
 // Runs after each request: the modules that request loaded are reported, so a save
 // to any of them after this point is watched.
 function afterRequest() {
+  checkModuleShape();
   if (report === null || vite === null) return;
   try {
     const fresh = graphFiles().filter((file) => !report.reported.has(file));

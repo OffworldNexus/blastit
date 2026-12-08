@@ -195,7 +195,7 @@ fn a_save_during_the_drain_that_breaks_the_app_keeps_the_old_app(
     answers(&mut running, "old");
 
     let port = running.port;
-    let holder = std::thread::spawn(move || views::request(port, "GET", "/block"));
+    let holder = std::thread::spawn(move || views::try_request(port, "GET", "/block"));
     wait_for_file(&entered);
 
     // The good save starts the cycle; its drain waits for the held request.
@@ -209,10 +209,7 @@ fn a_save_during_the_drain_that_breaks_the_app_keeps_the_old_app(
     std::thread::sleep(SETTLE);
 
     std::fs::write(&release, b"released\n").expect("the release");
-    let held = holder
-        .join()
-        .expect("the held request's thread")
-        .expect("the held request is answered");
+    let held = held_answer(holder, &running);
     assert_eq!(
         held.status, 200,
         "the held request is answered by its own view: {}",
@@ -313,10 +310,7 @@ fn a_save_whose_app_keeps_changing_during_its_check_is_refused_once() {
     std::thread::sleep(SETTLE);
 
     std::fs::write(&release, b"released\n").expect("the release");
-    let held = holder
-        .join()
-        .expect("the held request's thread")
-        .expect("the held request is answered");
+    let held = held_answer(holder, &running);
     assert_eq!(
         held.body, "old",
         "the held request is answered by the old app"
@@ -352,7 +346,7 @@ fn boot_with_a_held_request(
 ) -> (
     Running,
     PathBuf,
-    std::thread::JoinHandle<Option<views::Response>>,
+    std::thread::JoinHandle<Result<views::Response, String>>,
 ) {
     boot_with_a_held_request_within(project, "30000")
 }
@@ -364,7 +358,7 @@ fn boot_with_a_held_request_within(
 ) -> (
     Running,
     PathBuf,
-    std::thread::JoinHandle<Option<views::Response>>,
+    std::thread::JoinHandle<Result<views::Response, String>>,
 ) {
     let entered = project.path("entered");
     let release = project.path("release");
@@ -376,9 +370,22 @@ fn boot_with_a_held_request_within(
     );
     answers(&mut running, "old");
     let port = running.port;
-    let holder = std::thread::spawn(move || views::request(port, "GET", "/block"));
+    let holder = std::thread::spawn(move || views::try_request(port, "GET", "/block"));
     wait_for_file(&entered);
     (running, release, holder)
+}
+
+/// The answer of the request a drain case held inside its view. A request that got no
+/// answer panics with the transport step that failed and the boot's output, so a flake
+/// names its step instead of a bare `None`.
+fn held_answer(
+    holder: std::thread::JoinHandle<Result<views::Response, String>>,
+    running: &Running,
+) -> views::Response {
+    holder
+        .join()
+        .expect("the held request's thread")
+        .unwrap_or_else(|err| panic!("the held request got no answer: {err}\n{}", text(running)))
 }
 
 /// How many `dev.reload` events the boot has printed (the pretty form).
@@ -387,6 +394,28 @@ fn reload_events(running: &Running) -> usize {
         .lines()
         .filter(|line| line.contains("INFO  dev.reload"))
         .count()
+}
+
+/// Whether one pretty log line is a component that ended by `SIGKILL`.
+///
+/// The boot's log is the pretty format, `<time> <LEVEL> process.exited <route> pid=N
+/// uid=N <ending>`. A view's exit names its route; a component's (`http`, the scheduler,
+/// dbproxy) prints `-` in the route column, and its ending is `signal=9`.
+fn is_killed_component(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let Some(at) = words.iter().position(|word| *word == "process.exited") else {
+        return false;
+    };
+    words.get(at + 1) == Some(&"-") && words.contains(&"signal=9")
+}
+
+/// The pretty log lines of components the boot reported as killed by `SIGKILL`.
+fn killed_components(running: &Running) -> Vec<String> {
+    text(running)
+        .lines()
+        .filter(|line| is_killed_component(line))
+        .map(str::to_string)
+        .collect()
 }
 
 /// How many `reload.check` lines the boot has printed: one per save's load check (#538).
@@ -427,10 +456,7 @@ fn a_good_save_during_the_drain_is_applied_after_the_probe_passes() {
     std::thread::sleep(SETTLE);
 
     std::fs::write(&release, b"released\n").expect("the release");
-    let held = holder
-        .join()
-        .expect("the held request's thread")
-        .expect("the held request is answered");
+    let held = held_answer(holder, &running);
     assert_eq!(
         held.body, "old",
         "the held request is answered by the old app"
@@ -487,10 +513,7 @@ fn a_save_that_breaks_the_app_while_the_probe_loads_it_is_refused() {
 
     std::fs::write(&arm, b"armed\n").expect("the arm");
     std::fs::write(&release, b"released\n").expect("the release");
-    let held = holder
-        .join()
-        .expect("the held request's thread")
-        .expect("the held request is answered");
+    let held = held_answer(holder, &running);
     assert_eq!(
         held.body, "old",
         "the held request is answered by the old app"
@@ -548,10 +571,7 @@ fn a_save_deferred_by_a_drain_is_not_checked_once_blastit_dev_is_told_to_stop() 
 
     running.sigterm();
     std::fs::write(&release, b"released\n").expect("the release");
-    let held = holder
-        .join()
-        .expect("the held request's thread")
-        .expect("the held request is answered");
+    let held = held_answer(holder, &running);
     assert_eq!(
         held.body, "old",
         "the held request is answered by the old app"
@@ -573,6 +593,14 @@ fn a_save_deferred_by_a_drain_is_not_checked_once_blastit_dev_is_told_to_stop() 
     assert!(
         status.success(),
         "blastit dev exited {status} on SIGTERM, not 0:\n{}",
+        text(&running)
+    );
+    // Nothing was SIGKILLed: `http` (like the scheduler and dbproxy) left by itself,
+    // rather than waiting out init's 2 s kill after the drain.
+    let killed = killed_components(&running);
+    assert!(
+        killed.is_empty(),
+        "a component was SIGKILLed on the way out: {killed:?}\n{}",
         text(&running)
     );
     assert_eq!(
@@ -616,10 +644,7 @@ fn a_drain_end_check_that_times_out_takes_its_grandchild_down() {
     std::thread::sleep(SETTLE);
 
     std::fs::write(&release, b"released\n").expect("the release");
-    let held = holder
-        .join()
-        .expect("the held request's thread")
-        .expect("the held request is answered");
+    let held = held_answer(holder, &running);
     assert_eq!(
         held.body, "old",
         "the held request is answered by the old app"

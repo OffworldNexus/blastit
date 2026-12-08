@@ -17,7 +17,7 @@ use blastit_scheduler::{RouteInfo, SchedulerConfig};
 use blastit_sys::SignalMask;
 use blastit_view::spawn::{ForkProtocol, Forker, SpawnContext};
 use blastit_view_node::{
-    BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn, ViteBoot,
+    BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn, Surface, ViteBoot,
 };
 
 use crate::child::Privileges;
@@ -252,8 +252,18 @@ impl NodeBoot {
         let forked = self
             .fork_view(slot, ForkFor::Probe)
             .map_err(|err| refuse(&err))?;
-        blastit_view_node::await_ready(forked, &slot_route, within)
-            .map_err(|reason| refuse(&reason))
+        // A dev syntax error gets its line from `node --check`, a fresh child forked through the same
+        // forker and protocol the probe uses, bounded by this same clock limit (#645).
+        blastit_view_node::await_ready(forked, &slot_route, within).map_err(|reason| {
+            let forker = |protocol: ForkProtocol| crate::forking::fork_for(protocol, None);
+            refuse(&self.runtime.locate_syntax_error(
+                reason,
+                &self.project,
+                within,
+                &forker,
+                ForkProtocol::NoInterpreter,
+            ))
+        })
     }
 
     /// Re-records the entry for a dev reload that restarts the views (see
@@ -298,6 +308,17 @@ impl NodeBoot {
     }
 }
 
+/// Why [`bind`] refused the boot: the sentence, and the OS error it failed on when one did. The
+/// OS error goes on the `init.refused` event as data (`#650`); it is never read back out of the
+/// sentence.
+#[derive(Debug)]
+pub struct BindRefusal {
+    /// The sentence, naming the entry or the Node view.
+    pub message: String,
+    /// The raw OS error (`98` for a port in use, `2` for a missing file), when one caused it.
+    pub os_error: Option<i32>,
+}
+
 /// Pins the Node objects for this boot (`ADR-0018` §4). `Ok(None)` when the file
 /// declares no Node view.
 ///
@@ -316,7 +337,7 @@ pub fn bind(
     slots: usize,
     plans: &ViewChildPlans,
     dev: Option<&Dev>,
-) -> Result<Option<NodeBoot>, String> {
+) -> Result<Option<NodeBoot>, BindRefusal> {
     // The file's `entrypoint node`, if it names one. A `blastit dev` Vite view with no entry
     // (`config.node_entryless`) is a Node boot too, with no entry file (`ADR-0018` point 6).
     let named = match manifest.node() {
@@ -324,9 +345,12 @@ pub fn bind(
         None if config.node_entryless => None,
         None => return Ok(None),
     };
-    let refuse = |err: &dyn std::fmt::Display| match named {
-        Some(entry) => format!("entrypoint node {entry:?}: {err}"),
-        None => format!("node view: {err}"),
+    let refuse = |err: &dyn std::fmt::Display| BindRefusal {
+        message: match named {
+            Some(entry) => format!("entrypoint node {entry:?}: {err}"),
+            None => format!("node view: {err}"),
+        },
+        os_error: None,
     };
     // `#543`: `entrypoint vite` names its own Vite root (the config's folder) and config; the
     // Blastfile's folder is the root of every other Node boot.
@@ -373,6 +397,17 @@ pub fn bind(
     let entry = named
         .map(|entry| absolute(&project.join(entry)).map_err(|err| refuse(&err)))
         .transpose()?;
+    // A file that is not there is refused here, in every mode (`#650`). A served view's pin
+    // fails with the same OS error a little later, but a Vite boot never reads the entry, so
+    // without this check a missing file was not reported at all.
+    if let (Some(name), Some(entry)) = (named, &entry)
+        && let Err(err) = std::fs::metadata(entry)
+    {
+        return Err(BindRefusal {
+            message: format!("entrypoint node {name:?}: entry {}: {err}", entry.display()),
+            os_error: err.raw_os_error(),
+        });
+    }
     let binary = absolute(&handoff.binary).map_err(|err| refuse(&err))?;
     let shim = absolute(&handoff.shim).map_err(|err| refuse(&err))?;
     // The boot's own uid, read at this composition point (the same euid stage 0 saw:
@@ -390,6 +425,13 @@ pub fn bind(
         },
         None => ViteBoot::Shortcut { install },
     });
+    // `blastit dev` is the one surface whose refusals may name the entry's own error (the developer's
+    // code, `#398`): decided here, from the `Dev` this boot was given. Production stays `Production`.
+    let surface = if dev.is_some() {
+        Surface::Dev
+    } else {
+        Surface::Production
+    };
     let runtime = match (&entry, vite) {
         (Some(entry), vite) => NodeRuntime::prepare_in_mode(&binary, &shim, entry, identity, vite),
         (None, Some(form)) => NodeRuntime::prepare_vite(&binary, &shim, identity, form),
@@ -399,7 +441,8 @@ pub fn bind(
             ));
         }
     }
-    .map_err(|err| refuse(&err))?;
+    .map_err(|err| refuse(&err))?
+    .with_surface(surface);
     Ok(Some(NodeBoot {
         runtime,
         first_slot,

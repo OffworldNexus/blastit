@@ -43,6 +43,8 @@
 #include <php_main.h>
 #include <php_variables.h>
 #include <SAPI.h>
+#include <Zend/zend_compile.h>
+#include <Zend/zend_exceptions.h>
 #include <Zend/zend_stream.h>
 #include <main/php_output.h>
 
@@ -754,4 +756,73 @@ int32_t blastit_php_request(const blastit_php_request_v1 *req,
     bt_current = NULL;
 
     return 0;
+}
+
+/* Optional, additive: compile `entry` without running it (`ADR-0010` §3).
+ *
+ * `php_request_startup` makes the executor and compiler state a file needs, then
+ * `zend_compile_file` turns the entry into opcodes and returns. Nothing the
+ * script says runs: no `php_execute_script`, no top-level statement, no include.
+ * A parse or compile error reaches the caller through the sink's `log`, the same
+ * callback a request's own errors use, so the caller reads the engine's words
+ * once. Returns 0 when the entry compiles, 1 when the engine refuses it, and -1
+ * for a caller error (no worker, a nested call, a NULL argument). */
+int32_t blastit_php_compile_check(const char *entry, const blastit_php_sink_v1 *sink)
+{
+    blastit_request_ctx ctx;
+    /* `volatile`: both are written inside `zend_first_try` and read after a
+     * `longjmp` (the same reason `blastit_php_request` marks its own). */
+    volatile int started = 0;
+    volatile int broken = 0;
+
+    if (!bt_started || entry == NULL || sink == NULL || bt_current != NULL) {
+        return -1;
+    }
+
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.sink = sink;
+    bt_current = &ctx;
+    SG(server_context) = &ctx;
+    SG(options) |= SAPI_OPTION_NO_CHDIR;
+
+    zend_first_try {
+        if (php_request_startup() == SUCCESS) {
+            zend_file_handle handle;
+            zend_op_array *ops;
+
+            started = 1;
+            memset(&handle, 0, sizeof(handle));
+            zend_stream_init_filename(&handle, entry);
+            handle.primary_script = 1;
+            /* The compiled op array is never executed; the probe child exits
+             * after this call, which is what frees it. */
+            ops = zend_compile_file(&handle, ZEND_REQUIRE);
+            zend_destroy_file_handle(&handle);
+            if (EG(exception) != NULL) {
+                /* A parse error is an exception: print it through the log
+                 * callback, then clear it so shutdown starts clean. */
+                zend_exception_error(EG(exception), E_ERROR);
+                zend_clear_exception();
+                broken = 1;
+            } else if (ops == NULL) {
+                broken = 1;
+            }
+        } else {
+            broken = 1;
+        }
+    } zend_catch {
+        broken = 1;
+    } zend_end_try();
+
+    if (started) {
+        zend_try {
+            php_request_shutdown(NULL);
+        } zend_catch {
+            /* A module that bails out at request shutdown leaves nothing to unwind. */
+        } zend_end_try();
+    }
+    SG(server_context) = NULL;
+    bt_current = NULL;
+
+    return broken ? 1 : 0;
 }

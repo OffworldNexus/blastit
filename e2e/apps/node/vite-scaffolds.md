@@ -9,7 +9,7 @@ Regenerate in an empty scratch directory, for each template `t` in `vanilla vani
 
 Generated with create-vite 9.4.0 (npm 12.2.3, Node v26.14.0). The locks pin vite 8.4.1 (range `^8.4.0`), react 19.3.1 with @vitejs/plugin-react 6.3.1, vue 3.5.47 with @vitejs/plugin-vue 6.1.1, and svelte 5.60.2 with @sveltejs/vite-plugin-svelte 7.3.3 (lockfileVersion 3).
 
-Used by `crates/blastit/tests/e2e_node_vite.rs`.
+Used by `crates/blastit/tests/e2e_node_vite.rs` (and the matrix below, through `e2e_node_vite_matrix.rs`).
 
 ## SvelteKit scaffold (`sveltekit-scaffold/`)
 
@@ -43,3 +43,37 @@ Regenerate in an empty scratch directory:
 npm 12 (default `allow-remote=none`) refuses the lock step for `@tailwindcss/oxide-wasm32-wasi`, a registry tarball of a package with `bundleDependencies` (`EALLOWREMOTE`), so the command opts in for that one run. Check that the lock still names only the registry: `grep '"resolved"' package-lock.json | grep -vc 'https://registry.npmjs.org/'` must print `0`.
 
 Generated with create-react-router 8.5.3 (npm 12.2.3, Node v26.14.0): react-router 8.5.3, vite 8, tailwindcss 4.
+
+## Vite major matrix (`vite-matrix/`)
+
+`vite-matrix/v6/<template>/` and `vite-matrix/v7/<template>/` (`<template>` is `vanilla`, `react`, `vue` or `svelte`) hold only `package.json` and `package-lock.json`. Their sources are the Vite 8 scaffold `vite-<template>` above, unedited: `prepared_vite_major` (`crates/blastit/tests/common/node_app.rs`) copies that scaffold, then copies the major's manifest and lock over it, then runs `npm ci`. Version 8 has no directory here: it uses the scaffold's own lock.
+
+Pins (lockfileVersion 3, every `resolved` URL on the registry):
+
+| Major | Template | Pins |
+|---|---|---|
+| 6 | vanilla | vite 6.4.6 |
+| 6 | react | vite 6.4.6, @vitejs/plugin-react 5.2.0, react 19.3.1 |
+| 6 | vue | vite 6.4.6, @vitejs/plugin-vue 6.1.1, vue 3.5.47 |
+| 6 | svelte | vite 6.4.6, @sveltejs/vite-plugin-svelte 6.2.4, svelte 5.60.2 |
+| 7 | vanilla | vite 7.3.8 |
+| 7 | react | vite 7.3.8, @vitejs/plugin-react 5.2.0, react 19.3.1 |
+| 7 | vue | vite 7.3.8, @vitejs/plugin-vue 6.1.1, vue 3.5.47 |
+| 7 | svelte | vite 7.3.8, @sveltejs/vite-plugin-svelte 6.2.4, svelte 5.60.2 |
+
+The manifests are `"vite": "^6.4.6"` or `"^7.3.8"`, with `"@vitejs/plugin-react": "^5.2.0"` (react), `"@vitejs/plugin-vue": "^6.1.1"` and `"vue": "^3.5.47"` (vue), `"@sveltejs/vite-plugin-svelte": "^6.2.4"` and `"svelte": "^5.60.2"` (svelte). Each plugin's peer range accepts both majors: `npm view @vitejs/plugin-react@5.2.0 peerDependencies`, `npm view @vitejs/plugin-vue@6.1.1 peerDependencies`, `npm view @sveltejs/vite-plugin-svelte@6.2.4 peerDependencies`. Regenerate a lock in its own folder, which writes only the lock:
+
+    (cd e2e/apps/node/vite-matrix/v6/react && npm install --package-lock-only --no-audit --no-fund)
+
+Check the registry-only rule with `grep '"resolved"' package-lock.json | grep -vc 'https://registry.npmjs.org/'`, which must print `0`.
+
+`BLASTIT_VITE_CANARY=<version> make vite-matrix` installs `vite@<version>` over the lock with `--no-save` after `npm ci`, so one run tests a newer Vite without changing a lock.
+
+### How CI runs the matrix
+
+Each job pins `BLASTIT_NODE` to the Node its `setup-node` step put on `PATH`, and asserts its own test count, so a filter that matches nothing is a red step.
+
+- `ci.yml`'s `vite-subset` runs `v6_vanilla_serves`, `v7_vanilla_serves` and `v8_vanilla_serves` on Node 24, on each pull request that touches code paths (the `paths-ignore` list in `ci.yml` applies). Three tests.
+- `vite-matrix.yml`'s `full` runs every `v<major>_` test (six per major: the four templates' serves, save-during-load and production build) on Node 22, 24 and 26. It runs on the scheduled run and on release pull requests (`release/*` heads); other pull requests show it as skipped.
+- `vite-matrix.yml`'s `canary` runs the six `v8_` tests on Node 24 against `vite@latest`, then against the newest pre-release of the same major. It never runs on a pull request. A red leg opens one `kind:bug` issue per version, or comments on the open issue of that version; a green leg does nothing, and a human closes the issue.
+

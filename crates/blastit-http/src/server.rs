@@ -8,10 +8,12 @@
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use blastit_events::RejectReason;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 
 use crate::Emit;
 use crate::chan::Chan;
@@ -19,6 +21,14 @@ use crate::config::{BUFFERED_BODY_BUDGET_BYTES, HttpConfig};
 use crate::conn::{BufferBudget, Conn, emit_rejected};
 use crate::error::HttpError;
 use crate::response;
+
+/// How long a shutdown waits for connections still being answered once
+/// `http.chan` is gone (ARCHITECTURE.md §8).
+///
+/// The scheduler writes every response it owes before it leaves, so what is
+/// left to do is write bytes that are already queued. A client that has stopped
+/// reading is cut off here instead of holding the shutdown open.
+pub const FLUSH_GRACE: Duration = Duration::from_millis(1500);
 
 /// The listening socket init inherited (`0.0.0.0:$PORT`, §2.1).
 ///
@@ -57,6 +67,38 @@ impl TcpAcceptor {
     }
 }
 
+/// One live connection, counted for as long as it is held.
+///
+/// Dropping it, when the connection ends or its task unwinds, releases the count
+/// and wakes a shutdown waiting for the last connection. Every path that counts a
+/// connection goes through this type, so no wake-up depends on code that a panic
+/// can skip.
+struct LiveSlot {
+    live: Arc<AtomicUsize>,
+    idle: Arc<Notify>,
+    /// How many connections were live before this one was counted.
+    before: usize,
+}
+
+impl LiveSlot {
+    fn enter(live: &Arc<AtomicUsize>, idle: &Arc<Notify>) -> Self {
+        let before = live.fetch_add(1, Ordering::AcqRel);
+        Self {
+            live: Arc::clone(live),
+            idle: Arc::clone(idle),
+            before,
+        }
+    }
+}
+
+impl Drop for LiveSlot {
+    fn drop(&mut self) {
+        if self.live.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.idle.notify_waiters();
+        }
+    }
+}
+
 /// The HTTP/1.1 front end.
 ///
 /// One `http.chan` client, one configuration, one event sink, any number of
@@ -68,6 +110,9 @@ pub struct Server {
     emit: Emit,
     /// Connections currently being served, for `max_connections`.
     live: Arc<AtomicUsize>,
+    /// Woken as each connection ends, so a shutdown can wait for `live` to reach
+    /// zero without polling it.
+    idle: Arc<Notify>,
     /// The bytes every connection's chunked bodies share (see [`BufferBudget`]).
     budget: Arc<BufferBudget>,
 }
@@ -108,14 +153,15 @@ impl Server {
             cfg,
             emit,
             live: Arc::new(AtomicUsize::new(0)),
+            idle: Arc::new(Notify::new()),
             budget,
         }
     }
 
     /// Serve one already-accepted connection until it ends.
     ///
-    /// Returns `Err` only when `http.chan` has failed, which init treats as
-    /// fatal. A client that disconnects, or misbehaves, ends the connection and
+    /// Returns `Err` only when `http.chan` has failed, which init treats as fatal
+    /// outside a shutdown. A client that disconnects, or misbehaves, ends the connection and
     /// returns `Ok(())`.
     pub async fn serve_connection<IO>(
         &self,
@@ -139,25 +185,30 @@ impl Server {
 
     /// Accept connections forever, serving each one on its own task.
     ///
+    /// The listener closes when the scheduler's end of `http.chan` is gone, and the
+    /// connections still open get up to [`FLUSH_GRACE`] to finish. The scheduler
+    /// hands over every response it owes before it leaves, so those responses are
+    /// only waiting to be written.
+    ///
     /// # Errors
     ///
-    /// [`HttpError::ChannelClosed`] as soon as the scheduler end of
-    /// `http.chan` goes away, and [`HttpError::Accept`] when the listener
-    /// itself fails. There is no graceful stop: init drops the process.
+    /// [`HttpError::ChannelClosed`] once `http.chan` is gone, and
+    /// [`HttpError::Accept`] when the listener itself fails.
     pub async fn run(&self, mut listener: TcpAcceptor) -> Result<(), HttpError> {
         loop {
             let accepted = tokio::select! {
                 result = listener.accept() => result,
-                () = self.chan.closed() => return Err(HttpError::ChannelClosed),
+                () = self.chan.closed() => break,
             };
             match accepted {
                 Ok((io, peer)) => {
+                    let slot = LiveSlot::enter(&self.live, &self.idle);
                     // Above the cap, one more client is still *answered* — a
                     // load balancer that gets a 503 can retry elsewhere, while
                     // one that gets a timeout can only count errors. The
                     // counting happens here so no connection is ever queued.
-                    if self.live.fetch_add(1, Ordering::AcqRel) >= self.cfg.max_connections {
-                        self.live.fetch_sub(1, Ordering::AcqRel);
+                    if slot.before >= self.cfg.max_connections {
+                        drop(slot);
                         let emit = self.emit.clone();
                         tokio::spawn(async move { refuse_over_capacity(io, &peer, &emit).await });
                         continue;
@@ -165,16 +216,39 @@ impl Server {
                     let cfg = self.cfg.clone();
                     let emit = self.emit.clone();
                     let chan = self.chan.clone();
-                    let live = Arc::clone(&self.live);
                     let budget = Arc::clone(&self.budget);
                     tokio::spawn(async move {
+                        let _slot = slot;
                         let conn = Conn::new(io, peer, &cfg, &emit, &chan, budget);
                         let _ = conn.run().await;
-                        live.fetch_sub(1, Ordering::AcqRel);
                     });
                 }
                 Err(err) => return Err(HttpError::Accept(err)),
             }
+        }
+        // Nothing new is accepted from here on: the listener goes with the loop.
+        drop(listener);
+        self.flush().await;
+        Err(HttpError::ChannelClosed)
+    }
+
+    /// Waits, for at most [`FLUSH_GRACE`], until no connection is live.
+    async fn flush(&self) {
+        let _ = tokio::time::timeout(FLUSH_GRACE, self.all_closed()).await;
+    }
+
+    /// Resolves once no connection is live, woken by each connection's end.
+    async fn all_closed(&self) {
+        loop {
+            let notified = self.idle.notified();
+            tokio::pin!(notified);
+            // Registering before the check means a connection that ends between
+            // the check and the wait still wakes this one.
+            notified.as_mut().enable();
+            if self.live.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            notified.await;
         }
     }
 }
@@ -207,8 +281,9 @@ where
 ///
 /// # Errors
 ///
-/// [`HttpError::ChannelClosed`] when the scheduler end goes away — init treats
-/// that as fatal — and [`HttpError::Accept`] when the listener fails.
+/// [`HttpError::ChannelClosed`] once the scheduler end goes away and the responses
+/// already handed over are written (init treats it as fatal outside a shutdown),
+/// and [`HttpError::Accept`] when the listener fails.
 #[cfg(unix)]
 pub async fn serve(
     listener: TcpListener,
