@@ -291,3 +291,52 @@ fn hex(bytes: &[u8]) -> String {
     }
     out
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use blastit_testkit::scratch::Scratch;
+
+    use super::*;
+
+    /// The refusal of a random source that cannot supply the nonce, by constructor.
+    /// `DevRoot::create` reads the nonce before it makes anything, so a refusal is
+    /// an error and no root exists.
+    fn refusal(source: &Path) -> String {
+        match DevRoot::create(source, 1) {
+            Ok(_) => panic!("a random source that cannot be read made a runtime root"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    /// A socket node answers `ENXIO` to `open`: the refusal names the source.
+    #[test]
+    fn an_unopenable_random_source_is_refused_by_name() {
+        let scratch = Scratch::private(&std::env::temp_dir(), "unit", "urandom-open");
+        let source = scratch.path().join("urandom");
+        drop(std::os::unix::net::UnixListener::bind(&source).expect("a socket node"));
+        let sentence = refusal(&source);
+        assert!(
+            sentence.starts_with(&format!(
+                "cannot read the random source {}: ",
+                source.display()
+            )),
+            "the refusal names the source: {sentence}"
+        );
+        assert!(!sentence.contains("failed to fill"), "{sentence}");
+    }
+
+    /// An empty source yields no bytes, so the refusal gives the entropy reason.
+    #[test]
+    fn a_random_source_that_yields_no_bytes_is_refused_with_its_reason() {
+        let scratch = Scratch::private(&std::env::temp_dir(), "unit", "urandom-eof");
+        let source = scratch.path().join("urandom");
+        std::fs::write(&source, b"").expect("an empty random source");
+        let sentence = refusal(&source);
+        assert!(sentence.contains("too few bytes"), "{sentence}");
+        assert!(
+            !sentence.contains("failed to fill") && !sentence.contains("os error"),
+            "no std internals in the sentence: {sentence}"
+        );
+    }
+}

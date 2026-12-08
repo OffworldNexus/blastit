@@ -106,6 +106,33 @@ impl Line {
     }
 }
 
+/// A whole multi-line snippet, shown exactly as written: a help page, a Blastfile
+/// fragment. Each line keeps its spaces and goes through [`Text::verbatim`], so
+/// control characters are escaped; nothing is wrapped, shortened or coloured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Code {
+    lines: Vec<Text>,
+}
+
+impl Code {
+    /// The snippet, one line per line of `snippet`.
+    pub fn new(snippet: &str) -> Self {
+        Self {
+            lines: snippet.lines().map(Text::verbatim).collect(),
+        }
+    }
+
+    /// The lines, each ending in a newline. Width and glyphs do not apply.
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        for line in &self.lines {
+            out.push_str(line.as_str());
+            out.push('\n');
+        }
+        out
+    }
+}
+
 /// The word that starts a problem, and its colour.
 #[derive(Clone, Copy)]
 enum Head {

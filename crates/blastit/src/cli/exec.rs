@@ -4,7 +4,7 @@
 //! starts them. A busy file is retried by the caller (`busy::retry_while_busy`).
 
 use std::env;
-use std::ffi::{CString, OsStr};
+use std::ffi::{CString, OsStr, OsString};
 use std::io;
 use std::os::fd::AsFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -20,7 +20,7 @@ use super::handoff::{DONE, Verified};
 /// Never returns on success. Everything this needs — `argv`, `envp`, the
 /// finished strings, and both descriptors — outlives the call, which is the
 /// whole contract of `execve`.
-pub(super) fn exec_verified(verified: &Verified, arguments: &[String]) -> io::Error {
+pub(super) fn exec_verified(verified: &Verified, arguments: &[OsString]) -> io::Error {
     let mut magic = [0u8; 4];
     match verified.bin.read_at(&mut magic, 0) {
         Ok(read) if read == magic.len() => {}

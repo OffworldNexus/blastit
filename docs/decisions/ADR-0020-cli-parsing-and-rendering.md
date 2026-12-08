@@ -91,7 +91,9 @@ We need:
 
 Only clap provides all of these without hand code (research note table), and hand code is what produced #609. clap is also already compiled in our build through `pregresql`.
 
-Its size and compile cost are upstream figures, not measured here: about 377 KiB with `std` only and 574 KiB with the defaults, in a release binary. S1 measures the real delta and records it in this ADR. clap 4.6 needs MSRV 1.85, which is below our 1.88.
+Its size and compile cost are upstream figures, not measured here: about 377 KiB with `std` only and 574 KiB with the defaults, in a release binary.
+
+**Measured delta (S1):** not recorded. Neither a release build of this branch nor one of `develop` was cached in the worktree, and building both with `lto = "thin"` (`cargo build --release -p blastit --locked`, once per tree, with `git archive` as the base source) was more than the S1 pass could take. The figure is to be recorded from the epic gate's release artifact, by comparing `ls -l target/release/blastit` on both trees. clap 4.6 needs MSRV 1.85, which is below our 1.88.
 
 Stage 0's constraints hold:
 - The root moves to `args_os`, and clap returns errors on user input. Its `debug_assert`s on the command definition fire in a `Cli::command().debug_assert()` test. Its internal `expect`s guard invariants the research found unreachable from argv, and a seeded random-argv test checks that.

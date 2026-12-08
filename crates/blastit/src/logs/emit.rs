@@ -267,6 +267,8 @@ pub struct Colour {
     pub stdout: bool,
     /// Command-line refusals and every other word written to stderr.
     pub stderr: bool,
+    /// `BLASTIT_LOG_FORMAT=json`, read once by the root: the event stream is JSON.
+    pub json_log: bool,
 }
 
 impl Colour {
@@ -275,27 +277,8 @@ impl Colour {
     pub const PLAIN: Self = Self {
         stdout: false,
         stderr: false,
+        json_log: false,
     };
-
-    /// The decision for a pair of descriptors, with the two variables an
-    /// operator sets applied.
-    ///
-    /// This is pure on purpose: `NO_COLOR` (set to a non-empty value) and
-    /// `TERM=dumb` win over the descriptor, and the *reading* of those two
-    /// variables is the boot's job, once, in [`crate::term`]. stdout and stderr
-    /// are separate answers because a redirect changes one and not the other.
-    pub fn new(
-        stdout_terminal: bool,
-        stderr_terminal: bool,
-        no_color: Option<&str>,
-        term: Option<&str>,
-    ) -> Self {
-        let plain = no_color.is_some_and(|value| !value.is_empty()) || term == Some("dumb");
-        Self {
-            stdout: stdout_terminal && !plain,
-            stderr: stderr_terminal && !plain,
-        }
-    }
 }
 
 /// The object a forwarded line is, or `None` when it is not a JSON object.
