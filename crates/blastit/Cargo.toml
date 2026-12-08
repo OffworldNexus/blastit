@@ -83,6 +83,9 @@ blastit-term = { version = "0.2.1", path = "../blastit-term" }
 # The public command line's parser (ADR-0020). No `env` attribute and no help or
 # colour rendering are used: `clap` only turns argv into values or an error.
 clap = { workspace = true }
+# The shell completion scripts of `blastit completions` (ADR-0020), generated from
+# `Cli::command()` only, so the internal grammar is never in them.
+clap_complete = { workspace = true }
 # The did-you-mean fallback `cli/refuse.rs` runs when clap names no suggestion.
 strsim = { workspace = true }
 blastit-sys = { version = "0.2.1", path = "../blastit-sys" }

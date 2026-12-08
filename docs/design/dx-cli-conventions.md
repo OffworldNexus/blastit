@@ -108,10 +108,12 @@ Production writes the same trace to its log and never sends it to the browser.
 ## Shell completions
 
 ```console
-$ blastit completions bash > ~/.local/share/bash-completion/completions/blastit
-$ blastit completions zsh  > ~/.zfunc/_blastit
-$ blastit completions fish > ~/.config/fish/completions/blastit.fish
+$ mkdir -p ~/.local/share/bash-completion/completions && blastit completions bash > ~/.local/share/bash-completion/completions/blastit
+$ mkdir -p ~/.zfunc && blastit completions zsh > ~/.zfunc/_blastit
+$ mkdir -p ~/.config/fish/completions && blastit completions fish > ~/.config/fish/completions/blastit.fish
 ```
+
+For zsh, add `fpath=(~/.zfunc $fpath)` before `compinit` in `~/.zshrc`.
 
 They complete commands, flags and preset names.
 

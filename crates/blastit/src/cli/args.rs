@@ -26,7 +26,7 @@ use crate::config::Overrides;
 )]
 pub struct Cli {
     /// `--preset NAME`: the production defaults for one platform.
-    #[arg(long, value_name = "NAME", value_parser = super::preset::value)]
+    #[arg(long, value_name = "NAME", value_parser = super::preset::PresetParser)]
     pub preset: Option<String>,
     /// `-h`, `--help`: the help of the command it is with.
     #[arg(short = 'h', long)]
@@ -106,8 +106,34 @@ pub enum Public {
     Fmt(FmtArgs),
     /// The language server, on stdin and stdout.
     Lsp(LspArgs),
+    /// Print a shell completion script (bash, zsh, fish).
+    Completions(CompletionsArgs),
     /// Print the help of a command.
     Help(HelpArgs),
+}
+
+/// `blastit completions`'s argument and its flags.
+#[derive(Debug, Args)]
+#[command(disable_help_flag = true)]
+pub struct CompletionsArgs {
+    /// The shell the script is for: bash, zsh or fish.
+    #[arg(value_name = "SHELL", value_enum)]
+    pub shell: Option<ShellArg>,
+    /// `-h`, `--help`.
+    #[arg(short = 'h', long)]
+    pub help: bool,
+}
+
+/// A shell `blastit completions` writes a script for. The scripts of other shells are
+/// not offered, so a name outside these three is a refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ShellArg {
+    /// bash: `source <(blastit completions bash)`.
+    Bash,
+    /// zsh: a file named `_blastit` on `$fpath`.
+    Zsh,
+    /// fish: `blastit completions fish | source`.
+    Fish,
 }
 
 /// `blastit dev`'s flags.

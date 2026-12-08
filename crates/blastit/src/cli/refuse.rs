@@ -18,6 +18,7 @@ use super::preset;
 use crate::config::MANIFEST_ENV;
 
 mod colour;
+pub(super) mod shell;
 
 /// The one refusal constructor of the command line, from `blastit_term`.
 pub(super) use blastit_term::blocks::plain;
@@ -137,6 +138,10 @@ fn bad_value(error: &Error, argv: &[OsString], root: &Command, grammar: Grammar)
     }
     if grammar == Grammar::Public && flag == "--color" {
         return colour::value(&value, argv, command.as_deref());
+    }
+    // The shell is a positional word, so clap names the placeholder, not a flag.
+    if grammar == Grammar::Public && command.as_deref() == Some("completions") {
+        return shell::value(&value);
     }
     let what = if value.is_empty() {
         format!("`{flag}` wants a value")

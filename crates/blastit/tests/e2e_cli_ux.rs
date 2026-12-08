@@ -341,6 +341,20 @@ fn an_unknown_preset_names_the_presets_and_exits_two() {
     );
 }
 
+/// A `--preset` value that is not UTF-8 gets the refusal every non-UTF-8 argument gets,
+/// not a preset refusal: exit `2`, and nothing on stdout.
+#[test]
+fn a_non_utf8_preset_value_is_refused_as_any_non_utf8_argument() {
+    let value = OsStr::from_bytes(b"digital\xffocean");
+    let output = run("non-utf8-preset", &[OsStr::new("--preset"), value]);
+    assert_refusal(
+        &output,
+        2,
+        "error: an argument is not valid UTF-8\n  fix: blastit --help\n",
+        "--preset with a non-UTF-8 value",
+    );
+}
+
 /// No close match: the fix is the help of the command the typo was in.
 #[test]
 fn a_flag_with_no_close_match_points_at_the_command_help() {

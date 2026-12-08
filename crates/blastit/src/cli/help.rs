@@ -20,6 +20,8 @@ pub(super) enum Topic {
     Fmt,
     /// `blastit lsp`.
     Lsp,
+    /// `blastit completions`.
+    Completions,
 }
 
 impl Topic {
@@ -31,6 +33,7 @@ impl Topic {
             "check" | "test" => Some(Self::Check),
             "fmt" => Some(Self::Fmt),
             "lsp" => Some(Self::Lsp),
+            "completions" => Some(Self::Completions),
             _ => None,
         }
     }
@@ -47,6 +50,7 @@ impl Topic {
             Self::Check => CHECK_USAGE.to_string(),
             Self::Fmt => FMT_USAGE.replace("{env}", MANIFEST_ENV),
             Self::Lsp => LSP_USAGE.to_string(),
+            Self::Completions => COMPLETIONS_USAGE.to_string(),
         }
     }
 }
@@ -55,7 +59,7 @@ impl Topic {
 ///
 /// The re-exec grammar stage 0 uses for stage 1 and `--role=dbproxy` is deliberately
 /// absent: it is plumbing between two images of this program (`A-8`).
-const USAGE: &str = "  blastit [--preset NAME]                    production: stage 0, the real environment\n  blastit dev     [--port N] [--host ADDR] [--learn] [--no-reload]\n                                             unprivileged single-UID simulation (no sudo)\n  blastit check   [--json] [--learn [--dry-run]] [-- ARGS...]\n                                             audit a pytest suite (alias: test)\n  blastit fmt     [--check] [PATH]           rewrite a Blastfile in the canonical layout\n  blastit lsp                                speak LSP on stdin/stdout (editors)\n  blastit help [dev|check|fmt|lsp]           print one command's help\n\n  -q, --quiet     only problems and results: no banner, no `info` rows, app output included; warnings and errors still print (default: `info`)\n  -v, --verbose   add `debug` events (default level: `info`)\n  -h, --help      print this help\n  -V, --version   print the version\n\n-q and -v may stand before or after the command. They have no effect on fmt, lsp or help.";
+const USAGE: &str = "  blastit [--preset NAME]                    production: stage 0, the real environment\n  blastit dev     [--port N] [--host ADDR] [--learn] [--no-reload]\n                                             unprivileged single-UID simulation (no sudo)\n  blastit check   [--json] [--learn [--dry-run]] [-- ARGS...]\n                                             audit a pytest suite (alias: test)\n  blastit fmt     [--check] [PATH]           rewrite a Blastfile in the canonical layout\n  blastit lsp                                speak LSP on stdin/stdout (editors)\n  blastit completions bash|zsh|fish          print a shell completion script\n  blastit help [dev|check|fmt|lsp|completions] print one command's help\n\n  -q, --quiet     only problems and results: no banner, no `info` rows, app output included; warnings and errors still print (default: `info`)\n  -v, --verbose   add `debug` events (default level: `info`)\n  -h, --help      print this help\n  -V, --version   print the version\n\n-q and -v may stand before or after the command. They have no effect on fmt, lsp, help or completions.";
 
 /// `blastit dev --help`.
 const DEV_USAGE: &str = "\
@@ -116,3 +120,19 @@ the editor, not to a terminal, so there is nothing else to print.
 
 Exit codes: 0 after the client said `shutdown`, 1 if it disappeared without
 one, 2 a command-line error.";
+
+/// `blastit completions --help`. The script is written to stdout, with no colour.
+const COMPLETIONS_USAGE: &str = "\
+usage: blastit completions bash|zsh|fish
+
+  bash|zsh|fish   the shell the script is for, written to stdout
+  -h, --help      print this help
+
+Load the script in the shell you use:
+  source <(blastit completions bash)     bash: put it in ~/.bashrc
+  blastit completions fish | source      fish: put it in config.fish
+  mkdir -p ~/.zfunc && blastit completions zsh > ~/.zfunc/_blastit
+                                         zsh: add `fpath=(~/.zfunc $fpath)`
+                                         before `compinit` in ~/.zshrc
+
+Exit codes: 0 printed, 2 a missing or unknown shell.";

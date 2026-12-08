@@ -21,10 +21,12 @@ expect_used = "warn"
 [workspace.dependencies]
 # Pinned once for the crates that take them (ADR-0020). `clap` is the argument parser of
 # `blastit` alone and enables no help, usage or colour rendering of its own; `strsim`
-# ranks the did-you-mean fallback in `blastit`'s refusals.
+# ranks the did-you-mean fallback in `blastit`'s refusals. `clap_complete` writes the
+# bash, zsh and fish scripts of `blastit completions` from the public `Cli` model.
 unicode-width = "0.2"
 vt100 = "0.16"
 clap = { version = "4.6", default-features = false, features = ["std", "derive", "error-context", "suggestions"] }
+clap_complete = { version = "4.6", default-features = false }
 strsim = "0.11"
 
 [profile.release]
