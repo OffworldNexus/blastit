@@ -936,7 +936,9 @@ function onRequest(frame) {
   res.on('finish', () =>
     settle(frame.id, () => {
       sendFrame(frame.id, encodeRespEnd(frame.id));
-      endStream(frame.id, OUTCOME.completed);
+      // A `500` answered for a failed handler is complete on the wire, but the handler did not
+      // return from it, so the response ends `errored` (#647).
+      endStream(frame.id, res.failedBeforeHead === true ? OUTCOME.errored : OUTCOME.completed);
     }),
   );
   res.on('close', () =>
@@ -1005,7 +1007,8 @@ async function serveFetch(req, res, app) {
 // A failure before the head went out is a 500. In production it has no detail: the
 // error text is never sent to the client. In dev (Vite mode) the 500 names what failed,
 // and the text stays in the terminal: `origin` says whether the entry (or its handler)
-// failed, or Vite's own transform. One after the head can only break the response off:
+// failed, or Vite's own transform. A failure before the head is answered with a complete `500`
+// and ends `DONE errored`, not `completed`, because the handler did not return (#647). One after the head can only break the response off:
 // RESP_ABORT, then DONE errored. Only the error's class name reaches stderr in production;
 // in dev the first line of its message reaches stderr too.
 function failStream(id, err, origin = 'app') {
@@ -1067,6 +1070,7 @@ function originForm(target) {
 }
 
 function framedHeaders(frame) {
+    res.failedBeforeHead = true;
   const raw = frame.headers ?? [];
   const kept = [];
   const names = new Set();

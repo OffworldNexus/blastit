@@ -20,14 +20,17 @@ pub enum Outcome {
     Timeout,
     /// The view process died mid-request, `502`.
     ViewDied,
-    /// The handler bailed out of the request — `exit()`, `die()`, or a fatal
-    /// the SAPI shim contained — and it had already answered with a `5xx`.
+    /// The handler did not return, and the `5xx` it had answered is the response.
     ///
-    /// Distinct from [`Ok`](Self::Ok) because the handler never returned (the
-    /// request is a failed one, and `R19` bills it only the CPU its `COST`
-    /// frames streamed) and from
-    /// [`ViewDied`](Self::ViewDied) because it answered before it went away —
-    /// not a death mid-request.
+    /// Two shapes carry it: the handler bailed out of the request (`exit()`,
+    /// `die()`, or a fatal the SAPI shim contained), and the handler threw and
+    /// the runtime answered `500` (`DONE { Errored }`, #647). Whether the worker
+    /// also retires after it makes no difference to the label.
+    ///
+    /// Distinct from [`Ok`](Self::Ok) because the handler never returned, so the
+    /// request is a failed one; and from [`ViewDied`](Self::ViewDied) because
+    /// the view answered before anything went wrong — not a death mid-request,
+    /// and not a response cut off after its head (that one is `view_died`).
     Bailed,
     /// The client went away before the response was complete.
     ClientGone,
@@ -160,11 +163,12 @@ impl RequestInfo {
     /// This is what the scheduler debited for the request: the CPU its `COST`
     /// frames debited as it went, plus what the end report added at the close,
     /// capped at the wall time the scheduler observed. Wall time is never
-    /// charged. A contained bailout ([`Outcome::Bailed`]) has its end report
-    /// disbelieved, so it pays only the CPU its `COST` frames streamed. A `5xx`
-    /// an app *answered* is charged like any other answer, and a `5xx` the
-    /// scheduler wrote itself (`502`/`503`/`504`) is charged no CPU, since no
-    /// view spent any on it.
+    /// charged. A handler that bailed out of its request (the worker retires
+    /// after it) has its end report disbelieved, so it pays only the CPU its
+    /// `COST` frames streamed. A `5xx` an app *answered* is charged like any
+    /// other answer, a `5xx` a handler threw on (`DONE { Errored }`) is not a
+    /// bailout for billing, and a `5xx` the scheduler wrote itself
+    /// (`502`/`503`/`504`) is charged no CPU, since no view spent any on it.
     pub fn cost_ns(&self) -> u64 {
         self.cost_ns
     }

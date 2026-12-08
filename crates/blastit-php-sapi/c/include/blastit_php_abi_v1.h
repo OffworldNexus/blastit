@@ -124,7 +124,13 @@ typedef struct blastit_php_result_v1 {
     int32_t status;
     /** 1 when a `zend_bailout()` was trapped (always 0 for `OUTCOME_OK`). */
     int32_t contained;
-    int32_t reserved;
+    /**
+     * 1 when the trapped bailout was a fatal error (`E_ERROR` and its siblings)
+     * that came after the client had been promised a response, else 0. The
+     * runtime cuts such a response instead of ending it as completed. Additive:
+     * a shim built before this field existed leaves it 0.
+     */
+    int32_t fatal;
     /** `CLOCK_PROCESS_CPUTIME_ID` delta across startup..shutdown, in ns. */
     uint64_t cpu_ns;
     /** Body bytes handed to the sink. */

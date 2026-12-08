@@ -24,6 +24,9 @@ use crate::pinning::verify_entry;
 /// How much request body is read per `read_body` call.
 const BODY_READ: usize = 64 * 1024;
 
+/// The reason a response a fatal error cut off after its head is aborted with.
+const FATAL_AFTER_HEAD: &str = "the script failed after the response head was sent";
+
 /// The state of the one PHP process this runtime owns.
 struct PhpWorker {
     /// The loaded `libphp` + shim and its vtable.
@@ -225,6 +228,16 @@ impl PhpEmbedRuntime {
         } else {
             outcome
         };
+        // A fatal after the client was given a response cannot end as a completed
+        // one: part of it is out, so it is cut (`RESP_ABORT`) before the close, and
+        // `DONE { Bailed }` still retires the worker after it. The shim reports the
+        // fatal only when the response had begun, so a bare `500` never reaches
+        // here (#647).
+        let fatal = matches!(&result, Ok(result) if bailed_out(result) && result.fatal != 0);
+        if fatal && head_sent && matches!(outcome, DoneOutcome::Bailed) {
+            // A cancelled client has nothing to receive the cut: `abort` skips it.
+            let _ = io.abort(FATAL_AFTER_HEAD);
+        }
         // What this request loaded, reported after the response is
         // on the wire and before `DONE` — so it names exactly the files the
         // response depended on, and a reporting failure can only ever lose a

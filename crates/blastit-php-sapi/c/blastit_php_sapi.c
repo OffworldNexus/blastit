@@ -46,6 +46,7 @@
 #include <Zend/zend_compile.h>
 #include <Zend/zend_exceptions.h>
 #include <Zend/zend_stream.h>
+#include <main/php_globals.h>
 #include <main/php_output.h>
 
 #include <stdlib.h>
@@ -167,6 +168,16 @@ static int bt_valid_server_var_name(const char *name, size_t len)
  * Used to decide one thing only: whether a contained fatal may still change an
  * unstarted response's status. Anything unknown counts as "holding output", so
  * the script's own status is never overwritten on a guess. */
+/* Whether the error PHP reported last is a fatal one. A fatal ends the script
+ * with `zend_bailout()`, as `exit()` and `die()` do too, and the two differ only
+ * in what they leave behind: `exit()` reports no error at all. Read it before
+ * `php_request_shutdown`, which is what tears the error state down. */
+static int bt_fatal_error(void)
+{
+    return (PG(last_error_type) & (E_ERROR | E_CORE_ERROR | E_COMPILE_ERROR
+                                   | E_USER_ERROR | E_PARSE | E_RECOVERABLE_ERROR)) != 0;
+}
+
 static int bt_output_empty(void)
 {
     zval length;
@@ -614,6 +625,10 @@ int32_t blastit_php_request(const blastit_php_request_v1 *req,
     volatile int bailed = 0;
     volatile int executed = 1;
     int cpu_ok = 1;
+    /* `volatile`, as `bailed` is: both live across the `zend_first_try` longjmp,
+     * which -Wclobbered warns about for an ordinary local. */
+    volatile int bare_500 = 0;
+    volatile int fatal = 0;
 
     if (!bt_started || req == NULL || sink == NULL || out == NULL || req->entry == NULL) {
         return -1;
@@ -708,6 +723,14 @@ int32_t blastit_php_request(const blastit_php_request_v1 *req,
         && bt_output_empty()
         && SG(sapi_headers).http_response_code == 0) {
         SG(sapi_headers).http_response_code = 500;
+        bare_500 = 1;
+    }
+    /* A fatal that came after the client was promised something is `fatal`: the
+     * runtime cuts that response (`RESP_ABORT`) instead of ending it as a completed
+     * one (#647). The bare 500 above promised nothing, so a fatal that produced
+     * only that stays a plain bailout, as an `exit()` does. */
+    if (bailed && !bare_500 && bt_fatal_error()) {
+        fatal = 1;
     }
 
     if (started) {
@@ -733,6 +756,7 @@ int32_t blastit_php_request(const blastit_php_request_v1 *req,
         : 0;
     out->body_bytes = ctx.body_bytes;
     out->contained = bailed ? 1 : 0;
+    out->fatal = fatal;
     out->outcome = bailed ? BLASTIT_PHP_OUTCOME_BAILOUT : BLASTIT_PHP_OUTCOME_OK;
     if (ctx.status > 0) {
         out->status = ctx.status;

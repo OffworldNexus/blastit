@@ -13,8 +13,9 @@
 //! that succeeds is logged `ok` with its real status.
 //!
 //! Cases: a Node handler that throws after its headers and a Node handler that throws
-//! synchronously (`node`), a Python generator that raises after its headers (`python`, on CPython
-//! 3.13 with the `py313` shim), and a PHP script that throws after its headers (`php`, on the
+//! synchronously (`node`), a Python generator that raises after its headers and a WSGI app that
+//! raises before its headers (`python`, on CPython 3.13 with the `py313` shim), and a PHP script
+//! that throws after its headers, plus one that flushes and `exit()`s as the control (`php`, on the
 //! host's NTS libphp with its shim). The Python case skips with a line when the interpreter or
 //! the shim is absent (as `e2e_python_load.rs` does); the PHP and Node cases need their runtime
 //! (as the PHP and Node legs do).
@@ -31,7 +32,6 @@ mod boot;
 mod exec;
 #[cfg(feature = "node")]
 #[path = "common/node_boot.rs"]
-#[allow(dead_code)]
 mod node_boot;
 #[cfg(feature = "php")]
 #[path = "common/php_host.rs"]
@@ -113,6 +113,19 @@ const PYTHON_APP: &str = r#"def application(environ, start_response):
         return body()
     return [b'ok']
 "#;
+
+/// A WSGI app whose `/sync-raise` raises before it starts its response, so no head ever leaves
+/// the app; every other path (`/ok`, which the boot waits for) answers `200`.
+#[cfg(feature = "python")]
+const PYTHON_SYNC_APP: &str = "def application(environ, start_response):\n    \
+    if environ.get('PATH_INFO') == '/sync-raise':\n        raise RuntimeError('sync boom')\n    \
+    start_response('200 OK', [('Content-Type', 'text/plain')])\n    return [b'ok']\n";
+
+/// A PHP script that writes its first output, flushes it, and `exit()`s: a contained bailout
+/// whose response completed.
+#[cfg(feature = "php")]
+const PHP_EXIT_APP: &str =
+    "<?php\nheader('Content-Type: text/plain');\necho 'part1';\nflush();\nexit;\n";
 
 /// The Blastfile of a PHP app: one view over every path, served by the front controller.
 #[cfg(feature = "php")]
@@ -389,6 +402,121 @@ fn a_python_generator_that_raises_after_headers_logs_the_status_as_sent_and_not_
         ("BLASTIT_PY_SHIM_DIR", shim.display().to_string()),
     ];
     assert_failure_is_not_success(&project.dir, "/gen-mid", 200, &env);
+}
+
+/// A WSGI app that raises before its headers: the runtime answers `500`, and the request is not
+/// logged as `ok` (#647).
+#[cfg(feature = "python")]
+#[test]
+fn a_python_app_that_raises_before_its_headers_logs_a_failure_not_ok() {
+    let Some(python) = python_313() else {
+        eprintln!(
+            "SKIP a_python_app_that_raises_before_its_headers_logs_a_failure_not_ok: \
+             no CPython 3.13 (uv python install 3.13, or set BLASTIT_TEST_PYTHON_313)"
+        );
+        return;
+    };
+    let Some(shim) = python_shim_dir() else {
+        eprintln!(
+            "SKIP a_python_app_that_raises_before_its_headers_logs_a_failure_not_ok: \
+             no target/py-sapi (run make py-sapi)"
+        );
+        return;
+    };
+    let project = project(
+        "python-sync-raise",
+        PYTHON_BLASTFILE,
+        &[("app.py", PYTHON_SYNC_APP)],
+    );
+    let env = [
+        ("BLASTIT_PYTHON", python.display().to_string()),
+        ("BLASTIT_PY_SHIM_DIR", shim.display().to_string()),
+    ];
+    assert_failure_is_not_success(&project.dir, "/sync-raise", 500, &env);
+}
+
+/// A PHP script that writes, flushes and `exit()`s: a contained bailout whose response completed,
+/// so it is still a success with the status it sent (the control of the fatal case, #647).
+#[cfg(feature = "php")]
+#[test]
+fn a_php_exit_after_output_still_logs_outcome_ok() {
+    let host = php_host::require_host_php("PHP exit outcome");
+    let project = project(
+        "php-exit-after-output",
+        PHP_MANIFEST,
+        &[("public/index.php", PHP_EXIT_APP)],
+    );
+    let env = [
+        ("BLASTIT_LIBPHP", host.libphp.display().to_string()),
+        (
+            "BLASTIT_PHP_SHIM_DIR",
+            host.shim
+                .parent()
+                .expect("a shim directory")
+                .display()
+                .to_string(),
+        ),
+    ];
+    let running = serving(&project.dir, true, &env);
+    assert_eq!(
+        status_as_sent(running.port, "/exit-after-output"),
+        200,
+        "the status on the wire:\n{}",
+        running.transcript()
+    );
+    let event = request_event(&running, "/exit-after-output");
+    assert_eq!(
+        event["status"], 200,
+        "exit() after output keeps the status it sent: {event}"
+    );
+    assert_eq!(
+        event["outcome"],
+        "ok",
+        "exit() after output completed its response, so it is ok: {event}\n{}",
+        running.transcript()
+    );
+}
+
+/// A PHP fatal after its first output cuts the response: the client has the `200` the head carried,
+/// and the request is `view_died`, never `ok` (#647).
+#[cfg(feature = "php")]
+#[test]
+fn a_php_throw_after_headers_is_cut_and_logged_view_died() {
+    let host = php_host::require_host_php("PHP fatal after headers");
+    let project = project(
+        "php-fatal-cut",
+        PHP_MANIFEST,
+        &[("public/index.php", PHP_APP)],
+    );
+    let env = [
+        ("BLASTIT_LIBPHP", host.libphp.display().to_string()),
+        (
+            "BLASTIT_PHP_SHIM_DIR",
+            host.shim
+                .parent()
+                .expect("a shim directory")
+                .display()
+                .to_string(),
+        ),
+    ];
+    let running = serving(&project.dir, true, &env);
+    assert_eq!(
+        status_as_sent(running.port, "/after-headers"),
+        200,
+        "the head went out as 200:\n{}",
+        running.transcript()
+    );
+    let event = request_event(&running, "/after-headers");
+    assert_eq!(
+        event["status"], 200,
+        "the event carries the status the head sent: {event}"
+    );
+    assert_eq!(
+        event["outcome"],
+        "view_died",
+        "a fatal after the head cuts the response, so it is view_died: {event}\n{}",
+        running.transcript()
+    );
 }
 
 /// A PHP script that throws after its first output: the head was `200`, and the request is not

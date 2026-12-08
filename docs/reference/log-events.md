@@ -72,9 +72,7 @@ production has no reload at all. `reload.check` is `info`: one line when a save'
 `outcome` is one of `ok`, `unmatched`, `queue_full`, `queue_timeout`, `timeout`,
 `view_died`, `bailed`, `client_gone`, `debt_cap`. `debt_cap` is a request whose flow spent its debt cap
 while another request waited: a websocket closes `1013`, a plain request gets `503` before its head, or
-`RESP_ABORT` after it. `bailed` — the handler exited, died or
-fataled out of a `5xx` it had answered: it answered before it went away, which
-is not a death mid-request. A `503` a drain answers (body `draining`: a `blastit dev` save or
+`RESP_ABORT` after it. `bailed` — the handler did not return and the `5xx` it had answered stands: it exited or fataled out of a contained bailout, or it threw and the runtime answered `500`. It answered before anything went wrong, so it is not a death mid-request; a response cut off after its head is `view_died`. A `503` a drain answers (body `draining`: a `blastit dev` save or
 a shutdown found no worker left for the queued request) is logged as `queue_full`.
 `websocket_backlog` is the outcome of a socket with 256 inbound messages queued for its view that
 the view had not taken: the socket closes `1013`.
@@ -85,9 +83,7 @@ total CPU over the request, or `null` when the view had no thread clock to
 report. A `5xx` the scheduler answered itself (a `502`, `503` or `504`) is
 charged no CPU, since no view spent any on it; that includes a `503` refusal
 and a queue timeout. A `5xx` an app answered itself is charged like any other
-answer. A `5xx` a handler **bailed out of** (`bailed`) pays only the CPU its
-`COST` frames streamed before the bailout, because its end report is not
-believed.
+answer. A `5xx` a handler **bailed out of** (its worker retired) pays the CPU its view spent up to the bailout that its `COST` frames did not already charge, read from the process (or, when the process cannot be read, the wall time the request was in flight), because its end report is not believed. A `5xx` a handler threw on (`bailed`, worker kept) is charged like any other answer.
 
 Websocket close codes are not a field of any event. A socket the scheduler closes
 `1013` ends with outcome `debt_cap` or `websocket_backlog`; the codes a Node websocket
