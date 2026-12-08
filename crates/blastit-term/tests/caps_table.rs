@@ -61,15 +61,19 @@ fn an_empty_no_color_is_not_a_rule_because_the_root_clears_it() {
 }
 
 #[test]
-fn width_comes_from_the_terminal_and_is_clamped() {
+fn width_is_columns_then_the_terminal_and_is_clamped() {
     let mut value = facts(ColorChoice::Auto, false, false, None, true);
-    value.winsize = Some(0);
     value.columns = Some(100);
+    value.winsize = Some(60);
+    assert_eq!(caps(&value).width, Some(100), "COLUMNS beats the terminal");
+    value.columns = None;
     assert_eq!(
         caps(&value).width,
-        Some(100),
-        "zero winsize falls back to COLUMNS"
+        Some(60),
+        "the terminal's size is the width without COLUMNS"
     );
+    value.winsize = Some(0);
+    assert_eq!(caps(&value).width, None, "a zero size is no width");
     value.winsize = Some(1000);
     assert_eq!(caps(&value).width, Some(MAX_WIDTH));
     value.winsize = None;

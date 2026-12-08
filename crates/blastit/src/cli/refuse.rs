@@ -17,6 +17,8 @@ use clap::error::{ContextKind, ContextValue, Error, ErrorKind};
 use super::preset;
 use crate::config::MANIFEST_ENV;
 
+mod colour;
+
 /// The one refusal constructor of the command line, from `blastit_term`.
 pub(super) use blastit_term::blocks::plain;
 
@@ -132,6 +134,9 @@ fn bad_value(error: &Error, argv: &[OsString], root: &Command, grammar: Grammar)
     let command = command_on(argv, root);
     if grammar == Grammar::Public && flag == "--preset" {
         return preset::flag_refusal(&value);
+    }
+    if grammar == Grammar::Public && flag == "--color" {
+        return colour::value(&value, argv, command.as_deref());
     }
     let what = if value.is_empty() {
         format!("`{flag}` wants a value")

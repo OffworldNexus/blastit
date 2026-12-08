@@ -128,9 +128,10 @@ pub struct FmtOptions {
 ///
 /// Returns the process exit status. Stage 0 and stage 1 never return at all.
 pub fn main(host: Host, argv: Vec<OsString>) -> u8 {
-    // The composition root reads the presentation facts once (R19); nothing below
-    // asks the terminal or the environment again.
-    let streams = term::read();
+    // The composition root reads the presentation facts once (R19), then decides the
+    // streams once the line's `--color` is known; nothing below asks again.
+    let presentation = term::read();
+    let streams = term::streams(&presentation, route::colour_choice(&argv));
     let colour = term::colour(&streams);
     // One snapshot of the process environment, read here and nowhere else: the
     // handoff answers from it, and an `execve` replacement is started with it.

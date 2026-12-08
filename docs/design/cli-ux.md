@@ -373,7 +373,7 @@ flowchart TB
 
 | Module | Public types | Role |
 |---|---|---|
-| `caps.rs` | `Facts { tty, no_color, clicolor_force, term, utf8_locale, columns, winsize, choice }`, `ColorChoice`, `Caps { colour, glyphs, width, rewrite }`, `Glyphs { Unicode, Ascii }` | A pure decision, with the R4 table in rule order. `width` is `Some(winsize, else COLUMNS, clamped to 20..=500)` on a TTY and `None` otherwise. `rewrite` is true only on a TTY whose `TERM` is not `dumb`. |
+| `caps.rs` | `Facts { tty, no_color, clicolor_force, term, utf8_locale, columns, winsize, choice }`, `ColorChoice`, `Caps { colour, glyphs, width, rewrite }`, `Glyphs { Unicode, Ascii }` | A pure decision, with the R4 table in rule order. `width` is `Some(COLUMNS, else TIOCGWINSZ when non-zero, clamped to 20..=500)` on a TTY and `None` otherwise. `rewrite` is true only on a TTY whose `TERM` is not `dumb`. |
 | `text.rs` | `Text` (escaped, trimmed, collapsed), `Span { text, role }`, `Line(Vec<Span>)`, `Role { Error, Warning, Info, Success, Dim, Link, Command, Path, Value, Heading }` | The injection boundary (R18) |
 | `measure.rs` | `width`, `truncate_end`, `truncate_middle`, `wrap(hanging_indent)` | Display width (`unicode-width`), grapheme-safe cuts, `…` or `...` |
 | `table.rs` | `Table`, `Column { header, align, shrink }`, `Align`, `Shrink { Never, End, Middle }` | Collected tables: banner, check sections, help options, command list |
