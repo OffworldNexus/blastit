@@ -173,6 +173,9 @@ pub struct Policy {
     marking_stopped: bool,
     /// `MAX_MARKS` latched by [`Policy::pending_dirs`], until [`Policy::take_cap_hit`] reads it.
     cap_hit: bool,
+    /// Whether a `.py` created or moved into a marked directory is a tracked change (#679). Off
+    /// for every boot whose app loaded; [`Policy::watch_new_python_modules`] turns it on.
+    new_modules: bool,
 }
 
 impl Policy {
@@ -192,6 +195,7 @@ impl Policy {
             dead: false,
             marking_stopped: false,
             cap_hit: false,
+            new_modules: false,
         }
     }
 
@@ -207,6 +211,16 @@ impl Policy {
     /// boot, exactly as if its worker had already reported it.
     pub fn track_boot_files(&mut self, paths: &[PathBuf], class: Class) {
         self.reports.track_boot_files(paths, class);
+    }
+
+    /// Makes a `.py` file created or moved into a marked directory a tracked change (#679).
+    ///
+    /// Only a first boot whose app did not import asks for this. Its image has no interpreter, so
+    /// a fresh image is the only way to serve the app, and the module a fix creates was never
+    /// imported: no report or seed holds it, so its save would otherwise be invisible. A boot
+    /// whose app loaded never calls this, so its reload set does not change.
+    pub fn watch_new_python_modules(&mut self) {
+        self.new_modules = true;
     }
 
     /// The union, read-only.
@@ -339,6 +353,11 @@ impl Policy {
             }
             if self.reports.union().contains_key(&joined) {
                 self.note_change(&joined, now);
+            } else if self.new_modules && self.is_new_module(event, &joined) {
+                // The fix that creates a module nothing imported is the save the app waits for.
+                self.reports
+                    .track_boot_files(std::slice::from_ref(&joined), Class::Loaded);
+                self.note_change(&joined, now);
             }
         }
         if readout.overflow {
@@ -346,6 +365,13 @@ impl Policy {
             self.arm(now);
         }
         self.tick(now)
+    }
+
+    /// Whether `event` created or moved a `.py` file into a directory this policy marked (#679).
+    fn is_new_module(&self, event: &Event, joined: &Path) -> bool {
+        event.mask & (libc::FAN_CREATE | libc::FAN_MOVED_TO) != 0
+            && joined.extension() == Some(OsStr::new("py"))
+            && self.requested.contains(&event.dir)
     }
 
     /// Records one changed tracked path and arms the window (§4.5).

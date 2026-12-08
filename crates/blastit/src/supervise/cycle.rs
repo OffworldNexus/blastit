@@ -250,14 +250,16 @@ impl<'a> Supervisor<'a> {
             // only, no import and no execution. The refusal the `dev` reload
             // path prints is the shim's own `<path>: <message>` sentence.
             let Some(runtime) = self.runtime else {
+                // A first boot whose app did not import has no runtime, but the load probe
+                // that checks this save imports the app in its own child (#679), so the probe
+                // is the check and no warning is owed for it.
+                if self.probe_possible() {
+                    continue;
+                }
                 // One file this boot cannot preflight is not the whole cycle: warn
                 // (the save is named) and keep checking the rest, never abandon the
                 // reload silently.
-                self.warn(format!(
-                    "{}: this boot has no interpreter to compile with; the save was not \
-                     checked",
-                    path.display()
-                ));
+                self.warn_not_checked(path);
                 continue;
             };
             if let Err(err) = runtime.check_syntax(&bytes, path.as_os_str().as_bytes()) {
@@ -273,6 +275,16 @@ impl<'a> Supervisor<'a> {
     #[cfg(not(feature = "python"))]
     fn changed_sources_compile(&self, _files: &[PathBuf]) -> bool {
         true
+    }
+
+    /// The one warning a changed Python file owes when no check of it can run: the save is named,
+    /// and the reload goes on (#643).
+    #[cfg(feature = "python")]
+    fn warn_not_checked(&self, path: &std::path::Path) {
+        self.warn(format!(
+            "{}: this boot has no interpreter to compile with; the save was not checked",
+            path.display()
+        ));
     }
 
     /// Moves a cycle along: check the app and stop the scheduler once no view is
@@ -381,6 +393,19 @@ impl<'a> Supervisor<'a> {
         let checked = self.cycle_saves();
         let seen = self.snapshot_app();
         let Some(spawned) = self.spawn_probe() else {
+            // The probe that would check this save could not start, so the save goes ahead
+            // unchecked. A boot with no runtime owes the warning it gave before the probe existed;
+            // a boot with one compiled the save itself (#679).
+            #[cfg(feature = "python")]
+            if self.runtime.is_none() {
+                for path in then
+                    .files()
+                    .iter()
+                    .filter(|path| path.extension().and_then(std::ffi::OsStr::to_str) == Some("py"))
+                {
+                    self.warn_not_checked(path);
+                }
+            }
             return self.decide_unprobed(then);
         };
         if announce {

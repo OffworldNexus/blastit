@@ -182,7 +182,7 @@ const SETTLE: Duration = Duration::from_millis(1500);
 const REFUSAL_ENDING: &str = "requests answer an error page until a save that loads";
 
 /// The line the refusal page ends with (`dev_error.rs` in the scheduler, #643).
-const SAVE_A_FIX: &str = "save a fix to serve the app again";
+const SAVE_A_FIX: &str = "save a fix to serve the app";
 
 /// Waits until `path` exists, or fails after the shared patience.
 fn wait_for_file(path: &Path) {

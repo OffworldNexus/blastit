@@ -112,20 +112,46 @@ struct Paths {
     sys_path: Vec<String>,
 }
 
+/// Why [`embed`] did not load the application (#679). The two kinds are told apart because
+/// only the first is the app's own code: `dev` with reload on keeps that one as the boot's error
+/// page, and every other refusal stops the boot as it always did.
+#[cfg(feature = "python")]
+#[derive(Debug)]
+pub(super) enum LoadRefusal {
+    /// The app's import failed: its syntax, a missing module, a top-level throw or an entry
+    /// the module does not define. Carries the shim's one sentence.
+    App(String),
+    /// Anything else: the pinned pair did not load, the paths were refused, or the watchdog
+    /// could not guard the import.
+    Boot(String),
+}
+
+#[cfg(feature = "python")]
+impl LoadRefusal {
+    /// The one sentence the refusal names, whichever kind it is.
+    pub(super) fn sentence(&self) -> &str {
+        match self {
+            Self::App(sentence) | Self::Boot(sentence) => sentence,
+        }
+    }
+}
+
 /// `libpython` + the shim, prepare the interpreter, gate the paths and preload.
 ///
 /// `py_fds` are the descriptors stage 1 re-verified before anything was loaded.
 ///
 /// # Errors
 ///
-/// One sentence naming the step: a `dlopen` refusal, the shim's own
-/// `init_paths`/`preload` sentence, or a §7.2 visibility gate.
+/// A [`LoadRefusal`]: [`LoadRefusal::App`] when the app's own import failed, otherwise a
+/// [`LoadRefusal::Boot`] naming the step (a `dlopen` refusal, the shim's `init_paths`
+/// sentence, or a §7.2 visibility gate).
 #[cfg(feature = "python")]
 pub(super) fn embed(
     inputs: &Inputs<'_>,
     py_fds: &(std::os::fd::OwnedFd, std::os::fd::OwnedFd),
-) -> Result<Loaded, String> {
-    let handoff = pinned(inputs.config)?;
+) -> Result<Loaded, LoadRefusal> {
+    let boot = LoadRefusal::Boot;
+    let handoff = pinned(inputs.config).map_err(boot)?;
     let lib_source = source_of(std::os::fd::AsRawFd::as_raw_fd(&py_fds.0));
     let shim_source = source_of(std::os::fd::AsRawFd::as_raw_fd(&py_fds.1));
     let loaded = LoadedPy::load_pinned(
@@ -139,16 +165,31 @@ pub(super) fn embed(
         },
         handoff.py_minor,
     )
-    .map_err(|err| err.to_string())?;
-    let paths = init_paths(&loaded, inputs.config, handoff)?;
+    .map_err(|err| boot(err.to_string()))?;
+    let paths = init_paths(&loaded, inputs.config, handoff).map_err(boot)?;
     // `R19`: `blastit dev` gives every view the caller's uid, so there is no
     // other identity for the gate to ask about; a deployment runs it.
     if !inputs.dev {
-        check_visibility(&paths, inputs.config, inputs.routes, Some(loaded.hooks()))?;
+        check_visibility(&paths, inputs.config, inputs.routes, Some(loaded.hooks()))
+            .map_err(boot)?;
     }
     let preloaded = match inputs.watch {
-        Some(watch) => watch.guard(|| preload_with(&loaded, inputs))??,
-        None => preload_with(&loaded, inputs)?,
+        Some(watch) => watch
+            .guard(|| preload_with(&loaded, inputs))
+            .map_err(boot)?,
+        None => preload_with(&loaded, inputs),
+    };
+    let preloaded = match preloaded {
+        Ok(preloaded) => preloaded,
+        Err(refusal) => {
+            // The app's import failed, and the interpreter stays up: a first boot under `dev`
+            // serves the error page from this process. It is never finalised, as the load probe
+            // never finalises its own (`load_probe.rs`), so the library is not closed under it.
+            if matches!(refusal, LoadRefusal::App(_)) {
+                std::mem::forget(loaded);
+            }
+            return Err(refusal);
+        }
     };
     announce(inputs, &preloaded.outcome);
     Ok(Loaded {
@@ -173,6 +214,23 @@ fn app_module(config: &Config) -> Option<&str> {
         .as_deref()
         .and_then(|spec| spec.split_once(':'))
         .map(|(module, _)| module)
+}
+
+/// The files the application's module may be, under the working directory (§5.3): `app:` is
+/// `app.py` or `app/__init__.py`. A first boot whose import failed reports none of them, so the
+/// watcher is seeded with them and the save that fixes the file is seen (#679). A path that does
+/// not exist is skipped by the watcher, so the list is never invented.
+#[cfg(feature = "python")]
+pub(super) fn entry_files(config: &Config) -> Vec<PathBuf> {
+    let (Some(cwd), Some(module)) = (config.cwd.as_deref(), app_module(config)) else {
+        return Vec::new();
+    };
+    let root = PathBuf::from(std::ffi::OsString::from_vec(cwd.to_vec()));
+    let relative = module.replace('.', "/");
+    vec![
+        root.join(format!("{relative}.py")),
+        root.join(&relative).join("__init__.py"),
+    ]
 }
 
 /// `init_paths`, decoded.
@@ -216,7 +274,7 @@ struct Preloaded {
 
 /// The one `preload` call and its answer.
 #[cfg(feature = "python")]
-fn preload_with(loaded: &LoadedPy, inputs: &Inputs<'_>) -> Result<Preloaded, String> {
+fn preload_with(loaded: &LoadedPy, inputs: &Inputs<'_>) -> Result<Preloaded, LoadRefusal> {
     let config = inputs.config;
     let request = PreloadRequest {
         app: config.app.as_deref(),
@@ -226,13 +284,14 @@ fn preload_with(loaded: &LoadedPy, inputs: &Inputs<'_>) -> Result<Preloaded, Str
         root: config.cwd.as_deref(),
         immortalize: config.immortalize.as_token(),
     };
-    let request =
-        serde_json::to_vec(&request).map_err(|err| format!("the preload request: {err}"))?;
+    let request = serde_json::to_vec(&request)
+        .map_err(|err| LoadRefusal::Boot(format!("the preload request: {err}")))?;
+    // The shim's `preload` runs the app's own import: its refusal is the app's failure (#679).
     let (zygote, answer) = loaded
         .preload(&request)
-        .map_err(|err| crate::py::refusal_message(&err))?;
-    let answer: PreloadAnswer =
-        serde_json::from_slice(&answer).map_err(|err| format!("the preload answer: {err}"))?;
+        .map_err(|err| LoadRefusal::App(crate::py::refusal_message(&err)))?;
+    let answer: PreloadAnswer = serde_json::from_slice(&answer)
+        .map_err(|err| LoadRefusal::Boot(format!("the preload answer: {err}")))?;
     let outcome = Immortalised {
         on: answer.decision == "on",
         objects: answer.objects,

@@ -14,7 +14,7 @@ const DETAIL_CAP: usize = 1024;
 const ELLIPSIS: &str = "…";
 
 /// The line every error page ends with: what the developer does next.
-const SAVE_A_FIX: &str = "save a fix to serve the app again";
+const SAVE_A_FIX: &str = "save a fix to serve the app";
 
 /// The plain body of a `500` that carries no detail.
 const PLAIN_500: &str = "internal server error\n";
@@ -111,8 +111,8 @@ fn page(detail: &str, html: bool) -> (&'static str, String) {
         return (
             "text/html; charset=utf-8",
             format!(
-                "<!doctype html>\n<meta charset=\"utf-8\">\n<title>blastit dev: the save did not load</title>\n\
-                 <h1>The save did not load</h1>\n<pre>{}</pre>\n<p>{SAVE_A_FIX}</p>\n",
+                "<!doctype html>\n<meta charset=\"utf-8\">\n<title>blastit dev: the app did not load</title>\n\
+                 <h1>The app did not load</h1>\n<pre>{}</pre>\n<p>{SAVE_A_FIX}</p>\n",
                 escape_html(detail)
             ),
         );

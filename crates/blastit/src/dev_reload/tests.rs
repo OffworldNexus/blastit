@@ -11,6 +11,8 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use blastit_sys::fanotify::{Event, Readout};
+use blastit_testkit::scratch::Scratch;
 use blastit_view::loaded::{MAX_BATCH_BYTES, Reporter};
 
 use super::config::{ReloadConfig, is_cached, is_skipped};
@@ -68,6 +70,51 @@ fn save(policy: &mut Policy, path: &str, now: Instant) {
 /// The window's effects, once the quiet window has passed.
 fn due(policy: &mut Policy, now: Instant) -> Vec<Effect> {
     policy.tick(now + Duration::from_secs(1))
+}
+
+/// A `.py` created in a marked directory is no change for a boot whose app loaded, and the one
+/// change a boot whose app did not import waits for (#679).
+#[test]
+fn a_new_python_module_is_a_change_only_once_the_boot_has_no_app() {
+    let scratch = Scratch::private(&std::env::temp_dir(), "unit-new-module", "policy");
+    let dir = scratch.path().to_path_buf();
+    let module = dir.join("helper.py");
+    std::fs::write(&module, "VALUE = 2\n").expect("the new module");
+    let mut policy = Policy::new(ReloadConfig::new(
+        dir.clone(),
+        dir.join("Blastfile"),
+        "ext4".to_owned(),
+    ));
+    // The boot's marking pass marks the root, so the create is delivered for it.
+    assert!(!policy.pending_dirs().is_empty());
+    let created = Event {
+        mask: libc::FAN_CREATE,
+        dir: dir.clone(),
+        name: b"helper.py".to_vec(),
+    };
+    let readout = Readout {
+        events: 1,
+        overflow: false,
+        skipped: 0,
+    };
+    let now = Instant::now();
+    policy.observe(std::slice::from_ref(&created), readout, now);
+    assert!(
+        !policy.union().contains_key(&module),
+        "a working app's new module is not a tracked change"
+    );
+    policy.watch_new_python_modules();
+    let readout = Readout {
+        events: 1,
+        overflow: false,
+        skipped: 0,
+    };
+    policy.observe(std::slice::from_ref(&created), readout, now);
+    let effects = due(&mut policy, now);
+    assert!(
+        matches!(effects.as_slice(), [Effect::Reload(fire)] if fire.files == [module.clone()]),
+        "{effects:?}"
+    );
 }
 
 #[test]

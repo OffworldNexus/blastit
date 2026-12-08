@@ -67,7 +67,7 @@ flowchart LR
 `--host 0.0.0.0` exposes `blastit dev` beyond loopback. The simulation has no authentication: anyone who reaches it drives every route as uid <your uid>. Set BLASTIT_DEV_EXPOSE=1 if that is what you want
 ```
 
-On a broken save, a dev server bound beyond loopback answers a plain `500` with no detail, so the sentence, which names paths, never leaves the machine.
+On a broken save or a failed first boot, a dev server bound beyond loopback answers a plain `500` with no detail, so the sentence, which names paths, never leaves the machine.
 
 ## PostgreSQL and `DATABASE_URL`
 

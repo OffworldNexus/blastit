@@ -138,13 +138,16 @@ enum Verdict {
 }
 
 impl Supervisor<'_> {
-    /// Whether a probe can be spawned in this boot: a reload that re-execs, a pinned
-    /// runtime, and the interpreter descriptors. Asked before the app files are stamped,
-    /// so a boot that cannot probe stamps nothing and spawns nothing.
+    /// Whether a probe can be spawned in this boot: a reload that re-execs, and the pinned
+    /// interpreter descriptors. Asked before the app files are stamped, so a boot that cannot
+    /// probe stamps nothing and spawns nothing.
+    ///
+    /// The descriptors are the whole requirement, not a live runtime: a first boot whose app
+    /// did not import has no runtime (#679), and its save is checked by a probe child that
+    /// loads its own interpreter from the same descriptors.
     #[cfg(feature = "python")]
     pub(super) fn probe_possible(&self) -> bool {
         self.reload_source.is_some()
-            && self.runtime.is_some()
             && self
                 .adoption
                 .as_ref()
@@ -154,6 +157,20 @@ impl Supervisor<'_> {
     /// A build without `python` has no interpreter to load an app with: no probe.
     #[cfg(not(feature = "python"))]
     pub(super) fn probe_possible(&self) -> bool {
+        false
+    }
+
+    /// Whether a save must take the reload cycle although no view's heap holds the file (#679).
+    /// A boot whose app did not import has no interpreter, so the app can be served only from a
+    /// fresh image: the watcher holds its file as a plain loaded file, which is not `pre_fork`.
+    #[cfg(feature = "python")]
+    pub(super) fn needs_fresh_image(&self) -> bool {
+        self.runtime.is_none() && self.probe_possible()
+    }
+
+    /// A build without `python` has no interpreter, so no save needs a fresh image for it.
+    #[cfg(not(feature = "python"))]
+    pub(super) fn needs_fresh_image(&self) -> bool {
         false
     }
 

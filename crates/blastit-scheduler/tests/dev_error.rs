@@ -19,7 +19,7 @@ use tokio::sync::Semaphore;
 const SENTENCE: &str = "Node entry \"/app/server.mjs\": SyntaxError: <b>x</b> & 'y'";
 
 /// The last line of every error page: what the developer does next.
-const SAVE_A_FIX: &str = "save a fix to serve the app again\n";
+const SAVE_A_FIX: &str = "save a fix to serve the app\n";
 
 /// The status, the `Content-Type` and the whole body of one answer.
 struct Answer {
@@ -259,7 +259,7 @@ async fn the_detail_is_one_line_and_at_most_a_kibibyte() {
         reply.body
     );
     assert!(
-        reply.body.contains("…\nsave a fix to serve the app again"),
+        reply.body.contains("…\nsave a fix to serve the app"),
         "a cut detail ends with an ellipsis before the last line: {:?}",
         reply.body
     );

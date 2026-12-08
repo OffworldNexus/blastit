@@ -89,7 +89,8 @@ pub(super) fn bind_php(
 }
 
 /// Proves the pinned pair loads, and its `worker_init` runs, before anything
-/// listens (`ADR-0010` §3).
+/// listens (`ADR-0010` §3). A refusal is returned typed: the entry's own failure
+/// (`Entry`, #679) or the boot's (`Boot`).
 pub(super) fn probe_php(
     emitter: &Emitter,
     config: &Config,
@@ -97,15 +98,14 @@ pub(super) fn probe_php(
     pins: &PhpPins,
     limit: std::time::Duration,
     hooks: Option<PyForkHooks<'_>>,
-) {
+) -> Result<(), blastit_view_php::PhpProbeError> {
     // `ADR-0010` §3: a contained probe child per `entrypoint php` file loads the
     // pair stage 0 inspected and starts the module **before** anything listens.
     // A shim that will not load, an ABI this build does not speak, a minor that
     // disagrees with the library, or a `worker_init` that hangs is this boot's
     // `exit 1` with §4.1's sentence — never a worker's first request. The
     // `dlopen` happens below the fork; no `libphp` symbol is reachable here.
-    #[cfg(feature = "php")]
-    match blastit_view_php::probe::probe_bindings(
+    blastit_view_php::probe::probe_bindings(
         blastit_view_php::PhpProbeBoot {
             slots: &pins.slots,
             bindings: &pins.bindings,
@@ -128,8 +128,6 @@ pub(super) fn probe_php(
             },
         },
         &|protocol| crate::forking::fork_for(protocol, hooks),
-    ) {
-        Ok(report) => emit_php_runtime(emitter, config, report),
-        Err(message) => fail(emitter, dev, &message),
-    }
+    )
+    .map(|report| emit_php_runtime(emitter, config, report))
 }

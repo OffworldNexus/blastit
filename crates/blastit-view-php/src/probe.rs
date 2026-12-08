@@ -89,17 +89,17 @@ const ENTRY_REFUSED: i32 = 3;
 pub fn probe_bindings(
     probe: PhpProbeBoot<'_>,
     forker: Forker<'_>,
-) -> Result<Option<PhpProbeReport>, String> {
+) -> Result<Option<PhpProbeReport>, PhpProbeError> {
     let mut opened: Option<PhpProbeReport> = None;
     for (slot, binding) in probe.bindings.iter().enumerate() {
         let Some(binding) = binding else {
             continue;
         };
         let Some(values) = probe.slots.get(slot).and_then(Option::as_ref) else {
-            return Err(format!(
+            return Err(PhpProbeError::Boot(format!(
                 "PHP view slot {slot} holds a libphp binding but no route; the manifest and the \
                  scheduler's routing table disagree"
-            ));
+            )));
         };
         let reported = probe_route(&probe, values, binding, forker)?;
         // §12.2 is one `entrypoint php` for the whole file: every slot loads the
@@ -124,22 +124,22 @@ fn probe_route(
     values: &PhpSlot,
     binding: &PhpBinding,
     forker: Forker<'_>,
-) -> Result<Option<PhpProbeReport>, String> {
+) -> Result<Option<PhpProbeReport>, PhpProbeError> {
     let (message, message_write) = blastit_sys::pipe().map_err(|err| {
-        format!(
+        PhpProbeError::Boot(format!(
             "route {:?}: the entrypoint php probe child's diagnostic pipe: {err}",
             values.route
-        )
+        ))
     })?;
     // Verdict and ini travel on different pipes: PHP's own startup log can be
     // long, and [`PROBE_MESSAGE_MAX`] deliberately keeps only its head for a
     // refusal — a report at the tail of that buffer would be the first thing
     // lost.
     let (report, report_write) = blastit_sys::pipe().map_err(|err| {
-        format!(
+        PhpProbeError::Boot(format!(
             "route {:?}: the entrypoint php probe child's runtime pipe: {err}",
             values.route
-        )
+        ))
     })?;
     let mut keep = binding.pinned_fds();
     keep.push(report_write.as_raw_fd());
@@ -154,10 +154,10 @@ fn probe_route(
         working_dir: Some(binding.view_tmp.clone()),
     };
     let fork = forker(probe.protocol).map_err(|err| {
-        format!(
+        PhpProbeError::Boot(format!(
             "route {:?}: the entrypoint php probe child could not be forked: {err}",
             values.route
-        )
+        ))
     })?;
     let pid = match fork {
         Fork::Parent(pid) => {
@@ -184,14 +184,14 @@ fn probe_route(
                 .display()
                 .to_string();
             Err(match problem {
-                ProbeProblem::Failed(problem) => php_probe_refusal(
+                ProbeProblem::Failed(problem) => PhpProbeError::Boot(php_probe_refusal(
                     &values.route,
                     &declared,
                     &problem,
                     probe.libphp.map(|record| record.version),
-                ),
+                )),
                 ProbeProblem::EntryBroken(engine) => {
-                    php_entry_refusal(&values.route, &declared, &engine)
+                    PhpProbeError::Entry(php_entry_refusal(&values.route, &declared, &engine))
                 }
             })
         },
@@ -285,6 +285,26 @@ fn probe_child(
         // The tail, capped at the message bound: a long path pushes the head out,
         // and `on line N` at the end is the part the fix needs.
         Err(LoadFailure::Entry(text)) => child_exit(tail(&text, PROBE_MESSAGE_MAX), ENTRY_REFUSED),
+    }
+}
+
+/// Why a boot's PHP probe refused (#679): the entry's own code, or the pair the boot loads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhpProbeError {
+    /// The engine will not compile the entry: the app's own failure. `dev` with reload on keeps
+    /// it as the boot's error page; anywhere else it refuses the boot, as it always did.
+    Entry(String),
+    /// The pair did not load or start, or its probe hung: this boot's refusal.
+    Boot(String),
+}
+
+impl PhpProbeError {
+    /// The one sentence the refusal names, whichever half it is.
+    #[must_use]
+    pub fn sentence(&self) -> &str {
+        match self {
+            Self::Entry(sentence) | Self::Boot(sentence) => sentence,
+        }
     }
 }
 

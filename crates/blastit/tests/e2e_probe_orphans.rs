@@ -33,7 +33,7 @@ mod ports;
 #[allow(dead_code)]
 mod views;
 
-use node_boot::{Boot, dev_refusal, lab, node_env, nodes_under_test};
+use node_boot::{Boot, dev_refusal_no_reload, lab, node_env, nodes_under_test};
 
 /// The clock limit the grandchild case sets. Long enough that the entry has
 /// written its pids before the probe gives up, even on a loaded host.
@@ -106,7 +106,7 @@ fn refused(project: &Project, limit_ms: u64) -> Output {
     let limit = limit_ms.to_string();
     let budgets = lab::Forwarded::from_pairs(&[(lab::PROBE_TIMEOUT_MS, limit.as_str())]);
     let env = node_env(&node(), &[]);
-    dev_refusal(&project.dir, &budgets, &env, WITHIN)
+    dev_refusal_no_reload(&project.dir, &budgets, &env, WITHIN)
 }
 
 /// The view's pid and the grandchild's, as the entry wrote them.

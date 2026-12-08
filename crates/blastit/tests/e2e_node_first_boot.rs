@@ -33,7 +33,7 @@ mod ports;
 #[allow(dead_code)]
 mod views;
 
-use node_boot::{Boot, dev_refusal, lab, node_env, nodes_under_test, write_project};
+use node_boot::{Boot, dev_refusal_no_reload, lab, node_env, nodes_under_test, write_project};
 
 /// The most a refused `dev` run may take before it is killed.
 const WITHIN: Duration = blastit_sys::PROBE_TIMEOUT_DEFAULT;
@@ -80,7 +80,7 @@ fn refused(name: &str, entry: &str) -> Output {
     let project = project(name, entry);
     let node = nodes_under_test().remove(0);
     let env = node_env(&node.path, &[("BLASTIT_LOG_FORMAT", "json")]);
-    dev_refusal(&project.dir, &lab::Forwarded::from_pairs(&[]), &env, WITHIN)
+    dev_refusal_no_reload(&project.dir, &lab::Forwarded::from_pairs(&[]), &env, WITHIN)
 }
 
 /// Whether a boot's stream announces `ready`, in its JSON form.

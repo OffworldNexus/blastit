@@ -63,16 +63,16 @@ export const handler =
 
 ## The boot probe
 
-Before the listener binds, `blastit` loads the entry once in a contained probe view. Top-level side effects in your entry therefore run one extra time. The probe is bounded by `BLASTIT_PROBE_TIMEOUT_MS`, a clock-time limit in milliseconds that defaults to `120000`; a probe still loading at that limit is stopped, and the refusal names the setting.
+Before the listener binds, `blastit` loads the entry once in a contained probe view. Top-level side effects in your entry therefore run one extra time. The probe is bounded by `BLASTIT_PROBE_TIMEOUT_MS`, a clock-time limit in milliseconds that defaults to `120000`; a probe still loading at that limit is stopped. In production, and under `--no-reload`, the refusal names the setting; under `blastit dev` with live reload on, the error page answers instead.
 
 ```mermaid
 flowchart TB
     start["blastit starts"] --> probe["probe view loads the entry once"]
     probe -- "usable export" --> bind["listener binds"]
-    probe -- "no usable export" --> refuse["exit 1, nothing listens"]
+    probe -- "no usable export" --> refuse["production or dev --no-reload: exit 1, nothing listens<br/>dev with reload: the error page"]
 ```
 
-An entry with no usable export is refused at boot, before anything listens, and the refusal names the file and the exports it found. The sentences are in [What blastit checks](entry.md#what-blastit-checks-before-it-serves). `blastit dev` with Vite skips the probe and loads the entry on the first request ([blastit dev](index.md#blastit-dev)).
+An entry with no usable export is refused at boot in production, before anything listens, and the refusal names the file and the exports it found. Under `blastit dev` with live reload on, the same sentence is one warning, the server keeps running, and requests answer the error page until a save makes the entry usable. The sentences are in [What blastit checks](entry.md#what-blastit-checks-before-it-serves). `blastit dev` with Vite skips the probe and loads the entry on the first request ([blastit dev](index.md#blastit-dev)).
 
 !!! note "`blastit check` does not run the probe"
 

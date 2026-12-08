@@ -108,6 +108,11 @@ pub fn fork_node_probe(spawn: NodeViewSpawn<'_>, forker: Forker<'_>) -> io::Resu
     fork_child(spawn, forker, ChildGroup::Own)
 }
 
+/// The exit status of a boot or save probe that never reached `node`: its setup or its exec failed.
+/// That is the probe's own machinery, not the app's code, so the probe's classification reads this
+/// status apart from the entry's own refusal (#679). Only probes exit with it.
+pub(crate) const PROBE_NOT_STARTED: i32 = 125;
+
 /// Where the forked child's process group comes from. A served view stays in the
 /// boot's group, supervised by pid like every view; only the probe leads its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,30 +306,46 @@ fn child_main(
         pgroup: group == ChildGroup::Own,
         mask: Some(ctx.mask),
     };
+    // A probe that never reached `node` exits `PROBE_NOT_STARTED`, which only its classification
+    // reads (#679); a served view keeps `1`, the status its suites pin.
+    let not_started = if group == ChildGroup::Own {
+        PROBE_NOT_STARTED
+    } else {
+        1
+    };
     if let Err(message) = blastit_sys::child::enter(plan) {
-        child_exit(&message, 1);
+        child_exit(&message, not_started);
     }
     // `view.chan` is inherited under the number the argument vector names.
     if let Err(err) = set_cloexec(view_end.as_fd(), false) {
-        child_exit(&format!("view {}: view.chan: {err}", ctx.route), 1);
+        child_exit(
+            &format!("view {}: view.chan: {err}", ctx.route),
+            not_started,
+        );
     }
     if let Some(report) = report_fd.as_ref()
         && let Err(err) = set_cloexec(report.as_fd(), false)
     {
-        child_exit(&format!("view {}: report: {err}", ctx.route), 1);
+        child_exit(&format!("view {}: report: {err}", ctx.route), not_started);
     }
     // The bootstrap and the shim are sealed memory files, which `node` runs and loads by
     // descriptor, so both stay open across the exec. Neither can change after the boot,
     // so the child has nothing to judge before `execveat`.
     if let Err(err) = set_cloexec(exec.runtime.bootstrap_fd(), false) {
-        child_exit(&format!("view {}: bootstrap: {err}", ctx.route), 1);
+        child_exit(
+            &format!("view {}: bootstrap: {err}", ctx.route),
+            not_started,
+        );
     }
     if let Err(err) = set_cloexec(exec.runtime.shim_fd(), false) {
-        child_exit(&format!("view {}: shim: {err}", ctx.route), 1);
+        child_exit(&format!("view {}: shim: {err}", ctx.route), not_started);
     }
     if let Some(hook) = exec.before_exec {
         hook();
     }
     let err = blastit_sys::exec_fd(exec.runtime.node_fd(), &exec.argv, &exec.env);
-    child_exit(&format!("view {}: exec node: {err}", ctx.route), 1)
+    child_exit(
+        &format!("view {}: exec node: {err}", ctx.route),
+        not_started,
+    )
 }

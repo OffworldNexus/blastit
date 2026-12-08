@@ -3,6 +3,8 @@
 //! `LoadProbe` with one of each: a Python load, a Node load (#643), or a PHP compile (#643).
 
 use std::os::fd::OwnedFd;
+#[cfg(feature = "python")]
+use std::path::PathBuf;
 
 #[cfg(feature = "node")]
 use blastit_view_node::ProbeWatch;
@@ -32,6 +34,19 @@ pub(super) enum Then {
 }
 
 impl Then {
+    /// The changed files of the save this check decides on (none for a stop, which decides a
+    /// drain that was already checked). Only the Python cycle's unchecked-save warning reads it.
+    #[cfg(feature = "python")]
+    pub(super) fn files(&self) -> &[PathBuf] {
+        match self {
+            Self::Drain(pending) => &pending.files,
+            Self::Stop => &[],
+            Self::Lint(save) => &save.files,
+            #[cfg(feature = "node")]
+            Self::Reload(save) => &save.save.files,
+        }
+    }
+
     /// The check's start line: what the developer can expect while the check runs.
     pub(super) fn announcement(&self, app: &str) -> String {
         match self {

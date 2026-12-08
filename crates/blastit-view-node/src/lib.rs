@@ -28,6 +28,7 @@ mod bootstrap;
 mod error;
 mod pin;
 mod probe;
+mod refusal;
 mod runtime;
 mod spawn;
 mod surface;
@@ -35,7 +36,8 @@ mod syntax;
 
 pub use crate::error::NodeError;
 pub use crate::pin::group_or_other_writable;
-pub use crate::probe::{Check, ProbeWatch, await_ready};
+pub use crate::probe::{Check, ProbeWatch, await_ready, probe_ready};
+pub use crate::refusal::ReadyRefusal;
 pub use crate::runtime::{
     BootIdentity, EntryRecord, MIN_NODE_MAJOR, NodeMode, NodeRuntime, ViteBoot, node_major,
 };
