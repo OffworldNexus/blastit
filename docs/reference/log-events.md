@@ -48,7 +48,7 @@ a file and leaving `(unmatched)` for a path nothing claimed:
 | `init.refused` | blastit refused its own boot before anything served: a port another process holds, or an `entrypoint node` file that is not there; `component` is `init`, `level` is `error`, and the exit is `1` | `message` (the sentence), `os_error` (the raw OS error, such as `98` for a port in use or `2` for a missing file; omitted when none caused it) |
 | `dev.reload` | `blastit dev` reloaded views after a save: every view, or the ones a Vite module reached (`hot`) | `routes` (every route serving after the reload, or the views a `hot` change reached), `files` (what changed), `reason` (`loaded`, `preload`, `blastfile`, `overflow`, `hot`) |
 | `dev.reload.unavailable` | `blastit dev` could not watch anything at boot; the server serves | `errno`, `filesystem`, `cause` (`EPERM` only) |
-| `reload.check` | `blastit dev` started checking that a saved Python app loads; for an ordinary save the last working version serves meanwhile, and only a drain-end check holds requests | `message` (the sentence a reader sees: which check, and what requests do meanwhile) |
+| `reload.check` | `blastit dev` started checking that a saved Python or Node app loads, or a saved PHP entry compiles; for a Python or Node save the views keep serving the last version that loaded meanwhile, and only a drain-end check holds requests; a refused save then answers the error page until a save that loads; a PHP save is applied either way | `message` (the sentence a reader sees: which check, and what requests do meanwhile) |
 
 `dev.reload` is `info`: one reload of every view, never a subset, except a `hot`
 change (below). On any tracked change, `routes` lists every route serving after the reload and `files` the
@@ -67,7 +67,7 @@ and no `process.spawned` follows it.
 `errno` is the symbolic name (`"EPERM"`), and `filesystem` the filesystem type (`"xfs"`). `cause` is set only on an
 `"EPERM"` whose reason the process shows, as `"seccomp"` or `"capability"`.
 `--no-reload` emits neither, `blastit check` and `blastit test` never watch, and
-production has no reload at all. `reload.check` is `info`: one line when a save's Python load check starts, and none for a re-check of the same save.
+production has no reload at all. `reload.check` is `info`: one line when a save's Python, Node or PHP check starts, and none for a re-check of the same save.
 
 `outcome` is one of `ok`, `unmatched`, `queue_full`, `queue_timeout`, `timeout`,
 `view_died`, `bailed`, `client_gone`, `debt_cap`. `debt_cap` is a request whose flow spent its debt cap
@@ -84,6 +84,11 @@ report. A `5xx` the scheduler answered itself (a `502`, `503` or `504`) is
 charged no CPU, since no view spent any on it; that includes a `503` refusal
 and a queue timeout. A `5xx` an app answered itself is charged like any other
 answer. A `5xx` a handler **bailed out of** (its worker retired) pays the CPU its view spent up to the bailout that its `COST` frames did not already charge, read from the process (or, when the process cannot be read, the wall time the request was in flight), because its end report is not believed. A `5xx` a handler threw on (`bailed`, worker kept) is charged like any other answer.
+
+While a save does not load, `blastit dev` answers a request for a view itself, with
+status `500` and the error page. That `request` event has `outcome` `ok` and `status`
+`500`: the answer is complete, and `status` carries the failure. No view is asked for
+it, so its `cpu_ns` is `null` and nothing is charged.
 
 Websocket close codes are not a field of any event. A socket the scheduler closes
 `1013` ends with outcome `debt_cap` or `websocket_backlog`; the codes a Node websocket
@@ -146,6 +151,7 @@ apart; a `null` `php_ini` prints `php.ini none`, and `static` is followed by
 
 - `manifest.warning` for `unrestricted`, `egress any`, a `postgres` store that no view or trait reaches, an unused `trait`, or an `entrypoint php` that no view reaches.
 - `manifest.warning` for a `raw` body: both shapes in `blastit dev`, and only the acknowledged `body raw unvalidated` in production.
+- `manifest.warning` for a `blastit dev` save that leaves a PHP entry uncompilable or a Node app unloadable (`message` names the file or entry and the error).
 - `dev.reload.unavailable`.
 
 ## What is never logged

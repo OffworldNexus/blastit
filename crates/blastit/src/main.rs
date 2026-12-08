@@ -12,6 +12,6 @@ use blastit::{Host, cli};
 fn main() -> ExitCode {
     ExitCode::from(cli::main(
         Host::binary(),
-        std::env::args().skip(1).collect(),
+        std::env::args_os().skip(1).collect(),
     ))
 }

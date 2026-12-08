@@ -543,6 +543,27 @@ fn serves(boot: &Boot, path: &str) -> bool {
     views::request(boot.port, "GET", path).is_some_and(|answer| answer.status == 200)
 }
 
+/// Polls `path` until `boot` answers the refusal page (`500`) with `needle` in its body, for
+/// at most a minute. A refused save answers every request that page until a save that loads
+/// (#643).
+fn answers_refusal_page(boot: &Boot, path: &str, needle: &str) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(answer) = views::request(boot.port, "GET", path)
+            && answer.status == 500
+            && answer.body.contains(needle)
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{path} never answered the refusal page naming `{needle}`:\n{}",
+            boot.text()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// Fails if `name` reaches more than `count` events during [`WATCH_WINDOW`].
 fn watch_quiet(boot: &Boot, name: &str, count: usize) {
     let deadline = Instant::now() + WATCH_WINDOW;
@@ -576,11 +597,11 @@ fn boot_with_a_held_view(project: &Project) -> (Boot, PathBuf, JoinHandle<Option
 }
 
 /// A Blastfile saved half-written while the first save's cycle drains is
-/// refused by the replacement, and the first save keeps serving. The
+/// refused by the replacement, and every request answers the error page (#643). The
 /// replacement used to re-read the path at its boot and exit on the parse
 /// error, which killed the dev tree (bug #467).
 #[test]
-fn a_half_written_blastfile_saved_during_the_drain_keeps_the_first_save_serving() {
+fn a_half_written_blastfile_saved_during_the_drain_is_refused_with_the_error_page() {
     let project = Project::new("reload-half-save");
     let (mut boot, release, holder) = boot_with_a_held_view(&project);
 
@@ -614,11 +635,8 @@ fn a_half_written_blastfile_saved_during_the_drain_keeps_the_first_save_serving(
         "the half-written save starts no cycle:\n{}",
         boot.text()
     );
-    assert!(
-        serves(&boot, "/other/after"),
-        "the other route still answers:\n{}",
-        boot.text()
-    );
+    // The refused save answers every route the error page (#643), the other route included.
+    answers_refusal_page(&boot, "/other/after", "Blastfile");
     assert!(
         boot.child.try_wait().expect("the boot's state").is_none(),
         "the dev tree died on a half-written save:\n{}",
@@ -792,20 +810,12 @@ fn a_valid_save_during_an_abandoned_drain_is_applied_by_the_retry() {
         "the abandon retries once, and the half-written save starts no cycle:\n{}",
         boot.text()
     );
-    assert!(
-        serves(&boot, "/second/after") && serves(&boot, "/first/after"),
-        "the refused half-written save keeps the replacement's topology serving:\n{}",
-        boot.text()
-    );
+    answers_refusal_page(&boot, "/second/after", "Blastfile");
+    answers_refusal_page(&boot, "/first/after", "Blastfile");
     assert!(
         reloads[1].to_string().contains("Blastfile"),
         "the retry names the Blastfile: {}",
         reloads[1]
-    );
-    assert!(
-        serves(&boot, "/first/after"),
-        "the first save's route still answers:\n{}",
-        boot.text()
     );
     assert!(
         boot.child.try_wait().expect("the boot's state").is_none(),

@@ -56,6 +56,7 @@ impl Scheduler {
             draining: false,
             drain_deadline: None,
             reload_drain: false,
+            dev_error: None,
             reload_pending: false,
             ws_closing: BTreeSet::new(),
             next_gc: fair_queuing.then(|| Instant::now() + FAIR_GC_INTERVAL),

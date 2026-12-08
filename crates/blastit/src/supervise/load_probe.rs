@@ -6,7 +6,8 @@
 //! decides: a clean exit that printed [`LOADED`] lets the cycle go on as it always did;
 //! a refusal ([`REFUSED`] with its sentence on stderr), a clean exit without [`LOADED`]
 //! (the app ended the process while it loaded) and a signal (the app crashed while it
-//! loaded) refuse the save with one warning. Any other end is inconclusive and goes on
+//! loaded) refuse the save: one warning, and requests answer the error page until a save
+//! that loads (#643). Any other end is inconclusive and goes on
 //! as it always did, so a probe bug never refuses a good save. The probe's clock is the
 //! supervisor's: `load_limit`, the limit the boot's own watchdog uses, after which the
 //! probe is killed and the save refused.
@@ -27,29 +28,39 @@
 //! through the deferred-save count, and only if the watcher reports it before the answer;
 //! and a rewrite that keeps the inode, the length and the mtime and ctime in one clock tick
 //! (a same-length write within the kernel's coarse tick) is not seen by the stamp at all.
+//!
+//! A Node save (#643) is checked the same way, by a probe view polled from the loop
+//! ([`Watch::Node`], `node_check.rs`): its verdict is `READY` or a refusal, and its
+//! clock is the same limit.
+//!
+//! A PHP save (#643) is checked by a compile-only child ([`Watch::Php`], `app_check.rs`,
+//! `blastit-view-php`'s `lint`). The reload goes on either way. A file that does not
+//! compile is one warning and the error page until a save that compiles (#652). Only a
+//! child that answers decides anything; a crash, a failed load and the limit say nothing,
+//! so they never warn.
 
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-#[cfg(feature = "python")]
-use std::ffi::CString;
-#[cfg(feature = "python")]
-use std::os::fd::{AsRawFd, BorrowedFd, RawFd};
-
 use blastit_events::ReloadReason;
 use blastit_manifest::Manifest;
-#[cfg(feature = "python")]
-use blastit_sys::SignalMask;
 use blastit_sys::{ExitStatus, Pid, Signal};
+#[cfg(feature = "node")]
+use blastit_view_node::Check;
+#[cfg(feature = "php")]
+use blastit_view_php::lint::LintVerdict;
 use rustix::io::Errno;
+#[cfg(feature = "python")]
+use std::os::fd::AsRawFd;
 
 use crate::child::Deadline;
 
-#[cfg(feature = "python")]
-use super::ReloadSource;
 use super::Supervisor;
+#[cfg(feature = "python")]
+use super::probe_spawn;
+use super::then::{Then, Watch};
 
 /// The probe's exit status when the app did not load: its one sentence is on stderr.
 pub(crate) const REFUSED: i32 = 3;
@@ -66,14 +77,20 @@ const STDERR_CAP: usize = 8 * 1024;
 /// The sentence for a probe that refused but left no line behind.
 const SILENT_REFUSAL: &str = "the Python app did not load, so the save was not applied";
 
+/// What every refused save's warning ends with: the state the refusal leaves the app in
+/// (#643). The scheduler answers requests with an error page until a save that loads.
+const REFUSAL_ENDING: &str = "; requests answer an error page until a save that loads";
+
 /// How many times one save's check runs again because its answer moved: a file changed
 /// while the probe ran (the app's own import, or a save). The next moved answer after
 /// these refuses the save, so a file rewritten on every import cannot hold the cycle.
 pub(super) const MAX_MOVED_RECHECKS: u8 = 3;
 
-/// The refusal for a save whose answers kept moving ([`MAX_MOVED_RECHECKS`]).
-const KEPT_CHANGING: &str =
-    "the Python app kept changing while it was checked, so the save was not applied";
+/// The refusal for a save whose answers kept moving ([`MAX_MOVED_RECHECKS`]), for the app
+/// `app` names (`Python app` or `Node app`).
+fn kept_changing(app: &str) -> String {
+    format!("the {app} kept changing while it was checked, so the save was not applied")
+}
 
 /// A file's identity and change stamps: inode, length, then the mtime and the ctime, each
 /// as seconds and nanoseconds. Two equal stamps mean the file was neither written nor
@@ -91,49 +108,24 @@ pub(super) struct Pending {
     pub(super) retried: bool,
 }
 
-/// What a probe's answer does, once it has ended.
-pub(super) enum Then {
-    /// A save not yet applied: its cycle drains when the app loads, and the save is
-    /// refused when it does not.
-    Drain(Box<Pending>),
-    /// A draining cycle whose views are all gone: its scheduler is stopped when the app
-    /// loads, and the cycle is abandoned when it does not (#537).
-    Stop,
-}
-
-impl Then {
-    /// The check's start line: what the developer can expect while the check runs.
-    pub(super) fn announcement(&self) -> &'static str {
-        match self {
-            Self::Drain(_) => {
-                "live reload: checking that the Python app loads; the last working version still serves"
-            }
-            Self::Stop => {
-                "live reload: checking that the Python app loads before the save is applied; requests for it wait until the check answers"
-            }
-        }
-    }
-}
-
-/// A running probe: the child, its stderr (non-blocking), its clock, what its answer
-/// decides, what the app files looked like when it was spawned, and how many times this
-/// save's check has already run again. A build without `python` never starts one.
+/// A running probe: what it is read through, its clock, what its answer decides, what the
+/// app files looked like when it was spawned, and how many times this save's check has
+/// already run again. A build without `python` or `node` never starts one.
 #[cfg_attr(not(feature = "python"), allow(dead_code))]
 pub(super) struct LoadProbe {
     pub(super) pid: Pid,
     /// `Some` once the child was reaped; its status decides the save.
     pub(super) exited: Option<ExitStatus>,
-    stderr: OwnedFd,
-    captured: Vec<u8>,
-    deadline: Deadline,
-    limit: Duration,
-    then: Then,
+    pub(super) watch: Watch,
+    pub(super) deadline: Deadline,
+    pub(super) limit: Duration,
+    pub(super) then: Then,
     /// The deferred cycle saves ([`Supervisor::cycle_saves`]) that predate this probe.
-    checked: usize,
+    pub(super) checked: usize,
     /// The stamps of the app files at spawn ([`Supervisor::snapshot_app`]).
-    seen: Vec<(PathBuf, Stamp)>,
+    pub(super) seen: Vec<(PathBuf, Stamp)>,
     /// The re-checks of this save's check that came before this probe.
-    moves: u8,
+    pub(super) moves: u8,
 }
 
 /// What a probe that ended says about the save it checked.
@@ -165,7 +157,7 @@ impl Supervisor<'_> {
         false
     }
 
-    /// Spawns the probe when [`Self::probe_possible`] holds. Returns the child, its
+    /// Spawns the Python probe when [`Self::probe_possible`] holds. Returns the child, its
     /// stderr and its clock; `None` (the save goes ahead at once, as it always did) when
     /// the spawn fails.
     #[cfg(feature = "python")]
@@ -175,11 +167,12 @@ impl Supervisor<'_> {
         }
         let source = self.reload_source.as_ref()?;
         let (lib, shim) = self.adoption.as_ref()?.py_fds.as_ref()?;
-        let (pid, stderr) = spawn(source, (lib.as_raw_fd(), shim.as_raw_fd()), self.mask).ok()?;
+        let (pid, stderr) =
+            probe_spawn::spawn(source, (lib.as_raw_fd(), shim.as_raw_fd()), self.mask).ok()?;
         Some((pid, stderr, source.load_limit))
     }
 
-    /// A build without `python` never spawns a probe.
+    /// A build without `python` never spawns a Python probe.
     #[cfg(not(feature = "python"))]
     pub(super) fn spawn_probe(&self) -> Option<(Pid, OwnedFd, Duration)> {
         None
@@ -234,17 +227,23 @@ impl Supervisor<'_> {
     /// answer decides, through [`Then`].
     pub(super) fn progress_probe(&mut self) {
         let Some(probe) = self.probe.as_mut() else {
+            // A save held while a check ran is owed its check now that none runs (#643).
+            self.start_pending_app_check();
             return;
         };
-        probe.capture();
+        let decided = probe.capture();
         let timed_out = probe.exited.is_none() && probe.deadline.expired();
-        if probe.exited.is_none() && !timed_out {
+        if probe.exited.is_none() && !timed_out && decided.is_none() {
             return;
         }
+        let app = probe.app();
+        let lint = probe.is_lint();
+        #[cfg(feature = "node")]
+        let node = probe.is_node();
         let Some(LoadProbe {
             pid,
             exited,
-            captured,
+            watch,
             limit,
             then,
             checked,
@@ -273,43 +272,90 @@ impl Supervisor<'_> {
             return;
         }
         let verdict = if moved {
-            Verdict::Refused(KEPT_CHANGING.to_string())
+            // A compile check whose file kept moving says nothing: the next save runs its own.
+            if lint {
+                Verdict::Proceed
+            } else {
+                Verdict::Refused(kept_changing(app))
+            }
+        } else if let Some(verdict) = decided {
+            verdict
         } else {
-            match exited {
-                Some(status) => judge(status, &captured),
-                None => Verdict::Refused(blastit_sys::not_loaded_refusal("Python app", limit)),
+            match (exited, watch) {
+                (Some(status), Watch::Python { captured, .. }) => judge(status, &captured),
+                // A compile check that ended or hit its limit without an answer is inconclusive.
+                #[cfg(feature = "php")]
+                (_, Watch::Php(_)) => Verdict::Proceed,
+                #[cfg(feature = "node")]
+                (Some(_), _) => Verdict::Refused(
+                    "the Node app ended the process while it was loading".to_string(),
+                ),
+                (None, _) => Verdict::Refused(blastit_sys::not_loaded_refusal(app, limit)),
             }
         };
+        // A Node check's refusal names its entry, as a boot refusal does.
+        #[cfg(feature = "node")]
+        let verdict = match verdict {
+            Verdict::Refused(sentence) if node => {
+                Verdict::Refused(self.named_node_refusal(&sentence, limit))
+            }
+            verdict => verdict,
+        };
         self.decide(then, verdict);
+        self.start_pending_app_check();
     }
 
     /// Acts on a probe's verdict: a drain goes on or is refused, a stop goes ahead or the
-    /// cycle is abandoned.
+    /// cycle is abandoned, a Node save restarts its views or is refused.
     fn decide(&mut self, then: Then, verdict: Verdict) {
+        // `DEV_OK` is sent only here, where a check has passed: a save that was never checked
+        // leaves the error state as it is (#643).
         match then {
             Then::Drain(pending) => match verdict {
-                Verdict::Proceed => self.drain_cycle(*pending),
+                Verdict::Proceed => {
+                    self.dev_ok();
+                    self.drain_cycle(*pending);
+                }
                 Verdict::Refused(sentence) => self.refuse_save(&sentence),
             },
             Then::Stop => match verdict {
-                Verdict::Proceed => self.finish_drain(),
+                Verdict::Proceed => {
+                    self.dev_ok();
+                    self.finish_drain();
+                }
                 Verdict::Refused(sentence) => self.abandon_refused_cycle(&sentence),
+            },
+            // A compile check is advisory: the reload goes on either way (#643). A file that does
+            // not compile also sets the error state, after the publish (#652).
+            Then::Lint(save) => match verdict {
+                Verdict::Proceed => {
+                    self.dev_ok();
+                    self.publish_reload(&save.files, save.reason);
+                }
+                Verdict::Refused(sentence) => {
+                    self.publish_reload(&save.files, save.reason);
+                    self.refuse_save(&sentence);
+                }
+            },
+            #[cfg(feature = "node")]
+            Then::Reload(save) => match verdict {
+                Verdict::Proceed => self.publish_checked(*save),
+                Verdict::Refused(sentence) => self.refuse_save(&sentence),
             },
         }
     }
 
     /// Refuses the save a probe checked, and says why. Every warning a probe produces is
-    /// built here, so they all end alike: the last working version still serves, and the
-    /// next save that loads is the one applied.
-    pub(super) fn refuse_save(&self, sentence: &str) {
-        self.warn(format!(
-            "{sentence}; the last working version still serves, and the next save that loads is applied"
-        ));
+    /// built here, so they all end alike, and the scheduler is told the app is broken: its
+    /// requests answer an error page until a save that loads (#643).
+    pub(super) fn refuse_save(&mut self, sentence: &str) {
+        self.dev_error(sentence);
+        self.warn(format!("{sentence}{REFUSAL_ENDING}"));
     }
 }
 
 impl LoadProbe {
-    /// A probe that was just spawned, with its clock started.
+    /// A Python probe that was just spawned, with its clock started.
     pub(super) fn started(
         (pid, stderr, limit): (Pid, OwnedFd, Duration),
         then: Then,
@@ -320,8 +366,10 @@ impl LoadProbe {
         Self {
             pid,
             exited: None,
-            stderr,
-            captured: Vec::new(),
+            watch: Watch::Python {
+                stderr,
+                captured: Vec::new(),
+            },
             deadline: Deadline::after(limit),
             limit,
             then,
@@ -331,20 +379,56 @@ impl LoadProbe {
         }
     }
 
-    /// Reads what the probe has written so far, keeping the last [`STDERR_CAP`] bytes.
-    fn capture(&mut self) {
-        let mut buffer = [0u8; 4096];
-        loop {
-            match rustix::io::read(self.stderr.as_fd(), &mut buffer) {
-                Ok(0) | Err(Errno::AGAIN) => return,
-                Ok(read) => {
-                    self.captured.extend_from_slice(&buffer[..read]);
-                    let excess = self.captured.len().saturating_sub(STDERR_CAP);
-                    self.captured.drain(..excess);
-                }
-                Err(Errno::INTR) => {}
-                Err(_) => return,
+    /// The app this probe loads, as a refusal names it.
+    fn app(&self) -> &'static str {
+        match self.watch {
+            Watch::Python { .. } => "Python app",
+            #[cfg(feature = "node")]
+            Watch::Node(_) => "Node app",
+            #[cfg(feature = "php")]
+            Watch::Php(_) => "PHP entry",
+        }
+    }
+
+    /// Reads what the probe has so far. A Python probe's stderr is kept as its tail and
+    /// has no verdict until it ends; a Node probe is polled, and its verdict comes as soon
+    /// as the view decides it.
+    fn capture(&mut self) -> Option<Verdict> {
+        #[cfg(any(feature = "node", feature = "php"))]
+        let exited = self.exited;
+        match &mut self.watch {
+            Watch::Python { stderr, captured } => {
+                read_tail(stderr, captured);
+                None
             }
+            #[cfg(feature = "node")]
+            Watch::Node(watch) => match watch.poll(exited) {
+                Check::Pending => None,
+                Check::Ready => Some(Verdict::Proceed),
+                Check::Refused(sentence) => Some(Verdict::Refused(sentence)),
+            },
+            #[cfg(feature = "php")]
+            Watch::Php(watch) => watch.poll(exited).map(|verdict| match verdict {
+                LintVerdict::Refused(sentence) => Verdict::Refused(sentence),
+                LintVerdict::Compiles | LintVerdict::Inconclusive => Verdict::Proceed,
+            }),
+        }
+    }
+}
+
+/// Reads what a Python probe has written so far, keeping the last [`STDERR_CAP`] bytes.
+fn read_tail(stderr: &OwnedFd, captured: &mut Vec<u8>) {
+    let mut buffer = [0u8; 4096];
+    loop {
+        match rustix::io::read(stderr.as_fd(), &mut buffer) {
+            Ok(0) | Err(Errno::AGAIN) => return,
+            Ok(read) => {
+                captured.extend_from_slice(&buffer[..read]);
+                let excess = captured.len().saturating_sub(STDERR_CAP);
+                captured.drain(..excess);
+            }
+            Err(Errno::INTR) => {}
+            Err(_) => return,
         }
     }
 }
@@ -391,89 +475,4 @@ fn last_line(captured: &[u8]) -> Option<String> {
         .map(str::trim)
         .rfind(|line| !line.is_empty())
         .map(str::to_string)
-}
-
-/// Forks and execs the probe. Its argument vector, environment and descriptors are all
-/// built before the fork, so the child only renames descriptors and execs. The
-/// configuration document travels in a sealed memory file, rewound before the fork, so
-/// the child reads it whole without a reader racing a pipe. Returns the child and the
-/// non-blocking read end of its stderr.
-#[cfg(feature = "python")]
-fn spawn(
-    source: &ReloadSource,
-    py: (RawFd, RawFd),
-    mask: SignalMask,
-) -> std::io::Result<(Pid, OwnedFd)> {
-    use std::io::Seek as _;
-
-    let mut config =
-        std::fs::File::from(blastit_sys::sealed_memfd("blastit-config", &source.config)?);
-    config.rewind()?;
-    let config = OwnedFd::from(config);
-    let (stderr_read, stderr_write) = blastit_sys::pipe()?;
-    rustix::fs::fcntl_setfl(&stderr_read, rustix::fs::OFlags::NONBLOCK)
-        .map_err(std::io::Error::from)?;
-    let null = OwnedFd::from(
-        std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open("/dev/null")?,
-    );
-    let mut argv: Vec<CString> = source.program.clone();
-    for token in [
-        "--role=load-probe".to_string(),
-        format!("--config-fd={}", config.as_raw_fd()),
-        format!("--py-lib-fd={}", py.0),
-        format!("--py-shim-fd={}", py.1),
-    ] {
-        argv.push(CString::new(token).map_err(std::io::Error::other)?);
-    }
-    let program = argv
-        .first()
-        .cloned()
-        .ok_or_else(|| std::io::Error::other("the probe's program prefix is empty"))?;
-    let env: Vec<(String, String)> = std::env::vars_os()
-        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-        .collect();
-    let keep = [config.as_raw_fd(), py.0, py.1];
-    match blastit_sys::fork()? {
-        blastit_sys::Fork::Child => {
-            let ready = prepare_child(&keep, &null, &stderr_write, mask).is_ok();
-            if ready {
-                let _ = blastit_sys::exec(&program, &argv, &env);
-            }
-            // SAFETY: the probe could not start; `_exit` runs no handler.
-            unsafe { libc::_exit(127) }
-        }
-        blastit_sys::Fork::Parent(pid) => Ok((pid, stderr_read)),
-    }
-}
-
-/// The child's side of the fork: its descriptors in the probe's shape, its death tied to
-/// the supervisor's (`PR_SET_PDEATHSIG`, so a probe never outlives a dead `blastit`),
-/// and the mask every supervised child runs with. Nothing here allocates. The probe
-/// changes no uid: it is the caller's, as a `blastit dev` child always is.
-#[cfg(feature = "python")]
-fn prepare_child(
-    keep: &[RawFd],
-    null: &OwnedFd,
-    stderr: &OwnedFd,
-    mask: SignalMask,
-) -> std::io::Result<()> {
-    for fd in keep {
-        // SAFETY: the number names a descriptor this child inherited from the fork.
-        let borrowed = unsafe { BorrowedFd::borrow_raw(*fd) };
-        blastit_sys::set_cloexec(borrowed, false)?;
-    }
-    blastit_sys::dup_onto(null.as_fd(), 0)?;
-    blastit_sys::dup_onto(null.as_fd(), 1)?;
-    blastit_sys::dup_onto(stderr.as_fd(), 2)?;
-    let mut kept = vec![0, 1, 2];
-    kept.extend_from_slice(keep);
-    blastit_sys::close_fds_except(&kept)?;
-    // Its own group, so the supervisor ends everything the app starts with the probe
-    // (`end_probe`, #516). No filter is installed in this child, so `setpgid` is allowed.
-    blastit_sys::child::set_process_group()?;
-    blastit_sys::harden_child(Signal::KILL)?;
-    blastit_sys::restore_signal_mask_in_child(mask)
 }

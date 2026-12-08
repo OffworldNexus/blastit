@@ -326,6 +326,7 @@ mod admit;
 mod charge;
 mod cost;
 mod debt_cap;
+mod dev_error;
 mod dispatch;
 mod expiry;
 mod frames;
@@ -423,6 +424,9 @@ struct Scheduler {
     /// dispatched is handed back to http (`Frame::Retry`) instead of answered `503`.
     /// A graceful shutdown's drain is never a reload's.
     reload_drain: bool,
+    /// The save that does not load (`DEV_ERROR`, #643): the detail every request for a view
+    /// is answered `500` with, from `Some` until `DEV_OK`. `Some("")` is a plain `500`.
+    dev_error: Option<String>,
     /// A reload asked for the views to be replaced and none has been spawned since.
     /// While it is set, a route's wait for its first view keeps the queue timeout
     /// even in `blastit dev`, since that view is a held spawn, not a compile.

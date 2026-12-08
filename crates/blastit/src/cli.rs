@@ -8,26 +8,23 @@
 //! blastit --role=dbproxy --secrets-fd=N …     dbproxy: uid B+3, empty environment
 //! ```
 //!
-//! `--role=dbproxy` grants nothing by itself: the secrets arrive over the pipe
-//! the flag names, and a process started by hand has no such pipe (§2). http,
-//! the scheduler and every view are chosen by their *position* in the process
-//! tree instead, and so have no flag at all.
+//! The public grammar is `args::Cli` (clap parses it, and nothing else writes the
+//! usage); the internal grammar is `reexec::Reexec`, which only the process tree
+//! writes. `route` decides which one a line is, and every refusal is one
+//! [`blastit_term`] value written through [`Out`]. Nothing here reads the
+//! environment or a file on the command line's behalf, except the two variables
+//! `environment` names (`PORT`, `BLASTIT_PRESET`).
 //!
-//! Nothing here reads the environment or a file on the command line's behalf:
-//! stage 0 does that (§4). The four documented exceptions are named where they
-//! are read, all before any capability gate: `PORT` (`blastit dev`'s fallback),
-//! `BLASTIT_PRESET` (checked here so a typo is named before the gate), and
-//! `handoff`'s `VIRTUAL_ENV` / `BLASTIT_HANDOFF_DONE` / `BLASTIT_NO_LOCAL_HANDOFF`.
+//! # The modules
 //!
-//! # The five modules
-//!
-//! * `handoff` — §4: hand `dev`/`check`/`fmt`/`lsp` to the project's own
-//!   `blastit` before this image acts on them.
-//! * `help` — every word a person reads, and the one shape a refusal takes.
-//! * `parse` — the grammar of the four subcommands and the re-exec lines.
-//! * `preset` — the one resolver for `--preset` and `BLASTIT_PRESET`.
-//! * `run` — where a validated command line is handed to the stage that runs
-//!   it.
+//! * `args` — the public grammar, and the value parsers of its flags.
+//! * `reexec` — the internal grammar, and its cross-argument rules.
+//! * `route` — which grammar a line belongs to, and what it answers.
+//! * `refuse` — a clap error, or a refused rule, as one `Refusal`.
+//! * `environment` — `PORT` and `BLASTIT_PRESET`, read at the root.
+//! * `handoff` — §4: hand `dev`/`check`/`fmt`/`lsp` to the project's own `blastit`.
+//! * `help` — the help pages. `preset` — the preset names on the line.
+//! * `run` — where a validated command line is handed to the stage that runs it.
 //!
 //! # Library and binary
 //!
@@ -36,35 +33,46 @@
 //! `exec`s that same binary (`blastit/_bin/blastit`), so there is one shape of
 //! every role and no interpreter hosts a stage.
 
+use std::ffi::OsString;
 use std::net::IpAddr;
-use std::os::fd::RawFd;
+use std::path::PathBuf;
+
+use blastit_term::blocks::Refusal;
+use blastit_term::out::{Out, Product, Sink};
 
 use crate::host::Host;
 use crate::logs::Colour;
 use crate::stage0;
 use crate::stage1;
+use crate::term;
 
+use args::{Cli, DevArgs, Public};
+use environment::Handoff;
+use reexec::Reexec;
+use route::{Route, USAGE_EXIT};
+use run::{run_check, run_dev, run_fmt};
+
+mod args;
 pub(crate) mod busy;
+mod environment;
 mod exec;
 mod handoff;
 mod help;
-mod parse;
 mod preset;
+mod reexec;
+mod refuse;
+mod route;
 mod run;
 
-use help::{help_for, refuse, usage};
-use parse::{Subcommand, parse, parse_check, parse_dev, parse_fmt, parse_lsp};
-use preset::env_is_known;
-use run::{run_check, run_dev, run_fmt};
+#[cfg(test)]
+mod tests;
 
-/// The four command shapes `0.2.0` exposes (§1.1).
+/// The commands a line can hand to the project's own `blastit` (§4).
 ///
-/// A subcommand is the *first* argument; everything else is the unchanged
-/// stage-0/stage-1/`--role` grammar the process tree uses internally.
+/// A subcommand is the first word, so `test` is `Check`. Production has no
+/// command of its own: a deployment is the artifact the operator installed (`R6`–`R8`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
-    /// Production `blastit`: fail-closed, presets, `--stage=1`/`--role=*`.
-    Serve,
     /// `blastit dev`: the unprivileged single-UID simulation (`R2`).
     Dev,
     /// `blastit check` and its exact alias `blastit test` (`R3`).
@@ -73,19 +81,6 @@ pub enum Command {
     Fmt,
     /// `blastit lsp`: speak LSP on stdin/stdout for an editor.
     Lsp,
-}
-
-impl Command {
-    /// The subcommand `argv` names, before any flags are parsed.
-    pub fn from_argv(argv: &[String]) -> Self {
-        match argv.first().map(String::as_str) {
-            Some("dev") => Self::Dev,
-            Some("check" | "test") => Self::Check,
-            Some("fmt") => Self::Fmt,
-            Some("lsp") => Self::Lsp,
-            _ => Self::Serve,
-        }
-    }
 }
 
 /// `blastit dev`'s accepted arguments, validated (`R2`).
@@ -99,14 +94,11 @@ pub struct DevOptions {
     pub learn: bool,
     /// `--no-reload`: turn live reload off — nothing is watched, and neither
     /// reload event is printed (`docs/reference/cli.md` `## blastit dev`).
-    ///
-    /// Reload is on by default, so this is the one user-facing switch and its
-    /// value is `false` unless the flag is given.
     pub no_reload: bool,
-    /// The random source the runtime root's name is read from: `/dev/urandom`
-    /// unless `--random-source` names another node. Hidden from `--help`; the
-    /// refusal tests pass an empty or unopenable file here.
-    pub random_source: std::path::PathBuf,
+    /// The random source the runtime root's name is read from: `/dev/urandom`.
+    /// It is not an argument: the refusal of an unreadable source is tested in
+    /// `dev_learn/root.rs`, which passes one by constructor.
+    pub random_source: PathBuf,
 }
 
 /// `blastit check`'s accepted arguments, validated (`R3`).
@@ -129,192 +121,135 @@ pub struct FmtOptions {
     pub check: bool,
     /// The file to format; `None` means the discovered default (`./Blastfile`
     /// unless the manifest variable names another).
-    pub path: Option<std::path::PathBuf>,
-}
-
-/// The internal grammar the process tree uses to start its own images.
-#[derive(Debug, Default)]
-struct Args {
-    stage: Option<u32>,
-    role: Option<String>,
-    config_fd: Option<RawFd>,
-    dbproxy_pid: Option<i32>,
-    dbproxy_events_fd: Option<RawFd>,
-    dbproxy_stdout_fd: Option<RawFd>,
-    dbproxy_stderr_fd: Option<RawFd>,
-    secrets_fd: Option<RawFd>,
-    events_fd: Option<RawFd>,
-    ready_fd: Option<RawFd>,
-    /// `--seccomp=0|1`: §7.3's filters, for the one role that is `execve`'d and
-    /// so cannot read `BLASTIT_SECCOMP` from the environment (§4).
-    seccomp: Option<bool>,
-    /// `--preset=NAME`: the §8.2 defaults to start from (E1).
-    preset: Option<String>,
-    /// `--dev-root=DIR`: the ephemeral `0700` root `blastit dev` created
-    /// (`R20`). Internal to the dev supervisor's `execve` of stage 1.
-    dev_root: Option<std::path::PathBuf>,
-    /// `--dev-host=ADDR`: the address stage 1 binds for `blastit dev` (`R22`).
-    dev_host: Option<IpAddr>,
-    /// `--dev-obs-fd=N`: stage 1's end of dbproxy's `--learn` observation pipe
-    /// (`R29`).
-    dev_obs_fd: Option<RawFd>,
-    /// `--dev-ctl-fd=N`: the `--learn` attribution socket's stage 1 end.
-    dev_ctl_fd: Option<RawFd>,
-    /// `--dev-reload=on|off`: whether stage 1 constructs the live-reload
-    /// watcher (`ADR-0014` §4.1). Internal: stage 0 forwards the user's
-    /// `--no-reload` here, and an absent token means `on` (the default).
-    dev_reload: Option<bool>,
-    /// `--dev-adopt-fd=N`: the read end of a reload cycle's adoption document
-    /// (§4.6 step 6). Internal: only a replacement stage-1 image is started
-    /// with it, and only a `--stage=1 --dev-root` boot accepts it.
-    dev_adopt_fd: Option<RawFd>,
-    /// `--dev-manifest-fd=N`: the validated Blastfile text a reload cycle hands
-    /// its replacement (§4.6 step 6). Internal, and only with `--dev-adopt-fd`.
-    dev_manifest_fd: Option<RawFd>,
-    /// `--dev-policy-fd=N`: this image's end of the dev-only dbproxy policy
-    /// socket. Internal, like the rest of the `--dev-*` family.
-    dev_policy_fd: Option<RawFd>,
-    /// `--dev-reload-since=NANOS`: the instant the cycle that started this
-    /// image began, for its one-shot post-boot reconcile.
-    dev_reload_since: Option<u128>,
-    /// `--py-lib-fd=N`: the pinned `libpython` stage 0 opened (design §2.4).
-    /// Internal: never typed by an operator, and never accepted without
-    /// `--stage=1`.
-    #[cfg(feature = "python")]
-    py_lib_fd: Option<RawFd>,
-    /// `--py-shim-fd=N`: the pinned per-minor shim, beside `--py-lib-fd`.
-    #[cfg(feature = "python")]
-    py_shim_fd: Option<RawFd>,
+    pub path: Option<PathBuf>,
 }
 
 /// Runs the role the command line names, in the installation `host` describes.
 ///
 /// Returns the process exit status. Stage 0 and stage 1 never return at all.
-pub fn main(host: Host, argv: Vec<String>) -> u8 {
-    // `A-4`: the terminal is asked once, here — the composition root every
-    // image of this program starts at — and the answer travels as a value.
-    // Nothing below this line reads `NO_COLOR`, `TERM` or `isatty` again.
-    let colour = crate::term::colour();
-    // Normative dispatch order (§4.2 E.1): a subcommand is the first argument,
-    // so `dev` is checked before `check` before the stage-0/stage-1/`--role`
-    // grammar. A stage-0 argument named `dev` is not a thing: the command is the
-    // first word.
-    match Command::from_argv(&argv) {
-        Command::Dev => match parse_dev(&argv[1..]) {
-            Ok(Subcommand::Help) => {
-                println!("{}", help::DEV_USAGE);
-                SUCCESS
+pub fn main(host: Host, argv: Vec<OsString>) -> u8 {
+    // The composition root reads the presentation facts once (R19); nothing below
+    // asks the terminal or the environment again.
+    let streams = term::read();
+    let colour = term::colour(&streams);
+    let handoff = environment::Handoff::read();
+    let route = route::route(&argv);
+    let product = match &route {
+        Route::Public(cli) if json_check(cli) => Product::Json,
+        _ => Product::Human,
+    };
+    let out = Out::new(
+        Sink::Stdout,
+        Sink::Stderr,
+        streams.stdout,
+        streams.stderr,
+        product,
+    );
+    match route {
+        Route::Print(text) => {
+            if let Some(human) = out.human() {
+                out.stdout(&human, &text);
             }
-            Ok(Subcommand::Run(options)) => {
-                after_handoff(Command::Dev, &argv, || run_dev(&host, &options, colour))
-            }
-            Err(message) => {
-                refuse("blastit dev", &message, false, colour);
-                // `1` for `dev`'s own grammar: the protected CLI matrix pins
-                // `critical_config_and_presets.rs:426-445` at `1`.
-                FAILURE
-            }
-        },
-        Command::Check => match parse_check(&argv[1..]) {
-            Ok(Subcommand::Help) => {
-                println!("{}", help::CHECK_USAGE);
-                SUCCESS
-            }
-            Ok(Subcommand::Run(options)) => {
-                after_handoff(Command::Check, &argv, || run_check(&host, &options, colour))
-            }
-            Err(message) => {
-                refuse("blastit check", &message, false, colour);
-                CHECK_FAILURE
-            }
-        },
-        Command::Fmt => match parse_fmt(&argv[1..]) {
-            Ok(Subcommand::Help) => {
-                println!("{}", help::fmt_usage());
-                SUCCESS
-            }
-            Ok(Subcommand::Run(options)) => {
-                after_handoff(Command::Fmt, &argv, || run_fmt(&options))
-            }
-            Err(message) => {
-                refuse("blastit fmt", &message, false, colour);
-                FMT_FAILURE
-            }
-        },
-        Command::Lsp => match parse_lsp(&argv[1..]) {
-            Ok(Subcommand::Help) => {
-                println!("{}", help::LSP_USAGE);
-                SUCCESS
-            }
-            Ok(Subcommand::Run(())) => after_handoff(Command::Lsp, &argv, run_lsp),
-            Err(message) => {
-                refuse("blastit lsp", &message, false, colour);
-                LSP_FAILURE
-            }
-        },
-        Command::Serve => {
-            // E1: the usage text lists the presets with their one-line
-            // descriptions, which is the only way to find out what `--preset`
-            // accepts, and the commands the binary has. It goes to stdout, so
-            // its headers take stdout's answer.
-            if argv
-                .iter()
-                .any(|argument| argument == "--help" || argument == "-h")
-            {
-                println!("{}", usage(colour.stdout));
-                return SUCCESS;
-            }
-            // `A-8` / `A-14`: the version answers only a command line that
-            // carries nothing else, so `blastit --preset nope -V` still names
-            // the typo (`2`) instead of printing a version and exiting `0`.
-            if argv.len() == 1 && matches!(argv[0].as_str(), "--version" | "-V") {
-                println!("blastit {}", env!("CARGO_PKG_VERSION"));
-                return SUCCESS;
-            }
-            // `blastit help [COMMAND]`: the word people type, answered with the
-            // same text `--help` prints (`A-14`).
-            if argv.first().map(String::as_str) == Some("help") {
-                return match help_for(argv.get(1).map(String::as_str), colour.stdout) {
-                    Ok(text) => {
-                        println!("{text}");
-                        SUCCESS
-                    }
-                    Err(message) => {
-                        refuse("blastit", &message, false, colour);
-                        USAGE_FAILURE
-                    }
-                };
-            }
-            match parse(&argv) {
-                Ok(args) => {
-                    // E1 (`A-11`): `BLASTIT_PRESET` is checked here, before
-                    // stage 0 reads capabilities, so a misspelled name is named
-                    // for what it is instead of being drowned by a refusal to
-                    // start. The flag's own name was validated by `parse`.
-                    if let Err(message) = env_is_known(&args) {
-                        refuse("blastit", &message, true, colour);
-                        return USAGE_FAILURE;
-                    }
-                    dispatch(args, &host, colour)
-                }
-                Err(refusal) => {
-                    refuse("blastit", &refusal.message, true, colour);
-                    refusal.exit
-                }
-            }
+            SUCCESS
         }
+        Route::Refuse { refusal, exit } => refuse(&out, refusal, exit),
+        Route::Public(cli) => public(cli, &argv, &host, colour, &out, &handoff),
+        Route::Internal(args) => internal(args, &host, colour, &out),
     }
+}
+
+/// A public command line that was parsed and validated.
+fn public(
+    cli: Cli,
+    argv: &[OsString],
+    host: &Host,
+    colour: Colour,
+    out: &Out,
+    handoff: &Handoff,
+) -> u8 {
+    let preset = cli.preset;
+    match cli.command {
+        None => {
+            if let Some(refusal) = environment::preset_refusal(preset.as_deref()) {
+                return refuse(out, refusal, USAGE_EXIT);
+            }
+            stage0::run(host, preset.as_deref(), colour)
+        }
+        Some(Public::Dev(args)) => match dev_options(&args) {
+            Ok(options) => after_handoff(Command::Dev, argv, handoff, || {
+                run_dev(host, &options, colour)
+            }),
+            Err(refusal) => refuse(out, refusal, USAGE_EXIT),
+        },
+        Some(Public::Check(args)) => {
+            let options = CheckOptions {
+                json: args.json,
+                learn: args.learn,
+                dry_run: args.dry_run,
+                pytest_args: args.test_args,
+            };
+            after_handoff(Command::Check, argv, handoff, || {
+                run_check(host, &options, colour)
+            })
+        }
+        Some(Public::Fmt(args)) => {
+            let options = FmtOptions {
+                check: args.check,
+                path: args.path,
+            };
+            after_handoff(Command::Fmt, argv, handoff, || run_fmt(&options))
+        }
+        Some(Public::Lsp(_)) => after_handoff(Command::Lsp, argv, handoff, run_lsp),
+        // The route answers `help` itself, so no parsed line reaches this arm.
+        Some(Public::Help(_)) => SUCCESS,
+    }
+}
+
+/// The `dev` options of a parsed line: `PORT` fills in a missing `--port`.
+fn dev_options(args: &DevArgs) -> Result<DevOptions, Refusal> {
+    let port = match args.port {
+        Some(port) => port,
+        None => environment::dev_port()?,
+    };
+    Ok(DevOptions {
+        port,
+        host: args.host.unwrap_or(IpAddr::from([127, 0, 0, 1])),
+        learn: args.learn,
+        no_reload: args.no_reload,
+        random_source: PathBuf::from(crate::dev_learn::RANDOM_SOURCE),
+    })
+}
+
+/// An internal command line: the image the process tree started.
+fn internal(args: Reexec, host: &Host, colour: Colour, out: &Out) -> u8 {
+    if let Some(refusal) = environment::preset_refusal(None) {
+        return refuse(out, refusal, USAGE_EXIT);
+    }
+    dispatch(args, host, colour)
+}
+
+/// Writes one refusal to stderr, and returns its exit status.
+fn refuse(out: &Out, refusal: Refusal, exit: u8) -> u8 {
+    out.stderr(&refusal.render(out.stderr_caps()));
+    exit
+}
+
+/// Whether the line is `blastit check --json`, which owns stdout for its document.
+fn json_check(cli: &Cli) -> bool {
+    matches!(&cli.command, Some(Public::Check(args)) if args.json)
 }
 
 /// §4: let the project's own `blastit` answer `command`, or run `this` image.
 ///
-/// Only `dev`, `check`, `fmt` and `lsp` reach here. `Serve` answers from the
-/// binary that was typed, so a deployment is the artifact the operator
-/// installed (`R6`–`R8`); a valid handoff replaces
-/// this process image and never returns, and a refusal has already been
-/// printed, so `Some` is the status to exit with.
-fn after_handoff(command: Command, argv: &[String], this: impl FnOnce() -> u8) -> u8 {
-    match handoff::attempt(command, argv) {
+/// A valid handoff replaces this process image and never returns, and a refusal has
+/// already been printed, so `Some` is the status to exit with.
+fn after_handoff(
+    command: Command,
+    argv: &[OsString],
+    handoff: &Handoff,
+    this: impl FnOnce() -> u8,
+) -> u8 {
+    match handoff::attempt(command, argv, handoff) {
         Some(status) => status,
         None => this(),
     }
@@ -326,26 +261,11 @@ const FAILURE: u8 = 1;
 /// The exit status of `--help`, which is not a failure.
 const SUCCESS: u8 = 0;
 
-/// The exit status of a command line this build cannot act on (`A-12`).
-///
-/// `2` is what every subcommand uses for a bad flag, an unknown preset or an
-/// unknown subcommand, and the stage-0 command line now answers the same way:
-/// one mistake in argv is one exit status, whichever command caught it.
-const USAGE_FAILURE: u8 = 2;
-
-/// `blastit check`'s CLI failure, distinct from a finding (`1`) and pytest
-/// (`3`) (`R4`).
-const CHECK_FAILURE: u8 = 2;
-
 /// `blastit fmt`'s "could not read, parse or write" failure (`R19`).
 const FMT_FAILURE: u8 = 2;
 
 /// `blastit fmt --check`'s "this file is not in canonical layout" (`R19`).
 const FMT_NOT_CANONICAL: u8 = 1;
-
-/// `blastit lsp`'s command-line failure: an argument it does not take is a CLI
-/// error, not a session (`docs/design/blastfile-lsp-zed.md` §2.4).
-const LSP_FAILURE: u8 = 2;
 
 /// The `blastit lsp` session.
 ///
@@ -354,9 +274,8 @@ const LSP_FAILURE: u8 = 2;
 /// `Blastfile` is policy, not input, so an editor's text tool holds nothing.
 /// `hold_none` is the check, not the drop — a plain install has nothing to drop.
 ///
-/// It stays in this file on purpose: `critical_lsp.rs` reads `src/cli.rs` and
-/// asserts that the check precedes the session, which is the invariant that
-/// makes an editor's tool harmless even if a future refactor adds a capability.
+/// It stays in this file on purpose: the capability check must precede the session,
+/// and keeping both here makes that order easy to read in one place.
 ///
 /// # Returns
 ///
@@ -364,17 +283,16 @@ const LSP_FAILURE: u8 = 2;
 /// `1` when it disappeared without one.
 fn run_lsp() -> u8 {
     if blastit_sys::caps::hold_none().is_err() {
-        // §11.3's fourth fixed sentence: a failure here is not the client's
-        // fault, and the error's own words name capabilities of the process,
-        // never a document. It goes to stderr, because stdout is the protocol.
+        // The error's own words name capabilities of the process, never a document.
+        // It goes to stderr, because stdout is the protocol.
         eprintln!("blastit lsp: internal error");
         return FAILURE;
     }
     crate::lsp::run()
 }
 
-/// Runs the role the arguments name.
-fn dispatch(args: Args, host: &Host, colour: Colour) -> u8 {
+/// Runs the role the internal arguments name.
+fn dispatch(args: Reexec, host: &Host, colour: Colour) -> u8 {
     if let Some(role) = args.role.as_deref() {
         return match role {
             "dbproxy" => {
@@ -382,24 +300,19 @@ fn dispatch(args: Args, host: &Host, colour: Colour) -> u8 {
                     (args.secrets_fd, args.events_fd, args.ready_fd)
                 else {
                     eprintln!(
-                        "blastit: --role=dbproxy needs --secrets-fd, --events-fd and --ready-fd"
+                        "blastit: the database proxy is started by blastit, and was started without its pipes"
                     );
                     return FAILURE;
                 };
                 // D6: this process is this file `execve`d again, and a binary
-                // with file capabilities is granted them *by the execve* —
-                // `no_new_privs`, which the child set before exec'ing, is what
-                // normally stops that, but the invariant belongs to this
-                // process rather than to the kernel's promise. dbproxy holds the
-                // real credentials (§2.2): it may not hold a capability.
-                // `hold_none` is the check, not the drop: a wheel's dbproxy
-                // starts with nothing to drop.
+                // with file capabilities is granted them *by the execve*. dbproxy
+                // holds the real credentials (§2.2): it may not hold a capability.
+                // `hold_none` is the check, not the drop.
                 if let Err(err) = blastit_sys::caps::hold_none() {
                     eprintln!("blastit: dbproxy: {err}");
                     return FAILURE;
                 }
-                // Absent means on: `BLASTIT_SECCOMP` defaults to on (§8.2), and
-                // a dbproxy started by hand is no reason to run unfiltered.
+                // Absent means on: `BLASTIT_SECCOMP` defaults to on (§8.2).
                 let seccomp = args.seccomp.unwrap_or(true);
                 let code = crate::roles::dbproxy(secrets_fd, events_fd, ready_fd, seccomp);
                 u8::try_from(code).unwrap_or(FAILURE)
@@ -411,7 +324,7 @@ fn dispatch(args: Args, host: &Host, colour: Colour) -> u8 {
                     (args.config_fd, args.py_lib_fd, args.py_shim_fd)
                 else {
                     eprintln!(
-                        "blastit: --role=load-probe needs --config-fd, --py-lib-fd and --py-shim-fd"
+                        "blastit: the load probe is started by blastit, and was started without its descriptors"
                     );
                     return FAILURE;
                 };
@@ -425,10 +338,12 @@ fn dispatch(args: Args, host: &Host, colour: Colour) -> u8 {
     }
 
     match args.stage {
-        None | Some(0) => stage0::run(host, args.preset.as_deref(), colour),
+        None | Some(0) => stage0::run(host, None, colour),
         Some(1) => {
             let Some(config_fd) = args.config_fd else {
-                eprintln!("blastit: --stage=1 needs --config-fd");
+                eprintln!(
+                    "blastit: this stage is started by blastit, and was started without its configuration"
+                );
                 return FAILURE;
             };
             stage1::run(

@@ -77,6 +77,14 @@ blastit-view-php = { version = "0.2.1", path = "../blastit-view-php", optional =
 blastit-view-node = { version = "0.2.1", path = "../blastit-view-node", optional = true }
 blastit-scheduler = { version = "0.2.1", path = "../blastit-scheduler", default-features = false }
 blastit-sqlpolicy = { version = "0.2.1", path = "../blastit-sqlpolicy" }
+# The refusals and warnings of the command line (`cli-ux.md` §4.3): every
+# presentation decision is made in this leaf crate, and nowhere else in `blastit`.
+blastit-term = { version = "0.2.1", path = "../blastit-term" }
+# The public command line's parser (ADR-0020). No `env` attribute and no help or
+# colour rendering are used: `clap` only turns argv into values or an error.
+clap = { workspace = true }
+# The did-you-mean fallback `cli/refuse.rs` runs when clap names no suggestion.
+strsim = { workspace = true }
 blastit-sys = { version = "0.2.1", path = "../blastit-sys" }
 blastit-view = { version = "0.2.1", path = "../blastit-view", default-features = false }
 # The Python half of a view is the per-minor shim, `dlopen`ed at stage 1 (design

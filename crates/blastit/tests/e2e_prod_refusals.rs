@@ -491,8 +491,7 @@ fn production_never_serves_without_isolation_privileges() {
     assert_eq!(unknown.0, Some(2), "{unknown:?}");
     assert!(unknown.1.is_empty(), "stdout: {}", unknown.1);
     for expected in [
-        "unknown preset `compose-trafik`",
-        "--preset",
+        "there is no preset `compose-trafik`",
         "digitalocean-paas",
         "compose-traefik",
     ] {
@@ -1029,9 +1028,9 @@ view home regex '.*' {}
     boot.stop();
 }
 
-/// §4/§6: a `PORT` that is not a port is the shell's exit `1` — the real
-/// process, stdout empty, and the value named on stderr — not a serve that
-/// silently picks another one.
+/// §4/§6: a `PORT` that is not a port is a configuration refusal (`2`, the public
+/// command-line status, `cli-ux.md` §5.7) — the real process, stdout empty, and the
+/// value named on stderr — not a serve that silently picks another one.
 #[test]
 fn a_port_that_is_not_a_port_is_a_refusal_that_names_the_value() {
     let dir = fixture("bad-port", "");
@@ -1044,7 +1043,7 @@ fn a_port_that_is_not_a_port_is_a_refusal_that_names_the_value() {
         &[("PORT", "70000")],
         BOOT,
     );
-    assert_eq!(code, Some(1), "stdout={stdout:?} stderr={stderr:?}");
+    assert_eq!(code, Some(2), "stdout={stdout:?} stderr={stderr:?}");
     assert!(
         stdout.is_empty(),
         "a CLI failure writes nothing: {stdout:?}"

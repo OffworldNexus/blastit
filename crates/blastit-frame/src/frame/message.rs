@@ -331,7 +331,9 @@ impl Frame {
             | TypeCode::Exited
             | TypeCode::Drain
             | TypeCode::Reload
-            | TypeCode::ReloadDrain => Self::Ctl(Ctl::decode(code, &mut reader)?),
+            | TypeCode::ReloadDrain
+            | TypeCode::DevError
+            | TypeCode::DevOk => Self::Ctl(Ctl::decode(code, &mut reader)?),
         };
         reader.finish()?;
         Ok(frame)
