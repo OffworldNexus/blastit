@@ -24,7 +24,6 @@ use std::time::{Duration, Instant};
 
 /// The Node boots, the scaffold copies and the `npm` installs (shared with `e2e_node_vite.rs`).
 #[path = "common/node_boot.rs"]
-#[allow(dead_code)]
 mod node_boot;
 /// The loopback ports the boots take.
 #[path = "common/ports.rs"]
@@ -50,6 +49,11 @@ const FIXED_CONFIG: &str = "import { defineConfig } from 'vite';\n\
 export default defineConfig({});\n";
 /// The bound on one `app.output` event, in bytes of its JSON line (#648).
 const EVENT_BOUND: usize = 2048;
+/// The bound on the refusal's own `line`, in characters, `blastit view: ` included: one line of
+/// 1024 characters (#648).
+const LINE_BOUND: usize = 1024;
+/// The start of the refusal's line, as `fatal` writes it.
+const REFUSAL_PREFIX: &str = "blastit view: vite did not start: ";
 /// How long one step of the case may wait: a view start, which installs nothing, is quick, but
 /// a cold Vite on a loaded host is not.
 const WITHIN: Duration = Duration::from_secs(60);
@@ -127,6 +131,13 @@ fn a_vite_config_with_a_syntax_error_is_reported_with_its_line_and_message_in_bo
             *bytes <= EVENT_BOUND,
             "an app.output event is {bytes} bytes, over {EVENT_BOUND}: {line:?}\n{log}"
         );
+        if line.starts_with(REFUSAL_PREFIX) {
+            let chars = line.chars().count();
+            assert!(
+                chars <= LINE_BOUND,
+                "the refusal line is {chars} characters, over {LINE_BOUND}: {line:?}\n{log}"
+            );
+        }
     }
 
     let again = boot.get("/");
