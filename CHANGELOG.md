@@ -8,6 +8,9 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 ## Unreleased
 
 - **Fixed:** under `blastit dev`, a save that breaks the app while a reload is finishing no longer ends the session: it answers the error page until a save that loads, as in #643 (#544).
+- **Added:** `--color auto|always|never` on every command; it beats `NO_COLOR`, `TERM=dumb` and `CLICOLOR_FORCE`. A terminal's width is read from `COLUMNS`, else from the terminal (`TIOCGWINSZ`) (#626).
+- **Added:** `-q`/`--quiet` and `-v`/`--verbose` override `BLASTIT_LOG_LEVEL`: `-q` hides the banner, phase lines and info rows, `-v` adds debug rows (one per stage-0 step). `BLASTIT_LOG_LEVEL=error` now also hides the dev banner and phase lines (#626).
+- **Changed:** the internal `--stage` and `--role` refusals print the same `error:` line as every other refusal (#626).
 - **Fixed:** under `blastit dev`, a view a save retires for a reload is logged as a planned `info` exit with `reason` `reload`, not a `warn` crash with `signal` `9`, and a retirement that races the view's own exit no longer prints `RETIRE for pid … not a live view` (#649).
 - **Changed:** a `process.exited` line can now carry `reason` and neither `status` nor `signal`, when init's own `SIGKILL` ended a view it had retired; existing `status` and `signal` lines are unchanged (#649).
 - **Changed:** under `blastit dev`, until a save that loads, every request for a view answers `500` with a small page that repeats the refusal: the error, with the file and line where the app's error names them, then "save a fix to serve the app again" (plain text, or HTML when the browser asks for it). The dev server never stops, and the next save that loads is served (#643).

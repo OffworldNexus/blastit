@@ -93,6 +93,25 @@ fn every_rule_answers_with_its_exact_words_and_exit_status() {
             stdout: "",
             stderr: "error: `--py-lib-fd` and `--py-shim-fd` must be given together\n",
         },
+        // The internal refusals of `--stage` and `--role`: one `error:` shape, exit 1.
+        Case {
+            argv: &["--stage=1"],
+            code: 1,
+            stdout: "",
+            stderr: "error: this stage is started by blastit, and was started without its\n       configuration\n",
+        },
+        Case {
+            argv: &["--role=dbproxy"],
+            code: 1,
+            stdout: "",
+            stderr: "error: the database proxy is started by blastit, and was started without its\n       pipes\n",
+        },
+        Case {
+            argv: &["--role=nope"],
+            code: 1,
+            stdout: "",
+            stderr: "error: there is no role `nope`\n",
+        },
         // A word after `--` where the command takes none.
         Case {
             argv: &["--"],

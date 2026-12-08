@@ -9,7 +9,12 @@
 use std::net::IpAddr;
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use blastit_events::Level;
+use blastit_term::caps::ColorChoice;
+use clap::builder::PossibleValue;
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+use crate::config::Overrides;
 
 /// `blastit`'s public arguments. Without a command it is production.
 #[derive(Debug, Parser)]
@@ -29,9 +34,64 @@ pub struct Cli {
     /// `-V`, `--version`: the version, and nothing else on the line.
     #[arg(short = 'V', long)]
     pub version: bool,
+    /// The flags every command takes, before or after the command.
+    #[command(flatten)]
+    pub global: Global,
     /// The command. Absent means production.
     #[command(subcommand)]
     pub command: Option<Public>,
+}
+
+/// The flags every command takes, wherever they stand on the line (`cli-ux.md` §1.1).
+#[derive(Debug, Args)]
+pub struct Global {
+    /// Colour: auto, always or never (default auto).
+    #[arg(long, value_name = "WHEN", value_enum, global = true)]
+    pub color: Option<ColorArg>,
+    /// `-q`, `--quiet`: only problems and results.
+    #[arg(short = 'q', long, global = true)]
+    pub quiet: bool,
+    /// `-v`, `--verbose`: also debug events.
+    #[arg(short = 'v', long, global = true)]
+    pub verbose: bool,
+}
+
+impl Global {
+    /// The log level the flags ask for: `-q` is `warn`, `-v` is `debug`, and neither
+    /// asks for nothing. A line with both is refused before this is read.
+    pub fn overrides(&self) -> Overrides {
+        let log_level = match (self.quiet, self.verbose) {
+            (true, _) => Some(Level::Warn),
+            (false, true) => Some(Level::Debug),
+            (false, false) => None,
+        };
+        Overrides { log_level }
+    }
+}
+
+/// A `--color` value, with the names clap reads and suggests (`cli-ux.md` §4.4).
+///
+/// The choice itself is `blastit-term`'s, which knows no clap. The orphan rule keeps
+/// the clap impl here, next to the flag that spells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColorArg(pub ColorChoice);
+
+impl ValueEnum for ColorArg {
+    fn value_variants<'a>() -> &'a [Self] {
+        &[
+            Self(ColorChoice::Auto),
+            Self(ColorChoice::Always),
+            Self(ColorChoice::Never),
+        ]
+    }
+
+    fn to_possible_value(&self) -> Option<PossibleValue> {
+        Some(PossibleValue::new(match self.0 {
+            ColorChoice::Auto => "auto",
+            ColorChoice::Always => "always",
+            ColorChoice::Never => "never",
+        }))
+    }
 }
 
 /// The public commands, with their own flags.
