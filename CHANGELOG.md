@@ -7,6 +7,9 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Added:** `--color auto|always|never` on every command; it beats `NO_COLOR`, `TERM=dumb` and `CLICOLOR_FORCE`. A terminal's width is read from `COLUMNS`, else from the terminal (`TIOCGWINSZ`) (#626).
+- **Added:** `-q`/`--quiet` and `-v`/`--verbose` override `BLASTIT_LOG_LEVEL`: `-q` hides the banner, phase lines and info rows, `-v` adds debug rows (one per stage-0 step). `BLASTIT_LOG_LEVEL=error` now also hides the dev banner and phase lines (#626).
+- **Changed:** the internal `--stage` and `--role` refusals print the same `error:` line as every other refusal (#626).
 - **Changed:** every usage mistake on `blastit`, `blastit dev`, `blastit check`, `blastit fmt` and `lsp` is now one refusal on stderr: an `error:` line, an optional `why:` line, and a `fix:` line with the corrected command, with no usage dump; it exits `2`. `blastit dev` used to exit `1` for a typo. A typo's `fix:` names the nearest valid command, flag or preset. A non-UTF-8 argument is refused instead of crashing, and `--port` on a production boot points at the `PORT` setting (#624).
 - **Fixed:** a port another process holds, and an `entrypoint node` file that is not there, are blastit's own refusals: they are an `init.refused` event (`component` `init`, with the OS error as `os_error`), not `app.output`. The missing-entry sentence, `entrypoint node "…": entry …: No such file or directory (os error 2)`, changed too: it is now an `init.refused` event, not `app.output`. Under `blastit dev` with Vite, a missing entry file is newly refused; before, the boot served and said nothing (#650). See [`docs/reference/log-events.md`](docs/reference/log-events.md).
 - **Fixed:** `blastit dev` refuses a Node entry that fails on first boot with its error class and the first line of its message, plus the file and line when Node reports them (#645). Production refusals are unchanged.
