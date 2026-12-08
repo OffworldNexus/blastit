@@ -60,7 +60,14 @@ use std::panic::AssertUnwindSafe;
 use blastit_manifest::blastfile;
 use blastit_manifest::parameterize;
 use blastit_manifest::{Manifest, ManifestError, ManifestWarning, Position, QuerySite, UidLayout};
+use blastit_term::caps::Caps;
 use serde_json::{Map, Value, json};
+
+// The command line: `--version`, `--help` and the refusal of every other argument
+// (`cli-ux.md` §4.4). The page `blastit lsp --help` prints is [`help_page`].
+mod cli;
+
+pub use cli::{Answer, answer, help_page};
 
 // §7's hover **data** lives in its own file: the table is a transcription of
 // `docs/reference/blastfile.md`, and keeping it out of this module is what lets
@@ -111,16 +118,6 @@ const ENDED: &str = "the input ended inside a frame";
 const HEADER_TOO_LONG: &str = "the header block is too long";
 const BODY_TOO_LONG: &str = "the body is too long";
 const INTERNAL: &str = "internal error";
-
-/// The one sentence a misused `blastit-lsp` prints on stderr.
-///
-/// It is the binary's **whole** argv surface — there is no usage block and no
-/// option to list, because the server takes none by design: what it answers is
-/// on stdin, and what it says is on stdout.
-const ARGUMENTS: &str = concat!(
-    "blastit-lsp is a language server: it takes no arguments and speaks LSP ",
-    "on stdin and stdout; point your editor at it."
-);
 
 // §2.4's codes. `-32603` and `-32800` are reserved and never emitted.
 const PARSE_ERROR: i32 = -32700;
@@ -229,49 +226,33 @@ pub fn run() -> u8 {
     Server::new().serve(&mut input, &mut out)
 }
 
-/// The `blastit-lsp` binary's entry point, given the argv its `main` read: argv
-/// first, and — only with **no** argument — exactly the session
-/// `blastit lsp` runs.
+/// The `blastit-lsp` binary's entry point, given the argv its `main` read and what
+/// each stream may show: argv first, and — only with **no** argument — exactly the
+/// session `blastit lsp` runs. Its help, version and refusals are [`answer`]'s.
 ///
-/// The argv is a parameter and not an environment read here on purpose: this
-/// module is the text tool both entries share, and its critical suite asserts it
-/// names no environment at all (`crates/blastit-lsp/tests/e2e_lsp.rs`, R3). The
-/// binary's own `main` is the one place a process's arguments exist.
-pub fn run_binary(args: &[OsString]) -> u8 {
-    let mut out = io::stdout();
-    let mut err = io::stderr();
-    if let Some(status) = answer_argv(args, &mut out, &mut err) {
-        return status;
+/// The argv and the capabilities are parameters and not environment reads here on
+/// purpose: this module is the text tool both entries share, and its critical suite
+/// asserts it names no environment at all (`crates/blastit-lsp/tests/e2e_lsp.rs`, R3).
+/// The binary's own `main` is the one place a process's arguments and terminal exist.
+pub fn run_binary(args: &[OsString], stdout: Caps, stderr: Caps) -> u8 {
+    match cli::answer(args, stdout, stderr) {
+        cli::Answer::Session => run(),
+        cli::Answer::Reply {
+            stdout: text,
+            stderr: notes,
+            status,
+        } => {
+            // A stream that fails is still an answer: the status is the probe's,
+            // and there is nothing left to complain on.
+            let mut out = io::stdout();
+            let _ = out.write_all(text.as_bytes());
+            let _ = out.flush();
+            let mut err = io::stderr();
+            let _ = err.write_all(notes.as_bytes());
+            let _ = err.flush();
+            status
+        }
     }
-    run()
-}
-
-/// The one line `--version` prints: this package's own version, which is the
-/// same `CARGO_PKG_VERSION` the capability document's `serverInfo` carries, so
-/// a probe of the binary and a probe of the protocol cannot disagree (§2.3).
-fn version_line() -> String {
-    format!("blastit-lsp {}", env!("CARGO_PKG_VERSION"))
-}
-
-/// What an invocation with arguments says and returns, or `None` for "no
-/// argument" — which is the session, and prints **nothing**: an LSP client's
-/// stream must stay clean, so a bare run has no banner and no version line.
-///
-/// `--version`/`-V`, alone, is the probe a package manager or an editor
-/// extension makes before it spawns anything: one line on stdout, `0`. Every
-/// other argument is a misuse: one sentence on stderr, `2`.
-pub fn answer_argv(args: &[OsString], out: &mut impl Write, err: &mut impl Write) -> Option<u8> {
-    let first = args.first()?;
-    if args.len() == 1 && matches!(first.to_str(), Some("--version" | "-V")) {
-        // A stream that fails is still a probe that answered: the status is the
-        // probe's, and there is nothing left to complain on.
-        let _ = writeln!(out, "{}", version_line());
-        let _ = out.flush();
-        return Some(0);
-    }
-    let _ = writeln!(err, "{ARGUMENTS}");
-    let _ = err.flush();
-    Some(2)
 }
 
 /// One framed session: the frame reader and the message loop (§3).

@@ -333,19 +333,6 @@ pub struct LspArgs {
     pub help: bool,
 }
 
-/// `blastit lsp`'s examples, exit codes and "see also".
-pub const LSP_DOC: CommandDoc = CommandDoc {
-    examples: &[
-        ("blastit lsp", "started by the editor, on stdin and stdout"),
-        ("blastit lsp --help", "this page"),
-    ],
-    exit_codes: &["0 after shutdown", "1 the client vanished", "2 usage error"],
-    see_also: &[
-        "blastit dev --help",
-        "https://offworldnexus.github.io/blastit/",
-    ],
-};
-
 /// `blastit help [COMMAND]`.
 #[derive(Debug, Args)]
 #[command(disable_help_flag = true)]

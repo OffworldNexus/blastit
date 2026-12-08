@@ -1,0 +1,19 @@
+blastit-lsp: language server for Blastfiles, which an editor spawns
+
+Reads LSP messages on stdin and answers on stdout, for an editor to spawn. It
+opens no file, reads no BLASTIT_* variable and holds no privilege. Run by hand,
+it waits for an editor's messages, so it prints nothing of its own.
+
+Usage: blastit-lsp [OPTIONS]
+
+Options:
+  -h, --help      show this help
+  -V, --version   print the version
+
+Examples:
+  blastit-lsp          started by the editor, on stdin and stdout
+  blastit-lsp --help   this page
+
+Exit codes: 0 after shutdown, version or help - 1 the client vanished - 2 usage
+
+See also: blastit dev --help, https://offworldnexus.github.io/blastit/

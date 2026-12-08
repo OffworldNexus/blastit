@@ -10,7 +10,7 @@ use clap::builder::StyledStr;
 use clap::{Arg, ArgAction, Command, CommandFactory};
 
 use super::args::{
-    CHECK_DOC, COMPLETIONS_DOC, Cli, CommandDoc, DEV_DOC, FMT_DOC, HELP_DOC, LSP_DOC, TOP_DOC,
+    CHECK_DOC, COMPLETIONS_DOC, Cli, CommandDoc, DEV_DOC, FMT_DOC, HELP_DOC, TOP_DOC,
 };
 use crate::config::preset_names;
 
@@ -64,16 +64,17 @@ impl Topic {
         }
     }
 
-    /// The examples, exit codes and "see also" of the page.
-    fn doc(self) -> &'static CommandDoc {
+    /// The examples, exit codes and "see also" of the page. `None` for `lsp`: its page
+    /// is the command line of `blastit-lsp`, which writes it (`cli-ux.md` §4.4).
+    fn doc(self) -> Option<&'static CommandDoc> {
         match self {
-            Self::Production => &TOP_DOC,
-            Self::Dev => &DEV_DOC,
-            Self::Check => &CHECK_DOC,
-            Self::Fmt => &FMT_DOC,
-            Self::Lsp => &LSP_DOC,
-            Self::Completions => &COMPLETIONS_DOC,
-            Self::Help => &HELP_DOC,
+            Self::Production => Some(&TOP_DOC),
+            Self::Dev => Some(&DEV_DOC),
+            Self::Check => Some(&CHECK_DOC),
+            Self::Fmt => Some(&FMT_DOC),
+            Self::Lsp => None,
+            Self::Completions => Some(&COMPLETIONS_DOC),
+            Self::Help => Some(&HELP_DOC),
         }
     }
 }
@@ -84,9 +85,11 @@ pub(super) fn page(topic: Topic) -> HelpPage {
     let subcommand = topic
         .command()
         .and_then(|name| root.find_subcommand(name).map(|command| (name, command)));
-    match subcommand {
-        Some((name, command)) => build(command, &format!("blastit {name}"), topic.doc()),
-        None => build(&root, "blastit", Topic::Production.doc()),
+    match (subcommand, topic.doc()) {
+        // The same page `blastit-lsp --help` prints, with this command's name.
+        (_, None) => blastit_lsp::help_page("blastit lsp"),
+        (Some((name, command)), Some(doc)) => build(command, &format!("blastit {name}"), doc),
+        (None, Some(doc)) => build(&root, "blastit", doc),
     }
 }
 

@@ -5,6 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -571,8 +572,11 @@ fn the_quick_fix_parameterizes_both_spellings() {
     session.finish();
 }
 
+/// The page `blastit-lsp --help` prints at 80 columns, byte for byte.
+const PAGE: &str = include_str!("help/blastit-lsp.txt");
+
 /// Runs the portable binary with `args` and no input at all.
-fn run_argv(args: &[&str]) -> (ExitStatus, String, String) {
+fn run_argv<S: AsRef<OsStr>>(args: &[S]) -> (ExitStatus, String, String) {
     let output = fresh_command()
         .args(args)
         .stdin(Stdio::null())
@@ -582,10 +586,11 @@ fn run_argv(args: &[&str]) -> (ExitStatus, String, String) {
     (output.status, text(output.stdout), text(output.stderr))
 }
 
-/// The probe (`--version`/`-V`), the misuse sentence (`2`), and the bare
-/// session whose end of input is `1` — silent on both streams.
+/// The probe (`--version`/`-V`) and the page (`--help`/`-h`) print on stdout, a misuse
+/// is refused on stderr with exit `2`, and the bare session is silent on both streams
+/// until its end of input, which is `1`.
 #[test]
-fn the_argv_surface_is_the_probe_the_refusal_and_the_session() {
+fn the_argv_surface_is_the_probe_the_page_the_refusal_and_the_session() {
     let (status, stdout, stderr) = run_argv(&["--version"]);
     assert_eq!(status.code(), Some(0), "{stderr:?}");
     assert_eq!(
@@ -597,22 +602,89 @@ fn the_argv_surface_is_the_probe_the_refusal_and_the_session() {
     assert_eq!(status.code(), Some(0), "{stderr:?}");
     assert_eq!(short, stdout, "`-V` is the same line as `--version`");
 
-    for argument in ["--help", "-h", "--bogus"] {
+    for argument in ["--help", "-h"] {
+        let (status, page, stderr) = run_argv(&[argument]);
+        assert_eq!(status.code(), Some(0), "{argument}: {stderr:?}");
+        assert_eq!(page, PAGE, "{argument} prints the golden page");
+        assert!(stderr.is_empty(), "{argument}: {stderr:?}");
+    }
+
+    let refusals: [(&str, &str); 3] = [
+        (
+            "--versoin",
+            "error: blastit-lsp has no flag `--versoin`\n  fix: blastit-lsp --version\n",
+        ),
+        (
+            "foo",
+            "error: blastit-lsp takes no argument `foo`\n  fix: blastit-lsp --help\n",
+        ),
+        (
+            "--",
+            "error: blastit-lsp takes no argument\n  fix: blastit-lsp --help\n",
+        ),
+    ];
+    for (argument, sentence) in refusals {
         let (status, stdout, stderr) = run_argv(&[argument]);
         assert_eq!(status.code(), Some(2), "{argument}: {stderr:?}");
         assert!(stdout.is_empty(), "{argument}: {stdout:?}");
-        let sentence = stderr.trim_end();
-        assert!(
-            sentence.starts_with("blastit-lsp is a language server") && sentence.contains("stdin"),
-            "{argument}: {sentence:?}"
-        );
-        assert_eq!(sentence.lines().count(), 1, "{argument}: {sentence:?}");
+        assert_eq!(stderr, sentence, "{argument}");
     }
 
-    let (status, stdout, stderr) = run_argv(&[]);
+    let (status, stdout, stderr) = run_argv::<&str>(&[]);
     assert_eq!(status.code(), Some(1), "EOF without `shutdown` is `1`");
     assert!(stdout.is_empty(), "{stdout:?}");
     assert!(stderr.is_empty(), "{stderr:?}");
+}
+
+/// An argument that is not UTF-8 is a refusal, never a panic (`R21`).
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_argument_is_refused_without_a_panic() {
+    use std::os::unix::ffi::OsStrExt;
+    let argument = OsStr::from_bytes(b"--\xff");
+    let (status, stdout, stderr) = run_argv(&[argument]);
+    assert_eq!(status.code(), Some(2), "{stderr:?}");
+    assert!(stdout.is_empty(), "{stdout:?}");
+    assert_eq!(
+        stderr,
+        "error: an argument is not valid UTF-8\n  fix: blastit-lsp --help\n"
+    );
+}
+
+/// A bare run is the session: it answers the handshake, stdout carries the two replies
+/// and nothing else, and stderr stays silent.
+#[test]
+fn a_bare_run_answers_the_handshake_and_prints_nothing_else() {
+    let mut child = fresh_command()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn blastit-lsp");
+    let mut stdin = child.stdin.take().expect("stdin");
+    for message in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}, "processId": null}}),
+        json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": null}),
+        json!({"jsonrpc": "2.0", "method": "exit", "params": null}),
+    ] {
+        let body = message.to_string();
+        write!(stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).expect("write a frame");
+    }
+    drop(stdin);
+    let output = child::output(&mut child, PATIENCE);
+    assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    let mut frames = BufReader::new(output.stdout.as_slice());
+    let initialized = read_frame(&mut frames).expect("the initialize reply");
+    assert_eq!(initialized["id"], 1, "{initialized}");
+    assert_capabilities(&initialized["result"]);
+    let shut = read_frame(&mut frames).expect("the shutdown reply");
+    assert_eq!(shut["id"], 2, "{shut}");
+    assert!(
+        read_frame(&mut frames).is_none(),
+        "nothing follows the two replies"
+    );
 }
 
 // ---------------------------------------------------------------------------

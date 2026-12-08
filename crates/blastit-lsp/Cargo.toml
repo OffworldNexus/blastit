@@ -25,6 +25,11 @@ test = false
 
 [dependencies]
 blastit-manifest = { version = "0.2.1", path = "../blastit-manifest" }
+# The help page and the refusals of the command line (`cli-ux.md` §4.2, §4.4): every
+# presentation decision is `blastit-term`'s, and this crate makes none of its own.
+blastit-term = { version = "0.2.1", path = "../blastit-term" }
+# The one-struct argument parser of `cli.rs`: `--version` and `--help`, nothing else.
+clap = { workspace = true }
 serde_json = "1.0.154"
 
 [dev-dependencies]

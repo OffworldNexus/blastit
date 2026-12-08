@@ -228,7 +228,9 @@ name = "blastit-lsp"
 version = "0.2.1"
 dependencies = [
  "blastit-manifest",
+ "blastit-term",
  "blastit-testkit",
+ "clap",
  "serde_json",
 ]
 
