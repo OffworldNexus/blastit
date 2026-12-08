@@ -1,11 +1,13 @@
 //! `blastit completions bash|zsh|fish`, against the real binary (`cli-ux.md` §4.4, R11).
 //!
-//! The scripts are checked by the shells that load them: bash, fish and zsh each load
-//! their script in the shell itself. Each shell must answer `--version` on `PATH`, and
-//! a missing one fails its test by name (`require`), because an absent precondition is
-//! a broken test host, not a pass and not a skip. The `ci.yml` `test` job installs
-//! `fish zsh` (bash ships on the runner). The zsh script's header is also checked on
-//! its own, with no shell needed.
+//! The scripts are checked by the shells that load them, each inside the shell itself.
+//! The bash test runs in the default `cargo test` (bash exists on every host this suite
+//! runs on). The fish and zsh tests are `#[ignore]`d, so a dev host without them stays
+//! green on `make fast-check`: `make completions-shells` runs exactly those two with
+//! `--ignored`, and it fails by name when fish or zsh is missing. The `ci.yml` `test`
+//! job installs `fish zsh` and runs that target. Each shell must answer `--version` on
+//! `PATH`, and a missing one fails its test by name (`require`), never a skip. The
+//! zsh script's header is also checked on its own, with no shell needed.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -140,6 +142,7 @@ fn the_zsh_script_starts_with_its_compdef_header() {
 /// sourced. Sourced (not autoloaded), the script's last line runs `compdef _blastit
 /// blastit`, so `_comps[blastit]` names the function that completes the command.
 #[test]
+#[ignore = "needs fish and zsh: make completions-shells (apt install fish zsh)"]
 fn zsh_loads_the_script_and_registers_its_completion() {
     require("zsh");
     let scratch = Scratch::private(&std::env::temp_dir(), "e2e", "zsh");
@@ -195,6 +198,7 @@ fn bash_completes_a_command_a_flag_and_the_values() {
 /// binary is put on `PATH` under its own name, through a symlink in the scratch
 /// directory. The `fish` package must be installed for this check.
 #[test]
+#[ignore = "needs fish and zsh: make completions-shells (apt install fish zsh)"]
 fn fish_loads_the_script_and_completes_a_command() {
     require("fish");
     let scratch = Scratch::private(&std::env::temp_dir(), "e2e", "fish");

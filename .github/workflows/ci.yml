@@ -169,6 +169,11 @@ jobs:
           set -euo pipefail
           sudo --non-interactive apt-get update
           sudo --non-interactive apt-get install -y fish zsh
+      # The fish and zsh tests are `#[ignore]`d, so the workspace run below skips them and
+      # a host without the shells stays green. This target runs exactly those tests, and
+      # it refuses by name when either shell is missing.
+      - name: Load the completion scripts in fish and zsh
+        run: make completions-shells
       # The fixtures keep their scratch when a case fails and remove it when the case
       # passes (`blastit_testkit::scratch`). A red run's evidence is the log plus the trees
       # the failing cases left: under `target/tmp/<family>-<pid>-<tag>` (the cargo tests'
