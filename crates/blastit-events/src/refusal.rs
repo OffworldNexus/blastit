@@ -54,6 +54,37 @@ impl PgRefused {
     }
 }
 
+/// A refusal of blastit's own boot, before anything served (`init.refused`, `error`).
+///
+/// `message` is the sentence a reader sees. `os_error` is the raw OS error the refusal failed
+/// on, when one did (`98` for a port another process holds): data for a log reader, set beside
+/// the sentence and never read back out of it. No app printed it, so `component` is `init`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InitRefused {
+    pub(crate) message: String,
+    pub(crate) os_error: Option<i32>,
+}
+
+impl InitRefused {
+    /// A refusal record.
+    pub fn new(message: impl Into<String>, os_error: Option<i32>) -> Self {
+        Self {
+            message: message.into(),
+            os_error,
+        }
+    }
+
+    /// The sentence the refusal printed.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// The raw OS error the refusal failed on, when it failed on one.
+    pub fn os_error(&self) -> Option<i32> {
+        self.os_error
+    }
+}
+
 /// Why http refused a request before the scheduler saw it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]

@@ -16,6 +16,11 @@
 //! printed is copied into a boot refusal: a connection string in an exception text
 //! must not become a log line of the supervisor. The prefix is not authenticated, so
 //! a line the application writes with the same prefix is quoted as well.
+//!
+//! The one line the bootstrap writes that names the application's own error is a
+//! `blastit dev` boot's (`Surface::Dev`): a failed entry import is then `<class>:
+//! <first line of its message> (<file>:<line>)`. A production boot writes no such
+//! line, so its refusal is the sentence below, with nothing the application wrote.
 
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};

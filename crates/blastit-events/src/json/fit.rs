@@ -83,6 +83,9 @@ fn string_slots(event: &mut Event) -> Vec<(&'static str, &mut String)> {
         EventKind::ManifestWarning(info) => {
             slots.push(("message", &mut info.message));
         }
+        EventKind::InitRefused(info) => {
+            slots.push(("message", &mut info.message));
+        }
         EventKind::ReloadCheck(info) => {
             slots.push(("message", &mut info.message));
         }

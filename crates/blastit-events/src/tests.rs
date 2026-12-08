@@ -1,15 +1,16 @@
 //! Round trips of what the scheduler emits for the websocket budget (ADR-0018
 //! points 7 and 8): `process.unowned`, and a `request` whose outcome is `debt_cap`,
 //! the `runtime` line of an `entrypoint node` boot (ADR-0018 §4, §8.1), and the
-//! `websocket` line of an open socket. The oracle is the encoder itself: a line that
+//! `websocket` line of an open socket, and the `init.refused` line of a refused boot.
+//! The oracle is the encoder itself: a line that
 //! decodes and re-encodes to the same bytes is a line the decoder reads as the
 //! encoder wrote it.
 
 #![allow(clippy::expect_used)]
 
 use crate::{
-    Component, Event, EventKind, Outcome, ProcessUnowned, RequestInfo, Runtime, UnownedAction,
-    WebSocketOpen, decode_json, encode_json, encode_pretty,
+    Component, Event, EventKind, InitRefused, Outcome, ProcessUnowned, RequestInfo, Runtime,
+    UnownedAction, WebSocketOpen, decode_json, encode_json, encode_pretty,
 };
 
 fn unowned(action: UnownedAction) -> Event {
@@ -21,6 +22,28 @@ fn unowned(action: UnownedAction) -> Event {
 fn process_unowned_survives_a_json_round_trip() {
     for action in [UnownedAction::Recycled, UnownedAction::Warned] {
         let line = encode_json(&unowned(action));
+        let back = decode_json(&line).expect("the line decodes");
+        assert_eq!(encode_json(&back), line);
+    }
+}
+
+fn init_refused(os_error: Option<i32>) -> Event {
+    let refusal = InitRefused::new(
+        "binding 127.0.0.1:28998: Address already in use (os error 98)",
+        os_error,
+    );
+    Event::now(Component::Init, EventKind::InitRefused(refusal))
+}
+
+#[test]
+fn init_refused_survives_a_json_round_trip_with_and_without_os_error() {
+    for os_error in [Some(98), None] {
+        let line = encode_json(&init_refused(os_error));
+        assert_eq!(
+            line.contains("\"os_error\":98"),
+            os_error.is_some(),
+            "os_error is written when, and only when, an OS error caused the refusal: {line}"
+        );
         let back = decode_json(&line).expect("the line decodes");
         assert_eq!(encode_json(&back), line);
     }
