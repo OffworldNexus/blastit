@@ -10,13 +10,15 @@
 
 use std::ffi::OsString;
 
-use blastit_term::blocks::{Fix, Refusal};
-use blastit_term::text::Text;
+use blastit_term::blocks::Refusal;
 use clap::Command;
 use clap::error::{ContextKind, ContextValue, Error, ErrorKind};
 
 use super::preset;
 use crate::config::MANIFEST_ENV;
+
+/// The one refusal constructor of the command line, from `blastit_term`.
+pub(super) use blastit_term::blocks::plain;
 
 /// The least Jaro-Winkler similarity a suggestion needs, `0.0..=1.0`.
 const SIMILAR: f64 = 0.8;
@@ -62,15 +64,6 @@ pub fn refusal(error: &Error, argv: &[OsString], root: &Command, grammar: Gramma
 /// The refusal for a flag the line gives twice, when it does: `None` otherwise.
 pub(super) fn repeated_refusal(argv: &[OsString], root: &Command) -> Option<Refusal> {
     repeated_flag(argv).map(|flag| repeated(&flag, argv, root))
-}
-
-/// A refusal with the given words. The fix is a command, shown as it is.
-pub(super) fn plain(what: &str, why: Option<&str>, fix: Option<&str>) -> Refusal {
-    Refusal {
-        what: Text::new(what),
-        why: why.map(Text::new),
-        fix: fix.map(|command| Fix::Command(Text::verbatim(command))),
-    }
 }
 
 /// An unknown flag, or a word where the command takes none.
