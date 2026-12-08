@@ -2,7 +2,7 @@
 //! §4).
 //!
 //! These share the frame header with `http.chan` and `view.chan` but use their
-//! own type-code range (`0x40`–`0x46`) and always carry `id == 0`. Payload
+//! own type-code range (`0x40`–`0x48`) and always carry `id == 0`. Payload
 //! layout:
 //!
 //! | Type | Code | Payload |
@@ -14,6 +14,8 @@
 //! | `DRAIN` | `0x44` | empty |
 //! | `RELOAD` | `0x45` | empty |
 //! | `RELOAD_DRAIN` | `0x46` | empty |
+//! | `DEV_ERROR` | `0x47` | `detail string32` (empty: a plain `500`) |
+//! | `DEV_OK` | `0x48` | empty |
 //!
 //! `EXITED` with `pid == 0` names no process: it answers a `SPAWN` init could
 //! not honour (a refused or failed fork), so the scheduler frees that route's
@@ -173,6 +175,17 @@ pub enum Ctl {
     /// http re-sends it to the replacement scheduler. A graceful shutdown keeps
     /// `DRAIN` and its `503 draining`.
     ReloadDrain,
+    /// Init → scheduler: the save did not load (#643). Until the next
+    /// [`Ctl::DevOk`], a request for a view is answered `500` at once, with
+    /// `detail` on the page. An empty `detail` answers a plain `500` with no
+    /// detail: a dev server bound beyond loopback never shows the sentence.
+    DevError {
+        /// The sentence the refused save names (file, line, message), or empty.
+        detail: String,
+    },
+    /// Init → scheduler: a save loads again, so the scheduler serves the app
+    /// again (#643). Sent before the reload the save brings.
+    DevOk,
 }
 
 impl Ctl {
@@ -186,6 +199,8 @@ impl Ctl {
             Self::Drain => TypeCode::Drain,
             Self::Reload => TypeCode::Reload,
             Self::ReloadDrain => TypeCode::ReloadDrain,
+            Self::DevError { .. } => TypeCode::DevError,
+            Self::DevOk => TypeCode::DevOk,
         }
     }
 
@@ -215,7 +230,8 @@ impl Ctl {
                 sink.put_u32(*pid);
                 status.write(sink)
             }
-            Self::Drain | Self::Reload | Self::ReloadDrain => Ok(()),
+            Self::DevError { detail } => sink.put_str32(detail, "detail"),
+            Self::Drain | Self::Reload | Self::ReloadDrain | Self::DevOk => Ok(()),
         }
     }
 
@@ -244,6 +260,10 @@ impl Ctl {
             TypeCode::Drain => Ok(Self::Drain),
             TypeCode::Reload => Ok(Self::Reload),
             TypeCode::ReloadDrain => Ok(Self::ReloadDrain),
+            TypeCode::DevError => Ok(Self::DevError {
+                detail: reader.string32("detail")?.to_owned(),
+            }),
+            TypeCode::DevOk => Ok(Self::DevOk),
             _ => Err(FrameError::OutOfRange {
                 field: "ctl type code",
                 detail: "not a ctl.chan message",
