@@ -184,19 +184,22 @@ pub(super) fn millis(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
 }
 
-/// The outcome of a response a view completed: `ok`, or — when the handler
-/// bailed out of a `5xx` it had already answered — [`Outcome::Bailed`].
+/// The outcome of a response a view completed: `ok`, or — when the handler did
+/// not return and the `5xx` it had answered is the response — [`Outcome::Bailed`].
 ///
 /// The status alone decides nothing. An app that answers
 /// `http_response_code(500)`, Django's own `500`, a Node or JVM error response:
 /// the view **returned** from the handler and produced a complete response, so
 /// it is [`Outcome::Ok`] — the crate's gloss for exactly that, "the view
-/// answered" — and `status` carries the failure. Only `bailed` (the `DONE` the
-/// SAPI shim sends for a contained `exit()`/`die()`/fatal) is a request whose
-/// handler never returned, and it is not `view_died` either: it answered before
-/// it went away, so it is no death mid-request ([`Outcome::Bailed`]'s own
-/// gloss). The worker retires after that request — a bailout leaves the
-/// interpreter unusable (`crates/blastit-view-php/src/worker.rs`) — and its ordered
+/// answered" — and `status` carries the failure. `done` is what says whether the
+/// handler returned. A `DONE { Bailed }` (the `DONE` the SAPI shim sends for a
+/// contained `exit()`/`die()`/fatal) and a `DONE { Errored }` (a handler that
+/// threw, answered `500`, and whose worker was not retired) both mean it did
+/// not, and both label a `5xx` the view answered `bailed` (#647). Neither is
+/// `view_died`: the view answered before anything went wrong, so it is no death
+/// mid-request ([`Outcome::Bailed`]'s own gloss). Only `Bailed` retires the
+/// worker — a bailout leaves the interpreter unusable
+/// (`crates/blastit-view-php/src/worker/runtime.rs`) — and its ordered
 /// `view.chan` frames are read before the close that would fail what it owes
 /// ([`Scheduler::view_exited`]).
 ///
@@ -204,8 +207,9 @@ pub(super) fn millis(duration: Duration) -> f64 {
 /// view answered nothing at all, so there is no completed response to label. It
 /// has to be the view's own head: a `5xx` the scheduler wrote itself
 /// is an answer the view never gave.
-pub(super) fn completed_outcome(view_answered: bool, status: u16, bailed: bool) -> Outcome {
-    if view_answered && status >= 500 && bailed {
+pub(super) fn completed_outcome(view_answered: bool, status: u16, done: DoneOutcome) -> Outcome {
+    let handler_did_not_return = matches!(done, DoneOutcome::Bailed | DoneOutcome::Errored);
+    if view_answered && status >= 500 && handler_did_not_return {
         Outcome::Bailed
     } else {
         Outcome::Ok

@@ -65,6 +65,14 @@ pub enum Script {
     /// request's id: a view that says exactly what the test writes, for the
     /// `COST` rules.
     Raw { frames: Vec<Frame> },
+    /// `READY`, then for each request the `before` frames, and the request is held
+    /// until `gate` grants a permit; then the `after` frames. A view that cuts its
+    /// response and reports its `DONE` only when the test lets it.
+    RawAfterGate {
+        before: Vec<Frame>,
+        gate: Arc<Semaphore>,
+        after: Vec<Frame>,
+    },
     /// `READY`, then each request is held until `gate` grants a permit. It then
     /// sends `streamed` ns of CPU as a `COST` before its answer, and ends with a
     /// `RESP_END_COST` reporting `end_cpu` ns as the request's total. This is a
@@ -911,6 +919,13 @@ async fn view_task(
                         permit.forget();
                         bail_out(&mut write, id).await;
                     }
+                } else if let Script::RawAfterGate { after, .. } = &script {
+                    if let Some((id, _)) = pending.pop_front() {
+                        permit.forget();
+                        for frame in after.clone() {
+                            send_frame(&mut write, id, &frame).await;
+                        }
+                    }
                 } else if let Some((id, since)) = pending.pop_front() {
                     permit.forget();
                     let body = script.hold_body();
@@ -1119,6 +1134,14 @@ impl Script {
                     }
                 }
             }
+            Script::RawAfterGate { before, .. } => {
+                if head {
+                    for frame in before.clone() {
+                        send_frame(write, id, &frame).await;
+                    }
+                    return Step::Hold(id);
+                }
+            }
             Script::WsAndHttp {
                 on_recv,
                 on_disconnect,
@@ -1160,6 +1183,7 @@ impl Script {
             | Script::CostThenEnd { gate, .. }
             | Script::Stream { gate, .. }
             | Script::StreamsKernelTotal { gate }
+            | Script::RawAfterGate { gate, .. }
             | Script::BailOut { gate } => gate.clone().acquire_owned().await.ok(),
             Script::Ws {
                 gate: Some((gate, _)),

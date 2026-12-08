@@ -886,7 +886,7 @@ impl Loaded {
             outcome: OUTCOME_OK,
             status: 500,
             contained: 0,
-            reserved: 0,
+            fatal: 0,
             cpu_ns: 0,
             body_bytes: 0,
         };

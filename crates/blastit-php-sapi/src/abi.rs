@@ -116,8 +116,10 @@ pub struct ResultV1 {
     pub status: i32,
     /// 1 when a `zend_bailout()` was trapped.
     pub contained: i32,
-    /// Padding, kept explicit so the layout is unambiguous on both sides.
-    pub reserved: i32,
+    /// 1 when the trapped bailout was a fatal error that came after the client
+    /// had been promised a response; 0 otherwise, and always 0 from a shim built
+    /// before this field was named (the struct's layout did not change).
+    pub fatal: i32,
     /// `CLOCK_PROCESS_CPUTIME_ID` delta, in nanoseconds.
     pub cpu_ns: u64,
     /// Body bytes handed to the sink.

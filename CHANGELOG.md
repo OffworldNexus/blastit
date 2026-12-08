@@ -7,6 +7,8 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** a failed response is no longer logged as `ok`: a handler that throws after its head goes out is logged `view_died` with the status it sent, and one that throws before its head (answered `500`) or bails out of a request is logged `bailed` (#647).
+- **Fixed:** `blastit dev` names the first error of a `vite.config` that does not load, with its file, line, column and message, on one line of at most 1024 characters, instead of only `Build failed with 1 error:` (#648).
 - **Fixed:** under `blastit dev`, a save that breaks the app while a reload is finishing no longer ends the session: it answers the error page until a save that loads, as in #643 (#544).
 - **Added:** `--color auto|always|never` on every command; it beats `NO_COLOR`, `TERM=dumb` and `CLICOLOR_FORCE`. A terminal's width is read from `COLUMNS`, else from the terminal (`TIOCGWINSZ`) (#626).
 - **Added:** `-q`/`--quiet` and `-v`/`--verbose` override `BLASTIT_LOG_LEVEL`: `-q` hides the banner, phase lines and info rows, `-v` adds debug rows (one per stage-0 step). `BLASTIT_LOG_LEVEL=error` now also hides the dev banner and phase lines (#626).
