@@ -33,6 +33,10 @@ plain whatever the flag says.
 $ blastit --color never dev
 ```
 
+`-q` and `-v` may stand before or after the command, as `--color` does, and giving both
+is refused. They have no effect on `fmt`, `lsp` or `help`: `fmt` writes its own output,
+`lsp` speaks the protocol on stdout, and `help` prints a page.
+
 ## Per command
 
 * [dev and fmt](cli-dev-fmt.md) · [check](cli-check.md) · [lsp and blastit-lsp](cli-lsp.md)
@@ -50,6 +54,8 @@ $ blastit --help
 | *(none)* | runs the server, configuration from the environment |
 | `--preset NAME`, `--preset=NAME` | one platform's defaults; a set `BLASTIT_*` or `PORT` still wins |
 | `--help`, `-h` | prints the usage and the preset list |
+| `-q`, `--quiet` | only problems and results: no banner, no `info` rows, app output included; warnings and errors still print (default: `info`) |
+| `-v`, `--verbose` | add `debug` events (default level: `info`) |
 | `-V`, `--version` | prints one line, `blastit <version>`, and answers only when the command line carries nothing else; `--help` and `--version` always answer from the global `blastit` |
 
 There is no `--port` here: the listener is a [setting](settings.md) (`PORT` or

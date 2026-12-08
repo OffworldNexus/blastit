@@ -40,6 +40,7 @@ mod wire;
 
 // `read_manifest`'s callers use `.sentence()` on the error it returns, so the
 // error's name is never written down outside `manifest_io`.
+pub use env::Overrides;
 pub(crate) use manifest_io::{
     MANIFEST_ENV, display_path, manifest_path, missing_manifest, read_manifest,
 };

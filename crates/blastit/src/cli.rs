@@ -40,6 +40,7 @@ use std::path::PathBuf;
 use blastit_term::blocks::{Refusal, plain};
 use blastit_term::out::{Out, Product, Sink};
 
+use crate::config::Overrides;
 use crate::host::Host;
 use crate::logs::Colour;
 use crate::stage0;
@@ -170,6 +171,8 @@ fn public(
     out: &Out,
     handoff: &Handoff,
 ) -> u8 {
+    // `-q`/`-v` are read here, once, and handed down: nothing below reads the flags again.
+    let overrides = cli.global.overrides();
     let preset = cli.preset;
     match cli.command {
         None => {
@@ -178,11 +181,11 @@ fn public(
             {
                 return refuse(out, refusal, USAGE_EXIT);
             }
-            stage0::run(host, preset.as_deref(), colour)
+            stage0::run(host, preset.as_deref(), colour, overrides)
         }
         Some(Public::Dev(args)) => match dev_options(&args, &handoff.environment) {
             Ok(options) => after_handoff(Command::Dev, argv, handoff, || {
-                run_dev(host, &options, colour)
+                run_dev(host, &options, colour, overrides)
             }),
             Err(refusal) => refuse(out, refusal, USAGE_EXIT),
         },
@@ -194,7 +197,7 @@ fn public(
                 pytest_args: args.test_args,
             };
             after_handoff(Command::Check, argv, handoff, || {
-                run_check(host, &options, colour)
+                run_check(host, &options, colour, overrides)
             })
         }
         Some(Public::Fmt(args)) => {
@@ -348,7 +351,7 @@ fn dispatch(args: Reexec, host: &Host, colour: Colour, out: &Out) -> u8 {
     }
 
     match args.stage {
-        None | Some(0) => stage0::run(host, None, colour),
+        None | Some(0) => stage0::run(host, None, colour, Overrides::default()),
         Some(1) => {
             let Some(config_fd) = args.config_fd else {
                 return internal_refusal(

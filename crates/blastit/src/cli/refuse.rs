@@ -155,7 +155,8 @@ fn repeated(flag: &str, argv: &[OsString], root: &Command) -> Refusal {
 }
 
 /// The flag the line gives a second time, spelled as its second occurrence is.
-/// `-h` and `--help` are one flag, as are `-V` and `--version`.
+/// `-h` and `--help` are one flag, as are `-V` and `--version`, `-q` and `--quiet`,
+/// and `-v` and `--verbose`.
 fn repeated_flag(argv: &[OsString]) -> Option<String> {
     let mut seen: Vec<&str> = Vec::new();
     for word in argv.iter().take_while(|word| word.to_str() != Some("--")) {
@@ -163,10 +164,15 @@ fn repeated_flag(argv: &[OsString]) -> Option<String> {
         if !text.starts_with('-') || text.len() < 2 {
             continue;
         }
+        if let Some(flag) = repeated_in_cluster(text) {
+            return Some(flag);
+        }
         let key = key_of(text);
         let canonical = match key {
             "-h" => "--help",
             "-V" => "--version",
+            "-q" => "--quiet",
+            "-v" => "--verbose",
             other => other,
         };
         if seen.contains(&canonical) {
@@ -175,6 +181,15 @@ fn repeated_flag(argv: &[OsString]) -> Option<String> {
         seen.push(canonical);
     }
     None
+}
+
+/// The flag a short cluster repeats, when it does: `-vv` repeats `-v`. A cluster of
+/// different letters (`-qv`) repeats nothing, and a long flag is never a cluster.
+fn repeated_in_cluster(word: &str) -> Option<String> {
+    let letters = cluster_letters(word)?;
+    let first = letters.chars().next()?;
+    let repeats = letters.chars().count() > 1 && letters.chars().all(|letter| letter == first);
+    repeats.then(|| format!("-{first}"))
 }
 
 /// The sentences that cross commands: the production `--port`, the dev-only
@@ -397,6 +412,43 @@ fn closest(wanted: &str, candidates: Vec<String>) -> Option<String> {
         .filter(|(score, _)| *score >= SIMILAR)
         .max_by(|left, right| left.0.total_cmp(&right.0))
         .map(|(_, candidate)| candidate)
+}
+
+/// `argv` as a command line with one boolean flag taken out: the long spelling `long`,
+/// and the letter `short` wherever it stands in a short cluster. A cluster keeps its other
+/// letters (`-qv` without `q` is `-v`), and a word left with none is dropped. `None` when
+/// the line has none of the flag, so the fix can say so.
+pub(super) fn without_flag(argv: &[OsString], long: &str, short: char) -> Option<String> {
+    let mut found = false;
+    let mut words = vec!["blastit".to_string()];
+    for word in argv {
+        let text = word.to_string_lossy();
+        let kept = match cluster_letters(&text) {
+            Some(letters) if letters.contains(short) => {
+                found = true;
+                let rest: String = letters.chars().filter(|letter| *letter != short).collect();
+                (!rest.is_empty()).then(|| format!("-{rest}"))
+            }
+            _ if *text == *long => {
+                found = true;
+                None
+            }
+            _ => Some(text.to_string()),
+        };
+        if let Some(kept) = kept {
+            words.push(quote(&kept));
+        }
+    }
+    found.then(|| words.join(" "))
+}
+
+/// The letters of a short-flag cluster such as `-qv` (without the dash). `None` for
+/// anything else: a long flag, a negative number such as `-11`, or a value with a
+/// character that is not an ASCII letter.
+fn cluster_letters(word: &str) -> Option<&str> {
+    let letters = word.strip_prefix('-')?;
+    (!letters.is_empty() && letters.chars().all(|letter| letter.is_ascii_alphabetic()))
+        .then_some(letters)
 }
 
 /// `argv` as a command line, with the first word that `matches` rewritten. `None`

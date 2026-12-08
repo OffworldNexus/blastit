@@ -89,9 +89,10 @@ pub fn text_refusals(colour: Colour) -> bool {
 /// A person watching a boot must always see a line before the server blocks, or
 /// a slow start looks hung. The line goes to stderr — the progress stream, not
 /// the event stream — and only in the human format, so a `json` boot writes
-/// exactly the events it did before.
+/// exactly the events it did before. It is an `info` row in every other respect,
+/// so the level hides it too: `-q` prints no phase line.
 pub fn phase(emitter: &Emitter, label: &str, detail: &str) {
-    if emitter.is_pretty() {
+    if emitter.is_pretty() && emitter.shows(Level::Info) {
         write_line(libc::STDERR_FILENO, &phase_line(label, detail));
     }
 }

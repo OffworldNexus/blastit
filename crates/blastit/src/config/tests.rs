@@ -11,7 +11,7 @@
 
 use blastit_scheduler::FirstViewBound;
 
-use super::Config;
+use super::{Config, Overrides};
 
 /// The configuration a boot mode builds, or the test fails with its error.
 fn built(result: Result<Config, super::ConfigError>, mode: &str) -> Config {
@@ -23,9 +23,9 @@ fn built(result: Result<Config, super::ConfigError>, mode: &str) -> Config {
 
 #[test]
 fn each_boot_mode_sets_its_first_view_bound() {
-    let production = built(Config::from_env(None), "production");
-    let dev = built(Config::for_dev(), "dev");
-    let check = built(Config::for_check(), "check");
+    let production = built(Config::from_env(None, Overrides::default()), "production");
+    let dev = built(Config::for_dev(Overrides::default()), "dev");
+    let check = built(Config::for_check(Overrides::default()), "check");
     assert_eq!(production.first_view_bound, FirstViewBound::Bounded);
     assert_eq!(dev.first_view_bound, FirstViewBound::Unbounded);
     assert_eq!(check.first_view_bound, FirstViewBound::Bounded);
@@ -34,8 +34,11 @@ fn each_boot_mode_sets_its_first_view_bound() {
 #[test]
 fn the_bound_survives_the_stage_one_document() {
     for (mode, config) in [
-        ("production", built(Config::from_env(None), "production")),
-        ("dev", built(Config::for_dev(), "dev")),
+        (
+            "production",
+            built(Config::from_env(None, Overrides::default()), "production"),
+        ),
+        ("dev", built(Config::for_dev(Overrides::default()), "dev")),
     ] {
         let rebuilt = built(Config::from_json(&config.to_json()), mode);
         assert_eq!(

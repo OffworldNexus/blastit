@@ -61,7 +61,7 @@ use std::path::Path;
 use blastit_manifest::{Manifest, RoutingTable};
 
 use crate::cli::CheckOptions;
-use crate::config::Config;
+use crate::config::{Config, Overrides};
 use crate::host::Host;
 use crate::logs::{Colour, Emitter};
 #[cfg(feature = "php")]
@@ -149,8 +149,8 @@ pub const DJANGO_SETUP: &str = "BLASTIT_CHECK_DJANGO_SETUP";
 /// Every failure this module can name is exit `2` with a one-line diagnostic on
 /// stderr and nothing on stdout. `pytest` never writes to stdout under `--json`.
 #[must_use]
-pub fn run(host: &Host, options: &CheckOptions, colour: Colour) -> u8 {
-    match execute(host, options, colour) {
+pub fn run(host: &Host, options: &CheckOptions, colour: Colour, overrides: Overrides) -> u8 {
+    match execute(host, options, colour, overrides) {
         Ok(code) => code,
         Err(message) => {
             eprintln!("blastit check: {message}");
@@ -173,8 +173,13 @@ const NODE_CHECK_REFUSAL: &str = "the check suite runs Python tests (pytest), bu
 /// A one-line message for everything that is exit `2`: the manifest, the
 /// configuration, a proxy input, `pytest` missing, the runtime directory, or an
 /// observation line that does not parse.
-fn execute(host: &Host, options: &CheckOptions, colour: Colour) -> Result<u8, String> {
-    let mut config = Config::for_check().map_err(|error| error.to_string())?;
+fn execute(
+    host: &Host,
+    options: &CheckOptions,
+    colour: Colour,
+    overrides: Overrides,
+) -> Result<u8, String> {
+    let mut config = Config::for_check(overrides).map_err(|error| error.to_string())?;
     config.validate().map_err(|error| error.to_string())?;
 
     let source = read_manifest(&config.manifest)?;

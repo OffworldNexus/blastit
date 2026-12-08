@@ -123,6 +123,9 @@ fn admit(cli: Cli, argv: &[OsString]) -> Route {
     if let Some(refusal) = refuse::repeated_refusal(argv, &Cli::command()) {
         return refused(refusal, USAGE_EXIT);
     }
+    if let Some(refusal) = verbosity_refusal(&cli, argv) {
+        return refused(refusal, USAGE_EXIT);
+    }
     if cli.version {
         if argv.len() == 1 {
             return print_text(&format!("blastit {}", env!("CARGO_PKG_VERSION")));
@@ -137,6 +140,21 @@ fn admit(cli: Cli, argv: &[OsString]) -> Route {
         Some(refusal) => refused(refusal, USAGE_EXIT),
         None => Route::Public(cli),
     }
+}
+
+/// `-q` and `-v` say opposite things, so a line that has both is refused. The fix is the
+/// line without `-q`, the flag the person is told to drop (`cli-ux.md` §4.5).
+fn verbosity_refusal(cli: &Cli, argv: &[OsString]) -> Option<Refusal> {
+    if !(cli.global.quiet && cli.global.verbose) {
+        return None;
+    }
+    let fix =
+        refuse::without_flag(argv, "--quiet", 'q').unwrap_or_else(|| "blastit --help".to_string());
+    Some(refuse::plain(
+        "`-q` and `-v` cannot be used together",
+        None,
+        Some(&fix),
+    ))
 }
 
 /// The rules that span arguments of a public line.
