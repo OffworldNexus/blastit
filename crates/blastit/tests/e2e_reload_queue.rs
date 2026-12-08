@@ -264,9 +264,9 @@ impl Boot {
         self.running = dev_boot(&self.dir, port, &self.extra).spawn(port);
     }
 
-    /// Waits until `ready` holds, or the child exits, or [`BOOT_TIMEOUT`] passes.
-    fn await_ready(&mut self, ready: &impl Fn(&Boot) -> bool) -> Settled {
-        let deadline = Instant::now() + BOOT_TIMEOUT;
+    /// Waits until `ready` holds, or the child exits, or `within` passes.
+    fn await_ready(&mut self, within: Duration, ready: &impl Fn(&Boot) -> bool) -> Settled {
+        let deadline = Instant::now() + within;
         loop {
             if ready(&*self) {
                 return Settled::Ready;
@@ -286,11 +286,35 @@ impl Boot {
         }
     }
 
-    /// Waits until `ready` holds, or panics with what the boot said. The first
-    /// attempt is the launch already running; a launch that lost its port is
-    /// relaunched on the next port [`boot_on_ports`] takes, so the retry is the
-    /// shared helper's.
+    /// Waits until `ready` holds, or panics with what the boot said, bounded by
+    /// [`BOOT_TIMEOUT`].
     fn wait_until(&mut self, what: &str, ready: impl Fn(&Boot) -> bool) {
+        self.wait_until_within(BOOT_TIMEOUT, "BOOT_TIMEOUT", what, ready);
+    }
+
+    /// [`Boot::wait_until`] bounded by the probe limit (`BLASTIT_PROBE_TIMEOUT_MS`), not by
+    /// [`BOOT_TIMEOUT`]. A reload's retry starts only after a probe that blastit bounds by
+    /// that limit, so a wait on the retry must not give up sooner than the probe does.
+    fn wait_until_probe(&mut self, what: &str, ready: impl Fn(&Boot) -> bool) {
+        self.wait_until_within(
+            boot::lab::probe_limit(),
+            "BLASTIT_PROBE_TIMEOUT_MS",
+            what,
+            ready,
+        );
+    }
+
+    /// Waits until `ready` holds, or panics with what the boot said, once `within` has passed.
+    /// `bound` names the limit `within` came from, so a timeout's message says which one it was.
+    /// The first attempt is the launch already running; a launch that lost its port is
+    /// relaunched on the next port [`boot_on_ports`] takes, so the retry is the shared helper's.
+    fn wait_until_within(
+        &mut self,
+        within: Duration,
+        bound: &str,
+        what: &str,
+        ready: impl Fn(&Boot) -> bool,
+    ) {
         let mut running = Some(self.port);
         let last = boot_on_ports(
             || running.take().unwrap_or_else(free_port),
@@ -298,7 +322,7 @@ impl Boot {
                 if port != self.port {
                     self.relaunch(port);
                 }
-                self.await_ready(&ready)
+                self.await_ready(within, &ready)
             },
             |settled| matches!(settled, Settled::LostThePort),
         );
@@ -315,7 +339,7 @@ impl Boot {
                 self.text()
             ),
             Settled::Waiting => panic!(
-                "`blastit dev` did not {what} within {BOOT_TIMEOUT:?}:\n{}",
+                "`blastit dev` did not {what} within {within:?} ({bound}):\n{}",
                 self.text()
             ),
         }
@@ -767,8 +791,13 @@ fn a_valid_save_during_an_abandoned_drain_is_applied_by_the_retry() {
 
     // A is not released before the drain is abandoned after its grace.
     boot.wait_event_mentioning("manifest.warning", ABANDONED);
-    // While the retry drains, a half-written Blastfile is saved. The retry does not
-    // apply it; its replacement refuses it when it reconciles the file.
+    // The warning comes before the retry reads the Blastfile (`abandon_cycle` warns, then
+    // `start_cycle` reads it), so a save made on the warning races that read. The retry's
+    // own `dev.reload` is emitted after the read: once it is out, the retry has read save 2,
+    // and the half-written save below is one the replacement refuses.
+    boot.wait_until_probe("the retry reads the Blastfile", |boot| {
+        boot.events_named("dev.reload").len() >= 2
+    });
     std::fs::write(project.path("Blastfile"), HALF_WRITTEN).expect("the half-written save");
     std::fs::write(&release, b"released\n").expect("the release");
     let held = holder
@@ -781,7 +810,7 @@ fn a_valid_save_during_an_abandoned_drain_is_applied_by_the_retry() {
         held.body
     );
 
-    boot.wait_until("serve the second save from the retry", |boot| {
+    boot.wait_until_probe("serve the second save from the retry", |boot| {
         serves(boot, "/second/after")
     });
     boot.wait_event_mentioning("manifest.warning", "Blastfile");

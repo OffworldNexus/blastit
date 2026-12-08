@@ -48,8 +48,8 @@ mod ports;
 mod views;
 
 use node_boot::{
-    APPS, BINARY, Boot, BootSpec, Leg, NodeUnderTest, READ, SVELTEKIT_SCAFFOLD, Served, copy_tree,
-    for_each_leg, node_env, nodes_under_test, prepared_served,
+    APPS, BINARY, Boot, BootSpec, Leg, NodeUnderTest, SVELTEKIT_SCAFFOLD, Served, copy_tree,
+    for_each_leg, lab, node_env, nodes_under_test, prepared_served,
 };
 use ports::{boot_on_free_port, output_lost_the_port};
 use views::Response;
@@ -752,9 +752,10 @@ fn settle() {
 
 /// Polls `path` (bounded) until its body is `want`, and names the boot's log if not.
 fn await_body(boot: &Boot, path: &str, want: &str, line: &str) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let limit = lab::probe_limit();
+    let deadline = Instant::now() + limit;
     loop {
-        if let Some(reply) = boot.try_get(path, READ)
+        if let Some(reply) = boot.try_get(path, limit)
             && reply.status == 200
             && reply.body == want
         {
@@ -773,10 +774,14 @@ fn await_body(boot: &Boot, path: &str, want: &str, line: &str) {
 /// the save of `file` has finished reloading.
 ///
 /// A `Blastfile` or `preload` save re-execs stage 1 and stops the scheduler once
-/// its views are gone (`ADR-0014` §4). A request the old scheduler still held
-/// then is never answered (#318), so the poll does not start until the scheduler
-/// has exited, and each poll has a short read timeout and is retried: a request
-/// lost to that race costs one short wait, not the whole deadline.
+/// its views are gone (`ADR-0014` §4). A request the old scheduler still held then
+/// is never answered (#318), so a cycled reload (`blastfile` or `preload`) awaits
+/// that scheduler's exit before the first poll, which closes that window. A reload
+/// that stops no scheduler leaves the one scheduler serving: a request already
+/// dispatched to it is answered by that scheduler once the new view is up, and
+/// blastit itself answers `503` or `504` at the probe limit. So the deadline and
+/// each poll's read are the one probe limit (`BLASTIT_PROBE_TIMEOUT_MS`), with no
+/// retry cadence: a poll with no answer at that limit has outlasted blastit's bound.
 fn await_new_pid(boot: &Boot, old: u32, file: &str, line: &str) -> u32 {
     await_reload(boot, file, line);
     let cycled = reloads_of(boot, file)
@@ -785,9 +790,10 @@ fn await_new_pid(boot: &Boot, old: u32, file: &str, line: &str) -> u32 {
     if cycled {
         await_scheduler_exit(boot, line);
     }
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let limit = lab::probe_limit();
+    let deadline = Instant::now() + limit;
     loop {
-        if let Some(reply) = boot.try_get("/pid", Duration::from_secs(10))
+        if let Some(reply) = boot.try_get("/pid", limit)
             && let Ok(pid) = reply.body.trim().parse::<u32>()
             && reply.status == 200
             && pid != old
@@ -809,7 +815,7 @@ fn await_new_pid(boot: &Boot, old: u32, file: &str, line: &str) -> u32 {
 /// fallback. Until then a request can still reach it.
 fn await_scheduler_exit(boot: &Boot, line: &str) {
     boot.await_log_with(
-        Duration::from_secs(60),
+        lab::probe_limit(),
         line,
         "the reload's scheduler never exited",
         |_| scheduler_exited(&events(boot)),
@@ -834,7 +840,7 @@ fn scheduler_exited(all: &[serde_json::Value]) -> bool {
 /// Polls (bounded) until a `dev.reload` names `file`.
 fn await_reload(boot: &Boot, file: &str, line: &str) {
     boot.await_log_with(
-        Duration::from_secs(10),
+        lab::probe_limit(),
         line,
         &format!("no dev.reload names {file}"),
         |_| !reloads_of(boot, file).is_empty(),
@@ -881,8 +887,12 @@ fn sveltekit_hot_edits_show_on_the_next_get_in_the_same_view_on_every_node_line(
             "<p id=\"hot-component\">hot component v2</p>\n",
         )
         .expect("edit Hot.svelte");
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !boot.get("/hot-page").body.contains("hot component v2") {
+        let limit = lab::probe_limit();
+        let deadline = Instant::now() + limit;
+        while !boot
+            .try_get("/hot-page", limit)
+            .is_some_and(|reply| reply.body.contains("hot component v2"))
+        {
             assert!(
                 Instant::now() < deadline,
                 "{line}: the component never refreshed:\n{}",

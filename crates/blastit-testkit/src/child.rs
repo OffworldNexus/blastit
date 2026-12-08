@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
 use crate::wait;
 
@@ -33,6 +33,19 @@ const STEP: Duration = Duration::from_millis(10);
 pub fn wait_or_kill(child: &mut Child, within: Duration) -> Option<ExitStatus> {
     let status = wait_exit(child, within);
     if status.is_none() {
+        kill_and_reap(child);
+    }
+    status
+}
+
+/// [`wait_or_kill`] for a child spawned with `process_group(0)`: at the deadline the whole
+/// process group it leads is killed, so the grandchildren it started (an npm lifecycle
+/// script, say) die with it. Returns `None` only when the group had to be killed.
+pub fn wait_group_or_kill(child: &mut Child, within: Duration) -> Option<ExitStatus> {
+    let status = wait_exit(child, within);
+    if status.is_none() {
+        // The child is not reaped yet, so its pid still names the group it leads.
+        let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
         kill_and_reap(child);
     }
     status
