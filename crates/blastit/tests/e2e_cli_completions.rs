@@ -1,10 +1,11 @@
 //! `blastit completions bash|zsh|fish`, against the real binary (`cli-ux.md` §4.4, R11).
 //!
-//! The scripts are checked by the shells that load them. bash and fish are run here,
-//! and each must be on `PATH`: a missing one fails the test by name, because an absent
-//! precondition is a broken test host, not a pass. zsh is not installed on this test
-//! host, so its script is checked for its shape only (non-empty, starting with
-//! `#compdef blastit`). Loading it needs zsh, and belongs on a host that has it.
+//! The scripts are checked by the shells that load them: bash, fish and zsh each load
+//! their script in the shell itself. Each shell must answer `--version` on `PATH`, and
+//! a missing one fails its test by name (`require`), because an absent precondition is
+//! a broken test host, not a pass and not a skip. The `ci.yml` `test` job installs
+//! `fish zsh` (bash ships on the runner). The zsh script's header is also checked on
+//! its own, with no shell needed.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -72,10 +73,27 @@ fn script(shell: &str) -> String {
     String::from_utf8(output.stdout).expect("a completion script is UTF-8")
 }
 
+/// Fails the test by name unless `shell` runs `--version` on the test's `PATH`. The
+/// message names the package to install, so a red run says what the host lacks.
+fn require(shell: &str) {
+    let answered = Command::new(shell)
+        .arg("--version")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin:/usr/local/bin")
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|output| output.status.success());
+    assert!(
+        answered,
+        "the `{shell}` shell is not installed: install it (apt install bash fish zsh) so the completion script can be loaded"
+    );
+}
+
 /// The words of a line's completion, as the bash script offers them. `words` is the
 /// line split at its spaces, and its last word is the one being completed (an empty
 /// word when the line ends in a space).
 fn bash_offers(words: &[&str]) -> Vec<String> {
+    require("bash");
     let scratch = Scratch::private(&std::env::temp_dir(), "e2e", "bash");
     let path = scratch.path().join("blastit.bash");
     fs::write(&path, script("bash")).expect("write the bash script");
@@ -111,12 +129,44 @@ fn every_script_offers_the_public_grammar_only() {
     }
 }
 
-/// The zsh script has its `compdef` header. Its load check needs zsh, which this host
-/// does not have, so only the shape is asserted here.
+/// The zsh script has its `compdef` header, which needs no shell to check.
 #[test]
 fn the_zsh_script_starts_with_its_compdef_header() {
     let text = script("zsh");
     assert!(text.starts_with("#compdef blastit"), "{text:.80}");
+}
+
+/// zsh loads the script the way a `.zshrc` does: `compinit` first, then the script
+/// sourced. Sourced (not autoloaded), the script's last line runs `compdef _blastit
+/// blastit`, so `_comps[blastit]` names the function that completes the command.
+#[test]
+fn zsh_loads_the_script_and_registers_its_completion() {
+    require("zsh");
+    let scratch = Scratch::private(&std::env::temp_dir(), "e2e", "zsh");
+    let bin = scratch.path().join("bin");
+    blastit_testkit::fs::create_dirs(&bin).expect("create the bin directory");
+    symlink(BINARY, bin.join("blastit")).expect("link blastit onto PATH");
+    let output = Command::new("zsh")
+        .arg("-f")
+        .arg("-c")
+        .arg(
+            "autoload -Uz compinit; compinit -u -d \"$HOME/.zcompdump\"; \
+             source <(blastit completions zsh); print -r -- ${_comps[blastit]}",
+        )
+        .current_dir(scratch.path())
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("HOME", scratch.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn zsh, checked by `require` above");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        stdout.lines().last().map(str::trim),
+        Some("_blastit"),
+        "{output:?}"
+    );
 }
 
 /// Bash sources the script, and its function completes a command, a flag of a
@@ -146,6 +196,7 @@ fn bash_completes_a_command_a_flag_and_the_values() {
 /// directory. The `fish` package must be installed for this check.
 #[test]
 fn fish_loads_the_script_and_completes_a_command() {
+    require("fish");
     let scratch = Scratch::private(&std::env::temp_dir(), "e2e", "fish");
     let bin = scratch.path().join("bin");
     blastit_testkit::fs::create_dirs(&bin).expect("create the bin directory");
@@ -159,7 +210,7 @@ fn fish_loads_the_script_and_completes_a_command() {
         .env("HOME", scratch.path())
         .stdin(Stdio::null())
         .output()
-        .expect("run fish: the `fish` package must be installed for this check");
+        .expect("spawn fish, checked by `require` above");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(

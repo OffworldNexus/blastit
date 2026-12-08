@@ -161,6 +161,14 @@ jobs:
           node-version: 22
       - name: Build the Node view's shim
         run: make node-shim
+      # `e2e_cli_completions` loads the bash, fish and zsh completion scripts in those
+      # shells themselves, and a missing shell fails its test by name rather than
+      # skipping it. Ubuntu 24.04's runner image ships bash but neither fish nor zsh.
+      - name: Install the shells the completion tests load (fish, zsh)
+        run: |
+          set -euo pipefail
+          sudo --non-interactive apt-get update
+          sudo --non-interactive apt-get install -y fish zsh
       # The fixtures keep their scratch when a case fails and remove it when the case
       # passes (`blastit_testkit::scratch`). A red run's evidence is the log plus the trees
       # the failing cases left: under `target/tmp/<family>-<pid>-<tag>` (the cargo tests'
