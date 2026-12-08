@@ -13,8 +13,9 @@ use std::io::Read;
 use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustix::fs::{Mode, OFlags, open};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
@@ -67,6 +68,63 @@ pub fn run(
         stdout,
         stderr: Vec::new(),
     }
+}
+
+/// Runs `binary` on a fresh pseudo-terminal until `done` holds of what the terminal has
+/// carried so far, then stops it (SIGTERM, then SIGKILL after a grace) and returns those
+/// bytes. For a binary that serves until it is stopped: `done` names the line that proves
+/// the part under test has been written, and it returns early if the binary exits first.
+#[allow(dead_code)]
+pub fn run_until(
+    binary: &str,
+    dir: &Path,
+    arguments: &[&str],
+    columns: Option<u16>,
+    environment: &[(&str, &str)],
+    done: impl Fn(&[u8]) -> bool,
+) -> Vec<u8> {
+    let (master, slave) = pair(columns);
+    let mut command = Command::new(binary);
+    command
+        .args(arguments)
+        .current_dir(dir)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin:/usr/local/bin")
+        .envs(environment.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(
+            slave.try_clone().expect("duplicate the pty slave"),
+        ))
+        .stderr(Stdio::from(slave));
+    let mut child = command.spawn().expect("run the binary on the pty");
+    drop(command);
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&written);
+    thread::spawn(move || {
+        let mut master = File::from(master);
+        let mut chunk = [0_u8; 4096];
+        while let Ok(count) = master.read(&mut chunk) {
+            if count == 0 {
+                break;
+            }
+            sink.lock()
+                .expect("the pty buffer")
+                .extend_from_slice(&chunk[..count]);
+        }
+    });
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        let seen = written.lock().expect("the pty buffer").clone();
+        if done(&seen)
+            || child.try_wait().expect("poll the binary").is_some()
+            || Instant::now() >= deadline
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let _ = blastit_testkit::child::terminate(&mut child, Duration::from_secs(15));
+    written.lock().expect("the pty buffer").clone()
 }
 
 /// A new pty master and its slave, sized to `columns` when given.

@@ -77,6 +77,15 @@ pub struct Caps {
 }
 
 impl Caps {
+    /// What a stream shows when nothing decided for it: no colour, ASCII glyphs, no
+    /// width and no rewrite. A capture, and a stream a process was not given facts for.
+    pub const PLAIN: Self = Self {
+        colour: false,
+        glyphs: Glyphs::Ascii,
+        width: None,
+        rewrite: false,
+    };
+
     /// The width prose is wrapped to: the terminal's, never more than [`TEXT_WIDTH`].
     pub fn text_width(self) -> usize {
         self.width.map_or(TEXT_WIDTH, |width| width.min(TEXT_WIDTH))

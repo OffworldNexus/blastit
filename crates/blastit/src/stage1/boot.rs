@@ -238,15 +238,18 @@ pub fn run(options: Options, colour: Colour) -> ! {
     // (it exports `handler` or `default`) before the listener binds.
     #[cfg(feature = "node")]
     if let Some(node) = node.as_ref()
-        && let Err(message) = node.probe_boot(crate::node_view::BootProbe {
-            config: &config,
-            routes: &routes,
-            egress: &egress,
-            plans: &plans,
-            limits,
-            dev: dev.as_ref(),
-            limit: probe_timeout,
-        })
+        && let Err(message) = node.probe_boot_watched(
+            &emitter,
+            crate::node_view::BootProbe {
+                config: &config,
+                routes: &routes,
+                egress: &egress,
+                plans: &plans,
+                limits,
+                dev: dev.as_ref(),
+                limit: probe_timeout,
+            },
+        )
     {
         fail(&emitter, dev.as_ref(), &message);
     }

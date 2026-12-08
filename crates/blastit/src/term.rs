@@ -84,6 +84,7 @@ pub fn colour(streams: &Streams) -> Colour {
         stdout: streams.stdout.colour,
         stderr: streams.stderr.colour,
         json_log: streams.json_log,
+        stderr_caps: streams.stderr,
     }
 }
 
