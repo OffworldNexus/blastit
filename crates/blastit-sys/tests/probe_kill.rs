@@ -20,12 +20,25 @@
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 use blastit_sys::{ExitStatus, Fork, Pid, end_probe, fork_unchecked, pipe};
 
 /// How long a grandchild may take to be seen as ended after its group is killed.
 const WITHIN: Duration = Duration::from_secs(2);
+
+/// What a host without a runnable `/bin/sleep` is told. Without it the grandchild
+/// `_exit(127)`s at once, and every "it ended" check below would pass for nothing.
+const NEED_SLEEP: &str = "/bin/sleep is not an executable file, so the probe test has no \
+     grandchild to start: install coreutils (Debian/Ubuntu: `apt install coreutils`; \
+     Alpine: `apk add coreutils`)";
+
+/// The likely causes of a grandchild's failed `execv` of `/bin/sleep` after the
+/// pre-check passed, and the usual fix.
+const EXEC_FAILED: &str = "likely causes: /bin/sleep is missing or not executable, sits on a \
+     noexec mount, or is a wrong-architecture binary; the usual fix is `apt install \
+     coreutils` (Alpine: `apk add coreutils`)";
 
 /// `/bin/sleep 600`, spelled before the fork so the child only passes pointers.
 struct SleepArgv {
@@ -36,6 +49,9 @@ struct SleepArgv {
 
 impl SleepArgv {
     fn new() -> Self {
+        let runnable = std::fs::metadata("/bin/sleep")
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0);
+        assert!(runnable, "{NEED_SLEEP}");
         let path = std::ffi::CString::new("/bin/sleep").expect("no NUL");
         let arg = std::ffi::CString::new("600").expect("no NUL");
         let pointers = [path.as_ptr(), arg.as_ptr(), std::ptr::null()];
@@ -47,19 +63,30 @@ impl SleepArgv {
     }
 }
 
-/// A child that leads its own group, starts the `sleep` in it, reports that pid on
-/// `report` and waits to be killed. It only makes async-signal-safe calls.
-fn lead_with_grandchild(report: &OwnedFd, argv: &SleepArgv) -> ! {
-    // SAFETY: `setpgid`, `fork`, `execv`, `write`, `pause` and `_exit` are all
+/// A child that leads its own group, starts `/bin/sleep` in it and reports that pid on
+/// `report`, then waits to be killed. `exec_status` is the write end of a `CLOEXEC`
+/// pipe: the grandchild's successful `execv` closes it, so the reader sees EOF; a
+/// failed `execv` writes its errno there (4 bytes) before exiting. It only makes
+/// async-signal-safe calls.
+fn lead_with_grandchild(report: &OwnedFd, exec_status: &OwnedFd, argv: &SleepArgv) -> ! {
+    // SAFETY: `setpgid`, `fork`, `execv`, `write`, `close`, `pause` and `_exit` are all
     // async-signal-safe, and the argv pointers were built before the fork and are
-    // still valid in this copy of the process.
+    // still valid in this copy of the process. `last_os_error` only reads `errno`.
     unsafe {
         libc::setpgid(0, 0);
         let grandchild = libc::fork();
+        if grandchild < 0 {
+            libc::_exit(126);
+        }
         if grandchild == 0 {
             libc::execv(argv.pointers[0], argv.pointers.as_ptr());
+            let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+            let bytes = errno.to_ne_bytes();
+            libc::write(exec_status.as_raw_fd(), bytes.as_ptr().cast(), bytes.len());
             libc::_exit(127);
         }
+        // The leader's own copy must go, or the reader never sees EOF.
+        libc::close(exec_status.as_raw_fd());
         let bytes = grandchild.to_ne_bytes();
         libc::write(report.as_raw_fd(), bytes.as_ptr().cast(), bytes.len());
         loop {
@@ -143,15 +170,44 @@ impl Drop for Leftover {
 #[test]
 fn end_probe_kills_the_group_and_the_grandchild_it_started() {
     let argv = SleepArgv::new();
-    let (read, write) = pipe().expect("pipe");
-    let leader = fork_child(|| lead_with_grandchild(&write, &argv));
-    drop(write);
+    let (report_read, report_write) = pipe().expect("pipe");
+    let (exec_read, exec_write) = pipe().expect("pipe");
+    let leader = fork_child(|| lead_with_grandchild(&report_write, &exec_write, &argv));
+    // Declared before the grandchild's guard, so a panic kills the grandchild first.
+    let _leader_guard = Leftover(leader.as_raw());
+    drop(report_write);
+    drop(exec_write);
     let mut bytes = [0_u8; 4];
-    File::from(read)
+    File::from(report_read)
         .read_exact(&mut bytes)
         .expect("the leader reports its grandchild");
     let grandchild = i32::from_ne_bytes(bytes);
-    let _leftover = Leftover(grandchild);
+    let _grandchild_guard = Leftover(grandchild);
+    // EOF: the grandchild's execv succeeded and closed the pipe, so `/bin/sleep` runs.
+    // Four bytes: the execv failed and the grandchild wrote its errno before exiting.
+    let mut status = Vec::new();
+    File::from(exec_read)
+        .read_to_end(&mut status)
+        .expect("read the grandchild's exec status");
+    match status.as_slice() {
+        [] => {}
+        [a, b, c, d] => {
+            let errno = i32::from_ne_bytes([*a, *b, *c, *d]);
+            let text = std::io::Error::from_raw_os_error(errno);
+            panic!(
+                "grandchild {grandchild} exited before it slept: execv of /bin/sleep failed \
+                 (errno {errno}: {text}); {EXEC_FAILED}"
+            );
+        }
+        other => panic!(
+            "grandchild {grandchild} wrote {} exec-status bytes, expected none or 4",
+            other.len()
+        ),
+    }
+    assert!(
+        !ended(grandchild),
+        "grandchild {grandchild} has ended although its execv succeeded"
+    );
 
     assert_eq!(
         end_probe(leader, Duration::ZERO),

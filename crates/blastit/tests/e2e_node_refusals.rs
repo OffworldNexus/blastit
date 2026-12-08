@@ -222,8 +222,11 @@ fn an_installed_blastit_without_its_shim_names_the_package_and_the_archive() {
         .ancestors()
         .any(|dir| dir.file_name() == Some(std::ffi::OsStr::new("target")))
     {
-        eprintln!("skipped: the temporary directory sits under a target/ directory");
-        return;
+        panic!(
+            "the temporary directory {} sits under a target/ directory, so the installed copy \
+             would find the source checkout's node-shim: set TMPDIR outside a target/ directory",
+            std::env::temp_dir().display()
+        );
     }
     let copy = installed.path().join("bin/blastit");
     blastit_testkit::fs::create_dirs(copy.parent().expect("a parent directory"))
@@ -468,13 +471,20 @@ fn an_unreadable_src_is_an_error_that_names_it() {
     fixture.built_project(Some("package-lock.json"));
     let src = fixture.dir.join("src");
     fs::set_permissions(&src, fs::Permissions::from_mode(0o000)).expect("lock src");
-    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
-    // A process that can read a mode-0 directory (root) cannot exercise this.
+    // A process that can read a mode-0 directory (root, or CAP_DAC_OVERRIDE in a user
+    // namespace) cannot make `src` unreadable, so the refusal cannot be exercised there.
     let readable = fs::read_dir(&src).is_ok();
-    fs::set_permissions(&src, fs::Permissions::from_mode(0o755)).expect("unlock src");
     if readable {
-        return;
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o755)).expect("unlock src");
+        panic!(
+            "{} is readable through mode 0000: this process bypasses file permissions (root or \
+             CAP_DAC_OVERRIDE), so the unreadable-src refusal cannot be tested; run the suite as \
+             a non-root user",
+            src.display()
+        );
     }
+    let check = blastit(&fixture, "check", &[("BLASTIT_NODE", &fixture.node22())]);
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o755)).expect("unlock src");
     assert_eq!(exit(&check), Some(2), "{}", stderr(&check));
     let text = stderr(&check);
     assert!(
