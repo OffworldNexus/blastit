@@ -7,6 +7,7 @@ anything else, and [`RELEASING.md`](RELEASING.md) has the steps.
 
 ## Unreleased
 
+- **Fixed:** under `blastit dev`, a save that breaks the app while a reload is finishing no longer ends the session: it answers the error page until a save that loads, as in #643 (#544).
 - **Fixed:** under `blastit dev`, a view a save retires for a reload is logged as a planned `info` exit with `reason` `reload`, not a `warn` crash with `signal` `9`, and a retirement that races the view's own exit no longer prints `RETIRE for pid … not a live view` (#649).
 - **Changed:** a `process.exited` line can now carry `reason` and neither `status` nor `signal`, when init's own `SIGKILL` ended a view it had retired; existing `status` and `signal` lines are unchanged (#649).
 - **Changed:** under `blastit dev`, until a save that loads, every request for a view answers `500` with a small page that repeats the refusal: the error, with the file and line where the app's error names them, then "save a fix to serve the app again" (plain text, or HTML when the browser asks for it). The dev server never stops, and the next save that loads is served (#643).

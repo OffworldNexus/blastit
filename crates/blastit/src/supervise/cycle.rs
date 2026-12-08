@@ -227,7 +227,8 @@ impl<'a> Supervisor<'a> {
     ///
     /// A deleted file or a non-`.py` file is not checked; the manifest itself is
     /// never a source. A save this boot cannot preflight (no interpreter) warns
-    /// and is let through, so the reload is never abandoned silently.
+    /// and is let through, so the reload is never abandoned silently; with a probe, the
+    /// probe checks the save, so only a boot with neither warns.
     #[cfg(feature = "python")]
     fn changed_sources_compile(&mut self, files: &[PathBuf]) -> bool {
         // A `preload` module mid-write is the same story one import later: the
@@ -250,14 +251,16 @@ impl<'a> Supervisor<'a> {
             // only, no import and no execution. The refusal the `dev` reload
             // path prints is the shim's own `<path>: <message>` sentence.
             let Some(runtime) = self.runtime else {
-                // One file this boot cannot preflight is not the whole cycle: warn
-                // (the save is named) and keep checking the rest, never abandon the
-                // reload silently.
-                self.warn(format!(
-                    "{}: this boot has no interpreter to compile with; the save was not \
-                     checked",
-                    path.display()
-                ));
+                // A probe loads the app in its own child and checks this save with it, so the
+                // compile is skipped silently. Only a file no probe checks is named in a warning,
+                // and the rest of the save is still checked.
+                if !self.probe_possible() {
+                    self.warn(format!(
+                        "{}: this boot has no interpreter to compile with; the save was not \
+                         checked",
+                        path.display()
+                    ));
+                }
                 continue;
             };
             if let Err(err) = runtime.check_syntax(&bytes, path.as_os_str().as_bytes()) {

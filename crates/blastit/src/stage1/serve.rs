@@ -5,7 +5,7 @@ use blastit_events::ManifestWarning;
 use blastit_events::{Component, Event, EventKind};
 use blastit_manifest::{Manifest, RoutingTable};
 
-#[cfg(feature = "php")]
+#[cfg(any(feature = "php", feature = "python"))]
 use crate::dev_reload::Class;
 use crate::dev_reload::{MarkOutcome, Reload, Unavailable};
 use crate::logs::Emitter;
@@ -89,7 +89,9 @@ pub(super) fn boot_and_seed_reload<T>(
             .flatten()
             .flat_map(|binding| [binding.entry.clone(), binding.document_root.clone()])
             .collect();
-        active.policy().track_boot_files(&tracked, Class::Loaded);
+        active
+            .policy()
+            .track_boot_files(&tracked, Class::Loaded, false);
     }
     let kept = between(reload.as_mut());
     settle_reload(&mut reload, serving, emitter);
@@ -133,6 +135,99 @@ fn settle_reload(reload: &mut Option<Reload>, serving: &Serving, emitter: &Emitt
     }
 }
 
+/// The project root: the directory the dev server runs in, made absolute (#544).
+#[cfg(feature = "python")]
+fn project_root(config: &crate::config::Config) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let root = config.cwd.clone()?;
+    std::path::absolute(std::path::PathBuf::from(std::ffi::OsString::from_vec(root))).ok()
+}
+
+/// A dotted module name as a relative path, when every segment is a plain identifier
+/// (`[A-Za-z0-9_]`). Any other name is no module file of the project, so it is skipped.
+#[cfg(feature = "python")]
+fn dotted_path(module: &str) -> Option<std::path::PathBuf> {
+    let segments: Vec<&str> = module.split('.').collect();
+    let plain = segments.iter().all(|segment| {
+        !segment.is_empty()
+            && segment
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    });
+    plain.then(|| segments.into_iter().collect())
+}
+
+/// The files of the application's own modules under the project root (#544): the `app`
+/// module and each `preload` module, as `<dotted/path>.py` and as its package's
+/// `__init__.py`. A path that is not a file is skipped by the policy, so a module with no
+/// file of its own costs nothing.
+#[cfg(feature = "python")]
+fn module_files(config: &crate::config::Config) -> Vec<std::path::PathBuf> {
+    let Some(root) = project_root(config) else {
+        return Vec::new();
+    };
+    let app = config
+        .app
+        .as_deref()
+        .and_then(|spec| spec.split_once(':'))
+        .map(|(module, _)| module);
+    app.into_iter()
+        .chain(config.preload.iter().map(String::as_str))
+        .filter_map(dotted_path)
+        .flat_map(|path| {
+            [
+                root.join(&path).with_extension("py"),
+                root.join(&path).join("__init__.py"),
+            ]
+        })
+        .collect()
+}
+
+/// How many `(<file>, line N)` groups of one failure sentence are read (#544). A sentence
+/// names the failing file and each file that imported it, so a deep chain is bounded here.
+#[cfg(feature = "python")]
+const NAMED_FILES_CAP: usize = 8;
+
+/// The `<file>` of every `(<file>, line N)` group of a failure sentence, in order (#544,
+/// #675). A group is `(`, a file name, `, line `, one or more digits and `)`; other text
+/// is skipped.
+#[cfg(feature = "python")]
+fn named_files(sentence: &str) -> Vec<&str> {
+    let mut files = Vec::new();
+    let mut rest = sentence;
+    while let Some(at) = rest.find(", line ") {
+        let (head, tail) = (&rest[..at], &rest[at + ", line ".len()..]);
+        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+        if let Some((_, file)) = head.rsplit_once(" (")
+            && !file.is_empty()
+            && digits > 0
+            && tail[digits..].starts_with(')')
+        {
+            files.push(file);
+        }
+        rest = tail;
+    }
+    files
+}
+
+/// The files a failed import names (#544) that are regular files inside the project root. Each
+/// name is resolved against the root and both sides are canonical; a name outside the root, a
+/// missing file or a directory is ignored silently.
+#[cfg(feature = "python")]
+fn named_sources(config: &crate::config::Config, sentence: &str) -> Vec<std::path::PathBuf> {
+    let Some(root) = project_root(config).and_then(|root| std::fs::canonicalize(root).ok()) else {
+        return Vec::new();
+    };
+    named_files(sentence)
+        .into_iter()
+        .take(NAMED_FILES_CAP)
+        .filter_map(|file| {
+            let path = std::fs::canonicalize(root.join(file)).ok()?;
+            (path.starts_with(&root) && path.is_file()).then_some(path)
+        })
+        .collect()
+}
+
 /// Loads the application through the frozen vtable, emits `ready`, and
 /// supervises. Never returns.
 ///
@@ -144,7 +239,7 @@ pub(super) fn serve(emitter: &Emitter, serving: Serving) -> ! {
     // The watcher exists **before** the first import, so the `preload` phase's
     // modules and file opens are watched too (§4.1 boot order), and the marking
     // pass runs once the load has reported what it opened.
-    let (reload, loaded) = boot_and_seed_reload(emitter, &serving, |reload| {
+    let (reload, loaded) = boot_and_seed_reload(emitter, &serving, |mut reload| {
         // `R13`: an all-static site (and a PHP-only one) has no application to
         // import — stage 0 pinned no interpreter at all (`Config::python` is
         // `None`), so this image loads nothing and forks no WSGI view.
@@ -155,7 +250,7 @@ pub(super) fn serve(emitter: &Emitter, serving: Serving) -> ! {
         // `pre_fork`, so a change to one takes the reload cycle (§4.4). This
         // socket is also the **gate** for the loaded-file hook: no socket, no
         // hook, no marks (`S3`).
-        let preload = match reload {
+        let preload = match reload.as_deref_mut() {
             Some(reload) => match crate::supervise::open_preload_report(reload) {
                 Ok(reporter) => Some(reporter),
                 Err(err) => {
@@ -215,20 +310,49 @@ pub(super) fn serve(emitter: &Emitter, serving: Serving) -> ! {
         if let Some(socket) = preload {
             std::mem::forget(socket);
         }
+        // #544: a failed import reports nothing (the shim reports only a good preload), so the
+        // app's own module files, and the file the failure names, are the one way a later save
+        // to them is seen. They are pre-fork: the cycle, not the all-views transaction, is what
+        // imports the fixed app again.
+        if let Err(message) = &result
+            && !serving.announce
+            && let Some(active) = reload
+        {
+            let mut files = module_files(&serving.config);
+            files.extend(named_sources(&serving.config, message));
+            active
+                .policy()
+                .track_boot_files(&files, Class::Loaded, true);
+        }
         result
     });
-    let loaded: Option<Loaded> = match loaded {
-        Ok(loaded) => loaded,
+    // #544: a dev replacement that cannot import the app its save left on disk does not end
+    // the session. That save was never checked before the drain, so the replacement keeps the
+    // failure and the supervisor answers the error page for it (`dispatch.rs`) until a save
+    // that loads. Without a watcher nothing could see the fixing save, so that boot fails as
+    // before. The first image (`announce`) still refuses at boot, before `ready`.
+    let (loaded, broken_boot): (Option<Loaded>, Option<String>) = match loaded {
+        Ok(loaded) => (loaded, None),
+        Err(message)
+            if serving.dev.is_some()
+                && !serving.announce
+                && serving.reload_source.is_some()
+                && reload.is_some() =>
+        {
+            (None, Some(message))
+        }
         Err(message) => super::fail(emitter, serving.dev.as_ref(), &message),
     };
     announce_ready(emitter, &serving);
     // The handle borrows the loader, and the supervisor borrows both: declared
     // in this order so the supervisor drops first. A boot with no pinned
-    // runtime (static-only, PHP-only) has neither.
+    // runtime (static-only, PHP-only, a broken replacement) has neither.
     let runtime = loaded
         .as_ref()
         .map(|loaded| loaded.python.runtime(loaded.zygote));
-    let mut supervisor = Supervisor::new(supervisor_parts(serving, reload, runtime), emitter);
+    let mut parts = supervisor_parts(serving, reload, runtime);
+    parts.broken_boot = broken_boot;
+    let mut supervisor = Supervisor::new(parts, emitter);
     supervisor.run()
 }
 
@@ -273,6 +397,8 @@ pub(super) fn supervisor_parts<'a>(
         #[cfg(not(feature = "python"))]
         _runtime: std::marker::PhantomData,
         py_fds,
+        // Set by `serve` for a replacement whose app did not import; the other boots have none.
+        broken_boot: None,
         ctl: serving.ctl,
         signals: serving.signals,
         mask: serving.mask,
