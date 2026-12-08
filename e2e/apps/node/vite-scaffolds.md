@@ -69,3 +69,11 @@ Check the registry-only rule with `grep '"resolved"' package-lock.json | grep -v
 
 `BLASTIT_VITE_CANARY=<version> make vite-matrix` installs `vite@<version>` over the lock with `--no-save` after `npm ci`, so one run tests a newer Vite without changing a lock.
 
+### How CI runs the matrix
+
+Each job pins `BLASTIT_NODE` to the Node its `setup-node` step put on `PATH`, and asserts its own test count, so a filter that matches nothing is a red step.
+
+- `ci.yml`'s `vite-subset` runs `v6_vanilla_serves`, `v7_vanilla_serves` and `v8_vanilla_serves` on Node 24, on each pull request that touches code paths (the `paths-ignore` list in `ci.yml` applies). Three tests.
+- `vite-matrix.yml`'s `full` runs every `v<major>_` test (six per major: the four templates' serves, save-during-load and production build) on Node 22, 24 and 26. It runs on the scheduled run and on release pull requests (`release/*` heads); other pull requests show it as skipped.
+- `vite-matrix.yml`'s `canary` runs the six `v8_` tests on Node 24 against `vite@latest`, then against the newest pre-release of the same major. It never runs on a pull request. A red leg opens one `kind:bug` issue per version, or comments on the open issue of that version; a green leg does nothing, and a human closes the issue.
+

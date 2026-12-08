@@ -194,6 +194,62 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # `TESTING_PLAN.md` §4 (Local Development): every Vite major Blastit supports serves
+  # its app from source under `blastit dev`. This is the pull-request subset: one app
+  # per major (the `v{6,7,8}_vanilla_serves` tests of `make vite-matrix`) on Node 24,
+  # so an ordinary change proves the three majors serve. The full matrix (every
+  # template, Node 22, 24 and 26, the save-during-load and production legs) runs in
+  # `vite-matrix.yml`: on its scheduled run, and on release pull requests.
+  vite-subset:
+    name: 'Vite 6, 7 and 8 serve from source (one app each, Node 24)'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        id: python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: echo "PYO3_PYTHON=${{ steps.python.outputs.python-path }}" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # `make vite-matrix` reads its interpreter through `uv python find` (`RUST_ENV`).
+      - uses: astral-sh/setup-uv@v10.3.2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # The legs run the Node setup-node put on `PATH` (`BLASTIT_NODE` is read first).
+      - name: Pin the Node under test to this job's Node
+        run: |
+          set -euo pipefail
+          node_bin=$(command -v node)
+          echo "BLASTIT_NODE=$node_bin" >> "$GITHUB_ENV"
+          "$node_bin" --version
+      # `make vite-matrix` depends on `node-shim`, which builds the Node view's addon.
+      # libtest runs a test whose name contains any one of the filters.
+      - name: 'Vite 6, 7 and 8: one vanilla app each serves from source'
+        run: |
+          set -o pipefail
+          make vite-matrix VITE_MATRIX_FILTER='v6_vanilla_serves v7_vanilla_serves v8_vanilla_serves' 2>&1 | tee "$RUNNER_TEMP/vite-subset.log"
+          # One test per major: a filter that matches fewer (or none) is a red step.
+          grep -Eq '^test result: ok\. 3 passed' "$RUNNER_TEMP/vite-subset.log" || {
+            echo "::error::the Vite subset expected 3 passing tests; the filter matched fewer or none"
+            exit 1
+          }
+      - name: Upload the kept test scratch (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: vite-subset-evidence
+          path: |
+            ${{ runner.temp }}/vite-subset.log
+            /dev/shm/e2e-[0-9]*
+            /tmp/e2e-[0-9]*
+            target/tmp/*-[0-9]*
+            !**/node_modules/**
+          if-no-files-found: ignore
+          retention-days: 14
+
   # `make rs-no-default` is part of the epic gate (`make check`): it compiles every
   # test target and clippy with `--no-default-features`, so a test that reaches a
   # feature-gated helper builds nowhere else and develop went red unnoticed (#244).
