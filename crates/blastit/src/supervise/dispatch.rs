@@ -326,7 +326,7 @@ impl<'a> Supervisor<'a> {
         };
         match message {
             Ctl::Spawn { route } => self.spawn(route),
-            Ctl::Retire { route, pid, .. } => self.retire(route, pid),
+            Ctl::Retire { route, pid, reason } => self.retire(route, pid, &reason),
             // init is the sender of SPAWNED, EXITED, DRAIN and RELOAD; a
             // scheduler that sends one back has broken the protocol, but that
             // is not worth killing a process over.

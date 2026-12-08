@@ -5,8 +5,7 @@ use serde_json::{Map, Value};
 use time::OffsetDateTime;
 
 use crate::{
-    Component, Outcome, PgRefuseReason, RejectReason, ReloadReason, RetireReason, SqlKind, Stream,
-    UnownedAction,
+    Component, Outcome, PgRefuseReason, RejectReason, ReloadReason, SqlKind, Stream, UnownedAction,
 };
 
 /// A member of the object, whatever it is.
@@ -226,18 +225,6 @@ pub(super) fn parse_unowned_action(text: &str) -> Option<UnownedAction> {
         "warned" => UnownedAction::Warned,
         _ => return None,
     })
-}
-
-pub(super) fn parse_retire_reason(text: &str) -> RetireReason {
-    match text {
-        "idle" => RetireReason::Idle,
-        "max_requests" => RetireReason::MaxRequests,
-        "stuck_threads" => RetireReason::StuckThreads,
-        "memory_pressure" => RetireReason::MemoryPressure,
-        "lru_cap" => RetireReason::LruCap,
-        "reload" => RetireReason::Reload,
-        other => RetireReason::Other(other.to_string()),
-    }
 }
 
 /// A `dev.reload` reason: a closed set, so a word outside it makes the line

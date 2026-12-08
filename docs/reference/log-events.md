@@ -38,7 +38,7 @@ a file and leaving `(unmatched)` for a path nothing claimed:
 | `sql.denied` | a statement was rejected | `route`, `pid`, `proxy`, `kind`, `sql` (normalised), `sqlstate`, `in_transaction`, `reason` |
 | `pg.refused` | a connection to a proxy was refused | `route`, `proxy`, `reason` (`credentials_mismatch`, `upstream_unreachable`, …) |
 | `http.rejected` | a request was refused before the scheduler | `remote_addr`, `status` (`400`, `413`, `431`, `501`…), `reason` |
-| `process.spawned` / `process.exited` / `process.retired` | view process lifecycle | `route`, `pid`, `uid`, `fork_ms`, `status` or `signal`, `reason` (`idle`, `max_requests`, `stuck_threads`, `memory_pressure`, `lru_cap`, `reload`, `cpu_without_request`) |
+| `process.spawned` / `process.exited` / `process.retired` | view process lifecycle | `route`, `pid`, `uid`, `fork_ms`, `status` or `signal` (`process.exited`; neither when only the `SIGKILL` init sent ended a view it retired), `reason` (`idle`, `max_requests`, `stuck_threads`, `memory_pressure`, `lru_cap`, `reload`, `cpu_without_request`; `process.exited` repeats the reason of a view init retired before it ended; its level follows the ending: `info` for status `0` or for init's own `SIGKILL` (no `status` or `signal`), `warn` for a non-zero status or any other signal) |
 | `process.cap` | the measured cost or the live cap changed | `estimate_bytes`, `cap` |
 | `process.unowned` | a view with no request open whose unowned CPU (CPU no flow was charged) reached `BLASTIT_FQ_MAX_DEBT`, checked when its idle time reaches `BLASTIT_FQ_DEBT_TTL` | `pid`, `unowned_ns`, `cap_ns`, `action` (`recycled` in production, `warned` in `dev`) |
 | `app.output` | the app or a library printed something | `stream`, `line`, `part`, `parts` |
