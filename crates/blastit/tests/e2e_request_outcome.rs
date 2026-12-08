@@ -50,7 +50,9 @@ mod views;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "python")]
+use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
