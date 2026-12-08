@@ -394,7 +394,7 @@ mod tests {
                 let mut bits = state;
                 bits = (bits ^ (bits >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
                 bits ^= bits >> 27;
-                let code = u8::try_from(bits % 0x46).unwrap();
+                let code = u8::try_from(bits % 0x49).unwrap();
                 let len = usize::try_from(bits % 40).unwrap();
                 let payload: Vec<u8> = (0..len).map(|i| (bits >> (i % 8)) as u8).collect();
                 stream.extend_from_slice(&frame_bytes(code, bits as u32, &payload));
