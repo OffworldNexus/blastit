@@ -18,5 +18,11 @@ unsafe_op_in_unsafe_fn = "deny"
 unwrap_used = "warn"
 expect_used = "warn"
 
+[workspace.dependencies]
+# Pinned once for the crates that take them (ADR-0020). `strsim` joins this table
+# with the parser commit: cargo warns about a workspace dependency nothing uses.
+unicode-width = "0.2"
+vt100 = "0.16"
+
 [profile.release]
 lto = "thin"
