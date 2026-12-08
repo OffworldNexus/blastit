@@ -1711,7 +1711,7 @@ fn fmt_refusals_name_the_file_and_write_nothing() {
 
     for (arguments, expected) in [
         (vec!["fmt", "a", "b"], "is a second path"),
-        (vec!["fmt", "--write"], "unknown argument `--write`"),
+        (vec!["fmt", "--write"], "blastit fmt has no flag `--write`"),
     ] {
         let output = run(&project.dir, &arguments, &[]);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");

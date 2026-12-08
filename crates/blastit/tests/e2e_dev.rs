@@ -276,9 +276,9 @@ fn lost_port(outcome: &Outcome) -> bool {
 
 // ---------------------------------------------------------------------------
 // §4: the runtime root's name needs a random source (`R20`). Production reads
-// `/dev/urandom`; the refusal legs hand `blastit dev` a real empty file or a
-// real unopenable node through the hidden `--random-source` flag, so they need
-// no namespace and no mount.
+// `/dev/urandom`. The refusal of an unreadable source is a unit test of `DevRoot`
+// (`dev_learn/root.rs`): the hidden `--random-source` flag left the public grammar
+// in S1, so no command line can point a boot at another node.
 // ---------------------------------------------------------------------------
 
 /// The fixtures are a static SPA, so the boots need no interpreter.
@@ -305,114 +305,6 @@ mod runtime_root {
                     .is_some_and(|name| name.to_string_lossy().starts_with("blastit-dev-"))
             })
             .collect()
-    }
-
-    /// `blastit dev` reading its root's nonce from `source` (`--random-source`),
-    /// with `$XDG_RUNTIME_DIR` / `$TMPDIR` pointed at `runtime` and `tmp`.
-    fn dev_with_random_source(
-        project: &Project,
-        source: &Path,
-        runtime: &Path,
-        tmp: &Path,
-    ) -> Outcome {
-        let _serial = boot_lock();
-        // Killed and reaped at the bound, with both pipes read to their end.
-        boot_on_free_port(
-            |port| {
-                let extra = [
-                    (
-                        "XDG_RUNTIME_DIR",
-                        runtime.to_str().expect("a UTF-8 runtime path"),
-                    ),
-                    ("TMPDIR", tmp.to_str().expect("a UTF-8 temporary path")),
-                ];
-                let source = source.to_str().expect("a UTF-8 random source path");
-                let boot = dev_boot(&project.dir, port, &extra, NO_RELOAD)
-                    .args(&["--random-source", source]);
-                outcome_of(boot.run(wait::PATIENCE))
-            },
-            lost_port,
-        )
-    }
-
-    /// The refusal leg for one unreadable random source. `make_source` builds the
-    /// real node the boot is pointed at. The boot must exit `1` and print one
-    /// refusal line naming that source, which must contain every `must_contain`
-    /// fragment and none of the `must_not_contain` ones. It must also have created
-    /// no root in either base, because the nonce is read before anything is made.
-    fn dev_refuses_when_the_random_source_is_unreadable(
-        tag: &str,
-        make_source: fn(&Path),
-        must_contain: &[&str],
-        must_not_contain: &[&str],
-    ) {
-        let project = Project::new(tag);
-        project.write("Blastfile", SPA_MANIFEST);
-        write_spa(&project.dir);
-        let source = project.path("urandom");
-        make_source(&source);
-        let runtime = private_dir(&project.path("runtime"));
-        let tmp = private_dir(&project.path("tmp"));
-
-        let outcome = dev_with_random_source(&project, &source, &runtime, &tmp);
-        let code = outcome.status.and_then(|status| status.code());
-        outcome.refused_with("a boot with an unreadable random source did not refuse");
-        assert_eq!(code, Some(1), "`dev_fail` exits 1:\n{}", outcome.stderr);
-
-        let named = source.display().to_string();
-        let prefix = format!("blastit dev: runtime root: cannot read the random source {named}: ");
-        let refusal = outcome
-            .stderr
-            .lines()
-            .find(|line| line.starts_with(&prefix))
-            .unwrap_or_else(|| panic!("the refusal does not name {named}:\n{}", outcome.stderr));
-        for fragment in must_contain {
-            assert!(
-                refusal.contains(fragment),
-                "the refusal lacks {fragment:?}: {refusal}"
-            );
-        }
-        for fragment in must_not_contain {
-            assert!(
-                !refusal.contains(fragment),
-                "the refusal leaks {fragment:?}: {refusal}"
-            );
-        }
-        for base in [&runtime, &tmp] {
-            let roots = runtime_roots(base);
-            assert!(
-                roots.is_empty(),
-                "a runtime root exists after the refusal: {roots:?}"
-            );
-        }
-    }
-
-    /// A random source that cannot be opened (a socket node answers `ENXIO`)
-    /// refuses the boot, and no runtime root exists.
-    #[test]
-    fn dev_refuses_when_urandom_cannot_be_opened() {
-        dev_refuses_when_the_random_source_is_unreadable(
-            "urandom-open",
-            |path| {
-                drop(std::os::unix::net::UnixListener::bind(path).expect("a socket node"));
-            },
-            &[],
-            &["failed to fill"],
-        );
-    }
-
-    /// A random source that yields no bytes (a short read) refuses the boot with
-    /// the entropy-source reason, and no std internals leak into the sentence.
-    #[test]
-    fn dev_refuses_when_urandom_yields_no_bytes() {
-        dev_refuses_when_the_random_source_is_unreadable(
-            "urandom-eof",
-            |path| {
-                std::fs::write(path, b"").expect("an empty random source");
-            },
-            &["too few bytes"],
-            &["failed to fill", "os error"],
-        );
     }
 
     /// A normal boot creates its `0700` runtime root under `$XDG_RUNTIME_DIR` and
