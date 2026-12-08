@@ -456,9 +456,11 @@ async function startVite(root, install, configFile) {
   const folder = install ?? root;
   if (!isAbsolute(folder)) fatal('--vite-install must be the absolute folder Vite is installed in');
   const manifest = JSON.parse(readFileSync(join(folder, 'node_modules/vite/package.json'), 'utf8'));
-  // A major outside SUPPORTED_VITE_MAJORS is refused by name, too old or too new (#613).
+  // A major outside SUPPORTED_VITE_MAJORS is refused by name, too old or too new (#613). The boot
+  // refuses it first, before `ready` (#656, `gates/vite_version.rs`); this is the same sentence for
+  // a Vite that changed after the boot, when the view restarts.
   if (!SUPPORTED_VITE_MAJORS.includes(Number(String(manifest.version).split('.')[0]))) {
-    fatal(`vite ${manifest.version} is installed; blastit dev supports vite ${SUPPORTED_TEXT}: switch the project to one of them`);
+    fatal(`vite ${manifest.version} is installed in ${folder}/node_modules; blastit dev supports vite ${SUPPORTED_TEXT}: install one of them in ${folder} with your package manager (for example npm install vite@${SUPPORTED_VITE_MAJORS.at(-1)} there), then start blastit dev again`);
   }
   viteVersion = manifest.version;
   const target = importTarget(manifest.exports?.['.']) ?? manifest.module ?? manifest.main;

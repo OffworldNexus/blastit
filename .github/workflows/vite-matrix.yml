@@ -9,10 +9,14 @@ name: Vite matrix
 #   pull requests into `develop` whose head is a `release/*` branch. On any other
 #   pull request its jobs are skipped.
 # - `canary` runs the six `v8_` legs against `vite@latest`, then against the newest
-#   pre-release of the same major, on Node 24. It runs on the schedule and on demand
-#   only, never on a pull request, so it never blocks one. A red canary leg opens a
-#   `kind:bug` issue, one per version, or comments on the open one for that version,
-#   when the report step succeeds. A green leg does nothing: a human closes the issue.
+#   pre-release of the same major (`prerelease`), then against the newest pre-release
+#   of the next major (`next-major`), on Node 24. A channel with no such pre-release
+#   is a notice, not a run. It runs on the schedule and on demand only, never on a pull
+#   request, so it never blocks one. A red canary leg opens a `kind:bug` issue, one per
+#   version, or comments on the open one for that version, when the report step
+#   succeeds. A green leg does nothing: a human closes the issue. A red `next-major` leg
+#   is usually the startup refusal of that major (not always): the decision is whether
+#   to support it.
 #
 # Each run asserts its own test count (`test result: ok. N passed`), so a filter that
 # matches nothing is a red step and not a silent green. Each leg pins `BLASTIT_NODE` to
@@ -111,7 +115,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        channel: [latest, prerelease]
+        channel: [latest, prerelease, next-major]
     steps:
       # No git credential is needed after checkout: the report step uses `GH_TOKEN`
       # for `gh`, and nothing here pushes.
@@ -135,8 +139,8 @@ jobs:
           node_bin=$(command -v node)
           echo "BLASTIT_NODE=$node_bin" >> "$GITHUB_ENV"
           "$node_bin" --version
-      # An empty version (no pre-release newer than `latest`) is a notice, not a red
-      # run: the later steps check for it.
+      # An empty version (no pre-release of the channel's major newer than `latest`) is a
+      # notice, not a red run: the later steps check for it.
       - name: Resolve the Vite version this channel names
         id: resolve
         env:
