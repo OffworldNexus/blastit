@@ -116,6 +116,11 @@ impl Preset {
     }
 }
 
+/// The names of the presets this build knows, in registry order (E1).
+pub fn preset_names() -> Vec<&'static str> {
+    PRESETS.iter().map(|preset| preset.name).collect()
+}
+
 /// Every known preset's name and summary, for `--help` and for the error an
 /// unknown name gets (E1).
 pub fn preset_list() -> String {
