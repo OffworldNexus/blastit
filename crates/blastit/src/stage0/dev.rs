@@ -27,7 +27,7 @@ use self::exec::{DevExec, exec_stage1_dev, fork_dbproxy_dev};
 use self::sockets::{dev_policy_channel, dev_view_sockets};
 use super::gates::{
     app_rule, declared_vite_refusal, emit_runtime, entryless_vite, static_root_permission,
-    vite_refusal,
+    vite_refusal, vite_version_refusal,
 };
 #[cfg(not(feature = "php"))]
 use super::no_php_support;
@@ -154,6 +154,11 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour, overrides: Ove
     // `#520` follow-up: a Vite project that this build cannot serve, or has no entry for, is
     // named as such, before any sentence about Python, `BLASTIT_APP` or WSGI can answer for it.
     if let Some(message) = vite_refusal(&config, &manifest, cfg!(feature = "node")) {
+        dev_fail(&message);
+    }
+    // `#656`: a Vite outside the supported majors is refused here, at startup and before `ready`,
+    // not on the first request the view would answer with `502`.
+    if let Some(message) = vite_version_refusal(&config, &manifest) {
         dev_fail(&message);
     }
     // `R13`: a site whose mounts answer every request needs no `app`; anything

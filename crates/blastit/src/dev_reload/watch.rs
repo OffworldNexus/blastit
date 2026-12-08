@@ -205,8 +205,8 @@ impl Policy {
     /// Stage 1 calls this once, after the watcher exists and before the marking
     /// pass: an `entrypoint php` edited before the first request is watched from
     /// boot, exactly as if its worker had already reported it.
-    pub fn track_boot_files(&mut self, paths: &[PathBuf], class: Class) {
-        self.reports.track_boot_files(paths, class);
+    pub fn track_boot_files(&mut self, paths: &[PathBuf], class: Class, pre_fork: bool) {
+        self.reports.track_boot_files(paths, class, pre_fork);
     }
 
     /// The union, read-only.
