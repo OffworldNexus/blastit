@@ -9,6 +9,8 @@ use blastit_events::{
     Component, Event, EventKind, Level, MAX_EVENT_BYTES, ManifestWarning, Stream, encode_json,
     encode_pretty, restamp_json_into, split_app_output,
 };
+use blastit_term::caps::Caps;
+use blastit_term::out::Writes;
 use serde_json::{Map, Value};
 
 use super::lines::{write_bytes, write_line};
@@ -86,6 +88,11 @@ pub struct Emitter {
     /// Whether a fatal refusal is printed as text on stderr (a person is
     /// watching) instead of as `app.output` events on the stream.
     refusals: bool,
+    /// What stderr may show, for the waiting line (`cli-ux.md` §5.6).
+    stderr_caps: Caps,
+    /// The writes this emitter has made, so a waiting line knows whether anything came
+    /// after it.
+    writes: Writes,
 }
 
 impl Emitter {
@@ -102,6 +109,8 @@ impl Emitter {
             level,
             color,
             refusals: color && format != LogFormat::Json,
+            stderr_caps: Caps::PLAIN,
+            writes: Writes::default(),
         }
     }
 
@@ -118,12 +127,24 @@ impl Emitter {
             // once by the composition root — is the one that counts here, not
             // `colour.stdout`. A `json` boot keeps the events for its pipeline.
             refusals: colour.stderr && format != LogFormat::Json,
+            stderr_caps: colour.stderr_caps,
+            writes: Writes::default(),
         }
     }
 
     /// Whether this emitter's stream is the human format (§8.1).
     pub fn is_pretty(&self) -> bool {
         self.format == LogFormat::Pretty
+    }
+
+    /// What stderr may show: the waiting line asks it whether it can be rewritten.
+    pub fn stderr_caps(&self) -> Caps {
+        self.stderr_caps
+    }
+
+    /// The count of writes this emitter has made to its descriptor.
+    pub fn writes(&self) -> &Writes {
+        &self.writes
     }
 
     /// Whether a line of `level` passes this emitter's minimum level. Anything that is
@@ -224,6 +245,7 @@ impl Emitter {
                         return;
                     }
                     buffer.push(b'\n');
+                    self.writes.bump();
                     let _ = write_bytes(self.fd, &buffer);
                 }
             }
@@ -258,6 +280,7 @@ impl Emitter {
 
     /// Writes one line, with its newline, in a single `write`.
     fn write_line(&self, line: &str) {
+        self.writes.bump();
         write_line(self.fd, line);
     }
 }
@@ -276,6 +299,8 @@ pub struct Colour {
     pub stderr: bool,
     /// `BLASTIT_LOG_FORMAT=json`, read once by the root: the event stream is JSON.
     pub json_log: bool,
+    /// What stderr may show in full, for the waiting line (`cli-ux.md` §5.6).
+    pub stderr_caps: Caps,
 }
 
 impl Colour {
@@ -285,6 +310,7 @@ impl Colour {
         stdout: false,
         stderr: false,
         json_log: false,
+        stderr_caps: Caps::PLAIN,
     };
 }
 

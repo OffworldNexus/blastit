@@ -24,6 +24,7 @@
 //! * `environment` — `PORT` and `BLASTIT_PRESET`, read at the root.
 //! * `handoff` — §4: hand `dev`/`check`/`fmt`/`lsp` to the project's own `blastit`.
 //! * `help` — the help pages. `preset` — the preset names on the line.
+//! * `completions` — the shell completion scripts, from the public grammar only.
 //! * `run` — where a validated command line is handed to the stage that runs it.
 //!
 //! # Library and binary
@@ -55,6 +56,7 @@ use run::{run_check, run_dev, run_fmt};
 
 mod args;
 pub(crate) mod busy;
+mod completions;
 mod environment;
 mod exec;
 mod handoff;
@@ -208,8 +210,8 @@ fn public(
             after_handoff(Command::Fmt, argv, handoff, || run_fmt(&options))
         }
         Some(Public::Lsp(_)) => after_handoff(Command::Lsp, argv, handoff, run_lsp),
-        // The route answers `help` itself, so no parsed line reaches this arm.
-        Some(Public::Help(_)) => SUCCESS,
+        // The route answers `help` and `completions` itself, so no parsed line reaches this arm.
+        Some(Public::Help(_) | Public::Completions(_)) => SUCCESS,
     }
 }
 

@@ -4,7 +4,12 @@
 //! The registry is [`crate::config`]'s. This module owns only the refusal's words,
 //! so the flag, the variable and the boot agree on the list of presets.
 
+use std::ffi::OsStr;
+
 use blastit_term::blocks::Refusal;
+use clap::builder::{PossibleValue, TypedValueParser};
+use clap::error::{ContextKind, ContextValue, ErrorKind};
+use clap::{Arg, Command, Error};
 
 use super::refuse::plain;
 use crate::config::{Preset, preset_names};
@@ -12,12 +17,55 @@ use crate::config::{Preset, preset_names};
 /// The `fix:` of every preset refusal: the help names the presets.
 const HELP: &str = "blastit --help";
 
-/// The clap value parser of `--preset`: the trimmed name, if this build knows it.
+/// The clap value parser of `--preset`. The presets of this build are its possible
+/// values, so clap suggests and completes them. A value is checked by [`value`], and a
+/// refused one is a clap error that carries its value, for [`flag_refusal`].
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PresetParser;
+
+impl TypedValueParser for PresetParser {
+    type Value = String;
+
+    fn parse_ref(
+        &self,
+        command: &Command,
+        _arg: Option<&Arg>,
+        raw: &OsStr,
+    ) -> Result<String, Error> {
+        // A value that is not UTF-8 is clap's own invalid-UTF-8 error, as for any other
+        // argument: the refusal is `refuse::refusal`'s, not a preset refusal.
+        let Some(text) = raw.to_str() else {
+            return Err(Error::new(ErrorKind::InvalidUtf8).with_cmd(command));
+        };
+        value(text).map_err(|_| invalid(text))
+    }
+
+    fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> {
+        Some(Box::new(preset_names().into_iter().map(PossibleValue::new)))
+    }
+}
+
+/// The clap error of a `--preset` value that is not accepted: the flag and the value,
+/// as clap's own value errors name them.
+fn invalid(input: &str) -> Error {
+    let mut error = Error::new(ErrorKind::InvalidValue);
+    error.insert(
+        ContextKind::InvalidArg,
+        ContextValue::String("--preset <NAME>".to_string()),
+    );
+    error.insert(
+        ContextKind::InvalidValue,
+        ContextValue::String(input.to_string()),
+    );
+    error
+}
+
+/// The trimmed name, if this build knows it: the check behind [`PresetParser`].
 ///
 /// # Errors
 ///
 /// A sentence; the refusal itself is built by [`flag_refusal`] from the value.
-pub(super) fn value(input: &str) -> Result<String, String> {
+fn value(input: &str) -> Result<String, String> {
     let name = input.trim();
     if name.is_empty() {
         return Err("`--preset` wants a preset name".to_string());

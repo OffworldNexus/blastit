@@ -7,6 +7,7 @@ use crate::caps::Caps;
 use crate::measure;
 use crate::sgr;
 use crate::text::{Line, Role, Text};
+use crate::units::Elapsed;
 
 /// The column where `why:` and `fix:` text starts: two spaces, four letters, a colon
 /// and a space.
@@ -139,6 +140,73 @@ impl Code {
             out.push_str(line.as_str());
             out.push('\n');
         }
+        out
+    }
+}
+
+/// Where a waiting line is: the wait is running, or it has ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhaseState {
+    /// The wait has begun: `starting`.
+    Starting,
+    /// The wait has ended: `started`.
+    Started,
+}
+
+impl PhaseState {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::Started => "started",
+        }
+    }
+}
+
+/// The column the state word is padded to: the longest word and two spaces.
+const WORD_COLUMN: usize = "starting".len() + 2;
+
+/// One line of the waiting line (`cli-ux.md` §5.6): `  starting  node view`, which is
+/// rewritten in place as `  started   node view in 1.4s` when the terminal allows it.
+/// The state word is in the default colour and the subject in bold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Phase {
+    state: PhaseState,
+    subject: Text,
+    elapsed: Option<Elapsed>,
+}
+
+impl Phase {
+    /// The starting line for `subject`, such as `node view`.
+    pub fn starting(subject: &str) -> Self {
+        Self {
+            state: PhaseState::Starting,
+            subject: Text::new(subject),
+            elapsed: None,
+        }
+    }
+
+    /// The line that ends the wait for `subject`, after `elapsed`.
+    pub fn started(subject: &str, elapsed: Elapsed) -> Self {
+        Self {
+            state: PhaseState::Started,
+            subject: Text::new(subject),
+            elapsed: Some(elapsed),
+        }
+    }
+
+    /// The line for `caps`, ending in a newline.
+    pub fn render(&self, caps: Caps) -> String {
+        let mut out = String::from("  ");
+        out.push_str(&format!(
+            "{:<width$}",
+            self.state.word(),
+            width = WORD_COLUMN
+        ));
+        sgr::paint(&mut out, Role::Value, caps.colour, self.subject.as_str());
+        if let Some(elapsed) = self.elapsed {
+            out.push_str(&format!(" in {elapsed}"));
+        }
+        out.push('\n');
         out
     }
 }

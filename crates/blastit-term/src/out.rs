@@ -4,8 +4,11 @@
 //! the JSON document needs a [`JsonSlot`], so the two products cannot mix.
 
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::caps::Caps;
+use crate::caps::{Caps, TEXT_WIDTH};
+use crate::measure;
+use crate::sgr;
 
 /// Where a stream's bytes go. `Buffer` keeps them, for tests and for capture.
 #[derive(Debug)]
@@ -38,6 +41,28 @@ pub struct Human(());
 #[derive(Debug)]
 pub struct JsonSlot<'a> {
     out: &'a Out,
+}
+
+/// The writes an emitter has made to its terminal (`cli-ux.md` §5.6). A waiting line is
+/// rewritten only while this count is the one it had when the line was written.
+///
+/// It is `AtomicU64` and not `Cell<u64>` because `Emitter` must be `Sync`:
+/// `stage1/load_watch.rs` shares `&Emitter` with a watcher thread (`spawn_scoped`). `Relaxed`
+/// orders nothing. The count publishes no other data, and the waiting line only asks whether
+/// it changed since its own mark.
+#[derive(Debug, Default)]
+pub struct Writes(AtomicU64);
+
+impl Writes {
+    /// Counts one write.
+    pub fn bump(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The count now, to compare with a later one.
+    pub fn mark(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
 }
 
 /// The two streams of one process, each with its capabilities.
@@ -118,6 +143,22 @@ impl JsonSlot<'_> {
     pub fn write(self, document: &str) {
         emit(&self.out.stdout, document.as_bytes());
     }
+}
+
+/// Cursor up one line, erase it, and return to its first column: where a rewritten
+/// line starts. Only [`rewrite_last_line`] writes it.
+const REWRITE_PREFIX: &str = "\x1b[1A\x1b[2K\r";
+
+/// `line` written over the line above the cursor, when that is allowed: the stream can be
+/// rewritten ([`Caps::rewrite`]), nothing has been written since `mark` was taken, and the
+/// line fits the terminal's width, since a line that wraps leaves its first row behind. `line`
+/// is a rendered block, so it is already escaped and ends in a newline. `None` means the
+/// caller leaves the earlier line as it is. Without a known width the terminal is taken to be
+/// [`TEXT_WIDTH`] columns wide.
+pub fn rewrite_last_line(caps: Caps, writes: &Writes, mark: u64, line: &str) -> Option<String> {
+    let visible = sgr::strip(line.trim_end_matches('\n'));
+    let fits = measure::width(&visible) <= caps.width.unwrap_or(TEXT_WIDTH);
+    (caps.rewrite && fits && writes.mark() == mark).then(|| format!("{REWRITE_PREFIX}{line}"))
 }
 
 fn captured(sink: &Sink) -> Option<Vec<u8>> {

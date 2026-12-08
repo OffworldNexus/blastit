@@ -1,10 +1,10 @@
-//! Fatal refusals and startup phase lines (§1.1, §1.2): how init stops, and how
-//! it tells a person what it is waiting for.
+//! Fatal refusals (§1.1): how init stops. The waiting line that tells a person what it
+//! is waiting for is in `phase`.
 
 use blastit_events::{Component, Level, Stream};
 
 use super::emit::{Colour, Emitter};
-use super::lines::{output_event, write_line};
+use super::lines::output_event;
 
 /// Prints `message` as error-level `app.output` events, one per line, and exits
 /// non-zero (§4: a half-started sandbox is worse than a crash loop).
@@ -81,24 +81,4 @@ pub fn refuse_text(message: &str) -> ! {
 /// reads the environment or a terminal.
 pub fn text_refusals(colour: Colour) -> bool {
     colour.stderr && !colour.json_log
-}
-
-/// One startup phase line, on stderr, before a wait that can take a while
-/// (`§1.2`).
-///
-/// A person watching a boot must always see a line before the server blocks, or
-/// a slow start looks hung. The line goes to stderr — the progress stream, not
-/// the event stream — and only in the human format, so a `json` boot writes
-/// exactly the events it did before. It is an `info` row in every other respect,
-/// so the level hides it too: `-q` prints no phase line.
-pub fn phase(emitter: &Emitter, label: &str, detail: &str) {
-    if emitter.is_pretty() && emitter.shows(Level::Info) {
-        write_line(libc::STDERR_FILENO, &phase_line(label, detail));
-    }
-}
-
-/// The text of one [`phase`] line: `  <label>  <detail>`, the two columns
-/// wide enough for the labels this build uses (`dbproxy`, `app`).
-pub fn phase_line(label: &str, detail: &str) -> String {
-    format!("  {label:<10} {detail}")
 }

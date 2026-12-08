@@ -118,7 +118,7 @@ CRITICAL_SKIP_PATTERN := \#\[[[:space:]]*ignore|\bneeds_root[[:space:]]*\(|pytes
         docs-serve docs-serve-stage docs-serve-check install uninstall php-sapi php-sapi-e2e py-sapi node-shim node-shim-release \
         rs-test-php rs-test-php-image php-suites python-runtime standalone standalone-glibc \
         zed-check \
-        packages packages-test load-rig cargo-job-test vite-matrix
+        packages packages-test load-rig cargo-job-test vite-matrix completions-shells
 
 help: ## Show available Make targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -1198,3 +1198,10 @@ fast-check: cargo-job-test
 cargo-job-test: ## Prove cargo-job.sh serialises jobs, names the sweeper in its tripwire, and rust-cache-sweep keeps a running job's target (#489)
 	$(UV) run --no-project e2e/cargo_job_lock.py
 	$(UV) run --no-project e2e/rust_cache_sweep.py
+
+# The fish and zsh completion tests are `#[ignore]`d, so `fast-check` and `check` pass on
+# a host without the two shells. This target is where they run: it refuses, naming the
+# packages, when either shell is missing, and runs only the ignored tests of the suite.
+completions-shells: ## Load the completion scripts in fish and zsh (their #[ignore]d tests; needs both shells on PATH)
+	@command -v fish >/dev/null && command -v zsh >/dev/null || { echo "completions-shells: install fish and zsh (apt install fish zsh)" >&2; exit 1; }
+	$(RUST_ENV) $(CARGO) test -p blastit --locked --features python --test e2e_cli_completions -- --ignored

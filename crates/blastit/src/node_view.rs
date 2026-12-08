@@ -25,6 +25,7 @@ mod save_check;
 use crate::child::Privileges;
 use crate::config::Config;
 use crate::dev_learn::Dev;
+use crate::logs::{Emitter, Waiting};
 use crate::py::PyForkHooks;
 use crate::stage0::{not_installed, vite_install, vite_project, vite_root};
 use crate::stage1::ViewChildPlans;
@@ -266,6 +267,28 @@ impl NodeBoot {
                 ForkProtocol::NoInterpreter,
             ))
         })
+    }
+
+    /// [`NodeBoot::probe_boot`] with the waiting line of `cli-ux.md` §5.6 around the wait:
+    /// `starting node view` before it, and `started node view in …` once the view has
+    /// answered. A Vite boot waits for nothing, so it prints nothing. A failed probe keeps
+    /// its starting line; the refusal that follows is the message.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeBoot::probe_boot`]'s sentence.
+    pub(crate) fn probe_boot_watched(
+        &self,
+        emitter: &Emitter,
+        boot: BootProbe<'_>,
+    ) -> Result<(), String> {
+        // The view's stdio are pipes, so no direct tty write is reachable between begin and finish.
+        let waiting = (self.mode != NodeMode::Vite).then(|| Waiting::begin(emitter, "node view"));
+        self.probe_boot(boot)?;
+        if let Some(waiting) = waiting {
+            waiting.finish(emitter);
+        }
+        Ok(())
     }
 
     /// Re-records the entry for a dev reload that restarts the views (see

@@ -7,7 +7,8 @@
 | `blastit fmt` | canonical `Blastfile` formatting (`--check` in CI) |
 | `blastit lsp` | your editor, Linux |
 | `blastit-lsp` | your editor, Linux/macOS/Windows |
-| `blastit help [COMMAND]` | the usage text for one command (`dev`, `check`, `fmt`, `lsp`) |
+| `blastit help [COMMAND]` | the usage text for one command (`dev`, `check`, `fmt`, `lsp`, `completions`) |
+| `blastit completions bash\|zsh\|fish` | your shell's tab completion ([below](#blastit-completions)) |
 | `blastit` | production |
 
 `dev`, `check`, `fmt` and `blastit` read `./Blastfile` here; `BLASTIT_MANIFEST`
@@ -34,8 +35,8 @@ $ blastit --color never dev
 ```
 
 `-q` and `-v` may stand before or after the command, as `--color` does, and giving both
-is refused. They have no effect on `fmt`, `lsp` or `help`: `fmt` writes its own output,
-`lsp` speaks the protocol on stdout, and `help` prints a page.
+is refused. They have no effect on `fmt`, `lsp`, `help` or `completions`: `fmt` writes its
+own output, `lsp` speaks the protocol on stdout, and `help` and `completions` print a page or a script.
 
 ## Per command
 
@@ -84,3 +85,19 @@ the command — and probing continues with the next candidate, then the global b
 a **refusal** (`1`), not a skip, because you pointed at it. `BLASTIT_NO_LOCAL_HANDOFF`
 keeps the global binary for every command. `Serve` never hands off: `--version` and
 `--help` answer from the binary you typed.
+
+## `blastit completions`
+
+```console
+$ source <(blastit completions bash)                 # put it in ~/.bashrc
+$ blastit completions fish | source                  # put it in config.fish
+$ mkdir -p ~/.zfunc && blastit completions zsh > ~/.zfunc/_blastit
+```
+
+zsh: add `fpath=(~/.zfunc $fpath)` before `compinit` in `~/.zshrc`.
+
+`blastit completions bash`, `zsh` or `fish` prints that shell's completion script on
+stdout and exits `0`. The script completes the public commands and their flags, the
+`--color` and `--preset` values, and no internal flag. It answers without a handoff and
+without a configuration, so it works in any directory. A missing or unknown shell exits
+`2`.

@@ -13,7 +13,7 @@ use blastit_sys::{
 use crate::child::{ChildIo, Deadline, read_one, wait_readable};
 use crate::config::Config;
 use crate::host::{Placement, Reexec};
-use crate::logs::{Emitter, fail, output_event};
+use crate::logs::{Emitter, Waiting, fail, output_event};
 
 use super::exec::{cstring, fork_ok, pipe_ok, program, reexec_argv};
 use super::{CHILD_OUTPUT_TIMEOUT, DBPROXY_READY_TIMEOUT};
@@ -221,15 +221,16 @@ fn wait_ready_until(ready: &OwnedFd, deadline: Deadline) -> Result<bool, String>
     }
 }
 
-/// Waits for dbproxy's ready byte, printing the §1.2 phase line **only** when
+/// Waits for dbproxy's ready byte, printing the §1.2 waiting line **only** when
 /// the wait is actually slow.
 ///
 /// The ordinary boot is ready in a few milliseconds, and a line saying
-/// "waiting for the ready byte" above a banner that appears immediately beside
+/// "starting database proxy" above a banner that appears immediately beside
 /// it is noise a developer reads as a stall. So the first [`SLOW_READY_LINE`]
 /// gets no line at all; only a wait that outlives it — a slow host, a cold
 /// page cache, a debugger — prints one and then keeps waiting inside the same
-/// [`DBPROXY_READY_TIMEOUT`] budget.
+/// [`DBPROXY_READY_TIMEOUT`] budget. When the byte arrives, that line is rewritten
+/// as `started database proxy` on a terminal that can rewrite it.
 ///
 /// # Errors
 ///
@@ -239,8 +240,9 @@ pub(super) fn wait_ready_with_line(emitter: &Emitter, ready: &OwnedFd) -> Result
     if wait_ready_until(ready, Deadline::after(SLOW_READY_LINE))? {
         return Ok(());
     }
-    crate::logs::phase(emitter, "dbproxy", "waiting for the ready byte");
+    let waiting = Waiting::begin(emitter, "database proxy");
     if wait_ready_until(ready, budget)? {
+        waiting.finish(emitter);
         return Ok(());
     }
     Err(format!(

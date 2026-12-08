@@ -11,10 +11,11 @@ use blastit_term::blocks::{Code, Refusal};
 use blastit_term::caps::ColorChoice;
 use clap::{CommandFactory, Parser, ValueEnum};
 
-use super::args::{CheckArgs, Cli, ColorArg, Public};
+use super::args::{CheckArgs, Cli, ColorArg, Public, ShellArg};
+use super::completions;
 use super::help::Topic;
 use super::reexec::Reexec;
-use super::refuse::{self, Grammar};
+use super::refuse::{self, Grammar, shell};
 use crate::config::MANIFEST_ENV;
 
 /// The exit status of a refused public command line (`cli-ux.md` §5.7).
@@ -25,7 +26,8 @@ pub(super) const INTERNAL_EXIT: u8 = 1;
 
 /// What a command line asks for.
 pub(super) enum Route {
-    /// Stdout, then exit `0`: help or the version. The text ends in a newline.
+    /// Stdout, then exit `0`: help, the version or a completion script. The text ends in a
+    /// newline, and is written as it is.
     Print(String),
     /// A public command, parsed and validated.
     Public(Cli),
@@ -136,9 +138,21 @@ fn admit(cli: Cli, argv: &[OsString]) -> Route {
             USAGE_EXIT,
         );
     }
-    match validate(&cli, argv) {
-        Some(refusal) => refused(refusal, USAGE_EXIT),
+    if let Some(refusal) = validate(&cli, argv) {
+        return refused(refusal, USAGE_EXIT);
+    }
+    // A completion script is answered here, like help: no handoff and no configuration.
+    match completions_shell(&cli) {
+        Some(kind) => Route::Print(completions::script(kind)),
         None => Route::Public(cli),
+    }
+}
+
+/// The shell a valid `completions` line asks a script for.
+fn completions_shell(cli: &Cli) -> Option<ShellArg> {
+    match &cli.command {
+        Some(Public::Completions(args)) => args.shell,
+        _ => None,
     }
 }
 
@@ -178,6 +192,7 @@ fn validate(cli: &Cli, argv: &[OsString]) -> Option<Refusal> {
     match command {
         Public::Check(args) => check_rules(args),
         Public::Help(_) => None,
+        Public::Completions(args) if args.shell.is_none() => Some(shell::missing()),
         other if has_terminator(argv) => {
             let name = name_of(other);
             let what = format!("blastit {name} takes no argument after `--`");
@@ -238,6 +253,7 @@ fn name_of(command: &Public) -> &'static str {
         Public::Check(_) => "check",
         Public::Fmt(_) => "fmt",
         Public::Lsp(_) => "lsp",
+        Public::Completions(_) => "completions",
         Public::Help(_) => "help",
     }
 }
@@ -250,6 +266,7 @@ fn help_flag(cli: &Cli) -> bool {
             Some(Public::Check(args)) => args.help,
             Some(Public::Fmt(args)) => args.help,
             Some(Public::Lsp(args)) => args.help,
+            Some(Public::Completions(args)) => args.help,
             Some(Public::Help(_)) | None => false,
         }
 }
@@ -262,6 +279,7 @@ fn selected(cli: &Cli) -> Topic {
         Some(Public::Check(_)) => Topic::Check,
         Some(Public::Fmt(_)) => Topic::Fmt,
         Some(Public::Lsp(_)) => Topic::Lsp,
+        Some(Public::Completions(_)) => Topic::Completions,
     }
 }
 
@@ -279,7 +297,12 @@ fn topic_on_line(argv: &[OsString]) -> Topic {
 fn first_is_public(argv: &[OsString]) -> bool {
     argv.first()
         .and_then(|word| word.to_str())
-        .is_some_and(|word| matches!(word, "dev" | "check" | "test" | "fmt" | "lsp" | "help"))
+        .is_some_and(|word| {
+            matches!(
+                word,
+                "dev" | "check" | "test" | "fmt" | "lsp" | "completions" | "help"
+            )
+        })
 }
 
 /// Whether an argument's key is one the internal grammar owns.

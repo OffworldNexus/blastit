@@ -288,7 +288,7 @@ fn the_help_names_both_flags_in_one_line_each() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("-q and -v may stand before or after the command. They have no effect on fmt, lsp or help.\n"),
+        stdout.contains("-q and -v may stand before or after the command. They have no effect on fmt, lsp, help or completions.\n"),
         "{stdout}"
     );
 }

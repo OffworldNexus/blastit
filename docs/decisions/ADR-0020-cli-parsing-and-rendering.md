@@ -118,6 +118,8 @@ Stage 0's constraints hold:
 - `blastit dev`'s usage errors exit `2` instead of `1`, and `docs/reference/cli.md` changes in S1. `dev`'s hidden `--random-source` test hook leaves the public grammar.
 - A future command gets its help, refusals, colour and completions by declaring an `Args` struct and a `CommandDoc`. It writes no layout code.
 
+**`clap_complete` 4.6.12 (S2, #617 choice 4A).** It is pinned once in the workspace with `default-features = false`, and enabled by `blastit` alone. It generates the bash, zsh and fish scripts from `Cli::command()`, the public grammar, and from nothing else. Its licence is MIT OR Apache-2.0 and its `rust-version` is 1.85, below the workspace's 1.88. Its only dependency is `clap`, already locked, so the lock gains one package: `Cargo.lock` changes by 10 lines (`clap_complete` and its entry under `blastit`) and no other crate. The release-binary size delta of this change is not measured.
+
 ## Rejected alternatives
 
 - **Keep hand parsing.** It has no suggestions and no completions, its exit codes are already inconsistent, and it panics on non-UTF-8.

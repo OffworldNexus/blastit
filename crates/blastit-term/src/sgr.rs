@@ -21,6 +21,21 @@ fn open(role: Role) -> Option<&'static str> {
     }
 }
 
+/// `line` without its SGR sequences: the text a terminal shows, which is what its width is.
+pub(crate) fn strip(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut in_sequence = false;
+    for c in line.chars() {
+        match (in_sequence, c) {
+            (false, '\x1b') => in_sequence = true,
+            (true, 'm') => in_sequence = false,
+            (true, _) => {}
+            (false, _) => out.push(c),
+        }
+    }
+    out
+}
+
 /// Appends `text` in `role`, wrapped in its sequences when `colour` is on and plain
 /// otherwise.
 pub(crate) fn paint(out: &mut String, role: Role, colour: bool, text: &str) {
