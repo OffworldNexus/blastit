@@ -75,12 +75,12 @@ pub fn refuse_text(message: &str) -> ! {
 
 /// Whether a boot that has not read its settings yet should refuse in prose.
 ///
-/// This is the composition root's one read of `BLASTIT_LOG_FORMAT`, taken
-/// before `Config::from_env` can fail: a pipeline that asked for `json` still
-/// gets the event stream, and a person at a terminal gets a sentence on stderr.
-/// `colour` is the terminal decision the same root made, never a probe here.
+/// The root read `BLASTIT_LOG_FORMAT` before `Config::from_env` can fail, and
+/// carries the answer in `colour`: a pipeline that asked for `json` still gets the
+/// event stream, and a person at a terminal gets a sentence on stderr. Nothing here
+/// reads the environment or a terminal.
 pub fn text_refusals(colour: Colour) -> bool {
-    colour.stderr && std::env::var_os("BLASTIT_LOG_FORMAT").is_none_or(|format| format != "json")
+    colour.stderr && !colour.json_log
 }
 
 /// One startup phase line, on stderr, before a wait that can take a while

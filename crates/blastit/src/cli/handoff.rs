@@ -48,8 +48,8 @@
 //! BLASTIT_BIN=/usr/local/bin/blastit`), and a refusal there would refuse the
 //! artifact the operator installed.
 
-use std::env;
 use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::fs::{File, Metadata};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -61,6 +61,7 @@ use rustix::process::geteuid;
 
 use super::Command;
 use super::busy::retry_exec;
+use super::environment::Handoff;
 use super::exec::exec_verified;
 
 /// Non-empty once a handoff has happened, so the project's `blastit` does not
@@ -68,16 +69,7 @@ use super::exec::exec_verified;
 pub(super) const DONE: &str = "BLASTIT_HANDOFF_DONE";
 
 /// The documented escape hatch: any value but `""`/`"0"` turns handoff off.
-const NO_HANDOFF: &str = "BLASTIT_NO_LOCAL_HANDOFF";
-
-/// The venv the user activated. Ambient: when it is set there is **no**
-/// `./.venv` fallback, so a shell outside the project cannot silently hop — but
-/// a failure is a skip, exactly like the auto-discovered locations.
-const VIRTUAL_ENV: &str = "VIRTUAL_ENV";
-
-/// The one name that *does* point at a path (`BLASTIT_BIN`, the wheel's own
-/// override): a failure is a refusal (`exit 1`), not a skip.
-const EXPLICIT: &str = "BLASTIT_BIN";
+pub(super) const NO_HANDOFF: &str = "BLASTIT_NO_LOCAL_HANDOFF";
 
 /// One location that may hold the project's own `blastit`.
 struct Candidate {
@@ -129,14 +121,14 @@ impl Verified {
 /// Returns `Some(status)` only for a refusal this image must report: a
 /// `$BLASTIT_BIN` that failed a check. On a valid handoff the process image is
 /// replaced and this never returns.
-pub(super) fn attempt(command: Command, argv: &[String]) -> Option<u8> {
+pub(super) fn attempt(command: Command, argv: &[OsString], handoff: &Handoff) -> Option<u8> {
     let name = name(command, argv)?;
-    if disabled() {
+    if handoff.off {
         return None;
     }
     // A working directory that cannot be named has no project in it.
-    let cwd = env::current_dir().ok()?;
-    for candidate in candidates(&cwd) {
+    let cwd = handoff.cwd.as_deref()?;
+    for candidate in candidates(cwd, handoff) {
         // Absent is not a failure: the project simply has no `blastit` there.
         if std::fs::symlink_metadata(&candidate.path).is_err() {
             continue;
@@ -183,22 +175,14 @@ pub(super) fn attempt(command: Command, argv: &[String]) -> Option<u8> {
 /// the one shape that never hands off.
 ///
 /// It comes from `argv`, not from [`Command`]: `blastit test` is `Check`, and a
-/// handoff that reported `blastit check:` would name a command nobody typed.
-fn name(command: Command, argv: &[String]) -> Option<&str> {
+/// handoff that reported `blastit check:` would name a command nobody typed. A word
+/// that is not UTF-8 is no command this build names, so it has no name to report.
+fn name(command: Command, argv: &[OsString]) -> Option<&str> {
     match command {
         Command::Dev | Command::Check | Command::Fmt | Command::Lsp => {
-            argv.first().map(String::as_str)
+            argv.first().and_then(|word| word.to_str())
         }
-        Command::Serve => None,
     }
-}
-
-/// `§4`'s two switches: a handoff already happened, or the user turned it off.
-fn disabled() -> bool {
-    if env::var_os(DONE).is_some_and(|value| !value.is_empty()) {
-        return true;
-    }
-    env::var_os(NO_HANDOFF).is_some_and(|value| !value.is_empty() && value != "0")
 }
 
 /// Writes the fixed refusal sentence and returns the status for it.
@@ -218,11 +202,9 @@ fn refuse(name: &str, path: &Path, reason: &str) -> u8 {
 /// preferring a `./.venv` next to the working directory would answer a different
 /// question. `$BLASTIT_BIN` is appended last and is the only *explicit* one: the
 /// user named a path there, so it fails closed instead of being skipped.
-fn candidates(cwd: &Path) -> Vec<Candidate> {
+fn candidates(cwd: &Path, handoff: &Handoff) -> Vec<Candidate> {
     let mut candidates = Vec::with_capacity(4);
-    let venv = env::var_os(VIRTUAL_ENV)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from);
+    let venv = handoff.venv.clone();
     candidates.push(Candidate {
         path: match venv {
             Some(venv) => venv.join("bin").join("blastit"),
@@ -238,9 +220,9 @@ fn candidates(cwd: &Path) -> Vec<Candidate> {
         path: cwd.join("node_modules/.bin/blastit"),
         explicit: false,
     });
-    if let Some(named) = env::var_os(EXPLICIT).filter(|value| !value.is_empty()) {
+    if let Some(named) = handoff.explicit.clone() {
         candidates.push(Candidate {
-            path: PathBuf::from(named),
+            path: named,
             explicit: true,
         });
     }

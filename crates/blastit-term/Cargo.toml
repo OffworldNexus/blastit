@@ -1,0 +1,32 @@
+[package]
+name = "blastit-term"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# This crate is the only one that writes to a terminal (ADR-0020, cli-ux.md §4.7),
+# so its own lints are set here: the workspace table is not inherited, and the
+# print and dbg bans apply to this crate alone until S4 makes them workspace-wide.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
+
+[dependencies]
+unicode-width.workspace = true
+
+# The writer to fd 1 and fd 2 (`out.rs`). `std::io` handles elsewhere, because
+# blastit-lsp ships for Windows and macOS as well.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.5", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+vt100.workspace = true

@@ -194,7 +194,7 @@ fn help_lists_the_commands_and_presets_but_never_the_internal_flags() {
         "a refusal writes nothing to stdout"
     );
     assert!(
-        String::from_utf8_lossy(&unknown.stderr).contains("unknown subcommand 'wat'"),
+        String::from_utf8_lossy(&unknown.stderr).contains("blastit has no command `wat`"),
         "{unknown:?}"
     );
 }
@@ -215,22 +215,22 @@ fn a_bad_command_line_exits_with_its_documented_status() {
     for case in [
         Rejection {
             argv: &["dev", "--manifest", "x"],
-            code: 1,
+            code: 2,
             stderr: "--manifest",
         },
         Rejection {
             argv: &["dev", "--preset", "x"],
-            code: 1,
+            code: 2,
             stderr: "--preset",
         },
         Rejection {
             argv: &["dev", "--port", "70000"],
-            code: 1,
+            code: 2,
             stderr: "--port",
         },
         Rejection {
             argv: &["dev", "--host", "999.9.9.9"],
-            code: 1,
+            code: 2,
             stderr: "--host",
         },
         // Production has no `--port`: the listener is the `PORT` setting, and
@@ -243,7 +243,7 @@ fn a_bad_command_line_exits_with_its_documented_status() {
         Rejection {
             argv: &["-p", "8080"],
             code: 2,
-            stderr: "--port",
+            stderr: "`-p`",
         },
         Rejection {
             argv: &["check", "--manifest", "x"],
@@ -305,10 +305,10 @@ fn a_bad_command_line_exits_with_its_documented_status() {
 #[test]
 fn an_unknown_preset_names_the_valid_presets_and_exits_two() {
     let cli = Cli::new("preset");
-    for (environment, arguments, source) in [
-        (&[][..], &["--preset", "nope"][..], "--preset"),
-        (&[][..], &["--preset=nope"][..], "--preset"),
-        (&[("BLASTIT_PRESET", "nope")][..], &[][..], "BLASTIT_PRESET"),
+    // `cli-ux.md` §1.2: the flag's refusal, byte for byte.
+    for (environment, arguments) in [
+        (&[][..], &["--preset", "nope"][..]),
+        (&[][..], &["--preset=nope"][..]),
     ] {
         let output = cli.run_env(arguments, environment);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}: {output:?}");
@@ -317,32 +317,21 @@ fn an_unknown_preset_names_the_valid_presets_and_exits_two() {
             "{arguments:?} wrote stdout: {}",
             String::from_utf8_lossy(&output.stdout)
         );
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        // The refusal paragraph, without the usage block under it: the usage
-        // always names `--preset`, so asking the whole text would not tell the
-        // two spellings apart.
-        let (refusal, usage) = stderr
-            .split_once("usage:")
-            .unwrap_or_else(|| panic!("no usage block in `{stderr}`"));
-        assert!(usage.contains("digitalocean-paas"), "{stderr}");
-        assert!(refusal.contains("unknown preset `nope`"), "{stderr}");
-        assert!(
-            refusal.contains(source),
-            "the refusal names the spelling that was used ({source}): {refusal}"
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "error: there is no preset `nope`\n  why: the presets are digitalocean-paas and compose-traefik\n  fix: blastit --help\n",
+            "{arguments:?}"
         );
-        let other = if source == "--preset" {
-            "BLASTIT_PRESET"
-        } else {
-            "--preset"
-        };
-        assert!(
-            !refusal.contains(other),
-            "the refusal blames a spelling the user did not use ({other}): {refusal}"
-        );
-        for preset in ["digitalocean-paas", "compose-traefik"] {
-            assert!(refusal.contains(preset), "{preset} is missing: {refusal}");
-        }
     }
+
+    // The variable names itself, so the refusal says which spelling was wrong.
+    let variable = cli.run_env(&[], &[("BLASTIT_PRESET", "nope")]);
+    assert_eq!(variable.status.code(), Some(2), "{variable:?}");
+    assert!(variable.stdout.is_empty(), "{variable:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&variable.stderr),
+        "error: BLASTIT_PRESET: there is no preset `nope`\n  why: the presets are digitalocean-paas and compose-traefik\n  fix: blastit --help\n",
+    );
 
     // The other spelling of a *known* preset is accepted by the grammar and
     // reaches stage 0: on this unprivileged host that is the capability refusal
@@ -365,7 +354,7 @@ fn an_unknown_preset_names_the_valid_presets_and_exits_two() {
     assert_eq!(mixed.status.code(), Some(2), "{mixed:?}");
     assert!(mixed.stdout.is_empty(), "{mixed:?}");
     assert!(
-        String::from_utf8_lossy(&mixed.stderr).contains("unknown preset `nope`"),
+        String::from_utf8_lossy(&mixed.stderr).contains("there is no preset `nope`"),
         "{mixed:?}"
     );
 }
@@ -417,26 +406,28 @@ fn colour_is_decided_per_stream_and_the_two_variables_turn_it_off() {
         )
     });
     let cli = Cli::new("colour");
-    let help = shell_command(&["--help"]);
 
-    // Both streams are a terminal: the help is coloured.
-    let coloured = run_in_pty(&script, &cli.dir, &help, &[("TERM", "xterm-256color")]);
-    assert_eq!(coloured.status.code(), Some(0), "{coloured:?}");
+    // The help page is plain text on every stream: it never carries colour, so a
+    // terminal gets the same bytes as a pipe.
+    let help = shell_command(&["--help"]);
+    let plain = run_in_pty(&script, &cli.dir, &help, &[("TERM", "xterm-256color")]);
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
     assert!(
-        String::from_utf8_lossy(&coloured.stdout).contains('\u{1b}'),
-        "a terminal on stdout gets colour: {}",
-        String::from_utf8_lossy(&coloured.stdout)
+        !String::from_utf8_lossy(&plain.stdout).contains('\u{1b}'),
+        "the help page is plain text: {}",
+        String::from_utf8_lossy(&plain.stdout)
     );
 
-    // Each variable alone is enough to forbid it — and an empty `NO_COLOR` is
-    // not "no colour".
+    // The refusal is what carries colour on a terminal. Each variable alone is
+    // enough to forbid it, and an empty `NO_COLOR` is not "no colour".
+    let refusal = shell_command(&["--preset", "nope"]);
     for (environment, coloured_expected) in [
         (&[("TERM", "xterm-256color"), ("NO_COLOR", "1")][..], false),
         (&[("TERM", "dumb"), ("NO_COLOR", "")][..], false),
         (&[("TERM", "xterm-256color"), ("NO_COLOR", "")][..], true),
     ] {
-        let output = run_in_pty(&script, &cli.dir, &help, environment);
-        assert_eq!(output.status.code(), Some(0), "{environment:?}: {output:?}");
+        let output = run_in_pty(&script, &cli.dir, &refusal, environment);
+        assert_eq!(output.status.code(), Some(2), "{environment:?}: {output:?}");
         let has_escape = String::from_utf8_lossy(&output.stdout).contains('\u{1b}');
         assert_eq!(
             has_escape,
@@ -484,7 +475,7 @@ fn colour_is_decided_per_stream_and_the_two_variables_turn_it_off() {
     );
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     let written = fs::read_to_string(&err_file).expect("the redirected refusal was written");
-    assert!(written.contains("unknown preset `nope`"), "{written}");
+    assert!(written.contains("there is no preset `nope`"), "{written}");
     assert!(
         !written.contains('\u{1b}'),
         "a file never gets escape codes: {written}"
