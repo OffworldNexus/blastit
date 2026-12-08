@@ -5,6 +5,7 @@
 //! the exit status a caller (the binary, or the wheel's console script) exits
 //! with.
 
+use crate::config::Overrides;
 use crate::host::Host;
 use crate::logs::Colour;
 
@@ -15,8 +16,13 @@ use super::{CheckOptions, DevOptions, FMT_FAILURE, FMT_NOT_CANONICAL, FmtOptions
 /// The grammar above decided *what* to run; this hands the options to stage 0's
 /// unprivileged mode, which never returns: it either `execve`s stage 1 or exits
 /// non-zero. `host` is the installation, exactly as it is for production.
-pub(super) fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> u8 {
-    crate::stage0::run_dev(host, options, colour)
+pub(super) fn run_dev(
+    host: &Host,
+    options: &DevOptions,
+    colour: Colour,
+    overrides: Overrides,
+) -> u8 {
+    crate::stage0::run_dev(host, options, colour, overrides)
 }
 
 /// The `blastit check` engine (`MA.2.3.5`).
@@ -24,8 +30,13 @@ pub(super) fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> u8 {
 /// The grammar above decided *what* to audit; this hands the options to
 /// [`crate::check::run`], which owns the transaction: validate, start dbproxy,
 /// run pytest, audit, and — under `--learn` only — write (`R3..R5`, `R30`).
-pub(super) fn run_check(host: &Host, options: &CheckOptions, colour: Colour) -> u8 {
-    crate::check::run(host, options, colour)
+pub(super) fn run_check(
+    host: &Host,
+    options: &CheckOptions,
+    colour: Colour,
+    overrides: Overrides,
+) -> u8 {
+    crate::check::run(host, options, colour, overrides)
 }
 
 // The `blastit lsp` session lives in `cli.rs`, beside the dispatcher: a protected

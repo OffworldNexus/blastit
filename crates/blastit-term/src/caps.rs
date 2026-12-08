@@ -9,7 +9,7 @@ pub const MAX_WIDTH: usize = 500;
 /// The widest prose wraps, and the width of a stream that is not a terminal.
 pub const TEXT_WIDTH: usize = 80;
 
-/// The `--color` value. S1 has no flag, so every command runs with `Auto`.
+/// The `--color` value. `Auto` when the flag is absent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ColorChoice {
     /// Colour where the rules of R4 say so.
@@ -107,9 +107,8 @@ pub fn caps(facts: &Facts) -> Caps {
     };
     let width = if facts.tty {
         facts
-            .winsize
-            .filter(|width| *width > 0)
-            .or(facts.columns)
+            .columns
+            .or(facts.winsize.filter(|width| *width > 0))
             .map(|width| width.clamp(MIN_WIDTH, MAX_WIDTH))
     } else {
         None

@@ -9,7 +9,7 @@ use blastit_manifest::Manifest;
 use blastit_sys::pipe;
 
 use crate::cli::DevOptions;
-use crate::config::{Config, LogFormat};
+use crate::config::{Config, Overrides};
 use crate::dev_learn::{DevRoot, PRIVILEGE};
 use crate::host::Host;
 use crate::logs::{Colour, Emitter, output_event};
@@ -35,7 +35,7 @@ use super::no_php_support;
 use super::no_python_support;
 #[cfg(feature = "php")]
 use super::php_boot_gate;
-use super::{NodeScope, node_refusal};
+use super::{BootStep, NodeScope, boot_step, learn_badge, node_refusal};
 
 mod abort;
 mod exec;
@@ -85,8 +85,9 @@ pub(super) fn memory_refusal(usage: &mem_usage::Usage, config: &Config) -> Optio
 /// socket, and hands both to stage 1, which drains them and writes the manifest
 /// on a clean `SIGTERM` (`R29`).
 ///
-/// `colour` is the decision the command line made once (`A-4`).
-pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
+/// `colour` is the decision the command line made once (`A-4`). `overrides` is what
+/// `-q`/`-v` asked for (`cli-ux.md` §4.5).
+pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour, overrides: Overrides) -> ! {
     // `S3`: a non-loopback bind has no authentication at all, so it needs the
     // second acknowledgement and says so before anything is written to stdout.
     if !crate::dev_learn::is_loopback(&options.host) && !crate::dev_learn::expose_requested() {
@@ -101,7 +102,7 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
     let exposed = !crate::dev_learn::is_loopback(&options.host);
 
     // `R2`, `R10`: `pretty` by default and `BLASTIT_PRESET` never read.
-    let mut config = match Config::for_dev() {
+    let mut config = match Config::for_dev(overrides) {
         Ok(config) => config,
         Err(err) => dev_fail(&err.to_string()),
     };
@@ -216,6 +217,7 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
     {
         dev_fail(&message);
     }
+    boot_step(&emitter, BootStep::ManifestChecked);
     let prepared = match blastit_env::build_from_process(&manifest, config.env_strip.as_deref()) {
         Ok(prepared) => prepared,
         Err(errors) => dev_fail(&format!("{errors}")),
@@ -273,6 +275,7 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
         Ok(listeners) => listeners,
         Err(message) => fail_dev_root(&root, &message),
     };
+    boot_step(&emitter, BootStep::SocketsBound);
 
     // `--learn`: dbproxy writes observations to `obs_write` (attributing each
     // statement directly from its per-route `ListenerSpec.route`) and stage 1
@@ -305,6 +308,7 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
         learn.as_ref().map(|(_, obs)| obs.as_raw_fd()),
         policy.as_ref().map(|(_, dbproxy)| dbproxy.as_raw_fd()),
     );
+    boot_step(&emitter, BootStep::DbproxyForked);
     // dbproxy has its own copy of its end now; the parent must not keep one, or
     // the channel would stay open after dbproxy exits.
     let policy = match policy {
@@ -325,8 +329,10 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
     };
 
     // Only now that the boot is known-good does anything reach stdout: the
-    // banner, the boot event and the exposure warning (§1.2, §1.1).
-    if config.log_format == LogFormat::Pretty {
+    // banner, the boot event and the exposure warning (§1.2, §1.1). The banner is
+    // information, so `-q` (and any level above `info`) leaves it out. Then the
+    // `--learn` badge is a `warn` row, so a run that hid the banner still says so.
+    if emitter.is_pretty() && emitter.shows(Level::Info) {
         print!(
             "{}",
             crate::dev_learn::banner(
@@ -337,6 +343,8 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
                 options.learn
             )
         );
+    } else if emitter.is_pretty() && options.learn {
+        learn_badge(&emitter);
     }
     emitter.emit(&Event::now(
         Component::Init,
@@ -403,6 +411,7 @@ pub fn run_dev(host: &Host, options: &DevOptions, colour: Colour) -> ! {
         );
     }
 
+    boot_step(&emitter, BootStep::Stage1Exec);
     exec_stage1_dev(DevExec {
         boot: &boot,
         host_addr: options.host,

@@ -3,14 +3,14 @@
 //! `handoff::verify` has already checked the two descriptors; this module only
 //! starts them. A busy file is retried by the caller (`busy::retry_while_busy`).
 
-use std::env;
 use std::ffi::{CString, OsStr, OsString};
 use std::io;
 use std::os::fd::AsFd;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileExt;
 use std::ptr;
 
+use super::environment::Snapshot;
 use super::handoff::{DONE, Verified};
 
 /// `arguments` is the whole command line as this process received it — `dev`,
@@ -19,8 +19,12 @@ use super::handoff::{DONE, Verified};
 ///
 /// Never returns on success. Everything this needs — `argv`, `envp`, the
 /// finished strings, and both descriptors — outlives the call, which is the
-/// whole contract of `execve`.
-pub(super) fn exec_verified(verified: &Verified, arguments: &[OsString]) -> io::Error {
+/// whole contract of `execve`. `snapshot` is the environment the image gets.
+pub(super) fn exec_verified(
+    verified: &Verified,
+    arguments: &[OsString],
+    snapshot: &Snapshot,
+) -> io::Error {
     let mut magic = [0u8; 4];
     match verified.bin.read_at(&mut magic, 0) {
         Ok(read) if read == magic.len() => {}
@@ -48,7 +52,7 @@ pub(super) fn exec_verified(verified: &Verified, arguments: &[OsString]) -> io::
             }
         }
     }
-    let entries = environment();
+    let entries = environment(snapshot);
     if magic == *b"\x7fELF" {
         // The kernel starts the **verified descriptor** —
         // `execveat(bin_fd, "", …, AT_EMPTY_PATH)` — so the file `fstat`ed above
@@ -87,16 +91,17 @@ pub(super) fn exec_verified(verified: &Verified, arguments: &[OsString]) -> io::
     io::Error::last_os_error()
 }
 
-/// The environment the new image gets: this one, plus [`DONE`].
-fn environment() -> Vec<CString> {
+/// The environment the new image gets: every entry of `snapshot`, byte for byte,
+/// without any stale [`DONE`], and exactly one `DONE=1` at the end.
+pub(super) fn environment(snapshot: &Snapshot) -> Vec<CString> {
     let mut entries = Vec::new();
-    for (key, value) in env::vars_os() {
+    for (key, value) in snapshot.entries() {
         if key == DONE {
             continue;
         }
-        let mut entry = key.into_vec();
+        let mut entry = key.as_bytes().to_vec();
         entry.push(b'=');
-        entry.extend_from_slice(&value.into_vec());
+        entry.extend_from_slice(value.as_bytes());
         if let Ok(entry) = CString::new(entry) {
             entries.push(entry);
         }

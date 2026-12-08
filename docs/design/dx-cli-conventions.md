@@ -34,7 +34,7 @@ flowchart LR
 
 | Option | Where | Same as |
 |---|---|---|
-| `--color auto\|always\|never` | anywhere | `NO_COLOR=1` (never), `CLICOLOR_FORCE=1` (always) |
+| `--color auto\|always\|never` | anywhere | overrides `NO_COLOR`, `TERM=dumb` and `CLICOLOR_FORCE` unless it is `auto` |
 | `-q`, `--quiet` | anywhere | `BLASTIT_LOG_LEVEL=warn` |
 | `-v`, `--verbose` | anywhere | `BLASTIT_LOG_LEVEL=debug` |
 | `-h`, `--help` | anywhere | `blastit help COMMAND` |

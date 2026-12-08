@@ -126,6 +126,13 @@ impl Emitter {
         self.format == LogFormat::Pretty
     }
 
+    /// Whether a line of `level` passes this emitter's minimum level. Anything that is
+    /// printed as information, and is not an event (a phase line, the banner), asks this
+    /// rather than the level itself, so `-q` and `BLASTIT_LOG_LEVEL` hide it together.
+    pub fn shows(&self, level: Level) -> bool {
+        level >= self.level
+    }
+
     /// Whether a fatal refusal from this emitter is text on stderr.
     pub fn refuses_in_text(&self) -> bool {
         self.refusals
@@ -297,5 +304,22 @@ fn passes(level: Option<&str>, minimum: Level) -> bool {
     match level {
         Some(text) => text.parse::<Level>().map_or(true, |level| level >= minimum),
         None => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `shows` is the minimum level and everything above it: at `warn`, an `info`
+    /// line is hidden and `warn` and `error` print. Nothing is written, so no
+    /// descriptor is needed.
+    #[test]
+    fn shows_is_the_minimum_level_and_everything_above_it() {
+        let emitter = Emitter::new(-1, LogFormat::Pretty, Level::Warn, false);
+        assert!(!emitter.shows(Level::Debug));
+        assert!(!emitter.shows(Level::Info));
+        assert!(emitter.shows(Level::Warn));
+        assert!(emitter.shows(Level::Error));
     }
 }

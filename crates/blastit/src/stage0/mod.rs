@@ -26,7 +26,7 @@ use blastit_events::{
 };
 use blastit_manifest::{Manifest, UidLayout};
 
-use crate::config::{Config, LogFormat, Privilege};
+use crate::config::{Config, LogFormat, Overrides, Privilege};
 // The two provenance types are the deployment gate's (`php` only): the rest of
 // stage 0 names neither.
 use crate::host::Host;
@@ -46,8 +46,10 @@ mod privilege;
 #[cfg(feature = "python")]
 mod project_python;
 mod sockets;
+mod steps;
 
 pub use dev::run_dev;
+pub(crate) use steps::{BootStep, boot_step, learn_badge};
 
 pub(crate) use document::{PROBE_TIMEOUT_DEFAULT, PROBE_TIMEOUT_MEMBER, RESTART_MEMBER};
 #[cfg(feature = "php")]
@@ -182,7 +184,9 @@ pub const MAX_CONFIG_DOCUMENT: usize = 60 * 1024;
 ///
 /// `colour` is the terminal decision the command line's composition root made
 /// once (`A-4`): this image never asks its descriptors again.
-pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
+///
+/// `overrides` is what `-q`/`-v` asked for, decided by the root (`cli-ux.md` §4.5).
+pub fn run(host: &Host, preset: Option<&str>, colour: Colour, overrides: Overrides) -> ! {
     // §8.1: the log format is one of the *settings*, and stage 0's first lines
     // are made before there is a configuration to read it from — so they are
     // kept here, in the order they were made, and written out once the settings
@@ -253,7 +257,7 @@ pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
     // anything is forked.
     warn_about_siblings(&mut early);
 
-    let mut config = match Config::from_env(preset) {
+    let mut config = match Config::from_env(preset, overrides) {
         Ok(config) => config,
         Err(err) => fail_early(&mut early, human_refusals, &err.to_string()),
     };
@@ -386,6 +390,7 @@ pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
     ) {
         fail(&emitter, &message);
     }
+    boot_step(&emitter, BootStep::ManifestChecked);
     for warning in &warnings {
         emitter.emit(&Event::now(
             Component::Init,
@@ -447,7 +452,9 @@ pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
     }
 
     let listeners = bind_view_sockets(&emitter, &manifest, &prepared, &layout, &serve_gates);
+    boot_step(&emitter, BootStep::SocketsBound);
     let dbproxy = fork_dbproxy(&emitter, &config, &placement, &prepared, listeners);
+    boot_step(&emitter, BootStep::DbproxyForked);
 
     // The interpreter's import path travels in the configuration, not in the
     // environment: stage 1 is `execve`'d as an interpreter of its own (§4), and
@@ -473,6 +480,7 @@ pub fn run(host: &Host, preset: Option<&str>, colour: Colour) -> ! {
         .map(|dir| dir.into_os_string().into_vec());
 
     // Everything a secret touched is gone from the process image in one step.
+    boot_step(&emitter, BootStep::Stage1Exec);
     exec_stage1(
         &emitter,
         &config,
