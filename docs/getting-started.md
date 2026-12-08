@@ -14,7 +14,11 @@ Python views need CPython 3.13, 3.14 or 3.15 on the host ([install table](instal
 ## 2. Write two files
 
 === "Python (WSGI)"
-    `blastit check` runs `pytest -q`, so the project needs it: `uv add --dev pytest`.
+    Create the project first, in the folder that holds these files. Needs [uv](https://docs.astral.sh/uv/). `blastit check` runs `pytest -q`, so add pytest:
+    ```console
+    $ uv init --app --python 3.14
+    $ uv add --dev blastit pytest
+    ```
     ```python title="hello.py"
     def application(environ, start_response):
         start_response("200 OK", [("Content-Type", "text/plain")])
@@ -29,11 +33,8 @@ Python views need CPython 3.13, 3.14 or 3.15 on the host ([install table](instal
     view hello GET "/*" {
     }
     ```
-
     ```console
-    $ blastit dev
-      blastit dev · single-uid simulation · http://127.0.0.1:8080
-      view  hello  GET, HEAD  /.*
+    $ blastit check   # exits 3, "no tests ran", until a test exists
     ```
 
 === "PHP"

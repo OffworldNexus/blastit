@@ -3,8 +3,11 @@
 ## SvelteKit
 
 ```console
-$ npx sv create my-kit --template minimal --types ts --no-add-ons --install npm
-$ cd my-kit && printf 'entrypoint vite\n\nview site "/*" {\n}\n' > Blastfile
+$ npx sv create my-kit \
+  --template minimal --types ts \
+  --no-add-ons --install npm
+$ cd my-kit && \
+  printf 'entrypoint vite\n\nview site "/*" {\n}\n' > Blastfile
 $ blastit dev
 ```
 
@@ -32,7 +35,8 @@ For a production build, scaffold with the Node adapter instead, replacing the fi
 
 ```console
 $ npx create-react-router@latest my-rr --yes
-$ cd my-rr && printf 'entrypoint vite\n\nview site "/*" {\n}\n' > Blastfile
+$ cd my-rr && \
+  printf 'entrypoint vite\n\nview site "/*" {\n}\n' > Blastfile
 $ blastit dev
 ```
 
@@ -40,10 +44,10 @@ The same Blastfile serves the React Router welcome page: `GET /` returns `200`, 
 
 For a production boot, React Router needs a server handler that imports your build. [The Blastfile for Node](../node/blastfile.md#react-router) gives the three lines, and [Production](production.md) gives the rules.
 
-| Framework | Scaffold | Page at `/` | Production |
-|---|---|---|---|
-| SvelteKit (Kit 3, Vite 8) | `sv create`, minimal, TypeScript | `<h1>Welcome to SvelteKit</h1>` | `adapter-node` writes `build/handler.js` |
-| React Router (v8, Vite 8) | `create-react-router --yes` | the welcome page, title `New React Router App` | server handler, see [Blastfile](../node/blastfile.md#react-router) |
+| Framework | Page at `/` | Production |
+|---|---|---|
+| SvelteKit (Kit 3, Vite 8): scaffold `sv create`, minimal, TypeScript | `<h1>Welcome to SvelteKit</h1>` | `adapter-node` writes `build/handler.js` |
+| React Router (v8, Vite 8): scaffold `create-react-router --yes` | the welcome page, title `New React Router App` | server handler, see [Blastfile](../node/blastfile.md#react-router) |
 
 !!! note "The first request is slow"
 
