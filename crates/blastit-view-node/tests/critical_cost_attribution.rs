@@ -89,11 +89,11 @@ fn boot(host: &Host, name: &str) -> Result<Launched, String> {
     Ok(launched)
 }
 
-/// Whether `charged` is within a tenth of `truth`.
-fn within_a_tenth(charged: u64, truth: u64) -> bool {
-    charged.abs_diff(truth) * 10 <= truth
-}
-
+/// One flow spins 50 ms inside a request beside eight quiet flows. The spinner must keep at
+/// least 90 % of its own CPU and be charged no more than that CPU plus `SLACK_NS`. Its excess
+/// is a fixed per-request overhead, not a share of the spin: about 1.4-2.5 ms measured, and
+/// 5.3-5.7 ms in the two load failures (#670), so a proportional tenth cannot hold it.
+/// Each quiet flow stays under `QUIET_CEILING_NS`.
 fn a_spinning_flow_is_charged_its_own_cpu_while_eight_quiet_flows_run(
     host: &Host,
 ) -> Result<(), String> {
@@ -126,7 +126,13 @@ fn spin_beside_quiet(launched: &mut Launched) -> Result<(), String> {
             "the spin measured {truth} ns, under 50 ms: the case proves nothing"
         ));
     }
-    if !within_a_tenth(spinner.cost, truth) {
+    if spinner.cost.saturating_mul(10) < truth.saturating_mul(9) {
+        return Err(format!(
+            "the spinning flow spun {truth} ns but was charged {} ns: its own CPU was lost",
+            spinner.cost
+        ));
+    }
+    if spinner.cost > truth + SLACK_NS {
         return Err(format!(
             "the spinning flow was charged {} ns for {truth} ns of its own CPU",
             spinner.cost

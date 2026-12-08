@@ -14,6 +14,8 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+#[cfg(feature = "node")]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "node")]
 use std::process::Command;
@@ -343,14 +345,26 @@ pub fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// `npm` in `dir` under `path`, which must succeed.
+/// `npm` in `dir` under `path`, which must succeed. The run is spawned in its own process
+/// group. At the probe limit (`BLASTIT_PROBE_TIMEOUT_MS`) the group is killed, which reaches
+/// the processes still in npm's group (its lifecycle children), and the case fails naming the
+/// command. A harness killed outright cannot do that, and can orphan npm.
 #[cfg(feature = "node")]
 pub fn npm(dir: &Path, path: &str, args: &[&str]) {
-    let status = Command::new("npm")
+    let mut child = Command::new("npm")
         .env("PATH", path)
         .current_dir(dir)
         .args(args)
-        .status()
+        .process_group(0)
+        .spawn()
         .expect("run npm");
-    assert!(status.success(), "npm {args:?} failed in {}", dir.display());
+    let limit = super::lab::probe_limit();
+    match blastit_testkit::child::wait_group_or_kill(&mut child, limit) {
+        Some(status) => assert!(status.success(), "npm {args:?} failed in {}", dir.display()),
+        None => panic!(
+            "npm {args:?} in {} did not finish within {limit:?} (BLASTIT_PROBE_TIMEOUT_MS): \
+             its process group was killed",
+            dir.display()
+        ),
+    }
 }

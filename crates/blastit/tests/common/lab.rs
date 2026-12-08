@@ -15,6 +15,7 @@
 
 use std::ffi::OsString;
 use std::process::Command;
+use std::time::Duration;
 
 /// `BLASTIT_PROBE_TIMEOUT_MS`: the clock limit of an entrypoint probe, which a PHP or
 /// Node entry must load within. A loaded lab host can need more than the default to
@@ -85,4 +86,20 @@ fn lab_default(name: &str) -> Option<OsString> {
 /// for a boot that builds its own command rather than through `boot.rs`.
 pub fn forward_with_lab_default(command: &mut Command) {
     Forwarded::from_process_or_lab_default().apply(command);
+}
+
+/// The clock limit a test waits on a view for, as this process sets it: the value of
+/// `BLASTIT_PROBE_TIMEOUT_MS` in milliseconds, else the product default. It is the one bound
+/// of a test's wait on a view blastit itself bounds by the probe limit, so the test gives up
+/// on that view no sooner than blastit does. It is the only parse of that value in the tests.
+#[allow(dead_code)] // only the suites that wait on a probe-bounded view call it
+pub fn probe_limit() -> Duration {
+    let Some(text) = std::env::var_os(PROBE_TIMEOUT_MS) else {
+        return blastit_sys::PROBE_TIMEOUT_DEFAULT;
+    };
+    let text = text.to_string_lossy().into_owned();
+    let millis = text
+        .parse::<u64>()
+        .unwrap_or_else(|_| panic!("{PROBE_TIMEOUT_MS} is not whole milliseconds: {text:?}"));
+    Duration::from_millis(millis)
 }
