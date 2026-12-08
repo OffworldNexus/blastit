@@ -20,6 +20,11 @@ impl Scheduler {
         else {
             return Ok(());
         };
+        // While a save does not load, a request for a view is answered `500` at once: before
+        // any slot, queue entry or spawn, so no view is asked for it (`dev_error.rs`, #643).
+        if self.dev_error.is_some() {
+            return self.answer_dev_error(stream_id);
+        }
         let retry_after = retry_after_seconds(self.cfg.queue_timeout);
         // A reload's drain admits nothing it cannot serve, but it queues: the
         // replacement serves what arrives (`reject_unserved`).

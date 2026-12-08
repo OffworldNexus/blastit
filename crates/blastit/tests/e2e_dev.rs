@@ -3074,13 +3074,34 @@ fn a_planted_view_directory_is_refused_and_never_chmodded_through() {
     );
 }
 
-/// §4: a `Blastfile` or preloaded module that does not parse prints the
-/// interpreter's own sentence and keeps the last valid configuration serving; a
-/// valid save then reloads once and is served — and a request already in flight
-/// when the save lands is answered instead of dropped.
+/// Polls `GET /` until it answers the refusal page (`500`) with `needle` in its body, for at
+/// most [`BOOT_TIMEOUT`]. The state a refused save sets reaches the scheduler a moment after
+/// its warning is printed (#643).
+#[cfg(feature = "python")]
+fn await_refusal_page(dev: &Dev, needle: &str) -> String {
+    let deadline = Instant::now() + BOOT_TIMEOUT;
+    loop {
+        if let Some(reply) = dev.try_request("GET", "/")
+            && reply.status == 500
+            && reply.body.contains(needle)
+        {
+            return reply.body;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "GET / never answered the refusal page naming `{needle}`:\n{}",
+            dev.text()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// §4: a `Blastfile` or preloaded module that does not parse prints the interpreter's own
+/// sentence, and every request answers the error page that repeats it until a valid save,
+/// which reloads once and is served (#643).
 #[cfg(feature = "python")]
 #[test]
-fn a_broken_save_keeps_serving_and_a_good_one_reloads_without_dropping_a_request() {
+fn a_broken_save_answers_the_error_page_and_a_good_one_reloads() {
     let project = Project::new("reload");
     project.write("Blastfile", RELOAD_MANIFEST);
     project.write("app.py", RELOAD_APP);
@@ -3110,14 +3131,14 @@ fn a_broken_save_keeps_serving_and_a_good_one_reloads_without_dropping_a_request
         "a broken module reloads nothing:\n{}",
         dev.0.text()
     );
+    let page = await_refusal_page(dev.0, "models.py");
     assert!(
-        dev.0.get("/").body.contains("reload:1"),
-        "the last valid configuration keeps serving:\n{}",
-        dev.0.text()
+        page.contains("SyntaxError"),
+        "the error page carries the refusal's sentence:\n{page}"
     );
 
     // A `Blastfile` that does not parse: one warning naming the file and its
-    // position, and the topology keeps answering.
+    // position, and the error page names it too.
     std::fs::write(
         project.path("Blastfile"),
         "app \"app\"\nentrypoint python \"app:app\"\n\nview app regex '.*' {\n",
@@ -3133,17 +3154,8 @@ fn a_broken_save_keeps_serving_and_a_good_one_reloads_without_dropping_a_request
         dev.0.events_named("dev.reload").is_empty(),
         "an invalid manifest must not reload anything"
     );
-    assert!(
-        dev.0.get("/").body.contains("reload:1"),
-        "the previous topology keeps serving the invalid save:\n{}",
-        dev.0.text()
-    );
+    await_refusal_page(dev.0, "Blastfile");
 
-    // The in-flight request: it sleeps inside the app, so the save below lands
-    // while it is being served.
-    let client = dev.0.client();
-    let slow = std::thread::spawn(move || client.get("/slow"));
-    std::thread::sleep(Duration::from_millis(150));
     std::fs::write(project.path("Blastfile"), RELOAD_MANIFEST).expect("the valid manifest");
     std::fs::write(project.path("models.py"), "VERSION = 2\n").expect("the fixed module");
     let reload = dev.0.wait_event_mentioning("dev.reload", "models.py");
@@ -3168,14 +3180,6 @@ fn a_broken_save_keeps_serving_and_a_good_one_reloads_without_dropping_a_request
     assert!(
         !files.is_empty() && files.iter().all(|file| file.starts_with('/')),
         "every changed path is absolute: {files:?}"
-    );
-    let answered = slow.join().expect("the in-flight request thread");
-    assert_eq!(
-        answered.status,
-        200,
-        "a save must not drop a request already in flight: {:?}\n{}",
-        answered.body,
-        dev.0.text()
     );
     // The cycle stops the scheduler and re-execs the image, so a request during
     // it may be accepted and not answered: poll with `try_request`.

@@ -26,20 +26,28 @@
 //! init is single-threaded and holds the GIL for the whole loop: nothing else
 //! could want it, and the zygote needs it to fork.
 
+mod app_check;
 mod children;
 mod ctl;
 mod cycle;
+mod dev_error;
 mod dispatch;
 mod forked;
 mod handoff;
 mod held;
 pub(crate) mod load_probe;
+#[cfg(feature = "node")]
+mod node_check;
 mod policy;
+mod probe_spawn;
+mod sources;
+pub use sources::{ComponentPipes, ReloadSource};
 mod reexec;
 mod reload;
 mod retry;
 mod shutdown;
 mod spawn;
+mod then;
 
 use children::ChildTable;
 use cycle::Cycle;
@@ -56,9 +64,7 @@ use shutdown::Shutdown;
 pub(crate) use spawn::{view_home, view_nproc};
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::CString;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
-use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use blastit_events::{Component, Event, EventKind, ManifestWarning, ReloadCheck};
@@ -80,41 +86,6 @@ struct Source {
     fd: OwnedFd,
     pipe: Pipe,
     lines: LineBuffer,
-}
-
-/// The three pipes one component sends its events and output on.
-pub struct ComponentPipes {
-    /// The events pipe's read end.
-    pub events: OwnedFd,
-    /// The stdout pipe's read end.
-    pub stdout: OwnedFd,
-    /// The stderr pipe's read end.
-    pub stderr: OwnedFd,
-}
-
-/// What one reload cycle re-execs this image with (§4.6 step 6).
-///
-/// `config` is the exact byte string stage 0 wrote into `--config-fd` on this
-/// image's boot, re-supplied through a fresh pipe; `program` is the stage-1
-/// program prefix this image was started with (`/proc/self/cmdline` up to the
-/// first `--stage=1` token, or the handover stage 0 recorded), so a wheel
-/// re-execs `python -I -m blastit` and a standalone binary re-execs itself —
-/// never `/proc/self/exe`, which for a wheel is the interpreter.
-#[derive(Clone)]
-pub struct ReloadSource {
-    /// The configuration document bytes this image received.
-    pub config: Vec<u8>,
-    /// `argv[0..]` of the stage-1 program, without the stage-1 arguments.
-    pub program: Vec<CString>,
-    /// `--dev-root`: the runtime root this boot adopted.
-    pub dev_root: PathBuf,
-    /// `--dev-host`: the address `http` already owns.
-    pub dev_host: String,
-    /// The load probe's clock: `BLASTIT_PROBE_TIMEOUT_MS`, the limit the boot's own
-    /// watchdog uses (#513). Only a build with `python` starts a probe, so only it reads
-    /// this.
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
-    pub load_limit: std::time::Duration,
 }
 
 /// The descriptors the adoption document names, captured before the pipes are
@@ -301,6 +272,8 @@ pub struct Supervisor<'a> {
     cycle: Option<Cycle>,
     /// The load probe of a save that is being checked before it drains anything.
     probe: Option<load_probe::LoadProbe>,
+    /// The saves an app check (Node probe, PHP compile check) holds back (`app_check.rs`).
+    app_saves: app_check::AppSaves,
     /// Whether the dev policy channel is left in a state this image cannot
     /// trust, so no later save may report a swap it did not get (§4.6 step 2).
     ///
@@ -325,6 +298,10 @@ pub struct Supervisor<'a> {
     /// forked once no cycle is in progress (an abandoned or refused cycle put the old
     /// topology back), and dropped with this image when the replacement takes over.
     held_spawns: Vec<u32>,
+    /// Whether the last save that was checked did not load (#643): no view is forked for a
+    /// held `SPAWN` while it is set, since that fork would be the broken app. Set and cleared
+    /// with the scheduler's error state (`dev_error.rs`).
+    dev_broken: bool,
 }
 
 impl<'a> Supervisor<'a> {
@@ -452,15 +429,17 @@ impl<'a> Supervisor<'a> {
             adoption,
             cycle: None,
             probe: None,
+            app_saves: app_check::AppSaves::default(),
             policy_out_of_step: AtomicBool::new(false),
             boot_pairs: parts.boot_pairs,
             reloading: false,
             held_spawns: Vec::new(),
+            dev_broken: false,
         }
     }
 
     /// One `manifest.warning`, the shape every refusal of the cycle uses: one
-    /// event, one sentence, and the previous topology keeps serving (§4.6).
+    /// event and one sentence; a refused save sets the error state too (#643, §4.6).
     fn warn(&self, message: String) {
         self.emitter.emit(&Event::now(
             Component::Init,

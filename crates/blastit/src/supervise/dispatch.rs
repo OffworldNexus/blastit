@@ -207,7 +207,7 @@ impl<'a> Supervisor<'a> {
                 // is one every view's heap already holds (§4.5, §4.6). The cycle
                 // runs in every build that can re-exec (`reload_source`).
                 Effect::Reload(fire) if fire.needs_cycle() && self.reload_source.is_some() => {
-                    self.begin_cycle(&fire);
+                    self.begin_cycle(&fire.files, fire.reason);
                 }
                 Effect::Reload(fire) => self.reload_all(&fire),
                 // Only Vite module-graph files of Node views changed: the views
@@ -327,14 +327,16 @@ impl<'a> Supervisor<'a> {
         match message {
             Ctl::Spawn { route } => self.spawn(route),
             Ctl::Retire { route, pid, reason } => self.retire(route, pid, &reason),
-            // init is the sender of SPAWNED, EXITED, DRAIN and RELOAD; a
-            // scheduler that sends one back has broken the protocol, but that
-            // is not worth killing a process over.
+            // init is the sender of SPAWNED, EXITED, DRAIN, RELOAD, RELOAD_DRAIN, DEV_ERROR and
+            // DEV_OK; a scheduler that sends one back has broken the protocol, but that is not
+            // worth killing a process over.
             Ctl::Drain
             | Ctl::ReloadDrain
             | Ctl::Reload
             | Ctl::Exited { .. }
-            | Ctl::Spawned { .. } => self.emitter.emit(&Event::now(
+            | Ctl::Spawned { .. }
+            | Ctl::DevError { .. }
+            | Ctl::DevOk => self.emitter.emit(&Event::now(
                 Component::Init,
                 EventKind::ManifestWarning(ManifestWarning::new(
                     "the scheduler sent a ctl.chan message init sends; ignored",
