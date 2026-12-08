@@ -1,9 +1,10 @@
 //! `TESTING_PLAN.md` §4 (`blastit dev`: live reload) and §2 (applications & runtimes):
 //! a save that makes the Python app raise, or never finish loading, must not end
-//! `blastit dev` (#513). The boot keeps answering with the last working app, prints one
-//! warning that names the failure, and applies the next good save. Driven through the real
-//! binary with reload **on**, one tiny app per case. A broken save made while a drain
-//! waits on a held request is covered too (#537): the same promise holds across the drain.
+//! `blastit dev` (#513). The boot prints one warning that names the failure, answers every
+//! request with a small error page that repeats it until the next good save (#643), and
+//! applies that save. Driven through the real binary with reload **on**, one tiny app per
+//! case. A broken save made while a drain waits on a held request is covered too (#537):
+//! the same promise holds across the drain.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(feature = "python")]
@@ -104,6 +105,26 @@ fn answers(running: &mut Running, body: &str) {
     assert_eq!(reply.body, body);
 }
 
+/// Waits until the boot answers `/` with the refusal page (`500`): the page names `named`,
+/// and says what to do. A refused save answers it at once, for every request, until a save
+/// that loads (#643).
+fn answers_refusal_page(running: &mut Running, named: &str) -> views::Response {
+    let reply = running
+        .wait_answer("/", wait::PATIENCE, |reply| reply.status == 500)
+        .unwrap_or_else(|err| panic!("the boot never answered the refusal page: {err}"));
+    assert!(
+        reply.body.contains(named),
+        "the refusal page does not name `{named}`:\n{}",
+        reply.body
+    );
+    assert!(
+        reply.body.contains(SAVE_A_FIX),
+        "the refusal page says what to do:\n{}",
+        reply.body
+    );
+    reply
+}
+
 /// Waits until the boot's output contains `needle`, and fails if the boot exits first.
 fn output_names(running: &mut Running, needle: &str) {
     let deadline = Instant::now() + wait::PATIENCE;
@@ -155,10 +176,13 @@ def application(environ, start_response):
 /// this is generous; a negative observation cannot wait on an event that must not come.
 const SETTLE: Duration = Duration::from_millis(1500);
 
-/// The last clause of the one refusal a probe owes (`load_probe.rs`): the boot names the
-/// failure once. A check's start line also says "the last working version still serves",
-/// so the refusal is matched by the clause only it carries (#538).
-const LAST_WORKING: &str = "the next save that loads is applied";
+/// The last clause of the one refusal a probe owes (`load_probe.rs`, `REFUSAL_ENDING`): the
+/// boot names the failure once, and says what requests answer until a save that loads
+/// (#643). A check's start line says a different thing, so only the refusal carries it.
+const REFUSAL_ENDING: &str = "requests answer an error page until a save that loads";
+
+/// The line the refusal page ends with (`dev_error.rs` in the scheduler, #643).
+const SAVE_A_FIX: &str = "save a fix to serve the app again";
 
 /// Waits until `path` exists, or fails after the shared patience.
 fn wait_for_file(path: &Path) {
@@ -175,9 +199,9 @@ fn wait_for_file(path: &Path) {
 
 /// A good save starts a reload cycle whose drain waits on a held request. A broken
 /// save made during that drain must not end the boot (#537): the drain ends with the
-/// file the broken save left, the load probe refuses it once, and the old app keeps
-/// answering. A later good save is then applied.
-fn a_save_during_the_drain_that_breaks_the_app_keeps_the_old_app(
+/// file the broken save left, the load probe refuses it once, and requests answer the
+/// refusal page (#643). A later good save is then applied.
+fn a_save_during_the_drain_that_breaks_the_app_answers_the_refusal_page(
     tag: &str,
     broken: &str,
     named: &str,
@@ -220,19 +244,19 @@ fn a_save_during_the_drain_that_breaks_the_app_keeps_the_old_app(
         "the held request was answered by the old app"
     );
 
-    output_names(&mut running, LAST_WORKING);
+    output_names(&mut running, REFUSAL_ENDING);
     assert!(
         text(&running).contains(named),
         "the refusal does not name `{named}`:\n{}",
         text(&running)
     );
     assert_eq!(
-        text(&running).matches(LAST_WORKING).count(),
+        text(&running).matches(REFUSAL_ENDING).count(),
         1,
         "the broken save is refused exactly once:\n{}",
         text(&running)
     );
-    answers(&mut running, "old");
+    answers_refusal_page(&mut running, named);
     assert!(
         running
             .child
@@ -251,8 +275,8 @@ fn a_save_during_the_drain_that_breaks_the_app_keeps_the_old_app(
 /// A save made during a drain that makes the app raise: refused once, the boot stays up,
 /// and the next good save is served (#537).
 #[test]
-fn a_save_that_raises_during_a_drain_keeps_the_old_app_and_a_later_good_save_is_applied() {
-    a_save_during_the_drain_that_breaks_the_app_keeps_the_old_app(
+fn a_save_that_raises_during_a_drain_answers_the_refusal_page_and_a_later_good_save_is_applied() {
+    a_save_during_the_drain_that_breaks_the_app_answers_the_refusal_page(
         "reload-drain-raises",
         "raise RuntimeError(\"boom\")\n",
         "boom",
@@ -264,7 +288,7 @@ fn a_save_that_raises_during_a_drain_keeps_the_old_app_and_a_later_good_save_is_
 /// once, and the boot stays up (#537).
 #[test]
 fn a_save_that_never_finishes_loading_during_a_drain_is_refused_at_the_limit() {
-    a_save_during_the_drain_that_breaks_the_app_keeps_the_old_app(
+    a_save_during_the_drain_that_breaks_the_app_answers_the_refusal_page(
         "reload-drain-loops",
         "while True:\n    pass\n",
         "did not finish loading within 2000 ms",
@@ -285,7 +309,7 @@ fn rewriting_tail(app: &Path) -> String {
 
 /// A drain-end check whose app rewrites its own file on every import never settles: the
 /// check runs again a bounded number of times, then refuses the save once. The boot stays
-/// up with the old app answering, and a later good save is applied (#537, #538 review).
+/// up and answers the refusal page, and a later good save is applied (#537, #538 review).
 #[test]
 fn a_save_whose_app_keeps_changing_during_its_check_is_refused_once() {
     let project = Project::new("reload-probe-churn");
@@ -323,7 +347,7 @@ fn a_save_whose_app_keeps_changing_during_its_check_is_refused_once() {
         "the churning save is refused exactly once:\n{}",
         text(&running)
     );
-    answers(&mut running, "old");
+    answers_refusal_page(&mut running, "kept changing");
     assert!(
         running
             .child
@@ -476,7 +500,7 @@ fn a_good_save_during_the_drain_is_applied_after_the_probe_passes() {
         text(&running)
     );
     assert!(
-        !text(&running).contains(LAST_WORKING),
+        !text(&running).contains(REFUSAL_ENDING),
         "a good save during a drain is refused:\n{}",
         text(&running)
     );
@@ -485,7 +509,7 @@ fn a_good_save_during_the_drain_is_applied_after_the_probe_passes() {
 
 /// A save whose import breaks the file while the probe still runs is refused, not
 /// applied: the probe's answer is checked against the disk, so the broken file is caught
-/// without waiting for the watcher's debounce. The boot keeps serving the old app (#537).
+/// without waiting for the watcher's debounce. The boot answers the refusal page (#537, #643).
 #[test]
 fn a_save_that_breaks_the_app_while_the_probe_loads_it_is_refused() {
     let project = Project::new("reload-probe-race");
@@ -519,13 +543,13 @@ fn a_save_that_breaks_the_app_while_the_probe_loads_it_is_refused() {
         "the held request is answered by the old app"
     );
 
-    output_names(&mut running, LAST_WORKING);
+    output_names(&mut running, REFUSAL_ENDING);
     assert!(
         text(&running).contains("boom"),
         "the refusal does not name the broken import:\n{}",
         text(&running)
     );
-    answers(&mut running, "old");
+    answers_refusal_page(&mut running, "boom");
     assert!(
         running
             .child
@@ -618,7 +642,7 @@ fn a_save_deferred_by_a_drain_is_not_checked_once_blastit_dev_is_told_to_stop() 
 
 /// A drain-end check whose import starts a `sleep` the app keeps, then never finishes: the
 /// check is refused at the limit, and the probe's group, the `sleep` included, ends with it.
-/// The old app keeps answering, as for an ordinary save (#516, #537).
+/// Requests answer the refusal page, as for an ordinary save (#516, #537, #643).
 #[test]
 fn a_drain_end_check_that_times_out_takes_its_grandchild_down() {
     let project = Project::new("reload-drain-grandchild");
@@ -654,7 +678,7 @@ fn a_drain_end_check_that_times_out_takes_its_grandchild_down() {
         &mut running,
         "the Python app did not finish loading within 2000 ms",
     );
-    answers(&mut running, "old");
+    answers_refusal_page(&mut running, "did not finish loading within 2000 ms");
 
     let (probe, grandchild) = recorded_pids(&pids);
     let _probe = Leftover(probe);
@@ -731,9 +755,10 @@ fn a_save_of_the_app_file_is_logged_as_loaded_and_no_request_line_reads_status_z
 }
 
 /// A save that makes the app raise is refused with its sentence: the boot is still
-/// running, the old app still answers, and the next good save is served.
+/// running, requests answer the refusal page that repeats it, and the next good save is
+/// served.
 #[test]
-fn a_save_that_raises_keeps_the_last_working_app_and_a_later_good_save_is_applied() {
+fn a_save_that_raises_answers_the_refusal_page_and_a_later_good_save_is_applied() {
     let project = project("reload-raises", "ok");
     let mut running = boot_on_free_port(
         |port| dev_boot(&project.dir, port, limit("30000")).spawn(port),
@@ -749,7 +774,12 @@ fn a_save_that_raises_keeps_the_last_working_app_and_a_later_good_save_is_applie
         "a save's load check starts with exactly one line:\n{}",
         text(&running)
     );
-    answers(&mut running, "ok");
+    let page = answers_refusal_page(&mut running, "boom");
+    assert!(
+        page.body.contains("app.py, line 1"),
+        "the page names the innermost frame of the app's own code:\n{}",
+        page.body
+    );
     assert!(
         running
             .child
@@ -767,7 +797,7 @@ fn a_save_that_raises_keeps_the_last_working_app_and_a_later_good_save_is_applie
 
 /// A save whose import ends the process with a clean exit is refused: the app never
 /// finished loading, so the probe's exit alone is not a load. One warning names it, the
-/// old app keeps answering, and the next good save is served.
+/// requests answer the refusal page, and the next good save is served.
 #[test]
 fn a_save_that_ends_the_process_while_loading_is_refused_and_a_later_good_save_is_applied() {
     let project = project("reload-exits", "ok");
@@ -782,12 +812,10 @@ fn a_save_that_ends_the_process_while_loading_is_refused_and_a_later_good_save_i
         &mut running,
         "the Python app ended the process while it was loading",
     );
-    assert!(
-        text(&running).contains("the last working version still serves"),
-        "the refusal does not say the old version still serves:\n{}",
-        text(&running)
+    answers_refusal_page(
+        &mut running,
+        "the Python app ended the process while it was loading",
     );
-    answers(&mut running, "ok");
     assert!(
         running
             .child
@@ -868,7 +896,7 @@ impl Drop for Leftover {
 
 /// A save whose import starts a `sleep` the app keeps, then never finishes (#516): the
 /// probe is refused at the limit, and both the probe and the `sleep` are gone within two
-/// seconds. The old app keeps answering.
+/// seconds. Requests answer the refusal page.
 #[test]
 fn a_save_whose_import_leaves_a_grandchild_running_is_refused_and_takes_it_down() {
     let project = project("reload-grandchild", "ok");
@@ -887,7 +915,7 @@ fn a_save_whose_import_leaves_a_grandchild_running_is_refused_and_takes_it_down(
         &mut running,
         "the Python app did not finish loading within 2000 ms",
     );
-    answers(&mut running, "ok");
+    answers_refusal_page(&mut running, "did not finish loading within 2000 ms");
 
     let (probe, grandchild) = recorded_pids(&pids);
     let _probe = Leftover(probe);
@@ -907,7 +935,7 @@ fn a_save_whose_import_leaves_a_grandchild_running_is_refused_and_takes_it_down(
 
 /// A save whose import starts a `sleep` the app keeps, then raises (#516): the probe ends
 /// on its own, and its group, the `sleep` included, is ended with it. The refusal names
-/// the exception, and the old app keeps answering.
+/// the exception, and requests answer the refusal page that repeats it.
 #[test]
 fn a_save_that_raises_after_starting_a_grandchild_takes_the_grandchild_down() {
     let project = project("reload-grandchild-raises", "ok");
@@ -923,12 +951,12 @@ fn a_save_that_raises_after_starting_a_grandchild_takes_the_grandchild_down() {
         spawning_app(&pids, "raise RuntimeError('boom-516')\n"),
     );
     output_names(&mut running, "boom-516");
+    let page = answers_refusal_page(&mut running, "boom-516");
     assert!(
-        text(&running).contains("RuntimeError"),
-        "the refusal names the exception:\n{}",
-        text(&running)
+        page.body.contains("RuntimeError"),
+        "the refusal page names the exception:\n{}",
+        page.body
     );
-    answers(&mut running, "ok");
 
     let (probe, grandchild) = recorded_pids(&pids);
     let _probe = Leftover(probe);
@@ -947,7 +975,7 @@ fn a_save_that_raises_after_starting_a_grandchild_takes_the_grandchild_down() {
 }
 
 /// A save whose import never finishes is refused at the probe limit: one warning with the
-/// limit's sentence, the old app keeps answering, and the next good save is served.
+/// limit's sentence on the refusal page, and the next good save is served.
 #[test]
 fn a_save_that_never_finishes_loading_is_refused_at_the_limit_and_a_later_good_save_is_applied() {
     let project = project("reload-loops", "ok");
@@ -962,7 +990,7 @@ fn a_save_that_never_finishes_loading_is_refused_at_the_limit_and_a_later_good_s
         &mut running,
         "the Python app did not finish loading within 2000 ms",
     );
-    answers(&mut running, "ok");
+    answers_refusal_page(&mut running, "did not finish loading within 2000 ms");
     assert!(
         running
             .child
@@ -975,5 +1003,107 @@ fn a_save_that_never_finishes_loading_is_refused_at_the_limit_and_a_later_good_s
 
     project.write("app.py", answering("new"));
     answers(&mut running, "new");
+    running.terminate();
+}
+
+/// An app that imports its module when a request arrives: a save of that module is never
+/// loaded by a check of `app.py`.
+const LAZY_APP: &str = "def application(environ, start_response):\n    import models\n    start_response('200 OK', [('Content-Type', 'text/plain')])\n    return [models.BODY.encode()]\n";
+
+/// Asserts that `/` keeps answering the refusal page (`500`, naming `needle`) for `window`.
+/// A save that is not a passing check never serves the app again (#643).
+fn keeps_answering_refusal_page(running: &Running, needle: &str, window: Duration) {
+    let deadline = Instant::now() + window;
+    while Instant::now() < deadline {
+        let reply = views::request(running.port, "GET", "/").unwrap_or_else(|| {
+            panic!(
+                "no answer to GET / while the save is broken:\n{}",
+                text(running)
+            )
+        });
+        assert_eq!(
+            reply.status,
+            500,
+            "GET / answers the refusal page, not the app:\n{}",
+            text(running)
+        );
+        assert!(
+            reply.body.contains(needle),
+            "the refusal page names `{needle}`:\n{}",
+            reply.body
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// How many `process.spawned` lines the boot has printed.
+fn spawned_count(running: &Running) -> usize {
+    text(running)
+        .lines()
+        .filter(|line| line.contains("process.spawned"))
+        .count()
+}
+
+/// A broken `app.py`, then a plain save of a module the app imports lazily: that save is not a
+/// check that passed, so the page keeps answering and the app is not served again (#643).
+#[test]
+fn a_plain_save_of_a_lazily_imported_module_keeps_the_refusal_page() {
+    let project = Project::new("reload-lazy-module");
+    project.write("Blastfile", MANIFEST);
+    project.write("app.py", LAZY_APP);
+    project.write("models.py", "BODY = \"old\"\n");
+    let mut running = boot_on_free_port(
+        |port| dev_boot(&project.dir, port, limit("30000")).spawn(port),
+        |running| lost_the_port(&text(running)),
+    );
+    answers(&mut running, "old");
+
+    project.write("app.py", "raise RuntimeError(\"boom\")\n");
+    output_names(&mut running, REFUSAL_ENDING);
+    answers_refusal_page(&mut running, "boom");
+
+    project.write("models.py", "BODY = \"new\"\n");
+    keeps_answering_refusal_page(&running, "boom", Duration::from_secs(3));
+    running.terminate();
+}
+
+/// A broken `app.py` and a plain module save, both deferred behind a drain: the broken app is
+/// refused at the drain's end, the page keeps answering, and no view is started for the broken
+/// app while it does (#643).
+#[test]
+fn a_refused_save_and_a_deferred_plain_save_keep_the_page_and_start_no_broken_app() {
+    let project = Project::new("reload-deferred-plain");
+    project.write("models.py", "BODY = \"one\"\n");
+    let (mut running, release, holder) = boot_with_a_held_request(&project);
+    let entered = project.path("entered");
+
+    // Save 1 starts a cycle; its drain waits on the held request.
+    project.write("app.py", holding_app("one", &entered, &release));
+    running
+        .wait_event("dev.reload", wait::PATIENCE)
+        .unwrap_or_else(|err| panic!("the first save started no cycle: {err}"));
+
+    // Save 2 breaks the app and save 3 is a plain module save: both land during the drain.
+    project.write("app.py", "raise RuntimeError(\"boom\")\n");
+    project.write("models.py", "BODY = \"two\"\n");
+    std::thread::sleep(SETTLE);
+
+    std::fs::write(&release, b"released\n").expect("the release");
+    let held = held_answer(holder, &running);
+    assert_eq!(
+        held.body, "old",
+        "the held request is answered by the old app"
+    );
+
+    output_names(&mut running, REFUSAL_ENDING);
+    answers_refusal_page(&mut running, "boom");
+    let started = spawned_count(&running);
+    keeps_answering_refusal_page(&running, "boom", Duration::from_secs(3));
+    assert_eq!(
+        spawned_count(&running),
+        started,
+        "no view is started for the broken app while the page answers:\n{}",
+        text(&running)
+    );
     running.terminate();
 }

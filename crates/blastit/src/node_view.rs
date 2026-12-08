@@ -20,6 +20,8 @@ use blastit_view_node::{
     BootIdentity, ForkedNodeView, NodeMode, NodeRuntime, NodeViewSpawn, Surface, ViteBoot,
 };
 
+mod save_check;
+
 use crate::child::Privileges;
 use crate::config::Config;
 use crate::dev_learn::Dev;

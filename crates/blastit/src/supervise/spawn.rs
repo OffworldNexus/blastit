@@ -259,7 +259,7 @@ impl<'a> Supervisor<'a> {
     /// status 1, the one answer that names no process (`ADR-0015` decision 8).
     /// The scheduler reads it as a failed fork and frees the slot. With no
     /// `ctl.chan` there is no one to answer, so it is a no-op.
-    fn send_spawn_refused(&mut self, route: u32) {
+    pub(super) fn send_spawn_refused(&mut self, route: u32) {
         self.send_ctl(&Ctl::Exited {
             route,
             pid: 0,

@@ -5,7 +5,7 @@ use crate::error::FrameError;
 /// The discriminant *is* the wire type code; [`TypeCode::code`] and
 /// [`TypeCode::from_code`] convert in both directions. Codes `0x01`–`0x0A` are
 /// the request/response family shared by `http.chan` and `view.chan`; codes
-/// `0x40`–`0x46` are the `ctl.chan` messages. The two ranges are disjoint on
+/// `0x40`–`0x48` are the `ctl.chan` messages. The two ranges are disjoint on
 /// purpose, so a frame forwarded between channels can never be mistaken for a
 /// control message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -72,6 +72,12 @@ pub enum TypeCode {
     /// Finish in-flight work for a reload, and hand the queue back: the
     /// replacement scheduler serves what was never dispatched.
     ReloadDrain = 0x46,
+    /// The save did not load: the scheduler answers requests for a view `500`
+    /// with this detail until a [`TypeCode::DevOk`] (#643). An empty detail is a
+    /// plain `500` with no detail.
+    DevError = 0x47,
+    /// The save loads again: the scheduler serves the app again (#643).
+    DevOk = 0x48,
 }
 
 impl TypeCode {
@@ -114,6 +120,8 @@ impl TypeCode {
             0x44 => Ok(Self::Drain),
             0x45 => Ok(Self::Reload),
             0x46 => Ok(Self::ReloadDrain),
+            0x47 => Ok(Self::DevError),
+            0x48 => Ok(Self::DevOk),
             _ => Err(FrameError::UnknownType { ty: code }),
         }
     }
@@ -132,6 +140,8 @@ impl TypeCode {
                 | Self::Drain
                 | Self::Reload
                 | Self::ReloadDrain
+                | Self::DevError
+                | Self::DevOk
         )
     }
 
@@ -171,6 +181,8 @@ impl TypeCode {
             Self::Drain => "DRAIN",
             Self::Reload => "RELOAD",
             Self::ReloadDrain => "RELOAD_DRAIN",
+            Self::DevError => "DEV_ERROR",
+            Self::DevOk => "DEV_OK",
             Self::Retry => "RETRY",
             Self::WsOpened => "WS_OPENED",
         }

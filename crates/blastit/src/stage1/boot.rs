@@ -215,6 +215,15 @@ pub fn run(options: Options, colour: Colour) -> ! {
     // (`-D warnings` in `make rs-no-default`) and needs no `#[allow]`.
     #[cfg(feature = "php")]
     let mut routes = routes;
+    // A replacement image owns no listener of its own, so a route the new manifest just added
+    // needs its private directory created here: stage 0 made the ones the first boot knew about,
+    // and `:8080` is `http`'s. It is made before any probe below enters a route's directory: a
+    // PHP probe that chdirs into a route the cycle added would otherwise find none (#643).
+    if adopted.is_some()
+        && let Some(dev) = dev.as_ref()
+    {
+        dev_boot::view_dirs(&emitter, dev, routes.len());
+    }
     #[cfg(feature = "php")]
     let pins = php::bind_php(
         &emitter,
@@ -422,15 +431,6 @@ pub fn run(options: Options, colour: Colour) -> ! {
         None => options.dev_obs_fd.map(|obs| (obs, options.dev_ctl_fd)),
     };
     let learn = dev_boot::attach_learn(&emitter, dev.as_ref(), learn_fds);
-
-    // A replacement image owns no listener of its own, so a route the new
-    // manifest just added needs its private directory created here: stage 0
-    // made the ones the first boot knew about, and `:8080` is `http`'s.
-    if adopted.is_some()
-        && let Some(dev) = dev.as_ref()
-    {
-        dev_boot::view_dirs(&emitter, dev, routes.len());
-    }
 
     // What a reload cycle re-execs with (§4.6 step 6). Every other boot carries
     // `None` and can never cycle: production, `check` and `--no-reload`. A build
