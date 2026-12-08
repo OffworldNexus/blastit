@@ -23,8 +23,9 @@ impl<'a> Supervisor<'a> {
     /// held, since its `Ctl::Reload` would retire a view forked now.
     ///
     /// A shutdown does not hold them back: each resumed `SPAWN` goes through
-    /// [`Supervisor::spawn`] like a fresh one, so `Drain` forks it and `Terminate`
-    /// answers it with pid 0 instead of forking a view the drain would not reach.
+    /// [`Supervisor::spawn`] like a fresh one. `Drain` forks it while `ctl.chan` is
+    /// open; `Terminate`, or a closed `ctl.chan`, refuses it (`EXITED` with pid 0)
+    /// instead of forking a view the drain would not reach.
     pub(super) fn resume_held_spawns_when_idle(&mut self) {
         if self.reloading
             || self.cycle.is_some()
